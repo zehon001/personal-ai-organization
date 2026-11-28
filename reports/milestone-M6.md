@@ -15,3 +15,5 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 浏览器截图见 [独立评估明细](screenshots/M6-evaluation.png)。脚本需事先构建 Web，启动真实 API、独立 Worker 和 Chrome，在临时 PostgreSQL schema 内操作「保存样本 → 运行套件 → 查看逐项结果」。375px 宽度检查无横向滚动。
 
 验收样本用于检验评估机制。长期真实 SDK 支持准确率、误报漏报和人工纠正率需要 Owner 提供持续标注的业务样本，尚无生产能力提升结论。
+
+M6/M7 联合定向测试共 6 项通过。重复输入不能以不同样本名称增加样本数。已结束日期可在 Worker 重启后补做每日整理；失败事件与原始来源均有稳定关联。

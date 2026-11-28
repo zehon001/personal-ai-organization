@@ -24,3 +24,5 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 
 总助手的常规文本输入已接入经哈希校验的 Qwen2.5-0.5B-Instruct。模型 Worker 经私有 Unix socket 访问 llama.cpp，每次回复绑定 Profile、会话与项目。消息逐步更新同一序号，通过 SSE 通知读取者。撤权或停止会阻止后续写回。模型响应不自动转为可发布知识。
 实际运行 python -m scripts.check_local_model：Chrome 发送合成中文问题，观察到 queued → generating → completed 并持久化候选回复；第二次真实生成通过停止按钮取消。另在隔离数据库测试命令重放、私有会话隔离、取消后写回和生成中授权失效。证据见 screenshots/M2-local-model.png 及 tests/test_text_runtime.py。
+
+最终定向运行共 11 项通过。Worker 在同一事务保存运行证据、交付物及完成事件；原回执摘要和固定输入快照由数据库触发器保护。迁移 032 对早期交付重新计算内容摘要，区分核验通过与摘要不一致。
