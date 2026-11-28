@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExperienceCard",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "summary",
+    "scope",
+    "status",
+    "sources",
+    "version",
+    "created_at"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 8
+    },
+    "summary": {
+      "type": "string"
+    },
+    "problem_context": {
+      "type": "string"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "description"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "root_cause": {
+      "type": "object",
+      "properties": {
+        "statement": {
+          "type": "string"
+        },
+        "certainty": {
+          "enum": [
+            "confirmed",
+            "probable",
+            "hypothesis",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "recommended_steps": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "applicability": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "validation_records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "success",
+              "partial",
+              "failed"
+            ]
+          },
+          "notes": {
+            "type": "string"
+          },
+          "validated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "scope": {
+      "enum": [
+        "private",
+        "project",
+        "domain",
+        "organization"
+      ]
+    },
+    "status": {
+      "enum": [
+        "captured",
+        "candidate",
+        "validating",
+        "validated",
+        "proposed_for_sharing",
+        "approved",
+        "published",
+        "adopted",
+        "iterating",
+        "deprecated",
+        "rejected"
+      ]
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "contributors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "version": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "reviewed_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "skill_refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ChangeProposal",
+  "type": "object",
+  "required": [
+    "id",
+    "finding_id",
+    "change_summary",
+    "risk_level",
+    "rollback_plan",
+    "status"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "finding_id": {
+      "type": "string"
+    },
+    "change_summary": {
+      "type": "string"
+    },
+    "expected_benefit": {
+      "type": "string"
+    },
+    "impact_scope": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "risk_level": {
+      "enum": [
+        "R0",
+        "R1",
+        "R2",
+        "R3"
+      ]
+    },
+    "rollback_plan": {
+      "type": "string"
+    },
+    "proposed_window": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "submitted",
+        "approved",
+        "rejected",
+        "deferred",
+        "scheduled",
+        "executing",
+        "verified",
+        "rolled_back",
+        "cancelled"
+      ]
+    },
+    "approval_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

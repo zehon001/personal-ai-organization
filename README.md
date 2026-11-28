@@ -2,6 +2,12 @@
 
 中文、本机单 Owner 的组织控制台。包含总助手、Dolphin 问题排查和错误报表成员，以及一个跨项目 SDK 客服。左侧“知识进化”集中查看经验、Skill、采用与反馈。第一次打开为 DEMO，点右上角的数据模式，在设置中切换到本地服务。
 
+## 规划版本
+
+项目当前按 V2 工程规格书实施和验收。V1 规划书作为补充参考，用于理解产品愿景、成员协作场景和控制台交互。两版有差异时，以 V2 为准。
+
+[V2 工程规格书](Personal_AI_Organization_V2_Spec/README.md) · [当前实施计划](docs/implementation/PLAN.md) · [V1 规划书](docs/references/v1/README.md)
+
 ## 运行
 
 本机已安装 Node 24、Python 3.12 虚拟环境及 PostgreSQL 17。根目录执行：
