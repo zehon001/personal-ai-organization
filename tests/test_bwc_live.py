@@ -1,17 +1,150 @@
 """Opt-in real desktop inference against synthetic inputs and an isolated organization schema."""
 
 import os
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 from apps.api import agent_sessions as ledger
-from apps.api import bot_studio, db, dsh_agent
+from apps.api import bot_studio, db, dsh_agent, task_agent, worker
 from apps.api.agent_adapter import desktop
+from tests.test_bot_profiles import command
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("PAO_BWC_LIVE") != "1", reason="requires real desktop DSH"
 )
+
+
+def test_native_permission_snapshots_and_execution_roots(client):
+    api = "/api/v1/"
+    bot = next(
+        row["id"]
+        for row in client.get(api + "bots").json()
+        if row["slug"] == "personal-assistant"
+    )
+    profile_path = f"bots/{bot}/profile"
+
+    def post(path, body):
+        response = command(client, path, body)
+        assert response.is_success, response.text
+        return response.json()
+
+    def new_chat():
+        chat = post(
+            "conversations",
+            {"bot_id": bot, "project_id": "dolphin", "title": "权限验收"},
+        )
+        assert chat["agent_state"] == "ready"
+        return chat
+
+    def check(row, permission):
+        config = row["runtime_config"]
+        path = Path(row["working_directory"])
+        assert row["status"] == "ready" and path.is_dir()
+        assert config["workspace_path"] == str(path)
+        assert (
+            config["permission"]
+            == row["permission_snapshot"]["permission"]
+            == permission
+        )
+        assert (
+            dsh_agent.verify_scope(row["runtime_session_ref"], str(path)) == permission
+        )
+        return path
+
+    old = new_chat()
+    with db.transaction() as c:
+        original = ledger.current(c, old["id"], bot)
+        old_path = check(original, "read-only")
+
+    draft = client.get(api + profile_path + "/draft").json()
+    draft["profile"]["model"]["dsh_permission"] = "workspace-write"
+    saved = command(
+        client,
+        profile_path + "/draft",
+        {"expected_revision": draft["revision"], "profile": draft["profile"]},
+        method="PUT",
+    )
+    assert saved.is_success, saved.text
+    post(
+        profile_path + "/publish",
+        {"expected_revision": saved.json()["revision"], "change_reason": "权限验收"},
+    )
+
+    new = new_chat()
+    assert post(f"agent-sessions/{original['id']}/resume", {})["status"] == "ready"
+    new_session = client.get(api + f"conversations/{new['id']}/agent-session").json()
+    assert post(f"agent-sessions/{new_session['id']}/resume", {})["status"] == "ready"
+    with db.transaction() as c:
+        old_row = ledger.current(c, old["id"], bot)
+        new_row = ledger.current(c, new["id"], bot)
+        new_path = check(new_row, "workspace-write")
+        assert check(old_row, "read-only") == old_path != new_path
+        assert old_row["last_resume_verified_at"] is not None
+        assert old_row["permission_snapshot"] == original["permission_snapshot"]
+        assert old_path.parts[-4:] == (
+            "sessions",
+            "chat",
+            old["id"],
+            str(original["id"]),
+        )
+        assert new_path.parts[-4:] == (
+            "sessions",
+            "chat",
+            new["id"],
+            str(new_row["id"]),
+        )
+
+    reply = post(f"conversations/{old['id']}/messages", {"text": "合成权限验收"})
+    with db.transaction() as c:
+        queued = c.execute(
+            "SELECT runtime_snapshot FROM chat_invocations WHERE id=%s",
+            (reply["invocation_ids"][0],),
+        ).fetchone()["runtime_snapshot"]
+        assert queued["permission"] == "read-only"
+        assert queued["workspace_path"] == str(old_path)
+
+    topic = post(f"messages/{reply['id']}/threads", {})
+    post(
+        f"conversations/{old['id']}/messages",
+        {"text": "新分支权限验收", "thread_id": topic["id"]},
+    )
+    with db.transaction() as c:
+        thread = ledger.current(c, old["id"], bot, f"thread:{topic['id']}")
+        assert check(thread, "workspace-write") not in (old_path, new_path)
+        assert thread["profile_version_id"] == original["profile_version_id"]
+
+    request = post(
+        "requests",
+        {"project_id": "dolphin", "title": "权限验收", "objective": "合成任务"},
+    )
+    post(
+        "tasks",
+        {
+            "request_id": request["id"],
+            "assignee_bot_id": bot,
+            "title": "权限验收",
+            "objective": "核对工作目录",
+            "execution_mode": "dsh_agent",
+        },
+    )
+    assert worker.claim_one()
+    _, run, task_row, _, _ = task_agent.acquire_job()
+    with db.transaction() as c:
+        # The worker has acquired its lease without dispatching any prompt.
+        assert ledger.session(c, task_row["id"])["status"] == "running"
+        task_path = check(task_row, "read-only")
+        assert task_path.parts[-3:] == ("sessions", "task", str(run["id"]))
+        assert task_path not in (old_path, new_path)
+        assert (
+            run["input_snapshot"]["permission_snapshot"]
+            == task_row["permission_snapshot"]
+        )
+        assert (
+            task_row["runtime_binding_version_id"]
+            == new_row["runtime_binding_version_id"]
+        )
 
 
 def test_native_adapter_leases_resume_and_cancel(client):

@@ -29,19 +29,25 @@ def plan(c, task, bot, envelope, run_id):
         raise HTTPException(403, "任务项目授权已变更")
     config = dsh_agent.session_configuration(
         desktop.health_check(),
-        profile.model.model_copy(update={"dsh_permission": "read-only"}),
+        # Native Task Runs currently accept only R0. Their read-only scope is independent of chat.
+        profile.model.model_copy(update={"dsh_permission": dsh_agent.PERMISSION}),
     )
     workspace, _ = managed_workspaces.execution_directory(
         c, bot["id"], task["project_id"], "task", run_id
     )
-    binding = ledger.bind(c, workspace, config["selection"])
+    binding = ledger.bind(
+        c,
+        workspace,
+        config["selection"],
+        profile.model.dsh_permission or dsh_agent.PERMISSION,
+    )
     envelope.update(
         {
             "workspace_id": str(workspace["id"]),
             "working_scope": f"sessions/task/{run_id}",
             "runtime_binding_version_id": str(binding),
             "model": config["selection"],
-            "permission_snapshot": ledger.PERMISSIONS,
+            "permission_snapshot": ledger.permission_snapshot(config["permission"]),
             "agent_session_id": str(run_id),
             "output_contract": Output.model_json_schema(),
             "budget": {
@@ -73,6 +79,7 @@ def register(c, task, bot, envelope, run_id, config, attempt):
         title="任务 · " + task["title"],
         context=context,
         context_id=envelope["context_snapshot_id"],
+        runtime_binding_id=envelope["runtime_binding_version_id"],
     )
     ledger.new_invocation(c, row, task["objective"], attempt=attempt)
 

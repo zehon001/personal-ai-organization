@@ -16,14 +16,6 @@ from . import bot_studio, core, db, dsh_agent
 from . import managed_workspaces as work
 from .agent_adapter import desktop
 
-PERMISSIONS = {
-    "preset": "pao-chat",
-    "permission": "read-only",
-    "allowed_tools": [],
-    "file_access": False,
-    "project_mounts": [],
-    "external_write": False,
-}
 MAX_BOT_RUNNING = 4
 MAX_OWNER_RUNNING = 12
 MAX_DAILY_INVOCATIONS = 240
@@ -137,8 +129,13 @@ def event(conn, ident, kind, invocation=None, **summary):
     )
 
 
-def bind(conn, workspace, selection):
+def permission_snapshot(permission):
+    return {"preset": dsh_agent.PRESET, "permission": permission, "allowed_tools": []}
+
+
+def bind(conn, workspace, selection, permission):
     bot = workspace["bot_id"]
+    snapshot = permission_snapshot(permission)
     previous = conn.execute(
         "SELECT * FROM bot_runtime_bindings WHERE bot_id=%s AND enabled FOR UPDATE",
         (bot,),
@@ -146,7 +143,7 @@ def bind(conn, workspace, selection):
     if (
         previous
         and previous["selection"] == selection
-        and previous["permission_snapshot"] == PERMISSIONS
+        and previous["permission_snapshot"].get("permission") == permission
         and previous["workspace_binding_id"] == workspace["id"]
     ):
         return previous["id"]
@@ -163,7 +160,7 @@ def bind(conn, workspace, selection):
             previous["version_number"] + 1 if previous else 1,
             workspace["id"],
             Jsonb(selection),
-            Jsonb(PERMISSIONS),
+            Jsonb(snapshot),
             db.OWNER,
         ),
     ).fetchone()["id"]
@@ -190,6 +187,7 @@ def allocate(
     key="main",
     context=None,
     context_id=None,
+    runtime_binding_id=None,
     archive=False,
 ):
     kind, parent = ("chat", chat_id) if chat_id else ("task", run_id)
@@ -202,6 +200,8 @@ def allocate(
     if prior:
         return prior
     selection = config["selection"]
+    permission = config.get("permission", dsh_agent.PERMISSION)
+    dsh_agent.require_permission_mode(permission)
     if run_id:
         ident = run_id
     else:
@@ -213,7 +213,7 @@ def allocate(
     workspace, path = work.execution_directory(
         conn, bot["id"], project, kind, parent, ident if chat_id else None
     )
-    bound = bind(conn, workspace, selection)
+    bound = runtime_binding_id or bind(conn, workspace, selection, permission)
     config = {
         **config,
         "model": selection["model"],
@@ -222,7 +222,7 @@ def allocate(
         "workspace_id": None,
         "title": title,
         "project_id": project,
-        "permission": "read-only",
+        "permission": permission,
         "follow_default": False,
         "follow_default_reasoning": False,
         "archive_after_run": archive,
@@ -265,7 +265,7 @@ def allocate(
             version["id"],
             bound,
             selection["model"],
-            Jsonb(PERMISSIONS),
+            Jsonb(permission_snapshot(permission)),
             Jsonb(snapshot),
             context_id or uuid4(),
             Jsonb(config),
@@ -275,9 +275,28 @@ def allocate(
     return result
 
 
-def provision(conn, row):
+def launch_config(row):
     config = row["runtime_config"]
+    permission = row["permission_snapshot"].get("permission")
+    if (
+        permission not in dsh_agent.PERMISSION_MODES
+        or row["permission_snapshot"].get("preset") != dsh_agent.PRESET
+        or config.get("permission") != permission
+        or config.get("workspace_path") != row["working_directory"]
+        or config.get("session_id") != row["runtime_session_ref"]
+        or config.get("workspace_id") != row["native_workspace_id"]
+    ):
+        raise dsh_agent.DSHErr(
+            "会话的目录或权限快照不匹配，请显式重置上下文",
+            code="scope-changed",
+            status=409,
+        )
+    return config
+
+
+def provision(conn, row):
     try:
+        config = launch_config(row)
         if row["native_workspace_id"]:
             desktop.resume(config)
             conn.execute(
@@ -470,18 +489,15 @@ def close(conn, row):
 
 def runnable(conn, row):
     if row["status"] == "needs_reset":
-        raise HTTPException(409, "原会话目录已失效，请显式重置上下文")
+        raise HTTPException(409, "原会话目录或权限已变化，请显式重置上下文")
     bot = core.active_bot(conn, row["bot_id"], row["project_id"])
     profile = bot_studio.profile_for(bot, bot_studio.current(conn, bot))
     if row["project_id"] not in profile.permissions.project_allowlist:
         raise HTTPException(403, "项目授权已变更")
     binding = work.binding(conn, row["bot_id"])
-    if (
-        not binding
-        or binding["status"] != "ready"
-        or row["permission_snapshot"] != PERMISSIONS
-    ):
-        raise HTTPException(409, "工作区或权限快照不可用")
+    if not binding or binding["status"] != "ready":
+        raise HTTPException(409, "工作区不可用")
+    launch_config(row)
     snap = row["context_snapshot"]
     if snap.get("knowledge_refs") or snap.get("skill_version_ids"):
         visible = pins(conn, row["bot_id"], row["project_id"])
@@ -550,9 +566,12 @@ def chat_anchor(conn, chat, bot, version, profile, *, reset=False):
         close(conn, session(conn, previous["id"], lock=True))
     elif chat["agent_state"] is None and not reset:
         raise HTTPException(409, "历史会话保留在原工作区，请显式重置 Agent 上下文")
-    state = desktop.health_check()
+    published = bot_studio.profile_for(bot, bot_studio.current(conn, bot))
     config = dsh_agent.session_configuration(
-        state, profile.model.model_copy(update={"dsh_permission": "read-only"})
+        desktop.health_check(),
+        profile.model.model_copy(
+            update={"dsh_permission": published.model.dsh_permission}
+        ),
     )
     config.update(
         {
@@ -641,6 +660,8 @@ def for_message(conn, chat, user, bot, version, profile, route, attempt):
                 close(conn, row)
             row = None
     if not row:
+        if route.get("managed"):
+            raise HTTPException(409, "当前模型或权限不可用，无法建立新的 Agent 会话")
         row = allocate(
             conn,
             bot=bot,
@@ -657,8 +678,8 @@ def for_message(conn, chat, user, bot, version, profile, route, attempt):
         row = provision(conn, row)
         if key == "main" and bot["id"] == chat["bot_id"]:
             sync_chat(conn, chat, row)
-    if row["status"] == "failed" and not row["native_workspace_id"]:
-        raise HTTPException(409, "桌面 DSH 暂不可用，可恢复后重试")
+    if not row["native_workspace_id"]:
+        raise HTTPException(409, row["failure_summary"] or "桌面 DSH 暂不可用")
     return row
 
 

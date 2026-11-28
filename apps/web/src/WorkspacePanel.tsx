@@ -385,17 +385,20 @@ export function WorkspacePanel({
           <dl className="studio-workspace-details">
             <dt>Owner 文件管理</dt>
             <dd>当前项目的收件箱、参考目录和隔离区；会话文件需单独选择。</dd>
-            <dt>DSH 文件工具</dt>
+            <dt>PAO 工作区工具</dt>
             <dd>
               {capabilities.data?.agent_file_tools === "unsupported"
                 ? "未支持（unsupported）"
                 : "正在核验"}
             </dd>
-            <dt>原生权限</dt>
+            <dt>原生预设</dt>
             <dd>
-              pao-chat · read-only ·{" "}
-              {capabilities.data?.allowed_tools.length ?? 0} 个工具
+              {capabilities.data
+                ? `pao-chat · ${capabilities.data.allowed_tools.length} 个已授权工具`
+                : "正在核验"}
             </dd>
+            <dt>原生文件权限</dt>
+            <dd>会话建立时固定，可在「Agent 会话」查看权限快照。</dd>
           </dl>
         )}
         {tab === "概览" && binding && (

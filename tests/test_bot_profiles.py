@@ -28,6 +28,20 @@ def test_profile_example_and_strict_sections():
         )
 
 
+@pytest.mark.parametrize(
+    "permission", [None, "read-only", "workspace-write", "danger-full-access"]
+)
+def test_profile_native_permission_schema(permission):
+    sample = json.loads(EXAMPLE.read_text())
+    sample["model"]["dsh_permission"] = permission
+    assert not schema_issues(sample)
+    assert BotProfile.model_validate(sample).model.dsh_permission == permission
+    sample["model"]["dsh_permission"] = "full-access"
+    assert {x["path"] for x in schema_issues(sample)} == {"model.dsh_permission"}
+    with pytest.raises(ValidationError, match="dsh_permission"):
+        BotProfile.model_validate(sample)
+
+
 def test_seed_profile_projection_preserves_source_and_scope(client):
     with db.transaction() as c:
         ident = uuid5(db.OWNER, "personal-assistant")
@@ -123,6 +137,162 @@ def test_registry_create_duplicate_and_archive(client):
         == "archived"
     )
     assert client.get(api + "bots/" + bot["id"]).json()["slug"] == "acceptance-bot"
+
+
+def test_profile_permission_owner_confirmation(client, monkeypatch):
+    monkeypatch.setattr(
+        dsh_agent,
+        "status",
+        lambda _: dsh_agent.Status(
+            enabled=True,
+            connected=True,
+            models=[],
+            effective_selection=dsh_agent.Selection(provider="native", model="default"),
+            permissions=list(dsh_agent.PERMISSION_MODES),
+        ),
+    )
+    readonly, writable, danger = "read-only", "workspace-write", "danger-full-access"
+    create = {
+        "slug": "explicit-permission-bot",
+        "change_reason": "验收新建权限",
+        "profile": {
+            "identity": {"slug": "explicit-permission-bot", "display_name": "验收成员"},
+            "role": {"mission": "验证权限", "responsibilities": ["回答验收问题"]},
+            "model": {"dsh_permission": danger},
+        },
+    }
+    assert command(client, "bots", create).status_code == 409
+    assert (
+        command(
+            client, "bots", {**create, "confirm_danger_full_access": True}
+        ).status_code
+        == 201
+    )
+    ident = make_bot(client).json()["id"]
+    other = make_bot(client, "other-permission-bot").json()["id"]
+    base = f"bots/{ident}/profile"
+    draft = client.get(f"/api/v1/{base}/draft").json()
+    assert draft["profile"]["model"]["dsh_permission"] == readonly
+    doc = draft["profile"]
+
+    def save(revision, **extra):
+        return command(
+            client,
+            f"{base}/draft",
+            {"expected_revision": revision, "profile": doc, **extra},
+            method="PUT",
+        )
+
+    def publish(revision, **extra):
+        return command(
+            client,
+            f"{base}/publish",
+            {"expected_revision": revision, "change_reason": "权限验收", **extra},
+        )
+
+    doc["model"]["dsh_permission"] = writable
+    saved = save(1)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["profile"]["model"]["dsh_permission"] == writable
+    published = publish(2)
+    assert published.status_code == 200, published.text
+    assert published.json()["profile"]["model"]["dsh_permission"] == writable
+    assert (
+        client.get(f"/api/v1/bots/{other}/profile/draft").json()["profile"]["model"][
+            "dsh_permission"
+        ]
+        == readonly
+    )
+
+    doc["model"]["dsh_permission"] = danger
+    rejected = save(3)
+    assert rejected.status_code == 409
+    assert "工作区外" in rejected.json()["detail"]
+    assert save(3, confirm_danger_full_access="true").status_code == 422
+    assert (
+        client.put(
+            f"/api/v1/{base}/draft",
+            json={
+                "expected_revision": 3,
+                "profile": doc,
+                "confirm_danger_full_access": True,
+            },
+            headers={"Origin": "https://example.com"},
+        ).status_code
+        == 403
+    )
+    saved = save(3, confirm_danger_full_access=True)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["profile"]["model"]["dsh_permission"] == danger
+    assert (
+        client.get(f"/api/v1/{base}").json()["profile"]["model"]["dsh_permission"]
+        == writable
+    )
+    trial = {"expected_revision": 4, "text": "验证权限快照"}
+    assert command(client, f"{base}/test", trial).status_code == 409
+    assert (
+        command(
+            client, f"{base}/test", {**trial, "confirm_danger_full_access": True}
+        ).status_code
+        == 202
+    )
+    assert (
+        client.get(f"/api/v1/{base}").json()["profile"]["model"]["dsh_permission"]
+        == writable
+    )
+    assert publish(4).status_code == 409
+    high = publish(4, confirm_danger_full_access=True)
+    assert high.status_code == 200, high.text
+    with db.transaction() as conn:
+        stored = conn.execute(
+            "SELECT runtime_snapshot FROM profile_sandbox_tests WHERE bot_id=%s",
+            (ident,),
+        ).fetchone()
+    assert stored["runtime_snapshot"]["permission"] == danger
+
+    duplicated = command(
+        client,
+        f"bots/{ident}/duplicate",
+        {
+            "slug": "copy-permission-bot",
+            "display_name": "复制权限验收",
+            "change_reason": "确认默认权限",
+        },
+    )
+    assert duplicated.status_code == 201, duplicated.text
+    duplicate_id = duplicated.json()["id"]
+    assert (
+        client.get(f"/api/v1/bots/{duplicate_id}/profile/draft").json()["profile"][
+            "model"
+        ]["dsh_permission"]
+        == readonly
+    )
+
+    doc["model"]["dsh_permission"] = readonly
+    assert save(5).status_code == 200
+    assert publish(6).status_code == 200
+    version = high.json()["id"]
+    rollback = {"expected_revision": 7, "change_reason": "恢复指定权限"}
+    assert command(client, f"{base}/rollback/{version}", rollback).status_code == 409
+    assert (
+        command(
+            client,
+            f"bots/{ident}/profile-rollback",
+            {
+                "expected_version": 3,
+                "version_id": version,
+                "reason": "兼容接口验收",
+            },
+        ).status_code
+        == 409
+    )
+    restored = command(
+        client,
+        f"{base}/rollback/{version}",
+        {**rollback, "confirm_danger_full_access": True},
+    )
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["profile"]["model"]["dsh_permission"] == danger
 
 
 def test_draft_publish_rollback_and_diff(client, monkeypatch):

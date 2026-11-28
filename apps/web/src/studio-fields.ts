@@ -113,7 +113,7 @@ export const sections = [
       },
       {
         ...f("dsh_permission", "权限", "choice"),
-        hint: "沙盒采用此预设；组织聊天和任务固定为只读、无工具。",
+        hint: "DSH 原生文件权限。发布后供新会话使用，已有会话沿用权限快照。",
       },
     ],
   },

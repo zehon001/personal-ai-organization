@@ -25,7 +25,9 @@ import {
 import {
   api,
   DSH_ADAPTER,
+  DSH_DANGER_PERMISSION,
   DSH_DEFAULT_MODEL,
+  DSH_DEFAULT_PERMISSION,
   DSH_PROVIDER,
   dshPermissionNames,
   HttpError,
@@ -93,6 +95,13 @@ const reasoningNames: Record<string, string> = {
   high: "高",
   max: "最高",
 };
+const dshPermissionDetails: Record<string, string> = {
+  [DSH_DEFAULT_PERMISSION]: "可读取文件，禁止写入",
+  "workspace-write": "可写入会话工作区与 DSH 允许的临时目录",
+  [DSH_DANGER_PERMISSION]: "高风险 · 无常规文件沙箱限制",
+};
+const dangerWarning =
+  "完全访问（danger-full-access）解除 DSH 常规文件沙箱限制。Agent 可访问、修改或删除当前用户能访问的文件，包括会话工作区外的文件。";
 
 type Draft = {
   profile: Values;
@@ -483,12 +492,15 @@ function StudioEditor({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState(() => window.innerWidth > 760);
-  const [modal, setModal] = useState<"test" | "publish" | "restore" | "">("");
+  const [modal, setModal] = useState<
+    "test" | "publish" | "restore" | "danger" | ""
+  >("");
   const [restore, setRestore] = useState<Version>();
   const [reason, setReason] = useState("");
   const [testText, setTestText] = useState("");
   const [testProject, setTestProject] = useState("");
   const [confirmGrants, setConfirmGrants] = useState(false);
+  const [confirmDanger, setConfirmDanger] = useState(false);
   const [view, setView] = useState("");
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("");
@@ -547,9 +559,17 @@ function StudioEditor({
     asValues((restore?.profile ?? value).permissions).project_allowlist,
     asValues(current?.profile.permissions).project_allowlist ?? [],
   );
-  const activeRun = runs.data?.[0];
   const fixedService =
     asValues(value.runtime).response_mode === "deterministic_service";
+  const confirmDangerAction =
+    !!modal &&
+    modal !== "danger" &&
+    asValues((restore?.profile ?? value).model).dsh_permission ===
+      DSH_DANGER_PERMISSION &&
+    (modal === "test"
+      ? !fixedService
+      : asValues(current?.profile.model).dsh_permission !== DSH_DANGER_PERMISSION);
+  const activeRun = runs.data?.[0];
   const shownFixedService =
     asValues(shown.runtime).response_mode === "deterministic_service";
   const scope = asList(asValues(value.permissions).project_allowlist);
@@ -562,6 +582,9 @@ function StudioEditor({
   const catalog = dsh.data?.models ?? [];
   const modelRef = String(
     asValues(shown.model).model_profile_id ?? DSH_DEFAULT_MODEL,
+  );
+  const permissionMode = String(
+    asValues(shown.model).dsh_permission ?? DSH_DEFAULT_PERMISSION,
   );
   const selectedModel = catalog.find((model) => model.profile_id === modelRef);
   const defaultOption = catalog.find(
@@ -678,7 +701,14 @@ function StudioEditor({
       if (part) setFeedback("已保存本分区");
       return saved;
     }
-    const request = { expected_revision: saved.revision, profile };
+    const enablingDanger =
+      asValues(profile.model).dsh_permission === DSH_DANGER_PERMISSION &&
+      asValues(saved.profile.model).dsh_permission !== DSH_DANGER_PERMISSION;
+    const request = {
+      expected_revision: saved.revision,
+      profile,
+      ...(enablingDanger ? { confirm_danger_full_access: true } : {}),
+    };
     const next = await api<Draft>(
       base + "/draft",
       request,
@@ -701,11 +731,22 @@ function StudioEditor({
     setRestore(version);
     setReason("");
     setConfirmGrants(false);
+    setConfirmDanger(false);
+    setError("");
     dialog.current?.showModal();
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (modal === "danger") {
+      change("dsh_permission", DSH_DANGER_PERMISSION);
+      dialog.current?.close();
+      return;
+    }
+    if (confirmDangerAction && !confirmDanger) return;
+    const dangerConfirmation = confirmDangerAction
+      ? { confirm_danger_full_access: true }
+      : {};
     await action(async () => {
       if (modal === "test") {
         const r = await save();
@@ -714,6 +755,7 @@ function StudioEditor({
           text: testText,
           project_id: testProject || null,
           attachment_ids: [],
+          ...dangerConfirmation,
         };
         await api(base + "/test", request);
         runs.refresh();
@@ -724,6 +766,7 @@ function StudioEditor({
           expected_revision: r.revision,
           change_reason: reason,
           confirm_project_grants: confirmGrants,
+          ...dangerConfirmation,
         };
         const route = restore ? "/rollback/" + restore.id : "/publish";
         const result = await api<Version>(
@@ -747,6 +790,7 @@ function StudioEditor({
   const configuredValues: Record<string, string> = {
     provider_connection_id: DSH_PROVIDER,
     model_profile_id: modelRef,
+    dsh_permission: permissionMode,
     runtime_adapter_id: shownFixedService ? "内置业务服务" : "DSHAgent",
   };
   const modelOptions: StudioOption[] = [
@@ -767,21 +811,16 @@ function StudioEditor({
       reasoningNames[effort] ?? effort,
     ]),
   ];
-  const defaultPermission = dsh.data?.default_permission;
+  const supportedModes = dsh.data?.permissions ?? [DSH_DEFAULT_PERMISSION];
   const permissionOptions: StudioOption[] = [
-    [
-      "",
-      "跟随 DSH 默认",
-      defaultPermission
-        ? (dshPermissionNames[defaultPermission] ?? defaultPermission)
-        : undefined,
-    ],
-    ...(dsh.data?.permissions ?? []).map((permission): StudioOption => [
-      permission,
-      dshPermissionNames[permission] ?? permission,
-      permission,
-    ]),
-  ];
+    ...new Set([...supportedModes, permissionMode]),
+  ].map((permission) => [
+    permission,
+    dshPermissionNames[permission] ?? permission,
+    supportedModes.includes(permission)
+      ? permission + (permission === DSH_DANGER_PERMISSION ? " · 高风险" : "")
+      : `${permission} · 当前 DSH 暂不可用`,
+  ]);
   const allIssues = [...issues, ...(validation?.errors ?? [])];
   const partValue = asValues(shown[selected.id]);
   const visibleCards = textFields.filter((field) => {
@@ -810,11 +849,22 @@ function StudioEditor({
       key={field.key}
       spec={
         fieldOptions[field.key]
-          ? { ...field, options: fieldOptions[field.key] }
+          ? {
+              ...field,
+              options: fieldOptions[field.key],
+              hint:
+                field.key === "dsh_permission"
+                  ? `${field.hint} ${dshPermissionDetails[permissionMode] ?? ""}`
+                  : field.hint,
+            }
           : field
       }
       value={configuredValues[field.key] ?? partValue[field.key]}
-      set={(v) => change(field.key, v)}
+      set={(v) => {
+        if (field.key === "dsh_permission" && v === DSH_DANGER_PERMISSION)
+          start("danger");
+        else change(field.key, v);
+      }}
       path={selected.id + "." + field.key}
       issues={allIssues}
     />
@@ -1241,6 +1291,12 @@ function StudioEditor({
                     />
                   )}
                 </fieldset>
+                {selected.id === "model" &&
+                  permissionMode === DSH_DANGER_PERMISSION && (
+                    <p className="studio-model-note field-error">
+                      {dangerWarning}
+                    </p>
+                  )}
                 {selected.id === "model" && modelNote && (
                   <p className="studio-model-note" role="status">
                     {modelNote}
@@ -1442,16 +1498,19 @@ function StudioEditor({
       <dialog
         ref={dialog}
         className="studio-dialog"
+        aria-labelledby="studio-dialog-title"
         onClose={() => setModal("")}
       >
         <form className="stack-form" onSubmit={(e) => void submit(e)}>
           <div className="studio-dialog-title">
-            <h2>
-              {modal === "test"
-                ? "沙盒测试"
-                : modal === "restore"
-                  ? "回滚到 v" + restore?.version_number
-                  : "发布 Bot Profile"}
+            <h2 id="studio-dialog-title">
+              {modal === "danger"
+                ? "确认开启完全访问"
+                : modal === "test"
+                  ? "沙盒测试"
+                  : modal === "restore"
+                    ? "回滚到 v" + restore?.version_number
+                    : "发布 Bot Profile"}
             </h2>
             <button
               type="button"
@@ -1462,7 +1521,9 @@ function StudioEditor({
               <X size={18} />
             </button>
           </div>
-          {modal === "test" ? (
+          {modal === "danger" ? (
+            <p className="field-error">{dangerWarning}</p>
+          ) : modal === "test" ? (
             <>
               <p>使用当前草稿修订运行测试，结果保存在沙盒。</p>
               <label>
@@ -1516,6 +1577,21 @@ function StudioEditor({
               </label>
             </>
           )}
+          {confirmDangerAction && (
+            <>
+              <p className="field-error">{dangerWarning}</p>
+              <label className="studio-check">
+                <input
+                  type="checkbox"
+                  checked={confirmDanger}
+                  onChange={(e) => setConfirmDanger(e.target.checked)}
+                />
+                {modal === "test"
+                  ? "确认本次沙盒以完全访问权限运行"
+                  : "确认完全访问作为 Bot 的默认权限"}
+              </label>
+            </>
+          )}
           {error && (
             <p role="alert" className="field-error">
               {error}
@@ -1528,19 +1604,36 @@ function StudioEditor({
               ))}
             </ul>
           )}
-          <button
-            type="submit"
-            className="button primary"
-            disabled={
-              busy || (scopeChanged && modal !== "test" && !confirmGrants)
-            }
-          >
-            {modal === "test"
-              ? "运行测试"
-              : modal === "restore"
-                ? "确认回滚"
-                : "确认发布"}
-          </button>
+          {modal === "danger" ? (
+            <div className="actions">
+              <button
+                type="button"
+                className="button"
+                onClick={() => dialog.current?.close()}
+              >
+                取消
+              </button>
+              <button type="submit" className="button studio-workspace-danger">
+                确认开启
+              </button>
+            </div>
+          ) : (
+            <button
+              type="submit"
+              className="button primary"
+              disabled={
+                busy ||
+                (scopeChanged && modal !== "test" && !confirmGrants) ||
+                (confirmDangerAction && !confirmDanger)
+              }
+            >
+              {modal === "test"
+                ? "运行测试"
+                : modal === "restore"
+                  ? "确认回滚"
+                  : "确认发布"}
+            </button>
+          )}
         </form>
       </dialog>
     </div>

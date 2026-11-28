@@ -813,7 +813,13 @@ def save_profile_draft(
         key,
         f"profile_draft/{bot_id}",
         body,
-        lambda: studio.save_draft(conn, bot, body.expected_revision, body.profile),
+        lambda: studio.save_draft(
+            conn,
+            bot,
+            body.expected_revision,
+            body.profile,
+            confirm_danger_full_access=body.confirm_danger_full_access,
+        ),
     )
 
 

@@ -4,6 +4,7 @@ from uuid import uuid4
 import pytest
 
 from apps.api import dsh_agent, plugins
+from apps.api.agent_adapter import desktop
 from apps.extensions import sandbox, text_runtime
 from tests.test_bot_profiles import command, make_bot
 from tests.test_phase1_chat import messages, registry, send
@@ -261,9 +262,106 @@ def test_native_workspace_and_permission_are_verified(client, monkeypatch, tmp_p
     assert [call.args[0] for call in native.call_args_list] == [
         "session/projections",
         "session/projections",
-        "session/permission",
-        "session/projections",
     ]
+
+
+@pytest.mark.parametrize("mode", ["read-only", "workspace-write", "danger-full-access"])
+def test_native_permission_mode_and_workspace_are_pinned(monkeypatch, tmp_path, mode):
+    root = tmp_path.resolve()
+    directory = root / "bot" / "sessions" / "chat" / "conversation" / "session"
+    directory.mkdir(mode=0o700, parents=True)
+    monkeypatch.setattr(dsh_agent, "ROOT", root)
+    monkeypatch.setattr(dsh_agent, "turn_result", lambda *_: ("回复", 3))
+    path = str(directory)
+    session_id = "session-pao-fixture"
+    selection = {"provider": "pao-local", "model": "local-fixture", "reasoning": None}
+    workspace = {"workspaceId": "fixture", "path": path, "sessionIds": []}
+    values = {
+        "agentPreset": "pao-chat",
+        "workingDirectory": path,
+        "permissions": {"currentValue": mode},
+    }
+
+    def call(method, request):
+        if method == "session/rename":
+            return None
+        if method == "workspace/create":
+            assert request == {"path": path}
+            return {"workspace": workspace}
+        if method == "session/create":
+            assert request == {
+                "workspaceId": "fixture",
+                "sessionId": session_id,
+                "agentPreset": "pao-chat",
+                "permission": mode,
+            }
+            workspace["sessionIds"].append(session_id)
+            return {"sessionId": session_id, "agentPreset": "pao-chat"}
+        if method == "session/projections":
+            assert request == {"sessionId": session_id}
+            return {"kind": "sequenced", "values": values}
+        if method == "session/selectModel":
+            assert request["permission"] == mode
+            return {"selected": selection}
+        if method == "session/prompt":
+            assert request["permission"] == mode
+            assert request["workspaceId"] == "fixture"
+            return {"accepted": True}
+        if method == "session/events":
+            return {"records": []}
+        raise AssertionError(f"Unexpected RPC {method}")
+
+    native = Mock(side_effect=call)
+    monkeypatch.setattr(dsh_agent, "call", native)
+    config = {
+        "project_id": "fixture",
+        "session_id": session_id,
+        "title": "测试",
+        "selection": selection,
+        "permission": mode,
+        "workspace_path": path,
+        "managed": True,
+    }
+    config["workspace_id"] = desktop.create_session(config)
+    assert config["workspace_id"] == "fixture"
+    assert desktop.resume(config) == "ready"
+    prompt = [{"content": "测试配置"}, {"content": "测试消息"}]
+    assert desktop.invoke(config, "request", prompt, lambda: True) == ("回复", 3)
+
+    values["permissions"]["currentValue"] = (
+        "workspace-write" if mode == "read-only" else "read-only"
+    )
+    native.reset_mock()
+    with pytest.raises(dsh_agent.DSHErr, match="权限已变化"):
+        desktop.resume(config)
+    with pytest.raises(dsh_agent.DSHErr, match="原 Agent 会话不可恢复"):
+        desktop.invoke(config, "request", prompt, lambda: True)
+    assert [call.args[0] for call in native.call_args_list] == [
+        "session/projections"
+    ] * 2
+
+
+def test_permission_catalog_ignores_desktop_default_and_custom_presets(monkeypatch):
+    monkeypatch.setattr(
+        dsh_agent,
+        "rpc",
+        lambda _: {
+            "defaultPreset": "danger-full-access",
+            "options": [
+                {"value": mode}
+                for mode in (
+                    "custom",
+                    "danger-full-access",
+                    "workspace-write",
+                    "read-only",
+                )
+            ],
+        },
+    )
+    assert dsh_agent.permission_catalog() == (
+        ["read-only", "workspace-write", "danger-full-access"],
+        "read-only",
+    )
 
 
 def test_native_turn_archives_after_reply_with_selected_permission(monkeypatch):

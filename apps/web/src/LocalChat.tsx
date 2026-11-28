@@ -19,6 +19,8 @@ import {
 import {
   api,
   DSH_DEFAULT_MODEL,
+  DSH_DEFAULT_PERMISSION,
+  dshPermissionNames,
   dshReady,
   useData,
   type Conv,
@@ -99,6 +101,10 @@ export default function LocalChat({
   const modelRef = String(
     asValues(formProfile.data?.profile.model).model_profile_id ??
       DSH_DEFAULT_MODEL,
+  );
+  const permissionMode = String(
+    asValues(formProfile.data?.profile.model).dsh_permission ??
+      DSH_DEFAULT_PERMISSION,
   );
   const selectedModel = dsh.data?.models.find(
     (model) => model.profile_id === modelRef,
@@ -247,8 +253,12 @@ export default function LocalChat({
               />
             </label>
             <p className="chat-create-hint" role="status">
-              {nativeReady
-                ? "在 DSH 项目工作区创建只读会话。"
+              {nativeReady && formProfile.data
+                ? !dsh.data?.permissions.includes(permissionMode)
+                  ? `当前 DSH 暂不支持已发布的权限 ${permissionMode}。`
+                  : permissionMode === DSH_DEFAULT_PERMISSION
+                    ? "在 DSH 项目工作区创建只读会话。"
+                    : `在独立的 DSH 会话工作区建立会话，权限为${dshPermissionNames[permissionMode] ?? permissionMode}。`
                 : dsh.data?.message ||
                   dsh.error?.message ||
                   (dsh.data

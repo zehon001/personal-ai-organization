@@ -44,10 +44,12 @@ export type DshSettings = {
 export const DSH_ADAPTER = "dsh";
 export const DSH_PROVIDER = "dsh-agent";
 export const DSH_DEFAULT_MODEL = "dsh-default";
+export const DSH_DEFAULT_PERMISSION = "read-only";
+export const DSH_DANGER_PERMISSION = "danger-full-access";
 export const dshPermissionNames: Record<string, string> = {
-  "read-only": "只读",
+  [DSH_DEFAULT_PERMISSION]: "只读",
   "workspace-write": "工作区可写",
-  "danger-full-access": "完全访问",
+  [DSH_DANGER_PERMISSION]: "完全访问",
 };
 
 export function dshReady(

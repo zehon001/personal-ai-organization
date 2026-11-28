@@ -7,6 +7,7 @@ import os
 import stat
 import time
 from pathlib import Path
+from typing import Literal, get_args
 from uuid import uuid4, uuid5
 
 import httpx
@@ -19,7 +20,10 @@ from . import models as m
 ROOT = Path(__file__).resolve().parents[2] / ".local"
 SOCKET = ROOT / "dsh-desktop.sock"
 PRESET = "pao-chat"
+PermissionMode = Literal["read-only", "workspace-write", "danger-full-access"]
+PERMISSION_MODES = get_args(PermissionMode)
 PERMISSION = "read-only"
+DANGER_PERMISSION = "danger-full-access"
 PROVIDER = "dsh-agent"
 ADAPTER = "dsh"
 RUNTIME = "dsh-agent-v1"
@@ -194,7 +198,7 @@ def permission_catalog():
         raise DSHErr("DSH 返回的权限目录格式不受支持") from None
     if PERMISSION not in options:
         raise DSHErr("桌面 DSH 缺少只读权限预设")
-    return [PERMISSION], PERMISSION
+    return [mode for mode in PERMISSION_MODES if mode in options], PERMISSION
 
 
 def save(c, data):
@@ -284,7 +288,7 @@ def ensure_session(
     follow_default=True,
     follow_default_reasoning=True,
 ):
-    require_read_only(permission)
+    require_permission_mode(permission)
     item = (
         workspace(project, directory) if directory is not None else workspace(project)
     )
@@ -307,16 +311,11 @@ def ensure_session(
             raise DSHErr("DSH 没有建立预期的专用会话")
         call("session/rename", {"sessionId": session_id, "title": title})
     if verify_scope(session_id, item["path"]) != permission:
-        call(
-            "session/permission",
-            {
-                "sessionId": session_id,
-                "workspaceId": item["workspaceId"],
-                "permission": permission,
-            },
+        raise DSHErr(
+            "DSH 会话权限与快照不匹配，请显式重置上下文",
+            code="scope-changed",
+            status=403,
         )
-        if verify_scope(session_id, item["path"]) != permission:
-            raise DSHErr("DSH 会话未应用所选权限", status=403)
     if selection is not None:
         result = call(
             "session/selectModel",
@@ -372,21 +371,21 @@ def resolve_model(resolved, model_ref, reasoning=None):
     )
 
 
-def require_read_only(permission):
-    if permission != PERMISSION:
+def require_permission_mode(permission):
+    if permission not in PERMISSION_MODES:
         raise DSHErr(
-            "PAO 会话仅允许只读权限", code="bridge/permission-unavailable", status=422
+            "所选 DSH 权限预设不受支持",
+            code="bridge/permission-unavailable",
+            status=422,
         )
 
 
 def session_configuration(state, model):
     selection = resolve_model(state, model.model_profile_id, model.reasoning_effort)
     permission = (
-        model.dsh_permission
-        if model.dsh_permission is not None
-        else state.default_permission
+        model.dsh_permission if model.dsh_permission is not None else PERMISSION
     )
-    require_read_only(permission)
+    require_permission_mode(permission)
     if permission not in state.permissions:
         raise DSHErr(
             "所选 DSH 权限预设不可用，请刷新后重选",
@@ -410,11 +409,11 @@ def native_turn(config, request_id, prompt, active):
         return None
     session_id = config["session_id"]
     permission = config.get("permission", PERMISSION)
-    require_read_only(permission)
+    require_permission_mode(permission)
     directory = config.get("workspace_path")
     if config.get("managed"):
         workspace_id = config["workspace_id"]
-        if not workspace_id or verify_scope(session_id, directory) != PERMISSION:
+        if not workspace_id or verify_scope(session_id, directory) != permission:
             raise DSHErr("原 Agent 会话不可恢复，请重置上下文", code="scope-changed")
     else:
         workspace_id = ensure_session(

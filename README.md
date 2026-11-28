@@ -71,11 +71,11 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
     scopedSessionPrefix: session-pao-
 ```
 
-在 Bot Studio 的「能力 → 模型」选择桌面模型和思考强度。组织聊天与任务在建立时固定具体模型，使用专用的 `pao-chat` 空工具集和 `read-only`。草稿沙盒也只接受只读预设。
+在 Bot Studio 的「能力 → 模型」选择桌面模型、思考强度和 DSH 原生权限。权限默认 `read-only`，也可选择 `workspace-write`。Owner 选择 `danger-full-access` 时须确认解除常规文件沙箱限制的风险，发布启用时再次确认。新 Chat 使用当前已发布的权限，既有会话保留原快照。R0 Task Run 单独固定为只读。
 
 「能力 → 工作区」统一展示 Studio 和组织使用的 Binding、父目录、实际根、容量和迁移状态。默认父目录为 `.local/workspaces/bots`，可用 `PAO_WORKSPACE_ROOT` 配置私有存储。更换父目录先生成迁移计划，核对清单后应用。源目录原地只读保留，回滚恢复原指针和权限。重置偏好保留文件。新 Chat 使用 `sessions/chat/<conversation-id>/<session-id>`，新 Task 使用 `sessions/task/<run-id>`。历史原生会话继续使用登记时的 cwd，目录丢失时须显式重置上下文。
 
-Owner 在工作区的「文件」上传至隔离区，显式导入后可预览、下载、提交新版本、移动或恢复。「会话文件」要求选择具体会话。「产物」显示来源和 SHA-256，历史任务产物保留原 Task 与 Run。聊天中点击「保存回复为文件」可将一条已确认的原生回复登记为产物。桌面 DSH 当前报告 `agent_file_tools=unsupported`，使用 `pao-chat`、`read-only` 和空工具集。[实测能力矩阵](docs/discovery/bwc7-dsh-tool-capability.md)
+Owner 在工作区的「文件」上传至隔离区，显式导入后可预览、下载、提交新版本、移动或恢复。「会话文件」要求选择具体会话。「产物」显示来源和 SHA-256，历史任务产物保留原 Task 与 Run。聊天中点击「保存回复为文件」可将一条已确认的原生回复登记为产物。桌面桥的 PAO 文件工具注册能力仍为 `agent_file_tools=unsupported`，会话使用 `pao-chat` 空工具集。[实测能力矩阵](docs/discovery/bwc7-dsh-tool-capability.md)
 
 「Agent 会话」显示聊天、任务和原生会话映射。「运行绑定」显示模型与权限的版本。聊天支持停止、刷新后继续、重置上下文，以及从消息创建独立 DSH 任务。结果待核验时，Worker 会按原请求 ID 对账。旧 API 调用创建任务时沿用原模式，直接创建原生任务可传 `execution_mode: "dsh_agent"`。
 

@@ -485,8 +485,11 @@
         "dsh_permission": {
           "anyOf": [
             {
-              "maxLength": 200,
-              "minLength": 1,
+              "enum": [
+                "read-only",
+                "workspace-write",
+                "danger-full-access"
+              ],
               "type": "string"
             },
             {

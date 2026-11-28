@@ -81,7 +81,7 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 | GET / PATCH /bots/{id}/workspace | 读取唯一 Binding 和已生效根。`pending_migration_id` 指向此绑定当前代次最新的待应用计划，无草稿时为 `null`。会话偏好独立保存，提交不同父目录会生成新计划。 |
 | POST /bots/{id}/workspace/directory、/build、/reset | 系统选择父目录、构建身份文件或重置工作区偏好。重置提升偏好代次，保留文件和既有会话快照。执行中暂停修改。 |
 
-PAO 通过现有 `dsh-agent-bridge` 的私有 Unix socket 访问桌面 DSH，模型列表和会话使用同一实例。应用服务先校验项目和 Bot 授权。桥接核对专用工作目录和会话权限，且会话的 Agent 预设关闭工具。旧 Profile 的 DSH 权限继承只读。已保存的模型、强度和权限随 Profile 应用于草稿沙盒和发布后的新会话。OpenAPI 定义见 [本地 API 快照](openapi.yaml)。
+PAO 通过现有 `dsh-agent-bridge` 的私有 Unix socket 访问桌面 DSH，模型列表和会话使用同一实例。应用服务先校验项目和 Bot 授权。桥接核对专用工作目录和会话权限，Agent 预设保持空工具白名单。Profile 的 `model.dsh_permission` 接受 `read-only`、`workspace-write`、`danger-full-access`，缺省或 `null` 使用只读。引入完全访问的新建、保存草稿、发布和回滚请求须由本机 Owner 提交 `confirm_danger_full_access: true`。完全访问的 DSH 草稿沙盒按次确认。OpenAPI 定义见 [本地 API 快照](openapi.yaml)。
 
 DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-agent-v1`。采样与模型默认值在 DSH 管理。固定业务服务仍按原有回复策略执行。迁移 084 为变更的当前配置追加版本，保留原版本并更新草稿。迁移前的开放会话归档，消息与旧模型绑定继续可读。
 
@@ -89,7 +89,7 @@ DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-a
 
 更换父目录先 dry-run。计划回执含 `target_parent`，值为 `null` 时使用默认父目录。复制核对后增加 Binding 代次并把旧根原地封为只读。回滚恢复上一指针与原权限并再次增加代次。Owner 文件写命令要求 Idempotency-Key，每次重查 Bot、项目、Binding 及可选 Session。文本提交分暂存和提交两步，覆盖需先匹配原 SHA-256，回收站保存可恢复条目。下载重新校验内容与授权。
 
-新产物引用已提交的文件操作、真实 Session 或 Run 和 SHA-256。默认限 Bot 私有，显式分享后进入项目产物列表。历史任务产物按数据库中的原 Task、Run 和内容指纹回读。桌面文件工具为 `unsupported`，专用桥使用 `pao-chat`、只读和空工具集。[BWC-7 契约](BWC7_WORKSPACE_FILE_GATEWAY.md)
+新产物引用已提交的文件操作、真实 Session 或 Run 和 SHA-256。默认限 Bot 私有，显式分享后进入项目产物列表。历史任务产物按数据库中的原 Task、Run 和内容指纹回读。PAO 文件工具注册能力为 `unsupported`，专用桥使用 `pao-chat` 和空工具集。[BWC-7 契约](BWC7_WORKSPACE_FILE_GATEWAY.md)
 
 ## 复现契约检查
 
@@ -110,9 +110,9 @@ DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-a
 
 |对象|当前契约|
 |---|---|
-|传输与权限|桌面 DSH 通过私有 Unix socket，原生 preset 固定为 `pao-chat`，组织 Agent 固定 `read-only`。原生工具白名单为空。CLI 兼容性按 D18 单列。|
+|传输与权限|桌面 DSH 通过私有 Unix socket，Agent 预设固定为 `pao-chat`，工具白名单为空。新 Chat 使用当前发布的 DSH 权限，R0 Task 使用自己的只读快照。工作区可写的边界由实际登记给 DSH 的 Session 目录和 DSH 允许的临时目录决定，工作区外写入受 DSH 审批及沙箱约束。CLI 兼容性按 D18 单列。|
 |工作区|迁移 086 保存成员、Owner、逻辑根、规范绝对路径、配额与状态。文件浏览使用服务端限定的逻辑根。归档保留数据；临时清理默认预览，仅清理结束保留期且无会话、任务、产物引用的 `tmp` 文件。|
-|会话|迁移 087 保存 Chat 或 Task Run 的单一主绑定、固定模型和权限。历史绑定和运行事件不可修改。关闭先提交组织记录，Worker 幂等执行原生归档，失败时重试。归档后的新会话采用独立原生 ID。|
+|会话|迁移 087 保存 Chat 或 Task Run 的单一主绑定、固定模型、cwd 和权限。恢复核对原生 cwd 及权限投影，发生漂移须显式重置。关闭先提交组织记录，Worker 幂等执行原生归档，失败时重试。归档后的新会话采用独立原生 ID。|
 |消息与游标|POST 消息返回用户消息、`assistant_message_ids` 和 `invocation_ids`。消息序列用于分页，Outbox cursor 用于断线续传。桌面交付轮次事件、最终文本和输出 token 数。|
 |报表聊天|内置 `dolphin-reporter` 的混合策略把「最近报表」「最新报表」交给当前项目的报表服务，Invocation 记录 `builtin.service`。普通提问由桌面 DSH 生成，消息记录 `runtime=dsh` 并关联 Agent Invocation。模型不可用时保留失败状态。|
 |上下文重置|`POST /conversations/{id}/reset-agent-context` 校验固定版本和当前发布版本的项目授权。新的 Agent 上下文使用当前发布版本，已有消息保留原始内容与来源。|

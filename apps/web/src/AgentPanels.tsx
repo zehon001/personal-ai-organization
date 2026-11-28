@@ -1,7 +1,7 @@
 import "./agent-panels.css";
 import { useState } from "react";
 import { Clock3, RotateCcw } from "lucide-react";
-import { api, useData, type Conv } from "./core-client";
+import { api, dshPermissionNames, useData, type Conv } from "./core-client";
 import { href } from "./data";
 import { Info, State, Tag } from "./ui";
 
@@ -37,6 +37,7 @@ type Session = {
   model_profile_id: string;
   resume_supported: boolean;
   failure_summary: string | null;
+  permission_snapshot: { permission: string };
   context_snapshot: { skill_version_ids?: string[]; knowledge_refs?: string[] };
 };
 type Binding = {
@@ -44,6 +45,7 @@ type Binding = {
   enabled: boolean;
   runtime_adapter: string;
   selection: { provider: string; model: string };
+  permission_snapshot: Session["permission_snapshot"];
   created_at: string;
 };
 type EventRow = { sequence: number; event_type: string; created_at: string };
@@ -75,6 +77,8 @@ const stamp = (value: string) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+const permissionLabel = ({ permission }: Session["permission_snapshot"]) =>
+  dshPermissionNames[permission] ?? permission;
 
 export function SessionsPanel({
   botId,
@@ -137,6 +141,9 @@ export function SessionsPanel({
           </summary>
           <dl>
             <Info label="运行时">DSH Agent · {s.model_profile_id}</Info>
+            <Info label="原生权限快照">
+              {permissionLabel(s.permission_snapshot)}
+            </Info>
             <Info label="最近活动">{stamp(s.last_activity_at)}</Info>
             <Info label="Profile">
               <code>{s.profile_version_id}</code>
@@ -225,7 +232,9 @@ export function BindingsPanel({ botId }: { botId: string }) {
           <dl>
             <Info label="模型">{r.selection.model}</Info>
             <Info label="提供方">{r.selection.provider}</Info>
-            <Info label="权限">只读 · 无工具</Info>
+            <Info label="原生默认权限">
+              {permissionLabel(r.permission_snapshot)}
+            </Info>
             <Info label="建立时间">{stamp(r.created_at)}</Info>
           </dl>
         </section>
@@ -298,15 +307,14 @@ export function ChatAgentContext({
       {s && (
         <dl>
           <Info label="模型">{s.model_profile_id}</Info>
-          <Info label="执行目录">
-            <code>sessions/chat/{conv.id.slice(0, 8)}…</code>
-          </Info>
           <Info label="原生 ID">
             <code title={s.runtime_session_ref}>
               {s.runtime_session_ref.slice(-12)}
             </code>
           </Info>
-          <Info label="工具权限">只读 · 工具已禁用</Info>
+          <Info label="原生权限快照">
+            {permissionLabel(s.permission_snapshot)}
+          </Info>
           <Info label="固定引用">
             知识 {s.context_snapshot.knowledge_refs?.length ?? 0} · 技能{" "}
             {s.context_snapshot.skill_version_ids?.length ?? 0}

@@ -1,5 +1,7 @@
 # 实施决策
 
+**D27 · DSH 原生权限** `BotProfile.model.dsh_permission` 保存已发布的 Bot 默认模式，并随模型进入版本化运行绑定。缺省及历史空值为 `read-only`。启用 `danger-full-access` 复用当前本机 Owner 入口，保存启用草稿及发布或回滚启用分别要求确认，草稿试运行按次确认。新 Chat 把自己的执行目录登记为 DSH 工作区，当前 R0 Task 在独立 Run 目录固定只读模式。Session 恢复仅核对目录和原生权限投影，发生漂移须显式重置。此决策替代 D18、D20 和 D24 中对所有新 Session 固定只读的约定。工具白名单、项目 ACL 和 Artifact 权限继续按各自原有策略处理。[定向验收](../../reports/milestone-DSH-permissions.md)
+
 **BWC-7.6** D26 新根绑定目录归属，旧根按原权限清单可逆封存。备份同时锁定组织写入和各 Binding，保存独立 SHA-256 清单并校验恢复后的纳秒修改时间。 [验收记录](../../reports/milestone-BWC-7.6.md)
 
 **BWC-7.5** D25 只有 Gateway 成功提交的输出可 promotion。新文件默认 Bot 私有，项目可见集合只收录 Owner 显式共享的产物。 [验收记录](../../reports/milestone-BWC-7.5.md)

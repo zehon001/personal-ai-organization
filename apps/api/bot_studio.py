@@ -3,12 +3,12 @@
 import re
 from datetime import datetime
 from itertools import zip_longest
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StrictBool, model_validator
 
 from . import chat_registry, core, db, dsh_agent
 from . import models as m
@@ -29,11 +29,32 @@ from .profile_schema import (
     with_dsh_model,
 )
 
+# Preserve existing idempotency signatures for requests without confirmation.
+DangerConfirmation = Annotated[
+    StrictBool, Field(exclude_if=lambda confirmed: not confirmed)
+]
+
+
+def require_danger_confirmation(value, confirmed, previous=None):
+    if (
+        value.model.dsh_permission == dsh_agent.DANGER_PERMISSION
+        and not confirmed
+        and (
+            previous is None
+            or previous.model.dsh_permission != dsh_agent.DANGER_PERMISSION
+        )
+    ):
+        raise HTTPException(
+            409,
+            "完全访问（danger-full-access）解除 DSH 文件沙箱限制，可能读取、修改或删除工作区外的本机文件，需要 Owner 二次确认。",
+        )
+
 
 class CreateBot(m.Input):
     slug: Slug
     profile: BotProfile | m.Profile
     change_reason: m.Text
+    confirm_danger_full_access: DangerConfirmation = False
 
 
 class CopyBot(m.Input):
@@ -124,6 +145,7 @@ def new_bot(conn, body):
     value = body.profile
     if isinstance(value, m.Profile):
         value = from_legacy(body.slug, value.model_dump(mode="json"))
+    require_danger_confirmation(value, body.confirm_danger_full_access)
     return create(conn, body.slug, value, body.change_reason)
 
 
@@ -197,17 +219,20 @@ class DraftRevision(m.Input):
 
 class SaveDraft(DraftRevision):
     profile: BotProfile
+    confirm_danger_full_access: DangerConfirmation = False
 
 
 class Publish(DraftRevision):
     change_reason: m.Text
     confirm_project_grants: bool = False
+    confirm_danger_full_access: DangerConfirmation = False
 
 
 class SandboxRequest(DraftRevision):
     text: m.Text = Field(max_length=4000)
     project_id: m.Project | None = None
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=10)
+    confirm_danger_full_access: DangerConfirmation = False
 
 
 class SandboxResult(BaseModel):
@@ -278,11 +303,14 @@ def check_revision(conn, bot, expected):
     return saved
 
 
-def save_draft(conn, bot, expected, value):
+def save_draft(conn, bot, expected, value, *, confirm_danger_full_access=False):
     from apps.extensions.assets import inspect_content
 
     editable(bot)
     saved = check_revision(conn, bot, expected)
+    require_danger_confirmation(
+        value, confirm_danger_full_access, BotProfile.model_validate(saved["profile"])
+    )
     if value.identity.slug != bot["slug"]:
         raise HTTPException(422, "成员 slug 创建后不可修改")
     value = with_dsh_model(value)
@@ -544,6 +572,11 @@ def confirm_publication(conn, bot, body, restore_id=None):
         if restored
         else BotProfile.model_validate(saved["profile"])
     )
+    require_danger_confirmation(
+        value,
+        body.confirm_danger_full_access,
+        profile_for(bot, previous) if previous else None,
+    )
     validation, _ = validate(conn, bot, value, body.expected_revision)
     if validation["errors"]:
         raise HTTPException(422, validation["errors"])
@@ -593,6 +626,7 @@ def legacy_write(conn, bot, expected_version, reason, *, value=None, restore_id=
     if restore_id:
         version = lookup_version(conn, bot, restore_id)
         value = with_dsh_model(profile_for(bot, version))
+        require_danger_confirmation(value, False, profile_for(bot, previous))
         legacy_data = to_legacy(bot, version)
     else:
         legacy_data = value.model_dump(mode="json")
@@ -642,6 +676,8 @@ def enqueue_sandbox(conn, bot, body):
     editable(bot)
     saved = check_revision(conn, bot, body.expected_revision)
     value = BotProfile.model_validate(saved["profile"])
+    if value.runtime.response_mode != "deterministic_service":
+        require_danger_confirmation(value, body.confirm_danger_full_access)
     report, routes = validate(conn, bot, value, saved["revision"])
     if report["errors"]:
         raise HTTPException(422, report["errors"])

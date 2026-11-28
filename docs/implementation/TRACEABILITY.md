@@ -1,5 +1,7 @@
 # 需求追踪
 
+**REQ-03/04/05/14 · DSH 原生权限** Profile 三种模式读写、Owner 高风险确认、原生 Session 参数和权限漂移都有定向用例。真实桌面 DSH 读回新旧 Chat、Thread 和 R0 Task 的独立 cwd 与权限，核对恢复前后快照。[定向验收](../../reports/milestone-DSH-permissions.md)
+
 **REQ-03 · Bot Studio 工作区** 项目和会话使用模型页的 StudioSelect。概览展示迁移目标、文件数、冲突数和逐文件 SHA-256。待迁移时，原构建按钮可生成或查看计划，重新打开页面可继续核对当前绑定代次的草稿。[迁移实操](../../reports/milestone-BWC-7.6.md#旧工作区迁移入口与清单) · [选择器实操](../../reports/milestone-BWC-7.6.md#工作区选择器样式修订)
 
 **BWC-7.6** BWC-7 本地验收完成。四名 Bot 均使用第 2 代 Binding，5 个旧根只读封存，90 张表及 217 个文件系统条目已恢复。83 项后端测试、221 个子检查和 18 项浏览器用例通过。 [验收记录](../../reports/milestone-BWC-7.6.md)

@@ -11119,6 +11119,10 @@ components:
           maxLength: 12000
           minLength: 1
           title: Change Reason
+        confirm_danger_full_access:
+          type: boolean
+          title: Confirm Danger Full Access
+          default: false
       additionalProperties: false
       type: object
       required:
@@ -13184,8 +13188,10 @@ components:
         dsh_permission:
           anyOf:
           - type: string
-            maxLength: 200
-            minLength: 1
+            enum:
+            - read-only
+            - workspace-write
+            - danger-full-access
           - type: 'null'
           title: Dsh Permission
           default: read-only
@@ -14016,6 +14022,10 @@ components:
         confirm_project_grants:
           type: boolean
           title: Confirm Project Grants
+          default: false
+        confirm_danger_full_access:
+          type: boolean
+          title: Confirm Danger Full Access
           default: false
       additionalProperties: false
       type: object
@@ -14953,6 +14963,10 @@ components:
           type: array
           maxItems: 10
           title: Attachment Ids
+        confirm_danger_full_access:
+          type: boolean
+          title: Confirm Danger Full Access
+          default: false
       additionalProperties: false
       type: object
       required:
@@ -15025,6 +15039,10 @@ components:
           title: Expected Revision
         profile:
           $ref: '#/components/schemas/BotProfile'
+        confirm_danger_full_access:
+          type: boolean
+          title: Confirm Danger Full Access
+          default: false
       additionalProperties: false
       type: object
       required:

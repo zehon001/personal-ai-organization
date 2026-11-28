@@ -51,15 +51,17 @@ class DesktopDshAdapter:
             config["selection"],
             directory=config["workspace_path"],
             workspace_id=config.get("workspace_id"),
-            permission=dsh_agent.PERMISSION,
+            permission=config["permission"],
             follow_default=False,
             follow_default_reasoning=False,
         )
 
     def get_status(self, config):
+        permission = config["permission"]
+        dsh_agent.require_permission_mode(permission)
         if (
             dsh_agent.verify_scope(config["session_id"], config["workspace_path"])
-            != dsh_agent.PERMISSION
+            != permission
         ):
             raise dsh_agent.DSHErr(
                 "原 Agent 会话权限已变化，请重置上下文",

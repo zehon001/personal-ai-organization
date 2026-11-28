@@ -96,7 +96,7 @@ class Model(Section):
     provider_connection_id: Ref | None = None
     model_profile_id: Ref | None = None
     reasoning_effort: Ref | None = None
-    dsh_permission: Ref | None = dsh_agent.PERMISSION
+    dsh_permission: dsh_agent.PermissionMode | None = dsh_agent.PERMISSION
     temperature: float = Field(default=0.3, ge=0, le=2)
     top_p: float = Field(default=1.0, gt=0, le=1)
     max_output_tokens: int = Field(default=240, ge=1, le=32768)

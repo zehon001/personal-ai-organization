@@ -152,7 +152,15 @@ def recipient(
     profile = profile_for(bot, version)
     if not profile_allowed(profile, chat["project_id"]):
         raise HTTPException(403, "项目不在当前会话的固定版本授权范围")
-    routes, errors = chat_registry.inspect_route(conn, profile)
+    # New native sessions use the current permission even when chat content pins an older Profile.
+    runtime_profile = profile.model_copy(
+        update={
+            "model": profile.model.model_copy(
+                update={"dsh_permission": policy.model.dsh_permission}
+            )
+        }
+    )
+    routes, errors = chat_registry.inspect_route(conn, runtime_profile)
     if (
         not routes
         and not mention
@@ -295,6 +303,10 @@ def response(conn, chat, user, target, *, attempt):
             session = agent_sessions.for_message(
                 conn, chat, user, bot, version, profile, routes[0], attempt
             )
+            route = {
+                **agent_sessions.launch_config(session),
+                "agent_session_id": str(session["id"]),
+            }
         except HTTPException as exc:
             return (
                 {"text": str(exc.detail), "source": "system"},
@@ -302,7 +314,6 @@ def response(conn, chat, user, target, *, attempt):
                 "failed",
                 str(exc.detail),
             )
-        route = {**session["runtime_config"], "agent_session_id": str(session["id"])}
         return (
             {
                 "text": "等待 DSH…",
