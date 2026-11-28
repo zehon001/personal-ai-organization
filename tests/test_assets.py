@@ -11,13 +11,15 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 from psycopg import sql
 
-from apps.api import db
+from apps.api import bot_workspaces, db
 from apps.api.main import app
 from apps.extensions import assets
 
 
 @pytest.fixture
-def api(monkeypatch):
+def api(monkeypatch, tmp_path):
+    monkeypatch.setattr(bot_workspaces, "ROOT", (tmp_path / "studio").resolve())
+    monkeypatch.setenv("PAO_WORKSPACE_ROOT", str((tmp_path / "managed").resolve()))
     schema = "asset_test_" + uuid4().hex
     with psycopg.connect(db.dsn(), autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))

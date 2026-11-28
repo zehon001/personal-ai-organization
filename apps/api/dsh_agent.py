@@ -13,7 +13,7 @@ import httpx
 from fastapi import HTTPException
 from pydantic import Field, computed_field
 
-from . import db
+from . import db, workspace_files
 from . import models as m
 
 ROOT = Path(__file__).resolve().parents[2] / ".local"
@@ -190,10 +190,11 @@ def permission_catalog():
         raise
     try:
         options = [option["value"] for option in native["options"]]
-        default = native.get("defaultPreset")
     except (KeyError, TypeError, AttributeError):
         raise DSHErr("DSH 返回的权限目录格式不受支持") from None
-    return options, default if default in options else None
+    if PERMISSION not in options:
+        raise DSHErr("桌面 DSH 缺少只读权限预设")
+    return [PERMISSION], PERMISSION
 
 
 def save(c, data):
@@ -253,12 +254,21 @@ def workspace(project, directory=None):
 
 
 def verify_scope(session_id, path):
+    try:
+        with workspace_files.absolute_directory(path) as at:
+            workspace_files.check(os.fstat(at), folder=True)
+    except (OSError, ValueError):
+        raise DSHErr(
+            "原工作目录不可用，请重置上下文", code="scope-changed", status=409
+        ) from None
     projection = call("session/projections", {"sessionId": session_id})
     values = (projection or {}).get("values", {})
-    if (projection or {}).get("kind") != "sequenced" or values.get(
-        "workingDirectory"
-    ) != path:
-        raise DSHErr("DSH 会话已超出项目工作区", status=403)
+    if (
+        (projection or {}).get("kind") != "sequenced"
+        or values.get("workingDirectory") != path
+        or values.get("agentPreset") != PRESET
+    ):
+        raise DSHErr("DSH 会话已超出项目工作区", code="scope-changed", status=403)
     return values.get("permissions", {}).get("currentValue")
 
 
@@ -274,6 +284,7 @@ def ensure_session(
     follow_default=True,
     follow_default_reasoning=True,
 ):
+    require_read_only(permission)
     item = (
         workspace(project, directory) if directory is not None else workspace(project)
     )
@@ -361,6 +372,13 @@ def resolve_model(resolved, model_ref, reasoning=None):
     )
 
 
+def require_read_only(permission):
+    if permission != PERMISSION:
+        raise DSHErr(
+            "PAO 会话仅允许只读权限", code="bridge/permission-unavailable", status=422
+        )
+
+
 def session_configuration(state, model):
     selection = resolve_model(state, model.model_profile_id, model.reasoning_effort)
     permission = (
@@ -368,7 +386,8 @@ def session_configuration(state, model):
         if model.dsh_permission is not None
         else state.default_permission
     )
-    if not permission or permission not in state.permissions:
+    require_read_only(permission)
+    if permission not in state.permissions:
         raise DSHErr(
             "所选 DSH 权限预设不可用，请刷新后重选",
             code="bridge/permission-unavailable",
@@ -391,6 +410,7 @@ def native_turn(config, request_id, prompt, active):
         return None
     session_id = config["session_id"]
     permission = config.get("permission", PERMISSION)
+    require_read_only(permission)
     directory = config.get("workspace_path")
     if config.get("managed"):
         workspace_id = config["workspace_id"]

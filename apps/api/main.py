@@ -10,10 +10,8 @@ from typing import Annotated
 from urllib.parse import urlsplit
 from uuid import UUID, uuid5
 
-import psycopg
 from fastapi import (
     APIRouter,
-    Depends,
     FastAPI,
     File,
     Form,
@@ -45,8 +43,14 @@ from . import (
 )
 from . import bot_studio as studio
 from . import models as m
+from . import (
+    workspace_migration as migration,
+)
+from . import workspace_models as workspace_view
 from .agent_adapter import Capabilities, desktop
+from .dependencies import Conn, Key, RequiredKey
 from .runtime import adapter
+from .workspace_routes import router as file_router
 
 
 def initialize():
@@ -98,6 +102,22 @@ def initialize():
         if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=92").fetchone():
             studio.upgrade_reporter_chat(conn)
             conn.execute("INSERT INTO pao_migrations(version) VALUES(92)")
+        for version, name in (
+            (93, "canonical_workspace"),
+            (94, "workspace_migrations"),
+            (95, "workspace_gateway"),
+            (96, "workspace_artifacts"),
+            (97, "workspace_source_modes"),
+        ):
+            if not conn.execute(
+                "SELECT 1 FROM pao_migrations WHERE version=%s", (version,)
+            ).fetchone():
+                conn.execute(
+                    Path(__file__).with_name(f"{version:03d}_{name}.sql").read_text()
+                )
+                conn.execute(
+                    "INSERT INTO pao_migrations(version) VALUES(%s)", (version,)
+                )
 
 
 @asynccontextmanager
@@ -193,21 +213,7 @@ async def redact_studio_input(request: Request, error: RequestValidationError):
     return await request_validation_exception_handler(request, error)
 
 
-def connection(request: Request):
-    with db.transaction() as conn:
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
-            # This single-owner application serializes related write decisions.
-            conn.execute("SELECT pg_advisory_xact_lock(71305)")
-        yield conn
-
-
-Conn = Annotated[psycopg.Connection, Depends(connection, scope="function")]
-Key = Annotated[
-    str | None, Header(alias="Idempotency-Key", max_length=160, min_length=1)
-]
-RequiredKey = Annotated[
-    str, Header(alias="Idempotency-Key", min_length=1, max_length=160)
-]
+router.include_router(file_router)
 
 
 @router.get("/health", response_model=m.Health)
@@ -380,6 +386,16 @@ def projects(conn: Conn, bot_id: UUID | None = None):
     ).fetchall()
 
 
+@router.get(
+    "/projects/{project_id}/workspace-artifacts",
+    response_model=list[workspace_view.Artifact],
+)
+def project_workspace_artifacts(project_id: str, conn: Conn):
+    from . import workspace_artifacts
+
+    return workspace_artifacts.project_shared(conn, project_id)
+
+
 @router.get("/bots", response_model=list[m.Bot])
 def bots(conn: Conn):
     return conn.execute(
@@ -544,68 +560,187 @@ def bot_workspace(bot_id: UUID, conn: Conn):
 @router.post(
     "/bots/{bot_id}/workspace/provision", response_model=managed_workspaces.Binding
 )
-def provision_workspace(bot_id: UUID, conn: Conn):
-    return managed_workspaces.reconcile(conn, bot_id)
+def provision_workspace(bot_id: UUID, conn: Conn, key: RequiredKey):
+    return db.once(
+        conn,
+        key,
+        f"workspace/{bot_id}/provision",
+        {},
+        lambda: managed_workspaces.reconcile(conn, bot_id),
+    )
 
 
 @router.post(
     "/bots/{bot_id}/workspace/repair", response_model=managed_workspaces.Binding
 )
-def repair_workspace(bot_id: UUID, conn: Conn):
-    return managed_workspaces.reconcile(conn, bot_id, repair=True)
-
-
-@router.get(
-    "/bots/{bot_id}/workspace/files", response_model=list[managed_workspaces.FileEntry]
-)
-def workspace_files(
-    bot_id: UUID, conn: Conn, path: str = Query(default="", max_length=512)
-):
-    return managed_workspaces.files(conn, bot_id, path)
+def repair_workspace(bot_id: UUID, conn: Conn, key: RequiredKey):
+    return db.once(
+        conn,
+        key,
+        f"workspace/{bot_id}/repair",
+        {},
+        lambda: managed_workspaces.reconcile(conn, bot_id, repair=True),
+    )
 
 
 @router.post(
     "/bots/{bot_id}/workspace/archive", response_model=managed_workspaces.Binding
 )
-def archive_workspace(bot_id: UUID, conn: Conn):
-    return managed_workspaces.archive(conn, bot_id)
+def archive_workspace(bot_id: UUID, conn: Conn, key: RequiredKey):
+    return db.once(
+        conn,
+        key,
+        f"workspace/{bot_id}/archive",
+        {},
+        lambda: managed_workspaces.archive(conn, bot_id),
+    )
 
 
 @router.post(
     "/bots/{bot_id}/workspace/cleanup", response_model=managed_workspaces.CleanupResult
 )
-def clean_workspace(bot_id: UUID, conn: Conn, apply: bool = False):
-    return managed_workspaces.cleanup(conn, bot_id, apply)
+def clean_workspace(bot_id: UUID, conn: Conn, key: RequiredKey, apply: bool = False):
+    return db.once(
+        conn,
+        key,
+        f"workspace/{bot_id}/cleanup",
+        {"apply": apply},
+        lambda: managed_workspaces.cleanup(conn, bot_id, apply),
+    )
 
 
 @router.patch("/bots/{bot_id}/workspace", response_model=bot_workspaces.WorkspaceView)
 def save_bot_workspace(
-    bot_id: UUID, body: bot_workspaces.WorkspaceSettings, conn: Conn
+    bot_id: UUID, body: bot_workspaces.WorkspaceSettings, conn: Conn, key: RequiredKey
 ):
-    return bot_workspaces.save(conn, core.row(conn, "bots", bot_id), body)
+    def save():
+        view = bot_workspaces.view(conn, bot_id)
+        if "directory" in body.model_fields_set and body.directory != view.directory:
+            plan = migration.checked(migration.plan, conn, bot_id, body.directory)
+            prefs = body.model_dump(exclude_unset=True, exclude={"directory"})
+            view = bot_workspaces.save(
+                conn,
+                core.row(conn, "bots", bot_id),
+                bot_workspaces.WorkspaceSettings(**prefs),
+            )
+            view.pending_migration_id = plan.id
+            return view
+        return bot_workspaces.save(conn, core.row(conn, "bots", bot_id), body)
+
+    return db.once(
+        conn,
+        key,
+        f"workspace/{bot_id}/preferences",
+        body.model_dump(exclude_unset=True),
+        save,
+    )
 
 
 @router.post(
     "/bots/{bot_id}/workspace/directory", response_model=bot_workspaces.DirectoryChoice
 )
-def choose_bot_workspace_directory(bot_id: UUID):
-    with db.transaction() as conn:
-        studio.editable(core.row(conn, "bots", bot_id))
-    return bot_workspaces.choose_directory()
+def choose_bot_workspace_directory(bot_id: UUID, conn: Conn, key: RequiredKey):
+    studio.editable(core.row(conn, "bots", bot_id))
+    return db.once(
+        conn, key, f"workspace/{bot_id}/directory", {}, bot_workspaces.choose_directory
+    )
 
 
 @router.post(
     "/bots/{bot_id}/workspace/build", response_model=bot_workspaces.WorkspaceView
 )
-def build_bot_workspace(bot_id: UUID, conn: Conn):
-    return bot_workspaces.build(conn, core.row(conn, "bots", bot_id))
+def build_bot_workspace(bot_id: UUID, conn: Conn, key: RequiredKey):
+    return db.once(
+        conn,
+        key,
+        f"workspace/{bot_id}/build",
+        {},
+        lambda: bot_workspaces.build(conn, core.row(conn, "bots", bot_id)),
+    )
 
 
 @router.post(
     "/bots/{bot_id}/workspace/reset", response_model=bot_workspaces.WorkspaceView
 )
-def reset_bot_workspace(bot_id: UUID, conn: Conn):
-    return bot_workspaces.reset(conn, core.row(conn, "bots", bot_id))
+def reset_bot_workspace(bot_id: UUID, conn: Conn, key: RequiredKey):
+    return db.once(
+        conn,
+        key,
+        f"workspace/{bot_id}/reset",
+        {},
+        lambda: bot_workspaces.reset(conn, core.row(conn, "bots", bot_id)),
+    )
+
+
+@router.post(
+    "/bots/{bot_id}/workspace/migrations/plan", response_model=migration.Receipt
+)
+def plan_migration(
+    bot_id: UUID, body: migration.PlanInput, conn: Conn, key: RequiredKey
+):
+    return db.once(
+        conn,
+        key,
+        f"workspace/{bot_id}/migrations",
+        body,
+        lambda: migration.checked(migration.plan, conn, bot_id, body.directory),
+    )
+
+
+@router.get(
+    "/bots/{bot_id}/workspace/migrations/{ident}", response_model=migration.Receipt
+)
+def read_migration(bot_id: UUID, ident: UUID, conn: Conn):
+    return migration.receipt(migration.get(conn, bot_id, ident))
+
+
+@router.get(
+    "/bots/{bot_id}/workspace/migrations/{ident}/manifest",
+    response_model=dict[str, dict[str, dict] | None],
+)
+def migration_manifest(bot_id: UUID, ident: UUID, conn: Conn):
+    return migration.public_manifest(migration.get(conn, bot_id, ident))
+
+
+@router.post(
+    "/bots/{bot_id}/workspace/migrations/{ident}/apply",
+    response_model=migration.Receipt,
+)
+def apply_migration(bot_id: UUID, ident: UUID, conn: Conn, key: RequiredKey):
+    return db.once(
+        conn,
+        key,
+        f"workspace/{bot_id}/migrations/{ident}/apply",
+        {},
+        lambda: migration.checked(migration.apply, conn, bot_id, ident),
+    )
+
+
+@router.post(
+    "/bots/{bot_id}/workspace/migrations/{ident}/rollback",
+    response_model=migration.Receipt,
+)
+def rollback_migration(bot_id: UUID, ident: UUID, conn: Conn, key: RequiredKey):
+    return db.once(
+        conn,
+        key,
+        f"workspace/{bot_id}/migrations/{ident}/rollback",
+        {},
+        lambda: migration.checked(migration.rollback, conn, bot_id, ident),
+    )
+
+
+@router.post(
+    "/bots/{bot_id}/workspace/verify", response_model=managed_workspaces.Binding
+)
+def verify_workspace(bot_id: UUID, conn: Conn, key: RequiredKey):
+    return db.once(
+        conn,
+        key,
+        f"workspace/{bot_id}/verify",
+        {},
+        lambda: migration.checked(migration.verify, conn, bot_id),
+    )
 
 
 @router.get(

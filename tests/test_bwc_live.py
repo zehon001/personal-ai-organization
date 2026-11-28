@@ -248,7 +248,7 @@ def test_native_task_overlaps_chat_and_replays_once(client):
         def record(kind):
             observe(kind)
             if kind == "accepted":
-                if config["workspace_path"].split("/")[-2] == "chat":
+                if "/sessions/chat/" in config["workspace_path"]:
                     chat_accepted.set()
                     assert task_accepted.wait(20)
                 else:
@@ -292,6 +292,29 @@ def test_native_task_overlaps_chat_and_replays_once(client):
             and "EMPTY" in output["content"].upper()
             and private not in output["content"]
         )
+        with db.transaction() as c:
+            provenance = c.execute(
+                """SELECT s.*,o.status AS commit_state FROM artifact_sources s
+                JOIN workspace_file_operations o ON o.id=s.operation_id WHERE s.artifact_id=%s""",
+                (output["id"],),
+            ).fetchone()
+            assert (
+                provenance["commit_state"] == "committed"
+                and str(provenance["task_run_id"]) == run["id"]
+            )
+            assert (
+                provenance["invocation_id"]
+                and provenance["logical_path"] == "output/agent-result.md"
+            )
+            assert provenance["sha256"] == output["checksum"]
+            with c.cursor() as cur:
+                actual = cur.execute(
+                    "SELECT working_directory FROM agent_sessions WHERE id=%s",
+                    (provenance["session_id"],),
+                ).fetchone()
+            assert (
+                Path(actual["working_directory"]) / "output/agent-result.md"
+            ).read_text() == output["content"]
         msg = client.get(f"/api/v1/conversations/{chat['id']}/messages").json()[-1]
         assert (
             msg["id"] == message["assistant_message_ids"][0]

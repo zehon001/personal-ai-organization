@@ -1,3 +1,4 @@
+import { ArtifactCard, type WorkspaceArtifact } from "./WorkspaceArtifacts";
 import { ChatAgentContext, type LinkedTask } from "./AgentPanels";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
@@ -637,6 +638,15 @@ function MessagesWorkspace({
   const archivedConversation = conv.status === "archived";
   const archive =
     archivedConversation || ["retired", "archived"].includes(bot.lifecycle);
+  const fileBase = "bots/" + bot.id + "/workspace";
+  const artifacts = useData<WorkspaceArtifact[]>(
+    fileBase +
+      "/artifacts?project_id=" +
+      encodeURIComponent(conv.project_id) +
+      "&conversation_id=" +
+      conv.id,
+    4000,
+  );
   const linked = useData<LinkedTask[]>(
     "conversations/" + conv.id + "/linked-tasks",
     4000,
@@ -923,6 +933,38 @@ function MessagesWorkspace({
                 </button>
               )
             ))}
+          {!archive &&
+            !owner &&
+            m.content.runtime === "dsh" &&
+            state === "completed" && (
+              <button
+                type="button"
+                className="text-action"
+                disabled={busy}
+                onClick={() =>
+                  void command(async () => {
+                    const ws = await api<{ binding: { generation: number } }>(
+                      fileBase,
+                    );
+                    await api(
+                      fileBase +
+                        "/conversations/" +
+                        conv.id +
+                        "/messages/" +
+                        m.id +
+                        "/artifact",
+                      {
+                        project_id: conv.project_id,
+                        generation: ws.binding.generation,
+                      },
+                    );
+                    artifacts.refresh();
+                  })
+                }
+              >
+                保存回复为文件
+              </button>
+            )}
           {owner && (
             <MessageAttachments
               message={m.id}
@@ -930,12 +972,22 @@ function MessagesWorkspace({
             />
           )}
         </div>
+        {artifacts.data
+          ?.filter((item) => item.message_id === m.id)
+          .map((item) => (
+            <ArtifactCard key={item.id} item={item} />
+          ))}
       </article>
     );
   }
   return (
     <div className={"messages-workspace" + (topicId ? " has-thread" : "")}>
       <div className="chat-main">
+        {artifacts.data
+          ?.filter((item) => !item.message_id)
+          .map((item) => (
+            <ArtifactCard key={item.id} item={item} />
+          ))}
         <div className="chat-top">
           <Avatar bot={avatar} size="large" />
           <div className="grow">

@@ -146,24 +146,27 @@ def finish_one():
                 elapsed = time.monotonic() - started
                 if elapsed > run["input_snapshot"]["budget"]["max_runtime_seconds"]:
                     raise TimeoutError("超出运行预算")
-                deliver_output(
-                    conn,
-                    task,
-                    run,
-                    output,
-                    "source_excerpt" if builtin else "demo_receipt",
-                    str(output.source_id) if builtin else run["runtime_session_ref"],
-                    output.source_digest if builtin else None,
-                )
+                with conn.transaction():
+                    deliver_output(
+                        conn,
+                        task,
+                        run,
+                        output,
+                        "source_excerpt" if builtin else "demo_receipt",
+                        str(output.source_id)
+                        if builtin
+                        else run["runtime_session_ref"],
+                        output.source_digest if builtin else None,
+                    )
                 if not builtin:
                     adapter.close_session(run["runtime_session_ref"])
             except HTTPException:
                 status, reason = "blocked", "交付前授权已变更"
-            except (ValueError, ValidationError):
-                status, reason = "failed", "运行结果不符合输出契约"
             except TimeoutError:
                 # This adapter has no external side effects. Networked adapters must reconcile first.
                 status, reason, retryable = "failed", "本地演示运行超时", True
+            except (OSError, ValueError, ValidationError):
+                status, reason = "failed", "运行结果不符合输出契约"
         if run:
             conn.execute(
                 "UPDATE task_runs SET status=%s,output_summary=%s,cost_metadata=%s,updated_at=now() WHERE id=%s",

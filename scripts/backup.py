@@ -1,10 +1,12 @@
 """Back up the local organization DB and verify a restore in a newly created sibling DB."""
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
 import subprocess
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -56,8 +58,11 @@ def main():
     workspace_count = None
     if args.workspace_output:
         args.workspace_output.parent.mkdir(parents=True, exist_ok=True)
+        sidecar = Path(str(args.workspace_output) + ".manifest.json")
         if (
-            args.workspace_output.exists()
+            sidecar.exists()
+            or args.output.resolve() == sidecar.resolve()
+            or args.workspace_output.exists()
             or args.output.exists()
             or args.workspace_output.resolve() == args.output.resolve()
         ):
@@ -82,7 +87,13 @@ def main():
             env[var] = params[key]
     with TemporaryDirectory(dir=args.output.parent) as t:
         archive = Path(t) / "org.dump"
-        with psycopg.connect(**params) as source:
+        from scripts.workspace_backup import freeze
+
+        with (
+            psycopg.connect(**params) as writer_lock,
+            freeze(writer_lock) if args.workspace_output else nullcontext(),
+            psycopg.connect(**params) as source,
+        ):
             source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             source.execute("SET TIME ZONE 'UTC'")
             snapshot = source.execute("SELECT pg_export_snapshot()").fetchone()[0]
@@ -107,8 +118,16 @@ def main():
 
                 bundle = Path(t) / "workspaces.tar.gz"
                 manifest = write_archive(source, bundle)
+                manifest_file = Path(t) / "manifest.json"
+                manifest_bytes = json.dumps(
+                    manifest, sort_keys=True, separators=(",", ":")
+                ).encode()
+                manifest_file.write_bytes(manifest_bytes)
+                manifest_file.chmod(0o600)
                 workspace_count = verify_restore(
-                    bundle, Path(t) / "restored-workspaces", manifest
+                    bundle,
+                    Path(t) / "restored-workspaces",
+                    json.loads(manifest_file.read_bytes()),
                 )
         with psycopg.connect(
             **{**params, "dbname": "postgres"}, autocommit=True
@@ -141,6 +160,11 @@ def main():
         if args.workspace_output:
             try:
                 os.link(bundle, args.workspace_output)
+                try:
+                    os.link(manifest_file, sidecar)
+                except OSError:
+                    args.workspace_output.unlink()
+                    raise
             except OSError:
                 args.output.unlink()
                 raise
@@ -151,6 +175,9 @@ def main():
                 "tables_checked": len(expected),
                 "workspace_entries_verified": workspace_count,
                 "backup": args.output.name,
+                "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest()
+                if args.workspace_output
+                else None,
             }
         )
     )

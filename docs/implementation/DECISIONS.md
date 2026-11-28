@@ -1,5 +1,19 @@
 # 实施决策
 
+**BWC-7.6** D26 新根绑定目录归属，旧根按原权限清单可逆封存。备份同时锁定组织写入和各 Binding，保存独立 SHA-256 清单并校验恢复后的纳秒修改时间。 [验收记录](../../reports/milestone-BWC-7.6.md)
+
+**BWC-7.5** D25 只有 Gateway 成功提交的输出可 promotion。新文件默认 Bot 私有，项目可见集合只收录 Owner 显式共享的产物。 [验收记录](../../reports/milestone-BWC-7.5.md)
+
+**BWC-7.4** D24 发起 Session 与发送旧队列前均检查 read-only。Owner 与组织 Worker 通过 Gateway 提交文件，DSH 使用空工具集。 [验收记录](../../reports/milestone-BWC-7.4.md)
+
+**BWC-7.3** D23 Owner 文件操作使用项目和可选 Session 范围、短期暂存、哈希校验及追加审计。按目录描述符操作，在 macOS 使用排他原子发布。 [验收记录](../../reports/milestone-BWC-7.3.md)
+
+**BWC-7.2** D22 迁移使用独立目标、内容验证和单事务指针切换。旧根在 PAO 内只读，保留历史 DSH cwd。7.6 的 D26 在核验原权限后补上可逆的文件系统只读封存。 [验收记录](../../reports/milestone-BWC-7.2.md)
+
+**BWC-7.1** D21 085 作为偏好和旧路径证据，086 为唯一根。重置递增偏好代次，保留文件和已有 Session 快照。 [验收记录](../../reports/milestone-BWC-7.1.md)
+
+**BWC-7.0** D20 当前安装的受限桥拒绝按 Session 注册与撤销文件 provider。采用 Owner Gateway 路径，原生预设保持只读空工具集。 [验收记录](../../reports/milestone-BWC-7.0.md)
+
 - D19（BWC-3）内置 Dolphin 报表 Bot 使用混合策略。「最近报表」「最新报表」交给项目报表服务，普通提问交给桌面 DSH。每条回复按实际调用显示来源。迁移 092 只自动升级已启用原生聊天且仅使用过固定服务的开放旧版会话。显式重置上下文时重新校验项目授权，并采用当前发布的 Profile。 [报表聊天验收](../../reports/milestone-BWC-3.md)
 
 **BWC-6 桌面测试清理。** 会话归档与工作区登记分开处理。真实联调使用临时目录与独立组织数据。测试进程用桌面管理接口移除本轮新登记且属于测试目录的条目，产品 Runtime 仍使用 PAO 专用 socket。[联合验收](../../reports/milestone-BWC-6.md)

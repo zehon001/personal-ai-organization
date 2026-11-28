@@ -167,24 +167,37 @@ def acquire_job():
 
 
 def finalize(c, task, run, row, item, status, text, tokens, *, reconciled=False):
-    if not ledger.finish(
-        c,
-        item,
-        status,
-        tokens=tokens,
-        code=None if status == "completed" else status,
-        reconciled=reconciled,
-    ):
-        return
-    if status == "completed":
-        deliver_output(
+    try:
+        with c.transaction():
+            if not ledger.finish(
+                c,
+                item,
+                status,
+                tokens=tokens,
+                code=None if status == "completed" else status,
+                reconciled=reconciled,
+            ):
+                return
+            if status == "completed":
+                deliver_output(
+                    c,
+                    task,
+                    run,
+                    Output(content=text),
+                    "agent_response",
+                    row["runtime_session_ref"],
+                )
+    except (OSError, ValueError, HTTPException):
+        status, text = "failed", "工作区产物未通过提交与来源校验"
+        if not ledger.finish(
             c,
-            task,
-            run,
-            Output(content=text),
-            "agent_response",
-            row["runtime_session_ref"],
-        )
+            item,
+            status,
+            tokens=tokens,
+            code="artifact-rejected",
+            reconciled=reconciled,
+        ):
+            return
     reason = None if status == "completed" else text
     c.execute(
         "UPDATE task_runs SET status=%s,output_summary=%s,cost_metadata=%s,updated_at=now() WHERE id=%s",

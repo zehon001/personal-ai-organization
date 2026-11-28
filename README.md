@@ -71,9 +71,11 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
     scopedSessionPrefix: session-pao-
 ```
 
-在 Bot Studio 的「能力 → 模型」选择桌面模型和思考强度。组织聊天与任务在建立时固定具体模型，使用专用的 `pao-chat` 空工具集和 `read-only`。草稿沙盒的权限单独设置。
+在 Bot Studio 的「能力 → 模型」选择桌面模型和思考强度。组织聊天与任务在建立时固定具体模型，使用专用的 `pao-chat` 空工具集和 `read-only`。草稿沙盒也只接受只读预设。
 
-「能力 → 工作区」展示组织绑定、配额和经过授权的文件列表。默认根目录为 `.local/workspaces`，可通过 `PAO_WORKSPACE_ROOT` 指向当前用户的私有规范目录。Studio 资料仍可单独选择目录、构建或重置。聊天在 `sessions/chat/<conversation-id>` 下运行，任务在 `sessions/task/<run-id>` 下运行。归档保留历史，工作区缺失会标为需要修复。
+「能力 → 工作区」统一展示 Studio 和组织使用的 Binding、父目录、实际根、容量和迁移状态。默认父目录为 `.local/workspaces/bots`，可用 `PAO_WORKSPACE_ROOT` 配置私有存储。更换父目录先生成迁移计划，核对清单后应用。源目录原地只读保留，回滚恢复原指针和权限。重置偏好保留文件。新 Chat 使用 `sessions/chat/<conversation-id>/<session-id>`，新 Task 使用 `sessions/task/<run-id>`。历史原生会话继续使用登记时的 cwd，目录丢失时须显式重置上下文。
+
+Owner 在工作区的「文件」上传至隔离区，显式导入后可预览、下载、提交新版本、移动或恢复。「会话文件」要求选择具体会话。「产物」显示来源和 SHA-256，历史任务产物保留原 Task 与 Run。聊天中点击「保存回复为文件」可将一条已确认的原生回复登记为产物。桌面 DSH 当前报告 `agent_file_tools=unsupported`，使用 `pao-chat`、`read-only` 和空工具集。[实测能力矩阵](docs/discovery/bwc7-dsh-tool-capability.md)
 
 「Agent 会话」显示聊天、任务和原生会话映射。「运行绑定」显示模型与权限的版本。聊天支持停止、刷新后继续、重置上下文，以及从消息创建独立 DSH 任务。结果待核验时，Worker 会按原请求 ID 对账。旧 API 调用创建任务时沿用原模式，直接创建原生任务可传 `execution_mode: "dsh_agent"`。
 
@@ -85,12 +87,12 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 export PAO_DATABASE_URL="$(scripts/db.sh url)"
 npm --prefix apps/web run lint
 npm --prefix apps/web run build
-PAO_UI_SMOKE=1 PAO_STUDIO_LIVE_DSH=1 PAO_BWC_LIVE=1 .venv/bin/python -m pytest apps/api/tests tests
+PAO_UI_SMOKE=1 PAO_STUDIO_LIVE_DSH=1 PAO_BWC_LIVE=1 PAO_BWC7_LIVE=1 .venv/bin/python -m pytest apps/api/tests tests
 PAO_E2E_LOCAL=1 npm --prefix apps/web test
-PAO_E2E_LOCAL=1 PAO_E2E_DSH=1 PAO_E2E_BWC=1 npm --prefix apps/web test -- --workers=1
+PAO_E2E_LOCAL=1 PAO_E2E_DSH=1 PAO_E2E_BWC=1 PAO_BWC7_LIVE=1 npm --prefix apps/web test -- --workers=1
 .venv/bin/python -m scripts.backup --output .local/backups/organization-new.dump --workspace-output .local/backups/bot-files-new.tar.gz
 ```
 
-后端集成测试新建隔离 PostgreSQL schema，结束后删除该测试 schema。浏览器测试需 Chrome 或 Playwright Chromium。开启真实联调开关时，Playwright 自动启动临时数据库、API 和独立 Worker。快照、负例和截图见 reports。备份工具用一致性快照导出 PostgreSQL 的 public schema，恢复到新建的临时数据库，对每张表核对行数和数据指纹。指定 `--workspace-output` 时同步打包受管目录，再向空目录恢复并核对内容校验和。成功后才保存 0600 的新文件。桌面账户及 DSH 内部会话存储由 DSH 自身管理。恢复演练不会写入原数据库。
+后端集成测试新建隔离 PostgreSQL schema，结束后删除该测试 schema。浏览器测试需 Chrome 或 Playwright Chromium。开启真实联调开关时，Playwright 自动启动临时数据库、API 和独立 Worker。快照、负例和截图见 reports。备份工具用一致性快照导出 PostgreSQL 的 public schema，恢复到新建的临时数据库，对每张表核对行数和数据指纹。指定 `--workspace-output` 时，工具在锁定工作区写入后导出同一快照，打包当前根、迁移保留根和独立的 `.manifest.json`。向空目录恢复并核对路径、权限、纳秒修改时间与 SHA-256 后才保存 0600 的备份文件。重验已有归档可运行 `.venv/bin/python -m scripts.workspace_backup --archive ARCHIVE --manifest MANIFEST --manifest-sha256 HASH --output NEW_DIRECTORY`，其中 HASH 来自原备份回执。桌面账户及 DSH 内部会话存储由 DSH 自身管理。恢复演练不会写入原数据库。
 
-真实浏览器验收默认使用回环端口 18975 和 18976，前者连接桌面 DSH，后者验证断连。可用 `PAO_E2E_TEST_PORT` 修改起始端口。真实测试在独占临时目录下运行，结束时通过桌面管理接口归档测试会话、移除本次新增的工作区登记并撤销路径授权。启用管理认证的桌面实例可为测试进程设置 `PAO_TEST_DSH_TOKEN`。可用 `PAO_E2E_SCREENSHOTS_DIR` 另存截图。[联合验收与截图](reports/milestone-BWC-6.md)
+真实浏览器验收默认使用回环端口 18975 和 18976，前者连接桌面 DSH，后者验证断连。可用 `PAO_E2E_TEST_PORT` 修改起始端口。真实测试在独占临时目录下运行，结束时通过桌面管理接口归档测试会话、移除本次新增的工作区登记并撤销路径授权。启用管理认证的桌面实例可为测试进程设置 `PAO_TEST_DSH_TOKEN`。可用 `PAO_E2E_SCREENSHOTS_DIR` 另存截图。[BWC-6 联合验收](reports/milestone-BWC-6.md) · [BWC-7 验收与截图](reports/milestone-BWC-7.6.md)

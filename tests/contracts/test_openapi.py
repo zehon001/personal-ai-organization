@@ -48,7 +48,10 @@ class OpenAPIContractTests(unittest.TestCase):
                             media.get("application/json", {}).get("schema")
                             or "text/event-stream" in media
                             or any(
-                                kind.startswith("image/")
+                                (
+                                    kind.startswith("image/")
+                                    or kind == "application/octet-stream"
+                                )
                                 and data.get("schema", {}).get("format") == "binary"
                                 for kind, data in media.items()
                             )

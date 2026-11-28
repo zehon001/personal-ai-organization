@@ -78,14 +78,18 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 | GET /providers、GET /models、GET /runtime-adapters | 读取 DSH Provider、桌面实时模型目录和运行时。`dsh-default` 跟随默认，`dsh-model-…` 固定一个由 DSH 返回的型号。旧本机 Provider 创建接口返回 410。 |
 | GET / POST /plugins/sources | 列出或读取公开 GitHub 清单，保存当前条目。来源支持刷新与移除。 |
 | GET /plugins/bundles | 读取桌面 DSH 已安装插件。在 DSH 桌面端管理安装和启用状态。 |
-| GET / PATCH /bots/{id}/workspace | 读取和更新本地目录、会话标题、复用及执行后归档设置。工作区设置独立于 Profile 草稿和历史。 |
-| POST /bots/{id}/workspace/directory、/build、/reset | 系统选取目录，或构建、重置 Bot 的私有工作区。执行中暂停修改。重置清空生成的工作文件与记忆，并使下一次执行新建原生会话。 |
+| GET / PATCH /bots/{id}/workspace | 读取唯一 Binding 和已生效根。`pending_migration_id` 指向此绑定当前代次最新的待应用计划，无草稿时为 `null`。会话偏好独立保存，提交不同父目录会生成新计划。 |
+| POST /bots/{id}/workspace/directory、/build、/reset | 系统选择父目录、构建身份文件或重置工作区偏好。重置提升偏好代次，保留文件和既有会话快照。执行中暂停修改。 |
 
 PAO 通过现有 `dsh-agent-bridge` 的私有 Unix socket 访问桌面 DSH，模型列表和会话使用同一实例。应用服务先校验项目和 Bot 授权。桥接核对专用工作目录和会话权限，且会话的 Agent 预设关闭工具。旧 Profile 的 DSH 权限继承只读。已保存的模型、强度和权限随 Profile 应用于草稿沙盒和发布后的新会话。OpenAPI 定义见 [本地 API 快照](openapi.yaml)。
 
 DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-agent-v1`。采样与模型默认值在 DSH 管理。固定业务服务仍按原有回复策略执行。迁移 084 为变更的当前配置追加版本，保留原版本并更新草稿。迁移前的开放会话归档，消息与旧模型绑定继续可读。
 
-迁移 085 保存每个 Bot 的工作区设置。默认目录位于 PAO 私有工作区，选取文件夹后使用其中的 Bot 专用子目录。项目对话与沙盒分别使用隔离的执行子目录，STATE.md 与 memory 保存在工作区。
+迁移 085 保存每个 Bot 的会话偏好和历史定位证据。093–097 扩充原有组织 Binding，登记迁移清单、原权限、文件操作、短期授权及 Artifact 来源。新 Chat 按 Conversation 和 Session 隔离，新 Task 按 Run 隔离。历史 Session 固定原生标识及 cwd。目录丢失时标记 `needs_reset`。
+
+更换父目录先 dry-run。计划回执含 `target_parent`，值为 `null` 时使用默认父目录。复制核对后增加 Binding 代次并把旧根原地封为只读。回滚恢复上一指针与原权限并再次增加代次。Owner 文件写命令要求 Idempotency-Key，每次重查 Bot、项目、Binding 及可选 Session。文本提交分暂存和提交两步，覆盖需先匹配原 SHA-256，回收站保存可恢复条目。下载重新校验内容与授权。
+
+新产物引用已提交的文件操作、真实 Session 或 Run 和 SHA-256。默认限 Bot 私有，显式分享后进入项目产物列表。历史任务产物按数据库中的原 Task、Run 和内容指纹回读。桌面文件工具为 `unsupported`，专用桥使用 `pao-chat`、只读和空工具集。[BWC-7 契约](BWC7_WORKSPACE_FILE_GATEWAY.md)
 
 ## 复现契约检查
 

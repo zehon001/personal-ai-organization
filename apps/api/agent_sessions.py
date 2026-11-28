@@ -198,12 +198,10 @@ def allocate(
     work.lock(conn, bot["id"])
     if bot["lifecycle"] != "active":
         raise HTTPException(409, "成员未启用")
-    workspace, path = work.execution_directory(conn, bot["id"], project, kind, parent)
     prior = current(conn, chat_id, bot["id"], key) if chat_id else None
     if prior:
         return prior
     selection = config["selection"]
-    bound = bind(conn, workspace, selection)
     if run_id:
         ident = run_id
     else:
@@ -212,6 +210,10 @@ def allocate(
             (chat_id, bot["id"], key),
         ).fetchone()["count"]
         ident = uuid5(chat_id, f"{bot['id']}:{key}:{epoch}")
+    workspace, path = work.execution_directory(
+        conn, bot["id"], project, kind, parent, ident if chat_id else None
+    )
+    bound = bind(conn, workspace, selection)
     config = {
         **config,
         "model": selection["model"],
@@ -225,6 +227,7 @@ def allocate(
         "follow_default_reasoning": False,
         "archive_after_run": archive,
         "managed": True,
+        "binding_generation": workspace["generation"],
         "timeout": min(int(config.get("timeout", 120)), 120),
     }
     snapshot = context
@@ -290,8 +293,15 @@ def provision(conn, row):
             )
     except dsh_agent.DSHErr as error:
         conn.execute(
-            "UPDATE agent_sessions SET status='failed',failure_code=%s,failure_summary=%s WHERE id=%s",
-            (error.code or "runtime_unavailable", error.detail, row["id"]),
+            "UPDATE agent_sessions SET status=%s,failure_code=%s,failure_summary=%s WHERE id=%s",
+            (
+                "needs_reset"
+                if error.code in ("scope-changed", "bridge/session-scope")
+                else "failed",
+                error.code or "runtime_unavailable",
+                error.detail,
+                row["id"],
+            ),
         )
         event(conn, row["id"], "session.unavailable")
     else:
@@ -459,6 +469,8 @@ def close(conn, row):
 
 
 def runnable(conn, row):
+    if row["status"] == "needs_reset":
+        raise HTTPException(409, "原会话目录已失效，请显式重置上下文")
     bot = core.active_bot(conn, row["bot_id"], row["project_id"])
     profile = bot_studio.profile_for(bot, bot_studio.current(conn, bot))
     if row["project_id"] not in profile.permissions.project_allowlist:
@@ -603,7 +615,7 @@ def for_message(conn, chat, user, bot, version, profile, route, attempt):
         else (f"thread:{user['thread_id']}" if user["thread_id"] else "main")
     )
     row = current(conn, chat["id"], bot["id"], key)
-    if row and row["status"] == "unknown_outcome":
+    if row and row["status"] in ("unknown_outcome", "needs_reset"):
         raise HTTPException(409, "原生结果待核验，请重置 Agent 上下文")
     if not row and chat["agent_state"] is None:
         raise HTTPException(409, "旧会话须先重置 Agent 上下文")

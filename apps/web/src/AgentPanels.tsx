@@ -1,6 +1,6 @@
 import "./agent-panels.css";
 import { useState } from "react";
-import { Clock3, FileText, Folder, RotateCcw } from "lucide-react";
+import { Clock3, RotateCcw } from "lucide-react";
 import { api, useData, type Conv } from "./core-client";
 import { href } from "./data";
 import { Info, State, Tag } from "./ui";
@@ -14,6 +14,7 @@ const labels: Record<string, string> = {
   failed: "失败",
   interrupted: "已停止",
   unknown_outcome: "结果待核验",
+  needs_reset: "需要重置上下文",
   closed: "已关闭",
   degraded: "需要修复",
   archived: "已归档",
@@ -50,6 +51,11 @@ export type WorkBinding = {
   id: string;
   status: string;
   root_key: string;
+  generation: number;
+  migration_state: string;
+  migration_id: string | null;
+  configured_parent: string | null;
+  absolute_path: string | null;
   used_bytes: number;
   quota_bytes: number;
   last_verified_at: string | null;
@@ -69,148 +75,6 @@ const stamp = (value: string) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-
-export function ManagedWorkspace({
-  botId,
-  binding,
-  refresh,
-  readOnly,
-}: {
-  botId: string;
-  binding: WorkBinding | null;
-  refresh: () => void;
-  readOnly: boolean;
-}) {
-  const path = "bots/" + botId + "/workspace";
-  const [folder, setFolder] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState("");
-  const files = useData<{ name: string; directory: boolean; bytes: number }[]>(
-    binding?.status === "ready"
-      ? path + "/files?path=" + encodeURIComponent(folder)
-      : "",
-  );
-  async function change(action: string) {
-    if (
-      busy ||
-      (action === "archive" &&
-        !window.confirm("归档后将停止接收新会话，工作文件和历史会保留。"))
-    )
-      return;
-    setBusy(true);
-    setFeedback("");
-    try {
-      const r = await api<WorkBinding>(path + "/" + action, {});
-      setFeedback(r.failure_summary ?? agentStatus(r.status));
-      refresh();
-      files.refresh();
-    } catch (e) {
-      setFeedback((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <section aria-label="组织工作区" className="bwc-card">
-      <header>
-        <h3>
-          <Folder size={18} aria-hidden="true" />
-          组织工作区
-        </h3>
-        <Tag>{agentStatus(binding?.status ?? "provisioning")}</Tag>
-      </header>
-      <dl>
-        <Info label="逻辑目录">
-          <code>{binding?.root_key ?? "等待分配"}</code>
-        </Info>
-        {binding && (
-          <>
-            <Info label="容量">
-              {(binding.used_bytes / 1024).toFixed(1)} KiB /{" "}
-              {binding.quota_bytes / 1048576} MiB
-            </Info>
-            <Info label="最近检查">
-              {binding.last_verified_at
-                ? stamp(binding.last_verified_at)
-                : "尚未检查"}
-            </Info>
-          </>
-        )}
-      </dl>
-      {binding?.failure_summary && (
-        <p role="alert">{binding.failure_summary}</p>
-      )}
-      {binding?.status === "ready" && (
-        <details>
-          <summary>浏览工作区文件</summary>
-          <div className="bwc-files">
-            {folder && (
-              <button
-                className="text-action"
-                onClick={() =>
-                  setFolder(folder.split("/").slice(0, -1).join("/"))
-                }
-              >
-                返回上级
-              </button>
-            )}
-            <small>/{folder}</small>
-            {files.error && <p role="alert">{files.error.message}</p>}
-            {files.data?.map((f) =>
-              f.directory ? (
-                <button
-                  className="text-action"
-                  key={f.name}
-                  onClick={() =>
-                    setFolder(folder ? folder + "/" + f.name : f.name)
-                  }
-                >
-                  <Folder size={15} />
-                  {f.name}
-                </button>
-              ) : (
-                <span key={f.name}>
-                  <FileText size={15} />
-                  {f.name} · {f.bytes} B
-                </span>
-              ),
-            )}
-            {files.data?.length === 0 && <small>目录为空</small>}
-          </div>
-        </details>
-      )}
-      {!readOnly && binding?.status !== "archived" && (
-        <div className="actions">
-          <button
-            className="button"
-            disabled={busy}
-            onClick={() =>
-              void change(
-                binding?.status === "degraded" ? "repair" : "provision",
-              )
-            }
-          >
-            {binding?.status === "ready"
-              ? "检查工作区"
-              : binding?.status === "degraded"
-                ? "修复工作区"
-                : "建立工作区"}
-          </button>
-          {binding?.status === "ready" && (
-            <button
-              className="text-action"
-              disabled={busy}
-              onClick={() => void change("archive")}
-            >
-              归档工作区
-            </button>
-          )}
-        </div>
-      )}
-      {feedback && <p role="status">{feedback}</p>}
-    </section>
-  );
-}
 
 export function SessionsPanel({
   botId,

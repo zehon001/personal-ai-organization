@@ -9,6 +9,9 @@ from apps.api import managed_workspaces as work
 
 
 def test_private_bindings_repair_and_boundaries(client):
+    def post(url):
+        return client.post(url, headers={"Idempotency-Key": uuid4().hex})
+
     bots = client.get("/api/v1/bots").json()
     roots = []
     with db.transaction() as c:
@@ -31,30 +34,31 @@ def test_private_bindings_repair_and_boundaries(client):
     url = f"/api/v1/bots/{bot}/workspace"
     for path in ("../", str(roots[1]), "shared/../sessions", "sessions/task"):
         assert client.get(url + "/files", params={"path": path}).status_code == 403
-    link = roots[0] / "shared" / "escape"
+    link = roots[0] / "identity" / "escape"
     link.symlink_to(roots[1])
     assert (
-        client.get(url + "/files", params={"path": "shared/escape"}).status_code == 409
+        client.get(url + "/files", params={"path": "identity/escape"}).status_code
+        == 409
     )
-    assert client.post(url + "/provision").json()["status"] == "degraded"
+    assert post(url + "/provision").json()["status"] == "degraded"
     link.unlink()
     link.hardlink_to(private)
-    assert client.post(url + "/repair").json()["status"] == "degraded"
+    assert post(url + "/repair").json()["status"] == "degraded"
     link.unlink()
     (roots[0] / "tmp").rmdir()
-    assert client.post(url + "/provision").json()["status"] == "degraded"
-    assert client.post(url + "/repair").json()["status"] == "ready"
+    assert post(url + "/provision").json()["status"] == "degraded"
+    assert post(url + "/repair").json()["status"] == "ready"
     with db.transaction() as c:
         c.execute(
             "UPDATE bot_workspace_bindings SET quota_bytes=1 WHERE bot_id=%s", (bot,)
         )
-    assert client.post(url + "/provision").json()["status"] == "degraded"
-    assert client.post(url + "/archive").json()["status"] == "archived"
-    assert client.post(url + "/repair").json()["status"] == "archived"
+    assert post(url + "/provision").json()["status"] == "degraded"
+    assert post(url + "/archive").json()["status"] == "archived"
+    assert post(url + "/repair").json()["status"] == "archived"
     assert private.read_text() == "synthetic"
 
     # Only this synthetic, archived workspace is aged for retention acceptance.
-    assert client.post(url + "/cleanup?apply=true").status_code == 409
+    assert post(url + "/cleanup?apply=true").status_code == 409
     with db.transaction() as c:
         c.execute(
             "UPDATE bot_workspace_bindings SET quota_bytes=67108864,archived_at=now()-interval '31 days' WHERE bot_id=%s",
@@ -63,10 +67,10 @@ def test_private_bindings_repair_and_boundaries(client):
     scrap = roots[0] / "tmp" / "synthetic.txt"
     scrap.write_text("synthetic")
     scrap.chmod(0o600)
-    assert client.post(url + "/cleanup").json() == {
+    assert post(url + "/cleanup").json() == {
         "eligible_files": 1,
         "deleted_files": 0,
     }
     assert scrap.exists()
-    assert client.post(url + "/cleanup?apply=true").json()["deleted_files"] == 1
+    assert post(url + "/cleanup?apply=true").json()["deleted_files"] == 1
     assert not scrap.exists() and private.exists()

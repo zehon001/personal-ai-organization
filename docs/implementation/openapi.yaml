@@ -4,6 +4,1276 @@ info:
   description: 本机单用户工作区，仅接受 loopback 客户端、Host 和 Origin。所有项目授权由服务端检查。
   version: 0.2.0
 paths:
+  /api/v1/bots/{bot_id}/workspace/files:
+    get:
+      tags:
+      - 工作区文件
+      summary: Files
+      operationId: files_api_v1_bots__bot_id__workspace_files_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: path
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+          default: ''
+          title: Path
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Project Id
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/apps__api__workspace_models__Entry'
+                title: Response Files Api V1 Bots  Bot Id  Workspace Files Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - 工作区文件
+      summary: Stage Text
+      operationId: stage_text_api_v1_bots__bot_id__workspace_files_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WriteInput'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StageReceipt'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/files/content:
+    get:
+      tags:
+      - 工作区文件
+      summary: Content
+      operationId: content_api_v1_bots__bot_id__workspace_files_content_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: path
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Path
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TextFile'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/files/stat:
+    get:
+      tags:
+      - 工作区文件
+      summary: Stat File
+      operationId: stat_file_api_v1_bots__bot_id__workspace_files_stat_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: path
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Path
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileStat'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/download:
+    get:
+      tags:
+      - 工作区文件
+      summary: Download
+      operationId: download_api_v1_bots__bot_id__workspace_download_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: path
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Path
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+      responses:
+        '200':
+          description: 经权限和 SHA-256 核验的附件
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/files/{ident}/commit:
+    post:
+      tags:
+      - 工作区文件
+      summary: Commit
+      operationId: commit_api_v1_bots__bot_id__workspace_files__ident__commit_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: ident
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Ident
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScopeInput'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StageReceipt'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/files/{ident}/cancel:
+    post:
+      tags:
+      - 工作区文件
+      summary: Cancel
+      operationId: cancel_api_v1_bots__bot_id__workspace_files__ident__cancel_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: ident
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Ident
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScopeInput'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StageReceipt'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/upload:
+    post:
+      tags:
+      - 工作区文件
+      summary: Upload
+      operationId: upload_api_v1_bots__bot_id__workspace_upload_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_upload_api_v1_bots__bot_id__workspace_upload_post'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StageReceipt'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/move:
+    post:
+      tags:
+      - 工作区文件
+      summary: Move
+      operationId: move_api_v1_bots__bot_id__workspace_move_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveInput'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveReceipt'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/trash:
+    post:
+      tags:
+      - 工作区文件
+      summary: Trash
+      operationId: trash_api_v1_bots__bot_id__workspace_trash_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PathInput'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveReceipt'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - 工作区文件
+      summary: Trash List
+      operationId: trash_list_api_v1_bots__bot_id__workspace_trash_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TrashEntry'
+                title: Response Trash List Api V1 Bots  Bot Id  Workspace Trash Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/trash/{ident}/restore:
+    post:
+      tags:
+      - 工作区文件
+      summary: Restore
+      operationId: restore_api_v1_bots__bot_id__workspace_trash__ident__restore_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: ident
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Ident
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScopeInput'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveReceipt'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/activity:
+    get:
+      tags:
+      - 工作区文件
+      summary: Activity
+      operationId: activity_api_v1_bots__bot_id__workspace_activity_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Activity'
+                title: Response Activity Api V1 Bots  Bot Id  Workspace Activity Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/artifacts:
+    post:
+      tags:
+      - 工作区文件
+      summary: Promote
+      operationId: promote_api_v1_bots__bot_id__workspace_artifacts_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Promote'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apps__api__workspace_models__Artifact'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - 工作区文件
+      summary: List Artifacts
+      operationId: list_artifacts_api_v1_bots__bot_id__workspace_artifacts_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      - name: conversation_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Conversation Id
+      - name: session_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/apps__api__workspace_models__Artifact'
+                title: Response List Artifacts Api V1 Bots  Bot Id  Workspace Artifacts Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/artifacts/history:
+    get:
+      tags:
+      - 工作区文件
+      summary: Historical Artifacts
+      operationId: historical_artifacts_api_v1_bots__bot_id__workspace_artifacts_history_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HistoricalArtifact'
+                title: Response Historical Artifacts Api V1 Bots  Bot Id  Workspace Artifacts History Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/conversations/{chat_id}/messages/{message_id}/artifact:
+    post:
+      tags:
+      - 工作区文件
+      summary: Save Message
+      operationId: save_message_api_v1_bots__bot_id__workspace_conversations__chat_id__messages__message_id__artifact_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: chat_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Chat Id
+      - name: message_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Message Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScopeInput'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apps__api__workspace_models__Artifact'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/artifacts/{ident}/download:
+    get:
+      tags:
+      - 工作区文件
+      summary: Download Artifact
+      operationId: download_artifact_api_v1_bots__bot_id__workspace_artifacts__ident__download_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: ident
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Ident
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      responses:
+        '200':
+          description: 经权限和 SHA-256 核验的附件
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/artifacts/{ident}/preview:
+    get:
+      tags:
+      - 工作区文件
+      summary: Preview Artifact
+      operationId: preview_artifact_api_v1_bots__bot_id__workspace_artifacts__ident__preview_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: ident
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Ident
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preview'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/artifacts/{ident}/share:
+    post:
+      tags:
+      - 工作区文件
+      summary: Share Artifact
+      operationId: share_artifact_api_v1_bots__bot_id__workspace_artifacts__ident__share_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: ident
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Ident
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScopeInput'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apps__api__workspace_models__Artifact'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/health:
     get:
       summary: Health
@@ -680,6 +1950,51 @@ paths:
                 items:
                   $ref: '#/components/schemas/ProjectView'
                 title: Response Projects Api V1 Projects Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/projects/{project_id}/workspace-artifacts:
+    get:
+      summary: Project Workspace Artifacts
+      operationId: project_workspace_artifacts_api_v1_projects__project_id__workspace_artifacts_get
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Project Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/apps__api__workspace_models__Artifact'
+                title: Response Project Workspace Artifacts Api V1 Projects  Project Id  Workspace Artifacts Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -1541,6 +2856,14 @@ paths:
           type: string
           format: uuid
           title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
       requestBody:
         required: true
         content:
@@ -1590,6 +2913,14 @@ paths:
           type: string
           format: uuid
           title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
       responses:
         '200':
           description: Successful Response
@@ -1633,6 +2964,14 @@ paths:
           type: string
           format: uuid
           title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
       responses:
         '200':
           description: Successful Response
@@ -1640,60 +2979,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Binding'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/bots/{bot_id}/workspace/files:
-    get:
-      summary: Workspace Files
-      operationId: workspace_files_api_v1_bots__bot_id__workspace_files_get
-      parameters:
-      - name: bot_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Bot Id
-      - name: path
-        in: query
-        required: false
-        schema:
-          type: string
-          maxLength: 512
-          default: ''
-          title: Path
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/FileEntry'
-                title: Response Workspace Files Api V1 Bots  Bot Id  Workspace Files Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -1730,6 +3015,14 @@ paths:
           type: string
           format: uuid
           title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
       responses:
         '200':
           description: Successful Response
@@ -1780,6 +3073,14 @@ paths:
           type: boolean
           default: false
           title: Apply
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
       responses:
         '200':
           description: Successful Response
@@ -1823,6 +3124,14 @@ paths:
           type: string
           format: uuid
           title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
       responses:
         '200':
           description: Successful Response
@@ -1866,6 +3175,14 @@ paths:
           type: string
           format: uuid
           title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
       responses:
         '200':
           description: Successful Response
@@ -1909,6 +3226,14 @@ paths:
           type: string
           format: uuid
           title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
       responses:
         '200':
           description: Successful Response
@@ -1916,6 +3241,338 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WorkspaceView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/migrations/plan:
+    post:
+      summary: Plan Migration
+      operationId: plan_migration_api_v1_bots__bot_id__workspace_migrations_plan_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanInput'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/migrations/{ident}:
+    get:
+      summary: Read Migration
+      operationId: read_migration_api_v1_bots__bot_id__workspace_migrations__ident__get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: ident
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Ident
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/migrations/{ident}/manifest:
+    get:
+      summary: Migration Manifest
+      operationId: migration_manifest_api_v1_bots__bot_id__workspace_migrations__ident__manifest_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: ident
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Ident
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  anyOf:
+                  - type: object
+                    additionalProperties:
+                      type: object
+                      additionalProperties: true
+                  - type: 'null'
+                title: Response Migration Manifest Api V1 Bots  Bot Id  Workspace Migrations  Ident  Manifest Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/migrations/{ident}/apply:
+    post:
+      summary: Apply Migration
+      operationId: apply_migration_api_v1_bots__bot_id__workspace_migrations__ident__apply_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: ident
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Ident
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/migrations/{ident}/rollback:
+    post:
+      summary: Rollback Migration
+      operationId: rollback_migration_api_v1_bots__bot_id__workspace_migrations__ident__rollback_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: ident
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Ident
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/verify:
+    post:
+      summary: Verify Workspace
+      operationId: verify_workspace_api_v1_bots__bot_id__workspace_verify_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Binding'
         '403':
           description: 本机或项目访问限制
           content:
@@ -7882,6 +9539,49 @@ components:
       required:
       - reason
       title: Action
+    Activity:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        operation:
+          type: string
+          title: Operation
+        logical_path:
+          type: string
+          title: Logical Path
+        status:
+          type: string
+          title: Status
+        actor:
+          type: string
+          title: Actor
+        sha256:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sha256
+        byte_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Byte Count
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - operation
+      - logical_path
+      - status
+      - actor
+      - sha256
+      - byte_count
+      - created_at
+      title: Activity
     ActivityView:
       properties:
         bot_id:
@@ -8206,55 +9906,6 @@ components:
       required:
       - pending
       title: ApprovalSummary
-    Artifact:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        task_id:
-          type: string
-          format: uuid
-          title: Task Id
-        run_id:
-          type: string
-          format: uuid
-          title: Run Id
-        name:
-          type: string
-          title: Name
-        mime_type:
-          type: string
-          title: Mime Type
-        content:
-          type: string
-          title: Content
-        checksum:
-          type: string
-          title: Checksum
-        artifact_type:
-          type: string
-          title: Artifact Type
-        project_id:
-          type: string
-          title: Project Id
-        created_at:
-          type: string
-          format: date-time
-          title: Created At
-      type: object
-      required:
-      - id
-      - task_id
-      - run_id
-      - name
-      - mime_type
-      - content
-      - checksum
-      - artifact_type
-      - project_id
-      - created_at
-      title: Artifact
     ArtifactOption:
       properties:
         id:
@@ -8517,9 +10168,45 @@ components:
           type: string
           format: uuid
           title: Id
+        configured_parent:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Configured Parent
+        absolute_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Absolute Path
+        generation:
+          type: integer
+          title: Generation
+        schema_version:
+          type: integer
+          title: Schema Version
+        migration_state:
+          type: string
+          title: Migration State
+        migration_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Migration Id
+        manifest_hash:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Manifest Hash
         root_key:
           type: string
           title: Root Key
+        legacy_paths:
+          additionalProperties:
+            type: string
+          type: object
+          title: Legacy Paths
+          default: {}
         status:
           type: string
           title: Status
@@ -8543,6 +10230,13 @@ components:
       type: object
       required:
       - id
+      - configured_parent
+      - absolute_path
+      - generation
+      - schema_version
+      - migration_state
+      - migration_id
+      - manifest_hash
       - root_key
       - status
       - quota_bytes
@@ -8565,6 +10259,24 @@ components:
       - conversation_id
       - file
       title: Body_add_image_api_v1_attachments_images_post
+    Body_upload_api_v1_bots__bot_id__workspace_upload_post:
+      properties:
+        project_id:
+          type: string
+          title: Project Id
+        generation:
+          type: integer
+          title: Generation
+        file:
+          type: string
+          contentMediaType: application/octet-stream
+          title: File
+      type: object
+      required:
+      - project_id
+      - generation
+      - file
+      title: Body_upload_api_v1_bots__bot_id__workspace_upload_post
     Bot:
       properties:
         id:
@@ -8769,6 +10481,11 @@ components:
           type: boolean
           title: Supports Interrupt
           default: true
+        agent_file_tools:
+          type: string
+          const: unsupported
+          title: Agent File Tools
+          default: unsupported
         supports_tool_events:
           type: boolean
           title: Supports Tool Events
@@ -9711,31 +11428,6 @@ components:
       required:
       - expected_revision
       title: EditMetadata
-    Entry:
-      properties:
-        name:
-          type: string
-          title: Name
-        title:
-          type: string
-          title: Title
-        description:
-          type: string
-          title: Description
-        version:
-          type: string
-          title: Version
-        spec:
-          type: string
-          title: Spec
-      type: object
-      required:
-      - name
-      - title
-      - description
-      - version
-      - spec
-      title: Entry
     Eval:
       properties:
         project_id:
@@ -10370,7 +12062,7 @@ components:
       - invocation_id
       - created_at
       title: FeedbackView
-    FileEntry:
+    FileStat:
       properties:
         name:
           type: string
@@ -10381,12 +12073,36 @@ components:
         bytes:
           type: integer
           title: Bytes
+        modified_at:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Modified At
+        mime:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Mime
+        sha256:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sha256
+        stage_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Stage Id
       type: object
       required:
       - name
       - directory
       - bytes
-      title: FileEntry
+      - modified_at
+      - mime
+      - sha256
+      title: FileStat
     Finding:
       properties:
         id:
@@ -10600,6 +12316,51 @@ components:
       - running_tasks
       - blocked_tasks
       title: Health
+    HistoricalArtifact:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        task_id:
+          type: string
+          format: uuid
+          title: Task Id
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+        name:
+          type: string
+          title: Name
+        mime_type:
+          type: string
+          title: Mime Type
+        byte_count:
+          type: integer
+          title: Byte Count
+        sha256:
+          type: string
+          title: Sha256
+        verified:
+          type: boolean
+          title: Verified
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - task_id
+      - run_id
+      - name
+      - mime_type
+      - byte_count
+      - sha256
+      - verified
+      - created_at
+      title: HistoricalArtifact
     ImageBlock:
       properties:
         type:
@@ -11549,6 +13310,67 @@ components:
       - vision
       - enabled
       title: ModelView
+    MoveInput:
+      properties:
+        project_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Project Id
+        generation:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Generation
+        session_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+        path:
+          type: string
+          maxLength: 512
+          title: Path
+        expected_sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          title: Expected Sha256
+        destination:
+          type: string
+          maxLength: 512
+          title: Destination
+      additionalProperties: false
+      type: object
+      required:
+      - project_id
+      - generation
+      - path
+      - expected_sha256
+      - destination
+      title: MoveInput
+    MoveReceipt:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        receipt_id:
+          type: string
+          format: uuid
+          title: Receipt Id
+        path:
+          type: string
+          title: Path
+        sha256:
+          type: string
+          title: Sha256
+      type: object
+      required:
+      - id
+      - receipt_id
+      - path
+      - sha256
+      title: MoveReceipt
     Node:
       properties:
         time:
@@ -11615,6 +13437,39 @@ components:
       additionalProperties: false
       type: object
       title: OutputPreferences
+    PathInput:
+      properties:
+        project_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Project Id
+        generation:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Generation
+        session_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+        path:
+          type: string
+          maxLength: 512
+          title: Path
+        expected_sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          title: Expected Sha256
+      additionalProperties: false
+      type: object
+      required:
+      - project_id
+      - generation
+      - path
+      - expected_sha256
+      title: PathInput
     Permissions:
       properties:
         project_allowlist:
@@ -11687,6 +13542,30 @@ components:
       additionalProperties: false
       type: object
       title: Permissions
+    PlanInput:
+      properties:
+        directory:
+          anyOf:
+          - type: string
+            maxLength: 4096
+          - type: 'null'
+          title: Directory
+      additionalProperties: false
+      type: object
+      title: PlanInput
+    Preview:
+      properties:
+        text:
+          type: string
+          title: Text
+        sha256:
+          type: string
+          title: Sha256
+      type: object
+      required:
+      - text
+      - sha256
+      title: Preview
     Profile:
       properties:
         identity:
@@ -11804,6 +13683,39 @@ components:
       - id
       - title
       title: ProjectView
+    Promote:
+      properties:
+        project_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Project Id
+        generation:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Generation
+        session_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+        stage_id:
+          type: string
+          format: uuid
+          title: Stage Id
+        expected_sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Expected Sha256
+      additionalProperties: false
+      type: object
+      required:
+      - project_id
+      - generation
+      - stage_id
+      - expected_sha256
+      title: Promote
     Proposal:
       properties:
         finding_id:
@@ -12164,6 +14076,46 @@ components:
       - start
       - end
       title: QuietHours
+    Receipt:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        binding_id:
+          type: string
+          format: uuid
+          title: Binding Id
+        base_generation:
+          type: integer
+          title: Base Generation
+        state:
+          type: string
+          title: State
+        target_parent:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Target Parent
+        source_hash:
+          type: string
+          title: Source Hash
+        files:
+          type: integer
+          title: Files
+        conflicts:
+          type: integer
+          title: Conflicts
+      type: object
+      required:
+      - id
+      - binding_id
+      - base_generation
+      - state
+      - source_hash
+      - files
+      - conflicts
+      title: Receipt
     Recipient:
       properties:
         id:
@@ -13094,6 +15046,29 @@ components:
       required:
       - type
       title: ScalarField
+    ScopeInput:
+      properties:
+        project_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Project Id
+        generation:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Generation
+        session_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+      additionalProperties: false
+      type: object
+      required:
+      - project_id
+      - generation
+      title: ScopeInput
     Selection:
       properties:
         provider:
@@ -13600,7 +15575,7 @@ components:
           title: Title
         entries:
           items:
-            $ref: '#/components/schemas/Entry'
+            $ref: '#/components/schemas/apps__api__plugins__Entry'
           type: array
           title: Entries
         checked_at:
@@ -13627,6 +15602,50 @@ components:
       required:
       - url
       title: SourceInput
+    StageReceipt:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        state:
+          type: string
+          enum:
+          - staged
+          - committed
+          - cancelled
+          title: State
+        path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Path
+        sha256:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sha256
+        bytes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Bytes
+        receipt_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Receipt Id
+        version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Version
+      type: object
+      required:
+      - id
+      - state
+      title: StageReceipt
     Status:
       properties:
         enabled:
@@ -13881,7 +15900,7 @@ components:
           title: Runs
         artifacts:
           items:
-            $ref: '#/components/schemas/Artifact'
+            $ref: '#/components/schemas/apps__api__models__Artifact'
           type: array
           title: Artifacts
         dependency_ids:
@@ -14023,6 +16042,49 @@ components:
       - type
       - text
       title: TextBlock
+    TextFile:
+      properties:
+        name:
+          type: string
+          title: Name
+        directory:
+          type: boolean
+          title: Directory
+        bytes:
+          type: integer
+          title: Bytes
+        modified_at:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Modified At
+        mime:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Mime
+        sha256:
+          type: string
+          title: Sha256
+        stage_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Stage Id
+        text:
+          type: string
+          title: Text
+      type: object
+      required:
+      - name
+      - directory
+      - bytes
+      - modified_at
+      - mime
+      - sha256
+      - text
+      title: TextFile
     ThreadDetail:
       properties:
         id:
@@ -14156,6 +16218,24 @@ components:
       additionalProperties: false
       type: object
       title: ToolParameters
+    TrashEntry:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        logical_path:
+          type: string
+          title: Logical Path
+        sha256:
+          type: string
+          title: Sha256
+      type: object
+      required:
+      - id
+      - logical_path
+      - sha256
+      title: TrashEntry
     UsageInput:
       properties:
         task_id:
@@ -14396,6 +16476,12 @@ components:
           type: boolean
           title: Archive After Run
           default: false
+        pending_migration_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Pending Migration Id
         binding:
           anyOf:
           - $ref: '#/components/schemas/Binding'
@@ -14423,6 +16509,52 @@ components:
       - built_at
       - busy
       title: WorkspaceView
+    WriteInput:
+      properties:
+        project_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Project Id
+        generation:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Generation
+        session_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+        path:
+          type: string
+          maxLength: 512
+          title: Path
+        operation:
+          type: string
+          enum:
+          - create_text
+          - replace_text
+          title: Operation
+          default: create_text
+        text:
+          type: string
+          maxLength: 1048576
+          title: Text
+        expected_sha256:
+          anyOf:
+          - type: string
+            pattern: ^[a-f0-9]{64}$
+          - type: 'null'
+          title: Expected Sha256
+      additionalProperties: false
+      type: object
+      required:
+      - project_id
+      - generation
+      - path
+      - text
+      title: WriteInput
     apps__api__agent_sessions__InvocationView:
       properties:
         id:
@@ -14526,6 +16658,55 @@ components:
       - created_by
       - created_at
       title: VersionView
+    apps__api__models__Artifact:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        task_id:
+          type: string
+          format: uuid
+          title: Task Id
+        run_id:
+          type: string
+          format: uuid
+          title: Run Id
+        name:
+          type: string
+          title: Name
+        mime_type:
+          type: string
+          title: Mime Type
+        content:
+          type: string
+          title: Content
+        checksum:
+          type: string
+          title: Checksum
+        artifact_type:
+          type: string
+          title: Artifact Type
+        project_id:
+          type: string
+          title: Project Id
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - task_id
+      - run_id
+      - name
+      - mime_type
+      - content
+      - checksum
+      - artifact_type
+      - project_id
+      - created_at
+      title: Artifact
     apps__api__models__Behavior:
       properties:
         proactivity:
@@ -14695,6 +16876,31 @@ components:
       - quality_bar
       - escalation_rules
       title: Role
+    apps__api__plugins__Entry:
+      properties:
+        name:
+          type: string
+          title: Name
+        title:
+          type: string
+          title: Title
+        description:
+          type: string
+          title: Description
+        version:
+          type: string
+          title: Version
+        spec:
+          type: string
+          title: Spec
+      type: object
+      required:
+      - name
+      - title
+      - description
+      - version
+      - spec
+      title: Entry
     apps__api__profile_schema__Behavior:
       properties:
         proactive_mode:
@@ -14981,6 +17187,167 @@ components:
       - mission
       - responsibilities
       title: Role
+    apps__api__workspace_models__Artifact:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        name:
+          type: string
+          title: Name
+        mime_type:
+          type: string
+          title: Mime Type
+        artifact_type:
+          type: string
+          title: Artifact Type
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        bot_name:
+          type: string
+          title: Bot Name
+        project_id:
+          type: string
+          title: Project Id
+        binding_id:
+          type: string
+          format: uuid
+          title: Binding Id
+        generation:
+          type: integer
+          title: Generation
+        session_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+        task_run_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Task Run Id
+        invocation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Invocation Id
+        conversation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Conversation Id
+        message_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Message Id
+        logical_path:
+          type: string
+          title: Logical Path
+        operation_id:
+          type: string
+          format: uuid
+          title: Operation Id
+        sha256:
+          type: string
+          title: Sha256
+        byte_count:
+          type: integer
+          title: Byte Count
+        version:
+          type: integer
+          title: Version
+        validation_status:
+          type: string
+          const: verified_local
+          title: Validation Status
+        actor:
+          type: string
+          title: Actor
+        reason:
+          type: string
+          title: Reason
+        supersedes_artifact_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Supersedes Artifact Id
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        visibility:
+          type: string
+          enum:
+          - bot_private
+          - project
+          title: Visibility
+      type: object
+      required:
+      - id
+      - name
+      - mime_type
+      - artifact_type
+      - bot_id
+      - bot_name
+      - project_id
+      - binding_id
+      - generation
+      - session_id
+      - task_run_id
+      - invocation_id
+      - conversation_id
+      - message_id
+      - logical_path
+      - operation_id
+      - sha256
+      - byte_count
+      - version
+      - validation_status
+      - actor
+      - reason
+      - supersedes_artifact_id
+      - created_at
+      - visibility
+      title: Artifact
+    apps__api__workspace_models__Entry:
+      properties:
+        name:
+          type: string
+          title: Name
+        directory:
+          type: boolean
+          title: Directory
+        bytes:
+          type: integer
+          title: Bytes
+        modified_at:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Modified At
+        mime:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Mime
+      type: object
+      required:
+      - name
+      - directory
+      - bytes
+      - modified_at
+      - mime
+      title: Entry
     apps__extensions__assets__VersionView:
       properties:
         asset_id:

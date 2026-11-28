@@ -1,5 +1,21 @@
 # 需求追踪
 
+**REQ-03 · Bot Studio 工作区** 项目和会话使用模型页的 StudioSelect。概览展示迁移目标、文件数、冲突数和逐文件 SHA-256。待迁移时，原构建按钮可生成或查看计划，重新打开页面可继续核对当前绑定代次的草稿。[迁移实操](../../reports/milestone-BWC-7.6.md#旧工作区迁移入口与清单) · [选择器实操](../../reports/milestone-BWC-7.6.md#工作区选择器样式修订)
+
+**BWC-7.6** BWC-7 本地验收完成。四名 Bot 均使用第 2 代 Binding，5 个旧根只读封存，90 张表及 217 个文件系统条目已恢复。83 项后端测试、221 个子检查和 18 项浏览器用例通过。 [验收记录](../../reports/milestone-BWC-7.6.md)
+
+**BWC-7.5** Task 和 Chat 文件产物统一登记，真实 DSH 与 Chrome 验证了提交来源、哈希、预览及刷新。 [验收记录](../../reports/milestone-BWC-7.5.md)
+
+**BWC-7.4** 当前桌面传输标记 Agent 文件工具 unsupported，受限 socket 实测与权限页已验收。 [验收记录](../../reports/milestone-BWC-7.4.md)
+
+**BWC-7.3** Owner 浏览、上传、版本化提交、下载、回收恢复和窄屏活动已通过真实 Chrome 操作。 [验收记录](../../reports/milestone-BWC-7.3.md)
+
+**BWC-7.2** 四个试点已完成清单复制与切换，26 个文件核验成功，旧根与全部既有原生映射保留。 [验收记录](../../reports/milestone-BWC-7.2.md)
+
+**BWC-7.1** 统一 Resolver、旧绑定只读和新 Chat epoch 隔离已通过 PostgreSQL 测试。 [验收记录](../../reports/milestone-BWC-7.1.md)
+
+**BWC-7.0** 开发库四个 Binding、两套目录和 DSH 投影已盘点，68 项后端与 16 项浏览器基线通过。 [验收记录](../../reports/milestone-BWC-7.0.md)
+
 **BWC-6 · 迁移与联合回归。** 四名试点成员工作区已就绪。迁移前后五张历史业务表原字段指纹相同。桌面 DSH 通过多轮、独立任务、取消和进程重启实测。开发库和含原生会话的验收库均完成备份恢复。BWC-6 补充验证桌面导航清理。114 个历史测试入口移除后，完整重跑前后 48 项登记与会话映射指纹一致。 [验收记录](../../reports/milestone-BWC-6.md)
 
 **BWC-5 · Bot 管理与聊天控制台。** Studio 提供组织工作区、文件浏览、Agent 会话与版本化运行绑定。聊天显示运行来源、固定上下文、原生事件、停止/重置和关联任务。总览按服务端数据统计成员活动。 [验收记录](../../reports/milestone-BWC-5.md)

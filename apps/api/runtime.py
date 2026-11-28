@@ -121,20 +121,9 @@ def demo_receipt(c, run):
 def deliver_output(
     conn, task, run, output, artifact_type, source_ref, source_checksum=None
 ):
-    artifact = conn.execute(
-        """INSERT INTO artifacts(task_id,run_id,name,mime_type,content,checksum,artifact_type,project_id)
-                               VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-        (
-            task["id"],
-            run["id"],
-            output.name,
-            output.mime_type,
-            output.content,
-            digest(output.content),
-            artifact_type,
-            task["project_id"],
-        ),
-    ).fetchone()
+    from . import workspace_artifacts
+
+    artifact = workspace_artifacts.deliver(conn, task, run, output, artifact_type)
     emit(
         conn,
         "artifact.created",

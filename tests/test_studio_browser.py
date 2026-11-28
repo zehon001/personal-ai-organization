@@ -33,7 +33,7 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
             connected=True,
             effective_selection=model,
             models=[model],
-            permissions=["read-only", "workspace-write", "danger-full-access"],
+            permissions=["read-only"],
         )
         monkeypatch.setattr(dsh_agent, "status", lambda _: status)
     assert status.connected and status.effective_selection
@@ -91,16 +91,18 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
         expect(permission).to_have_text("只读")
         permission.click()
         page.screenshot(path=dest / "studio-dsh-permissions.png", animations="disabled")
-        page.get_by_role("option", name=re.compile("^工作区可写")).click()
+        page.get_by_role("option", name=re.compile("^只读")).click()
         page.get_by_role("button", name="保存本分区").click()
         expect(page.get_by_text("已保存本分区", exact=True)).to_be_visible()
         saved = client.get("/api/v1/" + base + "/profile/draft").json()
         assert saved["profile"]["model"]["reasoning_effort"] == "low"
-        assert saved["profile"]["model"]["dsh_permission"] == "workspace-write"
+        assert saved["profile"]["model"]["dsh_permission"] == "read-only"
 
         nav.get_by_role("button", name="工作区", exact=True).click()
         page.get_by_role("button", name="选择目录", exact=True).click()
-        expect(page.get_by_text("工作区目录已保存")).to_be_visible()
+        expect(page.get_by_text("迁移计划已生成")).to_be_visible()
+        page.get_by_role("button", name=re.compile("^应用迁移")).click()
+        expect(page.get_by_text("迁移已核验")).to_be_visible()
         title = page.get_by_role("textbox", name="会话标题")
         title.fill("本机工作区验收")
         title.press("Enter")
@@ -113,7 +115,7 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
         expect(archive).to_be_checked()
         page.get_by_role("button", name="构建工作区").click()
         expect(page.get_by_text("工作区已构建")).to_be_visible()
-        expect(page.get_by_role("heading", name="目录信息")).to_be_visible()
+        expect(page.get_by_text("生效根目录", exact=True)).to_be_visible()
         page.screenshot(path=dest / "studio-workspace.png", animations="disabled")
 
         workspace_endpoint = "/api/v1/" + base + "/workspace"
@@ -121,6 +123,7 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
         assert active.parent == chosen_parent
         state = active / "STATE.md"
         state.write_text("验收进度", encoding="utf-8")
+        state.chmod(0o600)
         page.get_by_role("button", name="重置工作区", exact=True).click()
         reset = page.get_by_role("dialog", name="重置工作区")
         expect(reset).to_be_visible()
@@ -129,7 +132,7 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
         page.get_by_role("button", name="重置工作区", exact=True).click()
         reset.get_by_role("button", name="重置工作区").click()
         expect(page.get_by_text("工作区已重置")).to_be_visible()
-        assert "暂无记录" in state.read_text(encoding="utf-8")
+        assert state.read_text(encoding="utf-8") == "验收进度"
 
         page.set_viewport_size({"width": 390, "height": 844})
         page.reload()
@@ -174,7 +177,7 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
             projection = dsh_agent.call("session/projections", session)["values"]
             assert chat["dsh_model_id"] == chosen.model
             assert projection["permissions"]["currentValue"] == "read-only"
-            assert Path(projection["workingDirectory"]).parts[-3:] == (
+            assert Path(projection["workingDirectory"]).parts[-4:-1] == (
                 "sessions",
                 "chat",
                 chat["id"],

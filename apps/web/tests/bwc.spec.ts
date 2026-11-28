@@ -75,8 +75,8 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   await page.setViewportSize({ width: 1440, height: 950 });
   await page.goto("/#/bots/" + bot.id + "/studio?section=workspace");
   const workspace = page.getByRole("region", { name: "组织工作区" });
-  await workspace.getByText("浏览工作区文件").click();
-  await workspace.getByRole("button", { name: "profile", exact: true }).click();
+  await workspace.getByRole("button", { name: "文件", exact: true }).click();
+  await workspace.getByRole("button", { name: /^identity 目录/ }).click();
   await expect(workspace.getByText(/\.sha256/)).toBeVisible();
   await page.screenshot({ path: reports + "/bot-workspace.png" });
   await page.getByRole("button", { name: /Agent 会话/ }).click();

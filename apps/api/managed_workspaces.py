@@ -4,18 +4,29 @@ import hashlib
 import json
 import os
 import stat
-from contextlib import contextmanager
 from datetime import datetime
-from pathlib import Path
 from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from . import db, dsh_agent
+from . import db
+from . import workspace_domain as domain
+from . import workspace_files as fs
+from .workspace_domain import bot_directory
+from .workspace_domain import resolve_binding as binding
+from .workspace_files import directory, immutable_file
 
-DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 LAYOUT = (
+    ".pao/manifests",
+    ".pao/trash",
+    ".pao/migration-conflicts",
+    "identity",
+    "memory/exports",
+    "skills",
+    "shared/inbox",
+    "shared/reference",
+    "reports",
     "profile",
     "memory-export",
     "knowledge",
@@ -25,15 +36,19 @@ LAYOUT = (
     "artifacts",
     "tmp",
 )
-BROWSABLE = {"profile", "shared"}
-MAX_DEPTH = 12
-MAX_ENTRIES = 8192
-MAX_FILE = 8 * 1024 * 1024
 
 
 class Binding(BaseModel):
     id: UUID
+    configured_parent: str | None
+    absolute_path: str | None
+    generation: int
+    schema_version: int
+    migration_state: str
+    migration_id: UUID | None
+    manifest_hash: str | None
     root_key: str
+    legacy_paths: dict[str, str] = {}
     status: str
     quota_bytes: int
     used_bytes: int
@@ -45,13 +60,6 @@ class FileEntry(BaseModel):
     name: str
     directory: bool
     bytes: int
-
-
-def binding(conn, bot_id):
-    return conn.execute(
-        "SELECT * FROM bot_workspace_bindings WHERE bot_id=%s AND owner_id=%s",
-        (bot_id, db.OWNER),
-    ).fetchone()
 
 
 def lock(conn, bot_id):
@@ -73,116 +81,19 @@ def require_binding(conn, bot_id):
     return result
 
 
-def configured_root():
-    path = Path(os.environ.get("PAO_WORKSPACE_ROOT", dsh_agent.ROOT / "workspaces"))
-    if not path.is_absolute() or path.resolve() != path:
-        raise ValueError("根目录必须使用规范绝对路径")
-    path.mkdir(mode=0o700, exist_ok=True)
-    dsh_agent.private_directory(path)
-    if not os.access(path, os.W_OK | os.X_OK):
-        raise ValueError("根目录不可写")
-    return path
-
-
-@contextmanager
-def directory(parent, parts, *, create=False):
-    fd = os.dup(parent)
-    try:
-        for part in parts:
-            if not part or part in (".", "..") or "/" in part or "\\" in part:
-                raise ValueError("路径无效")
-            if create:
-                try:
-                    os.mkdir(part, mode=0o700, dir_fd=fd)
-                except FileExistsError:
-                    pass
-            child = os.open(part, DIRECTORY, dir_fd=fd)
-            os.close(fd)
-            fd = child
-            info = os.fstat(fd)
-            if info.st_uid != os.getuid() or info.st_mode & 0o077:
-                raise ValueError("目录权限或所有者异常")
-        yield fd
-    finally:
-        os.close(fd)
-
-
-@contextmanager
-def bot_directory(row, *, create=False):
-    root = configured_root()
-    expected = root / "bots" / str(row["bot_id"])
-    if row["absolute_path"] and row["absolute_path"] != str(expected):
-        raise ValueError("工作区位置已变化")
-    fd = os.open(root, DIRECTORY)
-    try:
-        with directory(fd, ("bots", str(row["bot_id"])), create=create) as bot_fd:
-            yield bot_fd, expected
-    finally:
-        os.close(fd)
-
-
 def entries(fd):
     for name in os.listdir(fd):
         info = os.stat(name, dir_fd=fd, follow_symlinks=False)
         folder = stat.S_ISDIR(info.st_mode)
-        if (
-            info.st_uid != os.getuid()
-            or info.st_mode & 0o077
-            or not (
-                folder
-                or (
-                    stat.S_ISREG(info.st_mode)
-                    and info.st_nlink == 1
-                    and info.st_size <= MAX_FILE
-                )
-            )
-        ):
-            raise ValueError("工作区含不允许的文件或链接")
+        fs.exact_name(fd, name)
+        fs.check(info, folder=folder)
         yield FileEntry(
             name=name, directory=folder, bytes=0 if folder else info.st_size
         )
 
 
 def verify_tree(fd, quota):
-    size = count = 0
-
-    def walk(at, depth):
-        nonlocal size, count
-        if depth > MAX_DEPTH:
-            raise ValueError("超出目录深度限制")
-        for item in entries(at):
-            size += item.bytes
-            count += 1
-            if size > quota or count > MAX_ENTRIES:
-                raise ValueError("超出工作区配额")
-            if item.directory:
-                with directory(at, (item.name,)) as child:
-                    walk(child, depth + 1)
-
-    walk(fd, 0)
-    return size
-
-
-def immutable_file(fd, name, data):
-    try:
-        handle = os.open(
-            name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400, dir_fd=fd
-        )
-    except FileExistsError:
-        handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
-        with os.fdopen(handle, "rb") as saved:
-            info = os.fstat(saved.fileno())
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_nlink != 1
-                or info.st_uid != os.getuid()
-                or info.st_mode & 0o277
-                or saved.read(len(data) + 1) != data
-            ):
-                raise ValueError("快照完整性校验失败")
-    else:
-        with os.fdopen(handle, "wb") as saved:
-            saved.write(data)
+    return sum(entry["bytes"] for entry in fs.scan(fd, quota).values())
 
 
 def profile_snapshot(conn, fd, bot):
@@ -198,7 +109,7 @@ def profile_snapshot(conn, fd, bot):
     inspect_content(serialized)
     content = serialized.encode()
     name = f"v{row['version_number']}-{row['id']}.json"
-    with directory(fd, ("profile",)) as profiles:
+    with directory(fd, ("identity",)) as profiles:
         immutable_file(profiles, name, content)
         immutable_file(
             profiles, name + ".sha256", hashlib.sha256(content).hexdigest().encode()
@@ -214,6 +125,32 @@ def reconcile(conn, bot_id, *, repair=False):
         "paused",
     ):
         return row
+    for current in conn.execute(
+        """SELECT id,working_directory FROM agent_sessions
+                WHERE bot_id=%s AND closed_at IS NULL AND native_workspace_id IS NOT NULL
+                AND lease_id IS NULL AND status IN ('ready','idle')""",
+        (bot_id,),
+    ):
+        try:
+            with fs.absolute_directory(current["working_directory"]) as at:
+                fs.check(os.fstat(at), folder=True)
+        except (ValueError, OSError):
+            conn.execute(
+                """UPDATE agent_sessions SET status='needs_reset',failure_code='scope-changed',
+                         failure_summary='原会话目录已失效，请显式重置上下文' WHERE id=%s""",
+                (current["id"],),
+            )
+    if row["migration_state"] != "current":
+        return row
+    if row["absolute_path"] is None and any(
+        os.path.lexists(path) for path in domain.legacy_studio(conn, bot_id).values()
+    ):
+        # An older installation may have created Studio data before its first organization binding.
+        conn.execute(
+            "UPDATE bot_workspace_bindings SET schema_version=1,migration_state='required' WHERE id=%s",
+            (row["id"],),
+        )
+        return binding(conn, bot_id)
     create = row["absolute_path"] is None or repair
     path, used, failure = row["absolute_path"], row["used_bytes"], None
     try:
@@ -251,47 +188,25 @@ def reconcile_due(conn):
         reconcile(conn, row["bot_id"])
 
 
-def execution_directory(conn, bot_id, project, kind, ident):
-    db.authorize_project(conn, project, bot_id)
+def execution_directory(conn, bot_id, project, kind, ident, epoch=None):
+    if project is not None or kind != "sandbox":
+        db.authorize_project(conn, project, bot_id)
     row = reconcile(conn, bot_id)
-    if row["status"] != "ready" or kind not in ("chat", "task"):
-        raise HTTPException(409, "工作区未就绪")
+    domain.writable(row)
+    if kind not in ("chat", "task", "sandbox"):
+        raise HTTPException(422, "无效的执行目录类型")
     parts = ("sessions", kind, str(UUID(str(ident))))
+    if epoch is not None:
+        parts += (str(UUID(str(epoch))),)
     with bot_directory(row) as (fd, path), directory(fd, parts, create=True) as at:
+        for child in ("input", "output", "tmp"):
+            with directory(at, (child,), create=True):
+                pass
         try:
-            state = os.open(
-                "STATE.md",
-                os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL,
-                0o600,
-                dir_fd=at,
-            )
+            fs.publish(at, "STATE.md", "# 工作进度\n".encode())
         except FileExistsError:
-            pass
-        else:
-            with os.fdopen(state, "w") as stream:
-                stream.write("# 工作进度\n")
+            fs.regular(at, "STATE.md")
         return row, str(path.joinpath(*parts))
-
-
-def files(conn, bot_id, path):
-    row = require_binding(conn, bot_id)
-    if not row["absolute_path"]:
-        raise HTTPException(409, "工作区尚未建立")
-    parts = path.split("/") if path else []
-    if parts and (
-        parts[0] not in BROWSABLE
-        or len(parts) > MAX_DEPTH
-        or any(p in ("", ".", "..") or "\\" in p or "\x00" in p for p in parts)
-    ):
-        raise HTTPException(403, "该路径未开放浏览")
-    try:
-        with bot_directory(row) as (fd, _), directory(fd, parts) as at:
-            return sorted(
-                (x for x in entries(at) if parts or x.name in BROWSABLE),
-                key=lambda x: x.name,
-            )
-    except (ValueError, OSError, HTTPException):
-        raise HTTPException(409, "文件目录不可用") from None
 
 
 def archive(conn, bot_id):
@@ -327,6 +242,8 @@ class CleanupResult(BaseModel):
 def cleanup(conn, bot_id, apply):
     """Only the tmp subtree is disposable. Session directories, artifacts and the binding remain durable."""
     row = require_binding(conn, bot_id)
+    if row["migration_state"] != "current":
+        raise HTTPException(409, "旧工作区按只读保留")
     if not conn.execute(
         """SELECT 1 FROM bot_workspace_bindings WHERE id=%s AND status='archived'
         AND archived_at+make_interval(days=>retention_days)<=now()""",

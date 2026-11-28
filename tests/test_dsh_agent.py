@@ -159,7 +159,7 @@ def test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox(
         provider_connection_id=provider["id"],
         model_profile_id=specific["id"],
         reasoning_effort="low",
-        dsh_permission="workspace-write",
+        dsh_permission="read-only",
     )
     profile["runtime"].update(
         runtime_adapter_id=dsh_agent.ADAPTER, runtime_profile_id=dsh_agent.RUNTIME
@@ -182,7 +182,7 @@ def test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox(
     preview = run_native.call_args.args[0]
     assert preview["selection"]["model"] == "local-alternative"
     assert preview["selection"]["reasoning"] == "low"
-    assert preview["permission"] == "workspace-write"
+    assert preview["permission"] == "read-only"
     assert preview["follow_default"] is False
     assert preview["project_id"] == "_pao-profile-sandbox"
     assert run_native.call_count == 1
@@ -217,12 +217,15 @@ def test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox(
     assert run_native.call_args.args[0]["follow_default"] is False
 
 
-def test_native_workspace_and_permission_are_verified(client, monkeypatch):
+def test_native_workspace_and_permission_are_verified(client, monkeypatch, tmp_path):
+    directory = tmp_path.resolve() / "project"
+    directory.mkdir(mode=0o700)
+    other = str(tmp_path.resolve() / "other")
     monkeypatch.setattr(
         dsh_agent,
         "workspace",
         lambda project: {
-            "path": "/dsh/project",
+            "path": str(directory),
             "workspaceId": project,
             "sessionIds": ["session-pao-case"],
         },
@@ -230,17 +233,18 @@ def test_native_workspace_and_permission_are_verified(client, monkeypatch):
     result = {
         "kind": "sequenced",
         "values": {
-            "workingDirectory": "/dsh/other",
+            "workingDirectory": other,
             "permissions": {"currentValue": "read-only"},
         },
     }
     native = Mock(return_value=result)
     monkeypatch.setattr(dsh_agent, "call", native)
     for path, permission in [
-        ("/dsh/other", "read-only"),
-        ("/dsh/project", "danger-full-access"),
+        (other, "read-only"),
+        (str(directory), "danger-full-access"),
     ]:
         result["values"] = {
+            "agentPreset": "pao-chat",
             "workingDirectory": path,
             "permissions": {"currentValue": permission},
         }
@@ -280,12 +284,12 @@ def test_native_turn_archives_after_reply_with_selected_permission(monkeypatch):
         "project_id": "dolphin",
         "selection": {"model": "model", "provider": "provider", "reasoning": "high"},
         "follow_default_reasoning": False,
-        "permission": "workspace-write",
+        "permission": "read-only",
         "archive_after_run": True,
     }
     prompt = [{"content": "测试配置"}, {"content": "测试消息"}]
     assert dsh_agent.native_turn(config, "request", prompt, lambda: True) == ("回复", 3)
-    assert ensure.call_args.kwargs["permission"] == "workspace-write"
+    assert ensure.call_args.kwargs["permission"] == "read-only"
     assert ensure.call_args.kwargs["directory"] == "/private/scratch"
     assert [call.args[0] for call in mock_call.call_args_list] == [
         "session/prompt",
@@ -294,7 +298,7 @@ def test_native_turn_archives_after_reply_with_selected_permission(monkeypatch):
     ]
     sent = mock_call.call_args_list[0].args[1]
     assert sent["selection"]["reasoning"] == "high"
-    assert sent["permission"] == "workspace-write"
+    assert sent["permission"] == "read-only"
     assert sent["followDefaultReasoning"] is False
 
 

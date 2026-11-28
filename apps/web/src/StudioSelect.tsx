@@ -10,6 +10,7 @@ export function StudioSelect({
   options,
   value,
   invalid,
+  placeholder = "请选择",
   disabled,
   onChange,
 }: {
@@ -17,7 +18,8 @@ export function StudioSelect({
   label: string;
   options: StudioOption[];
   value: string;
-  invalid: boolean;
+  invalid?: boolean;
+  placeholder?: string;
   disabled?: boolean;
   onChange: (value: string) => void;
 }) {
@@ -133,7 +135,7 @@ export function StudioSelect({
         onBlur={() => setMenu(null)}
         onKeyDown={onKeyDown}
       >
-        <span>{options[selected]?.[1] ?? "请选择"}</span>
+        <span>{options[selected]?.[1] ?? placeholder}</span>
         <ChevronDown size={13} aria-hidden="true" />
       </button>
       {menu && (

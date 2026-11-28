@@ -1,6 +1,6 @@
 """Native runtime port. Only the scoped local Desktop bridge may drive a DSH agent."""
 
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel
 
@@ -14,6 +14,7 @@ class Capabilities(BaseModel):
     streaming_granularity: str = "turn_events"
     supports_resume: bool = True
     supports_interrupt: bool = True
+    agent_file_tools: Literal["unsupported"] = "unsupported"
     supports_tool_events: bool = False
     supports_permission_mode: bool = True
     supports_approval_policy: bool = False
