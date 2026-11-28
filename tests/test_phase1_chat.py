@@ -153,7 +153,15 @@ def test_mentions_are_directed_and_acl_audited(client):
         target["id"],
         second["id"],
     }
-    assert all(m["invocation"]["status"] == "completed" for m in rows[1:])
+    assert {m["sender_id"]: m["invocation"]["status"] for m in rows[1:]} == {
+        target["id"]: "queued",
+        second["id"]: "completed",
+    }
+    reply_id, _ = text_runtime.claim(compatible=True)
+    assert text_runtime.checkpoint(reply_id, "completed", "多接收者单元测试回执", 2)
+    assert all(
+        m["invocation"]["status"] == "completed" for m in messages(client, chat)[1:]
+    )
     command(
         client,
         f"bots/{target['id']}/lifecycle",
@@ -257,7 +265,7 @@ def test_independent_partial_failure_and_same_message_retry(client, desktop_dsh)
         client,
         chat,
         content_json=[
-            {"type": "text", "text": "合成的两 Bot 回复测试"},
+            {"type": "text", "text": "最近报表"},
             {"type": "mention", "bot_id": helper["id"]},
             {"type": "mention", "bot_id": reporter["id"]},
         ],
@@ -278,7 +286,7 @@ def test_independent_partial_failure_and_same_message_retry(client, desktop_dsh)
         and retried.json()["invocation"]["attempt"] == 2
     )
     msg, prompt = text_runtime.claim(compatible=True)
-    assert "合成的两 Bot 回复测试" in str(prompt)
+    assert "最近报表" in str(prompt)
     assert text_runtime.checkpoint(msg, "completed", "已恢复", 2)
     assert [row["delivery_status"] for row in messages(client, chat)] == [
         "sent",

@@ -39,7 +39,9 @@ test("页面切换和数据模式切换共享深色主题", async ({ page }) => 
     await link.click();
     await expect(link).toHaveAttribute("aria-current", "page");
     await expect(link).toHaveCSS("color", "rgb(91, 140, 255)");
-    await expect(page.locator(".page-" + route + " h1")).toBeVisible();
+    await expect(
+      page.locator(".page-" + route + " .page-title h1"),
+    ).toBeVisible();
     await assertDark();
   }
   for (const entry of await primary.getByRole("link").allTextContents()) {

@@ -125,6 +125,7 @@ class Conversation(BaseModel):
     project_id: str
     profile_version_id: UUID | None = None
     latest_message: str | None = None
+    agent_state: str | None = None
     dsh_workspace_id: str | None = None
     dsh_session_id: str | None = None
     dsh_model_id: str | None = Field(
@@ -168,6 +169,8 @@ class MessageCreate(Input):
 
 
 class InvocationView(BaseModel):
+    agent_invocation_id: UUID | None = None
+    outcome_certainty: str | None = None
     id: UUID
     bot_id: UUID
     bot_name: str
@@ -178,6 +181,8 @@ class InvocationView(BaseModel):
 
 
 class Message(BaseModel):
+    assistant_message_ids: list[UUID] = Field(default_factory=list)
+    invocation_ids: list[UUID] = Field(default_factory=list)
     id: UUID
     conversation_id: UUID
     sequence: int
@@ -240,11 +245,13 @@ class RequestView(BaseModel):
 
 
 class FromQuote(Input):
+    execution_mode: Literal["demo_receipt", "dsh_agent"] = "demo_receipt"
     title: Short | None = None
     objective: Text | None = None
 
 
 class TaskCreate(Input):
+    execution_mode: Literal["demo_receipt", "dsh_agent"] = "demo_receipt"
     input_question: Text | None = None
     approval_id: UUID | None = None
     request_id: UUID
@@ -260,7 +267,9 @@ class TaskCreate(Input):
 
 
 class TaskView(BaseModel):
-    execution_mode: Literal["demo_receipt", "local_readonly"] = "demo_receipt"
+    execution_mode: Literal["demo_receipt", "local_readonly", "dsh_agent"] = (
+        "demo_receipt"
+    )
     id: UUID
     request_id: UUID
     assignee_bot_id: UUID

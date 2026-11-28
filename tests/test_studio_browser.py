@@ -63,9 +63,11 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
         page.goto(url + "/#/" + base + "/studio?section=model")
         expect(page.get_by_text("DSHAgent 已连接", exact=True)).to_be_visible()
         nav = page.get_by_role("navigation", name="Bot 配置分区")
-        assert nav.get_by_role("button").all_text_contents()[:3] == [
+        assert nav.get_by_role("button").all_text_contents()[:5] == [
             "模型",
             "工作区",
+            "Agent 会话",
+            "运行绑定",
             "运行时",
         ]
         expect(page.get_by_label("推理超时（秒）")).to_have_count(0)
@@ -106,7 +108,7 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
         reuse = page.get_by_role("switch", name="复用会话")
         reuse.click()
         expect(reuse).not_to_be_checked()
-        archive = page.get_by_role("switch", name="执行完毕删除会话")
+        archive = page.get_by_role("switch", name="执行完毕归档会话")
         archive.click()
         expect(archive).to_be_checked()
         page.get_by_role("button", name="构建工作区").click()
@@ -171,8 +173,12 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
         try:
             projection = dsh_agent.call("session/projections", session)["values"]
             assert chat["dsh_model_id"] == chosen.model
-            assert projection["permissions"]["currentValue"] == "workspace-write"
-            assert Path(projection["workingDirectory"]).parent == active
+            assert projection["permissions"]["currentValue"] == "read-only"
+            assert Path(projection["workingDirectory"]).parts[-3:] == (
+                "sessions",
+                "chat",
+                chat["id"],
+            )
             assert projection.get("title") == "本机工作区验收"
         finally:
             assert dsh_agent.call("session/archive", session)["archived"]

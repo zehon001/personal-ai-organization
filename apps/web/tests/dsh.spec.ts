@@ -92,9 +92,7 @@ test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, req
       })
       .toBe("completed");
     expect((await history()).at(-1)?.content.runtime).toBe("dsh");
-    await expect(
-      main.getByText("DSH · 候选回复", { exact: true }),
-    ).toBeVisible();
+    await expect(main.getByText("DSH Agent", { exact: true })).toBeVisible();
     await expect(
       main.locator(".message.bot").last().getByText("已完成", { exact: true }),
     ).toBeVisible();
@@ -166,9 +164,9 @@ test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, req
       .getByRole("textbox", { name: "Thread 消息" })
       .fill("请用一句话解释彩虹为什么出现在下雨后。");
     await thread.getByRole("button", { name: "发送 Thread 消息" }).click();
-    await expect(
-      thread.getByText("DSH · 候选回复", { exact: true }),
-    ).toBeVisible({ timeout: 25_000 });
+    await expect(thread.getByText("DSH Agent", { exact: true })).toBeVisible({
+      timeout: 25_000,
+    });
     await expect
       .poll(
         async () =>
@@ -244,7 +242,7 @@ test("Bot Studio 选择的 DSH 模型应用到沙盒和新会话", async ({
   ).toBeVisible();
   await expect(
     page.getByRole("navigation", { name: "Bot 配置分区" }).getByRole("button"),
-  ).toHaveCount(7);
+  ).toHaveCount(9);
   await expect(
     page.getByRole("combobox", { name: "平台", exact: true }),
   ).toHaveText("DSH（DeepSeek Harness）");

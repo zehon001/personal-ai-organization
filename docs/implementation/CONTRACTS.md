@@ -101,3 +101,17 @@ DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-a
 ## Bot & Chat Phase 1
 
 旧 Profile 写入、历史和回滚 API 继续支持 V1 客户端。Studio 通过版本化 Profile、独立 Draft、字段级校验和发布接口保存 V2。旧 `{text}` 仍可发送；消息新增 `content_json`、客户端消息 ID、引用与 Thread 指针，以及调用状态。图片走独立 multipart 和授权下载。路由和载荷以本目录 OpenAPI 快照为准，历史兼容与 ACL 见 [Phase 1 决策](../phase-1-bot-chat/DECISIONS.md)。
+
+## BWC 运行契约
+
+|对象|当前契约|
+|---|---|
+|传输与权限|桌面 DSH 通过私有 Unix socket，原生 preset 固定为 `pao-chat`，组织 Agent 固定 `read-only`。原生工具白名单为空。CLI 兼容性按 D18 单列。|
+|工作区|迁移 086 保存成员、Owner、逻辑根、规范绝对路径、配额与状态。文件浏览使用服务端限定的逻辑根。归档保留数据；临时清理默认预览，仅清理结束保留期且无会话、任务、产物引用的 `tmp` 文件。|
+|会话|迁移 087 保存 Chat 或 Task Run 的单一主绑定、固定模型和权限。历史绑定和运行事件不可修改。关闭先提交组织记录，Worker 幂等执行原生归档，失败时重试。归档后的新会话采用独立原生 ID。|
+|消息与游标|POST 消息返回用户消息、`assistant_message_ids` 和 `invocation_ids`。消息序列用于分页，Outbox cursor 用于断线续传。桌面交付轮次事件、最终文本和输出 token 数。|
+|报表聊天|内置 `dolphin-reporter` 的混合策略把「最近报表」「最新报表」交给当前项目的报表服务，Invocation 记录 `builtin.service`。普通提问由桌面 DSH 生成，消息记录 `runtime=dsh` 并关联 Agent Invocation。模型不可用时保留失败状态。|
+|上下文重置|`POST /conversations/{id}/reset-agent-context` 校验固定版本和当前发布版本的项目授权。新的 Agent 上下文使用当前发布版本，已有消息保留原始内容与来源。|
+|结果与恢复|Worker 在外部派发前持久化请求 ID。重启读取对应轮次终态，无法判定时记录 `unknown_outcome`。显式停止和尝试编号共同封锁迟到结果。|
+|任务|迁移 088 的 `dsh_agent` 使用独立 Task Session 与目录，引用创建保留消息和 Request 关系。产物类型为 `agent_response`，来源为 `dsh-desktop`。DEMO 和现有固定服务沿用原契约。|
+|来源与预算|运行目录涵盖 DSH Agent、Local Text、内置服务与 DEMO。每轮接收字符数与已报告输出 token 各限 12,000，超过任一上限保存失败终态与已报告用量。桌面输入不提供硬性推理 token 上限。桌面账户模式的 `max_cost: null` 表示原生服务未提供计价。设置硬性货币限额后组织拒绝派发。|

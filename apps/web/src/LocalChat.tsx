@@ -1,3 +1,4 @@
+import { ChatAgentContext, type LinkedTask } from "./AgentPanels";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
@@ -17,7 +18,6 @@ import {
 import {
   api,
   DSH_DEFAULT_MODEL,
-  dshPermissionNames,
   dshReady,
   useData,
   type Conv,
@@ -103,9 +103,6 @@ export default function LocalChat({
     (model) => model.profile_id === modelRef,
   );
   const nativeReady = dshReady(dsh.data, modelRef);
-  const formPermission = asValues(
-    formProfile.data?.profile.model,
-  ).dsh_permission;
   const projects = useData<{ id: string; title: string }[]>(
     adding && formBot ? "projects?bot_id=" + formBot.id : "",
   );
@@ -118,7 +115,6 @@ export default function LocalChat({
       : "",
   );
   const part = pinned.data?.profile;
-  const pinnedPermission = asValues(part?.model).dsh_permission;
   const botName = String(
     asValues(part?.appearance).display_label || bot?.display_name || "",
   );
@@ -137,14 +133,7 @@ export default function LocalChat({
   }
   async function create(e: FormEvent) {
     e.preventDefault();
-    if (
-      !formBot ||
-      !formProfile.data ||
-      !scope ||
-      !title.trim() ||
-      saving ||
-      !nativeReady
-    )
+    if (!formBot || !formProfile.data || !scope || !title.trim() || saving)
       return;
     setSaving(true);
     setProblem("");
@@ -172,7 +161,7 @@ export default function LocalChat({
   }
   return (
     <div className="phase-chat-page">
-      <Heading title="聊天" sub="在 DSH 项目会话中与 Bot 交流。">
+      <Heading title="聊天" sub="在所选项目中与 Bot 交流。">
         <div className="actions">
           <Action to={"bots/new/studio?return=chat"} icon={BotIcon}>
             新建 Bot
@@ -258,9 +247,7 @@ export default function LocalChat({
             </label>
             <p className="chat-create-hint" role="status">
               {nativeReady
-                ? formPermission === "read-only" || formPermission === undefined
-                  ? "在 DSH 项目工作区创建只读会话。"
-                  : "在 DSH 项目工作区创建会话，权限由 Bot 模型设置决定。"
+                ? "在 DSH 项目工作区创建只读会话。"
                 : dsh.data?.message ||
                   dsh.error?.message ||
                   (dsh.data
@@ -312,8 +299,7 @@ export default function LocalChat({
                   !formBot ||
                   !formProfile.data ||
                   !scope ||
-                  !title.trim() ||
-                  !nativeReady
+                  !title.trim()
                 }
               >
                 创建会话
@@ -473,47 +459,16 @@ export default function LocalChat({
                 <Info label="Profile 版本">
                   {pinned.data ? "v" + pinned.data.version_number : "—"}
                 </Info>
-                <Info label="模型">
-                  {selected.dsh_model_id ??
-                    String(
-                      asValues(part?.model).model_profile_id ?? "固定业务服务",
-                    )}
-                </Info>
-                <Info label="Runtime">
-                  {selected.dsh_session_id
-                    ? "DSHAgent"
-                    : String(asValues(part?.runtime).runtime_adapter_id ?? "—")}
-                </Info>
-                {selected.dsh_session_id && (
-                  <>
-                    <Info label="工作区权限">
-                      {pinnedPermission === null
-                        ? "跟随 DSH 默认"
-                        : typeof pinnedPermission === "string"
-                          ? (dshPermissionNames[pinnedPermission] ??
-                            pinnedPermission)
-                          : "只读"}
-                    </Info>
-                    <Info label="DSH 会话">
-                      <code title={selected.dsh_session_id}>
-                        {selected.dsh_session_id.slice(0, 20)}…
-                      </code>
-                    </Info>
-                  </>
-                )}
                 <Info label="职责">
                   {asList(asValues(part?.role).responsibilities).join("、") ||
                     "—"}
                 </Info>
-                <Info label="工具">
-                  {selected.dsh_session_id
-                    ? "无已启用工具"
-                    : asList(part?.tools)
-                        .filter((t) => asValues(t).enabled)
-                        .map((t) => asValues(t).tool_id)
-                        .join("、") || "无已启用工具"}
-                </Info>
               </dl>
+              <ChatAgentContext
+                key={selected.id}
+                conv={selected}
+                onChange={conversations.refresh}
+              />
             </aside>
           )}
         </div>
@@ -682,6 +637,13 @@ function MessagesWorkspace({
   const archivedConversation = conv.status === "archived";
   const archive =
     archivedConversation || ["retired", "archived"].includes(bot.lifecycle);
+  const linked = useData<LinkedTask[]>(
+    "conversations/" + conv.id + "/linked-tasks",
+    4000,
+  );
+  const linkedIds = Object.fromEntries(
+    (linked.data ?? []).map((t) => [t.source_message_id, t.id]),
+  );
   const map = new Map((messages.data ?? []).map((m) => [m.id, m]));
   const main = messages.data?.filter((m) => !m.thread_id);
   const discussion = messages.data?.filter((m) => m.thread_id === topicId);
@@ -823,14 +785,20 @@ function MessagesWorkspace({
         )}
         {(invocation || state) && (
           <div className="model-state">
-            {m.content.source === "local_model" &&
-              m.content.show_model_badge !== false && (
-                <Tag tone="violet">
-                  {m.content.runtime === "dsh"
-                    ? "DSH · 候选回复"
-                    : "本地模型 · 候选回复"}
-                </Tag>
-              )}
+            <Tag tone={m.content.runtime === "dsh" ? "violet" : "blue"}>
+              {m.content.runtime === "dsh"
+                ? "DSH Agent"
+                : m.content.source === "local_model"
+                  ? "Local Text"
+                  : m.content.source === "DEMO"
+                    ? "DEMO"
+                    : invocation?.status === "failed"
+                      ? "系统状态"
+                      : "Deterministic Service"}
+            </Tag>
+            {invocation?.outcome_certainty === "unknown" && (
+              <strong>结果待核验</strong>
+            )}
             {(m.content.report_progress !== false ||
               state === "failed" ||
               invocation?.status === "failed") && (
@@ -869,6 +837,7 @@ function MessagesWorkspace({
               )}
             {invocation &&
               ["failed", "cancelled"].includes(invocation.status) &&
+              invocation.outcome_certainty !== "unknown" &&
               !archive && (
                 <button
                   type="button"
@@ -921,8 +890,11 @@ function MessagesWorkspace({
           )}
           {owner &&
             m.content.text &&
-            (created[m.id] ? (
-              <a className="more" href={href("tasks/" + created[m.id])}>
+            ((created[m.id] ?? linkedIds[m.id]) ? (
+              <a
+                className="more"
+                href={href("tasks/" + (created[m.id] ?? linkedIds[m.id]))}
+              >
                 查看关联任务 <ArrowRight size={14} />
               </a>
             ) : (
@@ -938,6 +910,7 @@ function MessagesWorkspace({
                         {
                           title: m.content.text?.slice(0, 80),
                           objective: m.content.text,
+                          execution_mode: "dsh_agent",
                         },
                         "console-quote-" + m.id,
                       );
@@ -968,7 +941,9 @@ function MessagesWorkspace({
           <div className="grow">
             <div className="chat-bot-heading">
               <strong>{botName}</strong>
-              {conv.dsh_session_id && <Tag tone="blue">DSHAgent</Tag>}
+              {conv.agent_state === "runtime_unavailable" && (
+                <Tag tone="amber">DSH 暂不可用</Tag>
+              )}
               {archivedConversation && <Tag>已归档</Tag>}
             </div>
             <small title={bot.description}>

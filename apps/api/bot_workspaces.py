@@ -16,7 +16,7 @@ from tempfile import NamedTemporaryFile
 from fastapi import HTTPException
 from pydantic import Field
 
-from . import bot_studio, db, dsh_agent
+from . import bot_studio, db, dsh_agent, managed_workspaces
 from . import models as m
 
 ROOT = dsh_agent.ROOT / "bot-workspaces"
@@ -35,6 +35,7 @@ class WorkspaceSettings(m.Input):
 
 
 class WorkspaceView(WorkspaceSettings):
+    binding: managed_workspaces.Binding | None = None
     active_directory: str
     default_directory: str
     built_at: datetime | None
@@ -91,6 +92,7 @@ def view(conn, bot_id):
     active, default = directories(bot_id, settings)
     return WorkspaceView(
         **{name: settings[name] for name in WorkspaceSettings.model_fields},
+        binding=managed_workspaces.binding(conn, bot_id),
         active_directory=str(active),
         default_directory=str(default),
         built_at=settings["built_at"],
@@ -373,8 +375,10 @@ def record_run(bot_id, config, outcome):
     if not path:
         return
     try:
-        with db.transaction() as conn:
+        with db.command() as conn:
             lock(conn, bot_id)
+            if config.get("managed"):
+                managed_workspaces.lock(conn, bot_id)
             if stored(conn, bot_id)["generation"] != config["workspace_generation"]:
                 return
             directory = Path(path)

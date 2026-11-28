@@ -11,9 +11,9 @@ from pydantic import ValidationError
 
 from apps.extensions import automation, growth
 
-from . import core, gates
-from .db import authorize_project, emit, transaction
-from .runtime import adapter, demo_receipt, digest, snapshot
+from . import agent_sessions, core, gates, task_agent
+from .db import authorize_project, command, transaction
+from .runtime import adapter, deliver_output, demo_receipt, snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,12 @@ def claim_one():
                 )
             ]
         try:
-            binding = automation.bind_snapshot(conn, task, envelope)
+            config = None
+            if task["execution_mode"] == "dsh_agent":
+                config = task_agent.plan(conn, task, bot, envelope, run_id)
+                binding = ("dsh-desktop", f"session-pao-{run_id}")
+            else:
+                binding = automation.bind_snapshot(conn, task, envelope)
         except HTTPException as error:
             core.change_status(
                 conn, task, "blocked", "worker", reason=str(error.detail)
@@ -90,16 +95,20 @@ def claim_one():
             ),
         )
         conn.execute("UPDATE tasks SET attempt=%s WHERE id=%s", (attempt, task["id"]))
+        if config:
+            task_agent.register(conn, task, bot, envelope, run_id, config, attempt)
         running = core.change_status(conn, task, "running", "worker")
         gates.refresh(conn, running)
         return True
 
 
 def finish_one():
+    if task_agent.finish_one():
+        return True
     with transaction() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(71305)")
         task = conn.execute(
-            "SELECT * FROM tasks WHERE status='running' ORDER BY updated_at,id LIMIT 1 FOR UPDATE SKIP LOCKED"
+            "SELECT * FROM tasks WHERE status='running' AND execution_mode<>'dsh_agent' ORDER BY updated_at,id LIMIT 1 FOR UPDATE SKIP LOCKED"
         ).fetchone()
         if not task:
             return False
@@ -137,62 +146,14 @@ def finish_one():
                 elapsed = time.monotonic() - started
                 if elapsed > run["input_snapshot"]["budget"]["max_runtime_seconds"]:
                     raise TimeoutError("超出运行预算")
-                artifact = conn.execute(
-                    """INSERT INTO artifacts(task_id,run_id,name,mime_type,content,checksum,artifact_type,project_id)
-                                           VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                    (
-                        task["id"],
-                        run["id"],
-                        output.name,
-                        output.mime_type,
-                        output.content,
-                        digest(output.content),
-                        "source_excerpt" if builtin else "demo_receipt",
-                        task["project_id"],
-                    ),
-                ).fetchone()
-                emit(
+                deliver_output(
                     conn,
-                    "artifact.created",
-                    "task",
-                    task["id"],
-                    project=task["project_id"],
-                    actor="worker",
-                    correlation=task["request_id"],
-                    payload={"artifact_id": artifact["id"], "source": output.source},
-                )
-                evidence = conn.execute(
-                    """INSERT INTO run_evidence(task_id,artifact_id,project_id,source_type,source_ref,source_checksum,artifact_checksum,verification_status)
-                                        VALUES(%s,%s,%s,%s,%s,%s,%s,'verified_local') RETURNING id""",
-                    (
-                        task["id"],
-                        artifact["id"],
-                        task["project_id"],
-                        run["runtime_adapter"],
-                        str(output.source_id)
-                        if builtin
-                        else run["runtime_session_ref"],
-                        output.source_digest if builtin else None,
-                        digest(output.content),
-                    ),
-                ).fetchone()
-                emit(
-                    conn,
-                    "evidence.created",
-                    "task",
-                    task["id"],
-                    project=task["project_id"],
-                    actor="worker",
-                    correlation=task["request_id"],
-                    payload={
-                        "evidence_id": evidence["id"],
-                        "artifact_id": artifact["id"],
-                        "runtime": run["runtime_adapter"],
-                        "artifact_checksum": digest(output.content),
-                        "source_ref": str(output.source_id)
-                        if builtin
-                        else run["runtime_session_ref"],
-                    },
+                    task,
+                    run,
+                    output,
+                    "source_excerpt" if builtin else "demo_receipt",
+                    str(output.source_id) if builtin else run["runtime_session_ref"],
+                    output.source_digest if builtin else None,
                 )
                 if not builtin:
                     adapter.close_session(run["runtime_session_ref"])
@@ -263,20 +224,35 @@ def deliver_events():
 
 def main():
     from .main import initialize
+    from .managed_workspaces import reconcile_due
 
     initialize()
+    checked = 0.0
     while True:
         try:
-            with transaction() as conn:
+            with command() as conn:
                 conn.execute("""INSERT INTO worker_liveness(name,last_seen) VALUES('task-worker',now()) ON CONFLICT(name)
                                 DO UPDATE SET last_seen=EXCLUDED.last_seen WHERE worker_liveness.last_seen < now()-interval '10 seconds'""")
+                if time.monotonic() - checked >= 15:
+                    reconcile_due(conn)
+                    checked = time.monotonic()
                 triggered = automation.tick(conn)
                 resumed = gates.resume_waiting(conn)
                 reviewed = growth.tick(conn)
+            with command() as conn:
+                archived = agent_sessions.deliver_archive(conn)
             work = finish_one()
             claimed = claim_one()
             delivered = deliver_events()
-            if not (reviewed or resumed or triggered or work or claimed or delivered):
+            if not (
+                archived
+                or reviewed
+                or resumed
+                or triggered
+                or work
+                or claimed
+                or delivered
+            ):
                 time.sleep(1)
         except KeyboardInterrupt:
             return

@@ -18,6 +18,13 @@
     "bot_id": {"$ref": "#/$defs/id"},
     "profile_version_id": {"$ref": "#/$defs/id"},
     "workspace_id": {"$ref": "#/$defs/id"},
+    "agent_session_id": {"$ref": "#/$defs/id"},
+    "runtime_binding_version_id": {"$ref": "#/$defs/id"},
+    "working_scope": {"type":"string","pattern":"^sessions/task/[a-f0-9-]{36}$"},
+    "model": {"type":"object","required":["provider","model"],"additionalProperties":false,
+              "properties":{"provider":{"$ref":"#/$defs/text"},"model":{"$ref":"#/$defs/text"},"reasoning":{"type":["string","null"]}}},
+    "permission_snapshot": {"type":"object","required":["preset","permission","allowed_tools","file_access","project_mounts","external_write"],
+              "properties":{"preset":{"const":"pao-chat"},"permission":{"const":"read-only"},"allowed_tools":{"const":[]},"file_access":{"const":false},"project_mounts":{"const":[]},"external_write":{"const":false}},"additionalProperties":false},
     "context_snapshot_id": {"$ref": "#/$defs/id"},
     "idempotency_key": {"$ref": "#/$defs/text"},
     "objective": {"$ref": "#/$defs/text"},
@@ -44,7 +51,8 @@
         "max_tokens": {"type": "integer", "minimum": 0},
         "max_tool_calls": {"type": "integer", "minimum": 0},
         "max_runtime_seconds": {"type": "integer", "exclusiveMinimum": 0},
-        "max_cost": {"type": "number", "minimum": 0}
+        "max_cost": {"type": ["number","null"], "minimum": 0},
+        "max_invocations":{"const":1},"billing_mode":{"const":"desktop_account"}
       }
     },
     "memory_refs": {"$ref": "#/$defs/id_list"},
@@ -52,6 +60,7 @@
     "skill_version_ids": {"$ref": "#/$defs/id_list"},
     "output_contract": {"type": "object", "minProperties": 1}
   },
+  "allOf":[{"if":{"required":["agent_session_id"]},"then":{"required":["runtime_binding_version_id","working_scope","model","permission_snapshot"],"properties":{"budget":{"required":["billing_mode","max_invocations"]}}},"else":{"properties":{"budget":{"properties":{"max_cost":{"type":"number"}}}}}}],
   "$defs": {
     "id": {"type": "string", "format": "uuid"},
     "text": {"type": "string", "minLength": 1, "pattern": "\\S"},

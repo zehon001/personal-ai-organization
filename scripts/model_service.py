@@ -8,7 +8,7 @@ import psycopg
 from apps.api import chat_images, db
 from apps.api.main import initialize
 from apps.extensions import sandbox
-from apps.extensions.text_runtime import claim, generate
+from apps.extensions.text_runtime import claim, generate, recover_native_jobs
 
 
 def main():
@@ -16,15 +16,15 @@ def main():
     with psycopg.connect(db.dsn(), autocommit=True) as lock:
         if not lock.execute("SELECT pg_try_advisory_lock(71314)").fetchone()[0]:
             sys.exit("DSH 对话 Worker 已在运行")
-        lock.execute("""UPDATE text_jobs j SET status='queued' FROM chat_invocations i
-                     WHERE j.invocation_id=i.id AND j.status='generating'
-                     AND i.runtime_snapshot->>'runtime_adapter_id'='dsh'""")
-        lock.execute("""UPDATE profile_sandbox_tests SET status='queued' WHERE status='running'
-                     AND runtime_snapshot->>'runtime_adapter_id'='dsh'""")
+        recover_native_jobs()
+        lock.execute("""UPDATE profile_sandbox_tests SET status='failed',completed_at=now(),result='Worker 已退出，原生结果待核验'
+                     WHERE status='running' AND runtime_snapshot->>'runtime_adapter_id'='dsh'""")
         cleaned = 0
         print("DSH 对话 Worker 已就绪", flush=True)
         while True:
-            if time.monotonic() - cleaned > 60:
+            if time.monotonic() - cleaned > 20:
+                lock.execute("""INSERT INTO worker_liveness(name,last_seen) VALUES('chat-worker',now())
+                             ON CONFLICT(name) DO UPDATE SET last_seen=excluded.last_seen""")
                 chat_images.cleanup()
                 cleaned = time.monotonic()
             trial = sandbox.run_one(None, local=False)

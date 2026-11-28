@@ -1,0 +1,4 @@
+{"type":"session","sessionId":"session-REDACTED","cwd":"<session-cwd>"}
+{"type":"status","phase":"turn_start","turn":4}
+{"type":"status","phase":"step_start","turn":4,"step":1}
+{"type":"error","message":"flush on a closed handle"}

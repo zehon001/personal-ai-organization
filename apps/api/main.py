@@ -30,8 +30,8 @@ from starlette.concurrency import run_in_threadpool
 
 from apps.extensions import router as extensions
 
-from . import bot_studio as studio
 from . import (
+    agent_sessions,
     bot_workspaces,
     chat_delivery,
     chat_images,
@@ -40,9 +40,12 @@ from . import (
     db,
     dsh_agent,
     gates,
+    managed_workspaces,
     plugins,
 )
+from . import bot_studio as studio
 from . import models as m
+from .agent_adapter import Capabilities, desktop
 from .runtime import adapter
 
 
@@ -65,6 +68,10 @@ def initialize():
             (83, "dsh_runtime"),
             (84, "unify_dsh_default"),
             (85, "bot_workspaces"),
+            (86, "workspace_bindings"),
+            (87, "agent_sessions"),
+            (88, "task_agent"),
+            (89, "session_history"),
         ):
             if not conn.execute(
                 "SELECT 1 FROM pao_migrations WHERE version=%s", (version,)
@@ -75,6 +82,22 @@ def initialize():
                 conn.execute(
                     "INSERT INTO pao_migrations(version) VALUES(%s)", (version,)
                 )
+
+        if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=90").fetchone():
+            studio.upgrade_service_seed(
+                conn,
+                "dolphin-investigator",
+                "BWC：自由对话使用 DSH，报表调查沿用取证服务",
+            )
+            conn.execute("INSERT INTO pao_migrations(version) VALUES(90)")
+        if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=91").fetchone():
+            conn.execute(
+                Path(__file__).with_name("091_workspace_retention.sql").read_text()
+            )
+            conn.execute("INSERT INTO pao_migrations(version) VALUES(91)")
+        if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=92").fetchone():
+            studio.upgrade_reporter_chat(conn)
+            conn.execute("INSERT INTO pao_migrations(version) VALUES(92)")
 
 
 @asynccontextmanager
@@ -243,6 +266,31 @@ def models(conn: Conn):
     return chat_registry.models(conn)
 
 
+@router.get("/runtime/adapters", response_model=list[chat_registry.RuntimeView])
+def organization_runtime_adapters(conn: Conn):
+    from apps.extensions import text_runtime
+
+    return [
+        *chat_registry.runtimes(conn),
+        {
+            "id": "local-text",
+            "adapter_id": "llama.cpp",
+            "display_name": "Local Text",
+            "provider_type": "local",
+            "enabled": True,
+            "health": "ready" if text_runtime.available(conn) else "unavailable",
+        },
+        {
+            "id": "demo-local",
+            "adapter_id": "demo-local",
+            "display_name": "DEMO",
+            "provider_type": None,
+            "enabled": True,
+            "health": "ready",
+        },
+    ]
+
+
 @router.get("/runtime-adapters", response_model=list[chat_registry.RuntimeView])
 def runtimes(conn: Conn):
     return chat_registry.runtimes(conn)
@@ -356,10 +404,178 @@ def bot_metadata(bot_id: UUID, body: studio.EditMetadata, conn: Conn):
     return studio.metadata(conn, core.row(conn, "bots", bot_id, lock=True), body)
 
 
+@router.get(
+    "/organization/agent-activity", response_model=list[agent_sessions.ActivityView]
+)
+def agent_activity(conn: Conn):
+    return agent_sessions.activity(conn)
+
+
+@router.get(
+    "/bots/{bot_id}/runtime-bindings",
+    response_model=list[agent_sessions.RuntimeBindingView],
+)
+def bot_runtime_bindings(bot_id: UUID, conn: Conn):
+    core.row(conn, "bots", bot_id)
+    return conn.execute(
+        "SELECT * FROM bot_runtime_bindings WHERE bot_id=%s AND created_by=%s ORDER BY version_number DESC LIMIT 100",
+        (bot_id, db.OWNER),
+    ).fetchall()
+
+
+@router.get(
+    "/conversations/{chat_id}/linked-tasks",
+    response_model=list[agent_sessions.LinkedTask],
+)
+def linked_tasks(chat_id: UUID, conn: Conn):
+    chat = core.conversation(conn, chat_id)
+    return conn.execute(
+        """SELECT t.id,t.title,t.status,r.source_message_id,ARRAY(SELECT a.name FROM artifacts a
+            WHERE a.task_id=t.id AND a.project_id=t.project_id ORDER BY a.created_at) AS artifact_names
+            FROM requests r JOIN tasks t ON t.request_id=r.id JOIN current_bot_memberships m ON t.project_id=m.project_id
+            AND t.assignee_bot_id=m.bot_id WHERE r.source_conversation_id=%s AND r.project_id=%s AND r.owner_id=%s ORDER BY t.created_at""",
+        (chat_id, chat["project_id"], db.OWNER),
+    ).fetchall()
+
+
+@router.get("/runtime/dsh/capabilities", response_model=Capabilities)
+def dsh_capabilities():
+    return desktop.capabilities()
+
+
+@router.get("/runtime/dsh/health", response_model=dsh_agent.Status)
+def dsh_health():
+    return desktop.health_check()
+
+
+@router.get("/bots/{bot_id}/sessions", response_model=list[agent_sessions.SessionView])
+def bot_sessions(
+    bot_id: UUID, conn: Conn, kind: str | None = None, status: str | None = None
+):
+    return agent_sessions.list_sessions(conn, bot_id, kind, status)
+
+
+@router.get("/agent-sessions/{session_id}", response_model=agent_sessions.SessionView)
+def get_agent_session(session_id: UUID, conn: Conn):
+    return agent_sessions.session(conn, session_id)
+
+
+@router.get(
+    "/agent-sessions/{session_id}/events", response_model=list[agent_sessions.EventView]
+)
+def agent_session_events(
+    session_id: UUID, conn: Conn, after: int = Query(default=0, ge=0)
+):
+    agent_sessions.session(conn, session_id)
+    return conn.execute(
+        "SELECT * FROM agent_runtime_events WHERE agent_session_id=%s AND sequence>%s ORDER BY sequence LIMIT 200",
+        (session_id, after),
+    ).fetchall()
+
+
+@router.get(
+    "/agent-invocations/{invocation_id}", response_model=agent_sessions.InvocationView
+)
+def agent_invocation(invocation_id: UUID, conn: Conn):
+    return agent_sessions.invocation(conn, invocation_id)
+
+
+@router.post(
+    "/agent-sessions/{session_id}/resume", response_model=agent_sessions.SessionView
+)
+def resume_agent_session(session_id: UUID, conn: Conn):
+    row = agent_sessions.session(conn, session_id, lock=True)
+    if row["lease_id"] or row["closed_at"] or row["status"] == "unknown_outcome":
+        raise HTTPException(409, "当前会话不可恢复，请查看执行状态")
+    agent_sessions.runnable(conn, row)
+    return agent_sessions.provision(conn, row)
+
+
+@router.post(
+    "/agent-invocations/{invocation_id}/cancel",
+    response_model=agent_sessions.InvocationView,
+)
+def cancel_agent_invocation(invocation_id: UUID, conn: Conn):
+    from apps.extensions import text_runtime
+
+    item = agent_sessions.invocation(conn, invocation_id)
+    if item["assistant_message_id"]:
+        job = conn.execute(
+            text_runtime.JOB_SELECT + " WHERE j.message_id=%s FOR UPDATE OF j",
+            (item["assistant_message_id"],),
+        ).fetchone()
+        if job["agent_invocation_id"] == item["id"]:
+            text_runtime.stop_job(conn, job)
+    elif item["status"] in ("queued", "running"):
+        row = agent_sessions.session(conn, item["agent_session_id"])
+        run = core.row(conn, "task_runs", row["task_run_id"])
+        task = core.row(conn, "tasks", run["task_id"], lock=True)
+        core.apply_action(
+            conn, task, "cancel", m.Action(reason="所有者停止 Agent 调用")
+        )
+    return agent_sessions.invocation(conn, invocation_id)
+
+
+@router.post(
+    "/agent-sessions/{session_id}/interrupt", response_model=agent_sessions.SessionView
+)
+def interrupt_agent_session(session_id: UUID, conn: Conn):
+    row = agent_sessions.session(conn, session_id)
+    if row["lease_id"]:
+        cancel_agent_invocation(row["lease_id"], conn)
+    return agent_sessions.session(conn, session_id)
+
+
+@router.post(
+    "/agent-sessions/{session_id}/close", response_model=agent_sessions.SessionView
+)
+def close_agent_session(session_id: UUID, conn: Conn):
+    return agent_sessions.close(
+        conn, agent_sessions.session(conn, session_id, lock=True)
+    )
+
+
 @router.get("/bots/{bot_id}/workspace", response_model=bot_workspaces.WorkspaceView)
 def bot_workspace(bot_id: UUID, conn: Conn):
     core.row(conn, "bots", bot_id)
     return bot_workspaces.view(conn, bot_id)
+
+
+@router.post(
+    "/bots/{bot_id}/workspace/provision", response_model=managed_workspaces.Binding
+)
+def provision_workspace(bot_id: UUID, conn: Conn):
+    return managed_workspaces.reconcile(conn, bot_id)
+
+
+@router.post(
+    "/bots/{bot_id}/workspace/repair", response_model=managed_workspaces.Binding
+)
+def repair_workspace(bot_id: UUID, conn: Conn):
+    return managed_workspaces.reconcile(conn, bot_id, repair=True)
+
+
+@router.get(
+    "/bots/{bot_id}/workspace/files", response_model=list[managed_workspaces.FileEntry]
+)
+def workspace_files(
+    bot_id: UUID, conn: Conn, path: str = Query(default="", max_length=512)
+):
+    return managed_workspaces.files(conn, bot_id, path)
+
+
+@router.post(
+    "/bots/{bot_id}/workspace/archive", response_model=managed_workspaces.Binding
+)
+def archive_workspace(bot_id: UUID, conn: Conn):
+    return managed_workspaces.archive(conn, bot_id)
+
+
+@router.post(
+    "/bots/{bot_id}/workspace/cleanup", response_model=managed_workspaces.CleanupResult
+)
+def clean_workspace(bot_id: UUID, conn: Conn, apply: bool = False):
+    return managed_workspaces.cleanup(conn, bot_id, apply)
 
 
 @router.patch("/bots/{bot_id}/workspace", response_model=bot_workspaces.WorkspaceView)
@@ -589,31 +805,21 @@ def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
         if not chat_delivery.profile_allowed(profile, body.project_id):
             raise HTTPException(403, "此项目未获 Bot Profile 授权")
         ident = uuid5(db.OWNER, f"dsh-chat:{key}:{body.bot_id}:{body.project_id}")
-        plan = bot_workspaces.prepare(conn, body.bot_id, profile, body.project_id)
-        workspace_id, session_id, selection = dsh_agent.create_chat(
-            conn,
-            ident,
-            body.project_id,
-            dsh_agent.session_title(profile, body.title),
-            profile.model,
-            plan,
-        )
         chat = conn.execute(
-            """INSERT INTO conversations(id,bot_id,owner_id,title,project_id,profile_version_id,
-                                         dsh_workspace_id,dsh_session_id,dsh_selection)
-               VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb) RETURNING *""",
-            (
-                ident,
-                body.bot_id,
-                db.OWNER,
-                body.title,
-                body.project_id,
-                version["id"],
-                workspace_id,
-                session_id,
-                json.dumps(selection),
-            ),
+            """INSERT INTO conversations(id,bot_id,owner_id,title,project_id,profile_version_id,agent_state)
+               VALUES(%s,%s,%s,%s,%s,%s,'provisioning') RETURNING *""",
+            (ident, body.bot_id, db.OWNER, body.title, body.project_id, version["id"]),
         ).fetchone()
+        try:
+            agent_sessions.chat_anchor(conn, chat, bot, version, profile)
+        except HTTPException as exc:
+            if exc.status_code not in (409, 422, 503):
+                raise
+            conn.execute(
+                "UPDATE conversations SET agent_state='runtime_unavailable' WHERE id=%s",
+                (ident,),
+            )
+        chat = core.conversation(conn, ident)
         db.emit(
             conn,
             "conversation.created",
@@ -628,15 +834,85 @@ def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
     )
 
 
+@router.get(
+    "/conversations/{chat_id}/agent-session",
+    response_model=agent_sessions.SessionView | None,
+)
+def conversation_agent_session(chat_id: UUID, conn: Conn):
+    chat = core.conversation(conn, chat_id)
+    return agent_sessions.current(conn, chat_id, chat["bot_id"])
+
+
+@router.post(
+    "/conversations/{chat_id}/agent-session", response_model=agent_sessions.SessionView
+)
+def provision_chat_session(chat_id: UUID, conn: Conn):
+    return change_chat_session(conn, chat_id, reset=False)
+
+
+@router.post(
+    "/conversations/{chat_id}/reset-agent-context",
+    response_model=agent_sessions.SessionView,
+)
+def reset_chat_session(chat_id: UUID, conn: Conn, key: RequiredKey):
+    core.conversation(conn, chat_id)
+    return db.once(
+        conn,
+        key,
+        f"reset-agent/{chat_id}",
+        {},
+        lambda: agent_sessions.SessionView.model_validate(
+            change_chat_session(conn, chat_id, reset=True)
+        ),
+    )
+
+
+def change_chat_session(conn, chat_id, *, reset):
+    chat = core.conversation(conn, chat_id, lock=True)
+    chat_delivery.require_open(chat)
+    bot = core.active_bot(conn, chat["bot_id"], chat["project_id"])
+    version = studio.lookup_version(conn, bot, chat["profile_version_id"])
+    published = studio.current(conn, bot)
+    if not all(
+        chat_delivery.profile_allowed(studio.profile_for(bot, v), chat["project_id"])
+        for v in (version, published)
+    ):
+        raise HTTPException(403, "聊天授权已变更")
+    selected = published if reset else version
+    row = agent_sessions.chat_anchor(
+        conn, chat, bot, selected, studio.profile_for(bot, selected), reset=reset
+    )
+    if selected["id"] != version["id"]:
+        conn.execute(
+            "UPDATE conversations SET profile_version_id=%s WHERE id=%s",
+            (selected["id"], chat_id),
+        )
+        db.emit(
+            conn,
+            "conversation.profile.upgraded",
+            "conversation",
+            chat_id,
+            project=chat["project_id"],
+            payload={
+                "previous_profile_version_id": version["id"],
+                "profile_version_id": selected["id"],
+            },
+        )
+    return row
+
+
 @router.get("/conversations/{chat_id}/messages", response_model=list[m.Message])
 def messages(
     chat_id: UUID,
     conn: Conn,
     after: int = Query(default=0, ge=0),
+    after_sequence: int | None = Query(default=None, ge=0),
     limit: int = Query(default=500, ge=1, le=500),
 ):
     core.conversation(conn, chat_id)
-    return chat_delivery.messages(conn, chat_id, after, limit)
+    return chat_delivery.messages(
+        conn, chat_id, after_sequence if after_sequence is not None else after, limit
+    )
 
 
 @router.post(
@@ -872,12 +1148,23 @@ EVENT_ACL = """(e.project_id IS NULL OR EXISTS (SELECT 1 FROM current_owner_proj
 
 
 @router.get("/events", response_model=list[m.Event])
-def recent_events(conn: Conn, limit: int = Query(default=50, ge=1, le=200)):
+def recent_events(
+    conn: Conn,
+    limit: int = Query(default=50, ge=1, le=200),
+    after_cursor: int | None = Query(default=None, ge=0),
+    conversation_id: UUID | None = None,
+):
+    if conversation_id:
+        core.conversation(conn, conversation_id)
+    ordering = "DESC" if after_cursor is None else "ASC"
     return conn.execute(
         "SELECT * FROM event_outbox e WHERE "
         + EVENT_ACL
-        + " ORDER BY cursor DESC LIMIT %s",
-        (db.OWNER, limit),
+        + """ AND e.cursor>%s AND (%s::uuid IS NULL OR (aggregate_type='conversation' AND aggregate_id=%s))
+              ORDER BY cursor """
+        + ordering
+        + " LIMIT %s",
+        (db.OWNER, after_cursor or 0, conversation_id, conversation_id, limit),
     ).fetchall()
 
 

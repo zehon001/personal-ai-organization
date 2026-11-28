@@ -188,6 +188,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DomainError'
+  /api/v1/runtime/adapters:
+    get:
+      summary: Organization Runtime Adapters
+      operationId: organization_runtime_adapters_api_v1_runtime_adapters_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/RuntimeView'
+                type: array
+                title: Response Organization Runtime Adapters Api V1 Runtime Adapters Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
   /api/v1/runtime-adapters:
     get:
       summary: Runtimes
@@ -899,6 +931,562 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/organization/agent-activity:
+    get:
+      summary: Agent Activity
+      operationId: agent_activity_api_v1_organization_agent_activity_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ActivityView'
+                type: array
+                title: Response Agent Activity Api V1 Organization Agent Activity Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/bots/{bot_id}/runtime-bindings:
+    get:
+      summary: Bot Runtime Bindings
+      operationId: bot_runtime_bindings_api_v1_bots__bot_id__runtime_bindings_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RuntimeBindingView'
+                title: Response Bot Runtime Bindings Api V1 Bots  Bot Id  Runtime Bindings Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/conversations/{chat_id}/linked-tasks:
+    get:
+      summary: Linked Tasks
+      operationId: linked_tasks_api_v1_conversations__chat_id__linked_tasks_get
+      parameters:
+      - name: chat_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Chat Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LinkedTask'
+                title: Response Linked Tasks Api V1 Conversations  Chat Id  Linked Tasks Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/runtime/dsh/capabilities:
+    get:
+      summary: Dsh Capabilities
+      operationId: dsh_capabilities_api_v1_runtime_dsh_capabilities_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Capabilities'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/runtime/dsh/health:
+    get:
+      summary: Dsh Health
+      operationId: dsh_health_api_v1_runtime_dsh_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/bots/{bot_id}/sessions:
+    get:
+      summary: Bot Sessions
+      operationId: bot_sessions_api_v1_bots__bot_id__sessions_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: kind
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Kind
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SessionView'
+                title: Response Bot Sessions Api V1 Bots  Bot Id  Sessions Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-sessions/{session_id}:
+    get:
+      summary: Get Agent Session
+      operationId: get_agent_session_api_v1_agent_sessions__session_id__get
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-sessions/{session_id}/events:
+    get:
+      summary: Agent Session Events
+      operationId: agent_session_events_api_v1_agent_sessions__session_id__events_get
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Session Id
+      - name: after
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: After
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventView'
+                title: Response Agent Session Events Api V1 Agent Sessions  Session Id  Events Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-invocations/{invocation_id}:
+    get:
+      summary: Agent Invocation
+      operationId: agent_invocation_api_v1_agent_invocations__invocation_id__get
+      parameters:
+      - name: invocation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Invocation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apps__api__agent_sessions__InvocationView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-sessions/{session_id}/resume:
+    post:
+      summary: Resume Agent Session
+      operationId: resume_agent_session_api_v1_agent_sessions__session_id__resume_post
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-invocations/{invocation_id}/cancel:
+    post:
+      summary: Cancel Agent Invocation
+      operationId: cancel_agent_invocation_api_v1_agent_invocations__invocation_id__cancel_post
+      parameters:
+      - name: invocation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Invocation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apps__api__agent_sessions__InvocationView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-sessions/{session_id}/interrupt:
+    post:
+      summary: Interrupt Agent Session
+      operationId: interrupt_agent_session_api_v1_agent_sessions__session_id__interrupt_post
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-sessions/{session_id}/close:
+    post:
+      summary: Close Agent Session
+      operationId: close_agent_session_api_v1_agent_sessions__session_id__close_post
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Session Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/bots/{bot_id}/workspace:
     get:
       summary: Bot Workspace
@@ -966,6 +1554,239 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WorkspaceView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/provision:
+    post:
+      summary: Provision Workspace
+      operationId: provision_workspace_api_v1_bots__bot_id__workspace_provision_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Binding'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/repair:
+    post:
+      summary: Repair Workspace
+      operationId: repair_workspace_api_v1_bots__bot_id__workspace_repair_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Binding'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/files:
+    get:
+      summary: Workspace Files
+      operationId: workspace_files_api_v1_bots__bot_id__workspace_files_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: path
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 512
+          default: ''
+          title: Path
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FileEntry'
+                title: Response Workspace Files Api V1 Bots  Bot Id  Workspace Files Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/archive:
+    post:
+      summary: Archive Workspace
+      operationId: archive_workspace_api_v1_bots__bot_id__workspace_archive_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Binding'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/workspace/cleanup:
+    post:
+      summary: Clean Workspace
+      operationId: clean_workspace_api_v1_bots__bot_id__workspace_cleanup_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: apply
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Apply
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CleanupResult'
         '403':
           description: 本机或项目访问限制
           content:
@@ -1897,6 +2718,145 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/conversations/{chat_id}/agent-session:
+    get:
+      summary: Conversation Agent Session
+      operationId: conversation_agent_session_api_v1_conversations__chat_id__agent_session_get
+      parameters:
+      - name: chat_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Chat Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/SessionView'
+                - type: 'null'
+                title: Response Conversation Agent Session Api V1 Conversations  Chat Id  Agent Session Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      summary: Provision Chat Session
+      operationId: provision_chat_session_api_v1_conversations__chat_id__agent_session_post
+      parameters:
+      - name: chat_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Chat Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/conversations/{chat_id}/reset-agent-context:
+    post:
+      summary: Reset Chat Session
+      operationId: reset_chat_session_api_v1_conversations__chat_id__reset_agent_context_post
+      parameters:
+      - name: chat_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Chat Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/conversations/{chat_id}/messages:
     get:
       summary: Messages
@@ -1917,6 +2877,15 @@ paths:
           minimum: 0
           default: 0
           title: After
+      - name: after_sequence
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          title: After Sequence
       - name: limit
         in: query
         required: false
@@ -3004,6 +3973,24 @@ paths:
           minimum: 1
           default: 50
           title: Limit
+      - name: after_cursor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            minimum: 0
+          - type: 'null'
+          title: After Cursor
+      - name: conversation_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Conversation Id
       responses:
         '200':
           description: Successful Response
@@ -6895,6 +7882,44 @@ components:
       required:
       - reason
       title: Action
+    ActivityView:
+      properties:
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        chats:
+          type: integer
+          title: Chats
+        tasks:
+          type: integer
+          title: Tasks
+        waiting:
+          type: integer
+          title: Waiting
+        uncertain:
+          type: integer
+          title: Uncertain
+        interrupted:
+          type: integer
+          title: Interrupted
+        worker_online:
+          type: boolean
+          title: Worker Online
+        runtime_online:
+          type: boolean
+          title: Runtime Online
+      type: object
+      required:
+      - bot_id
+      - chats
+      - tasks
+      - waiting
+      - uncertain
+      - interrupted
+      - worker_online
+      - runtime_online
+      title: ActivityView
     AdoptionDecision:
       properties:
         reason:
@@ -7486,6 +8511,45 @@ components:
       - max_concurrency
       - runtime_seconds
       title: AutomationView
+    Binding:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        root_key:
+          type: string
+          title: Root Key
+        status:
+          type: string
+          title: Status
+        quota_bytes:
+          type: integer
+          title: Quota Bytes
+        used_bytes:
+          type: integer
+          title: Used Bytes
+        last_verified_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Verified At
+        failure_summary:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Failure Summary
+      type: object
+      required:
+      - id
+      - root_key
+      - status
+      - quota_bytes
+      - used_bytes
+      - last_verified_at
+      - failure_summary
+      title: Binding
     Body_add_image_api_v1_attachments_images_post:
       properties:
         conversation_id:
@@ -7679,6 +8743,64 @@ components:
       - name
       - action
       title: BundleAction
+    Capabilities:
+      properties:
+        adapter:
+          type: string
+          title: Adapter
+          default: dsh-desktop
+        transport:
+          type: string
+          title: Transport
+          default: scoped-unix-socket
+        supports_streaming:
+          type: boolean
+          title: Supports Streaming
+          default: true
+        streaming_granularity:
+          type: string
+          title: Streaming Granularity
+          default: turn_events
+        supports_resume:
+          type: boolean
+          title: Supports Resume
+          default: true
+        supports_interrupt:
+          type: boolean
+          title: Supports Interrupt
+          default: true
+        supports_tool_events:
+          type: boolean
+          title: Supports Tool Events
+          default: false
+        supports_permission_mode:
+          type: boolean
+          title: Supports Permission Mode
+          default: true
+        supports_approval_policy:
+          type: boolean
+          title: Supports Approval Policy
+          default: false
+        supports_working_directory:
+          type: boolean
+          title: Supports Working Directory
+          default: true
+        supports_model_override:
+          type: boolean
+          title: Supports Model Override
+          default: true
+        supports_structured_output:
+          type: boolean
+          title: Supports Structured Output
+          default: false
+        allowed_tools:
+          items:
+            type: string
+          type: array
+          title: Allowed Tools
+          default: []
+      type: object
+      title: Capabilities
     CardRecord:
       properties:
         kind:
@@ -7956,6 +9078,19 @@ components:
       - status
       - answer
       title: Clarification
+    CleanupResult:
+      properties:
+        eligible_files:
+          type: integer
+          title: Eligible Files
+        deleted_files:
+          type: integer
+          title: Deleted Files
+      type: object
+      required:
+      - eligible_files
+      - deleted_files
+      title: CleanupResult
     Config:
       properties:
         title:
@@ -8152,6 +9287,11 @@ components:
           - type: string
           - type: 'null'
           title: Latest Message
+        agent_state:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Agent State
         dsh_workspace_id:
           anyOf:
           - type: string
@@ -8800,6 +9940,29 @@ components:
       - correlation_id
       - payload
       title: Event
+    EventView:
+      properties:
+        sequence:
+          type: integer
+          title: Sequence
+        event_type:
+          type: string
+          title: Event Type
+        summary:
+          additionalProperties: true
+          type: object
+          title: Summary
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - sequence
+      - event_type
+      - summary
+      - created_at
+      title: EventView
     EvidenceInput:
       properties:
         project_id:
@@ -9207,6 +10370,23 @@ components:
       - invocation_id
       - created_at
       title: FeedbackView
+    FileEntry:
+      properties:
+        name:
+          type: string
+          title: Name
+        directory:
+          type: boolean
+          title: Directory
+        bytes:
+          type: integer
+          title: Bytes
+      type: object
+      required:
+      - name
+      - directory
+      - bytes
+      title: FileEntry
     Finding:
       properties:
         id:
@@ -9303,6 +10483,13 @@ components:
       title: FindingDecision
     FromQuote:
       properties:
+        execution_mode:
+          type: string
+          enum:
+          - demo_receipt
+          - dsh_agent
+          title: Execution Mode
+          default: demo_receipt
         title:
           anyOf:
           - type: string
@@ -9513,43 +10700,6 @@ components:
       - report_id
       - issue
       title: Investigation
-    InvocationView:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        bot_id:
-          type: string
-          format: uuid
-          title: Bot Id
-        bot_name:
-          type: string
-          title: Bot Name
-        profile_version_id:
-          type: string
-          format: uuid
-          title: Profile Version Id
-        status:
-          type: string
-          title: Status
-        failure_reason:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Failure Reason
-        attempt:
-          type: integer
-          title: Attempt
-      type: object
-      required:
-      - id
-      - bot_id
-      - bot_name
-      - profile_version_id
-      - status
-      - attempt
-      title: InvocationView
     Issue:
       properties:
         path:
@@ -9712,6 +10862,37 @@ components:
       - lifecycle
       - reason
       title: Lifecycle
+    LinkedTask:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        title:
+          type: string
+          title: Title
+        status:
+          type: string
+          title: Status
+        source_message_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Source Message Id
+        artifact_names:
+          items:
+            type: string
+          type: array
+          title: Artifact Names
+      type: object
+      required:
+      - id
+      - title
+      - status
+      - source_message_id
+      - artifact_names
+      title: LinkedTask
     LogEvidence:
       properties:
         id:
@@ -10054,6 +11235,18 @@ components:
       title: MentionBlock
     Message:
       properties:
+        assistant_message_ids:
+          items:
+            type: string
+            format: uuid
+          type: array
+          title: Assistant Message Ids
+        invocation_ids:
+          items:
+            type: string
+            format: uuid
+          type: array
+          title: Invocation Ids
         id:
           type: string
           format: uuid
@@ -10128,7 +11321,7 @@ components:
           default: completed
         invocation:
           anyOf:
-          - $ref: '#/components/schemas/InvocationView'
+          - $ref: '#/components/schemas/apps__api__models__InvocationView'
           - type: 'null'
         root_thread_id:
           anyOf:
@@ -11690,6 +12883,43 @@ components:
       additionalProperties: false
       type: object
       title: Runtime
+    RuntimeBindingView:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        version_number:
+          type: integer
+          title: Version Number
+        runtime_adapter:
+          type: string
+          title: Runtime Adapter
+        enabled:
+          type: boolean
+          title: Enabled
+        selection:
+          additionalProperties: true
+          type: object
+          title: Selection
+        permission_snapshot:
+          additionalProperties: true
+          type: object
+          title: Permission Snapshot
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - version_number
+      - runtime_adapter
+      - enabled
+      - selection
+      - permission_snapshot
+      - created_at
+      title: RuntimeBindingView
     RuntimeInfo:
       properties:
         model:
@@ -11889,6 +13119,125 @@ components:
       - provider
       - model
       title: Selection
+    SessionView:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        project_id:
+          type: string
+          title: Project Id
+        kind:
+          type: string
+          title: Kind
+        conversation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Conversation Id
+        task_run_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Task Run Id
+        runtime_adapter:
+          type: string
+          title: Runtime Adapter
+        runtime_session_ref:
+          type: string
+          title: Runtime Session Ref
+        owner_id:
+          type: string
+          format: uuid
+          title: Owner Id
+        workspace_binding_id:
+          type: string
+          format: uuid
+          title: Workspace Binding Id
+        profile_version_id:
+          type: string
+          format: uuid
+          title: Profile Version Id
+        runtime_binding_version_id:
+          type: string
+          format: uuid
+          title: Runtime Binding Version Id
+        model_profile_id:
+          type: string
+          title: Model Profile Id
+        context_snapshot_id:
+          type: string
+          format: uuid
+          title: Context Snapshot Id
+        context_snapshot:
+          additionalProperties: true
+          type: object
+          title: Context Snapshot
+        permission_snapshot:
+          additionalProperties: true
+          type: object
+          title: Permission Snapshot
+        status:
+          type: string
+          title: Status
+        last_sequence:
+          type: integer
+          title: Last Sequence
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        last_activity_at:
+          type: string
+          format: date-time
+          title: Last Activity At
+        resume_supported:
+          type: boolean
+          title: Resume Supported
+        last_resume_verified_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Resume Verified At
+        failure_summary:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Failure Summary
+      type: object
+      required:
+      - id
+      - bot_id
+      - project_id
+      - kind
+      - conversation_id
+      - task_run_id
+      - runtime_adapter
+      - runtime_session_ref
+      - owner_id
+      - workspace_binding_id
+      - profile_version_id
+      - runtime_binding_version_id
+      - model_profile_id
+      - context_snapshot_id
+      - context_snapshot
+      - permission_snapshot
+      - status
+      - last_sequence
+      - created_at
+      - last_activity_at
+      - resume_supported
+      - last_resume_verified_at
+      - failure_summary
+      title: SessionView
     Settings:
       properties:
         enabled:
@@ -12382,6 +13731,13 @@ components:
       title: Switches
     TaskCreate:
       properties:
+        execution_mode:
+          type: string
+          enum:
+          - demo_receipt
+          - dsh_agent
+          title: Execution Mode
+          default: demo_receipt
         input_question:
           anyOf:
           - type: string
@@ -12444,6 +13800,7 @@ components:
           enum:
           - demo_receipt
           - local_readonly
+          - dsh_agent
           title: Execution Mode
           default: demo_receipt
         id:
@@ -12561,6 +13918,7 @@ components:
           enum:
           - demo_receipt
           - local_readonly
+          - dsh_agent
           title: Execution Mode
           default: demo_receipt
         id:
@@ -13038,6 +14396,10 @@ components:
           type: boolean
           title: Archive After Run
           default: false
+        binding:
+          anyOf:
+          - $ref: '#/components/schemas/Binding'
+          - type: 'null'
         active_directory:
           type: string
           title: Active Directory
@@ -13061,6 +14423,55 @@ components:
       - built_at
       - busy
       title: WorkspaceView
+    apps__api__agent_sessions__InvocationView:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        agent_session_id:
+          type: string
+          format: uuid
+          title: Agent Session Id
+        assistant_message_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Assistant Message Id
+        status:
+          type: string
+          title: Status
+        attempt:
+          type: integer
+          title: Attempt
+        outcome_certainty:
+          type: string
+          title: Outcome Certainty
+        failure_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Failure Code
+        usage_json:
+          additionalProperties: true
+          type: object
+          title: Usage Json
+        last_event_sequence:
+          type: integer
+          title: Last Event Sequence
+      type: object
+      required:
+      - id
+      - agent_session_id
+      - assistant_message_id
+      - status
+      - attempt
+      - outcome_certainty
+      - failure_code
+      - usage_json
+      - last_event_sequence
+      title: InvocationView
     apps__api__bot_studio__VersionView:
       properties:
         id:
@@ -13154,6 +14565,54 @@ components:
       - display_name
       - description
       title: Identity
+    apps__api__models__InvocationView:
+      properties:
+        agent_invocation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Invocation Id
+        outcome_certainty:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Outcome Certainty
+        id:
+          type: string
+          format: uuid
+          title: Id
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        bot_name:
+          type: string
+          title: Bot Name
+        profile_version_id:
+          type: string
+          format: uuid
+          title: Profile Version Id
+        status:
+          type: string
+          title: Status
+        failure_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Failure Reason
+        attempt:
+          type: integer
+          title: Attempt
+      type: object
+      required:
+      - id
+      - bot_id
+      - bot_name
+      - profile_version_id
+      - status
+      - attempt
+      title: InvocationView
     apps__api__models__MemoryPolicy:
       properties:
         read:

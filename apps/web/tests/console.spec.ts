@@ -250,7 +250,8 @@ test("同序号生成事件替换占位，重连与停止保留单条回复", as
       text = "已停止本次回复";
       stops++;
       body = { id: "response" };
-    } else if (path.endsWith("/bots")) body = [bot];
+    } else if (path.endsWith("/agent-session")) body = null;
+    else if (path.endsWith("/bots")) body = [bot];
     else if (path.endsWith("/conversations"))
       body = [
         { id: "c", bot_id: "bot", title: "生成验收", project_id: "dolphin" },

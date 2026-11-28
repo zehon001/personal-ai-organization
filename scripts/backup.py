@@ -47,7 +47,21 @@ def main():
     p.add_argument(
         "--output", type=Path, required=True, help="新备份文件路径（不覆盖）"
     )
+    p.add_argument(
+        "--workspace-output",
+        type=Path,
+        help="附带受管 Bot 目录的私有 tar.gz，并在空目录回读校验",
+    )
     args = p.parse_args()
+    workspace_count = None
+    if args.workspace_output:
+        args.workspace_output.parent.mkdir(parents=True, exist_ok=True)
+        if (
+            args.workspace_output.exists()
+            or args.output.exists()
+            or args.workspace_output.resolve() == args.output.resolve()
+        ):
+            p.error("请使用两个不同且尚不存在的备份文件名")
     params = conninfo_to_dict(dsn())
     host = params.get("host", "")
     if host not in ("", "localhost", "127.0.0.1", "::1") and not host.startswith("/"):
@@ -88,6 +102,14 @@ def main():
                 check=True,
             )
             expected = summary(source)
+            if args.workspace_output:
+                from scripts.workspace_backup import verify_restore, write_archive
+
+                bundle = Path(t) / "workspaces.tar.gz"
+                manifest = write_archive(source, bundle)
+                workspace_count = verify_restore(
+                    bundle, Path(t) / "restored-workspaces", manifest
+                )
         with psycopg.connect(
             **{**params, "dbname": "postgres"}, autocommit=True
         ) as admin:
@@ -116,11 +138,18 @@ def main():
                 admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
         archive.chmod(0o600)
         os.link(archive, args.output)
+        if args.workspace_output:
+            try:
+                os.link(bundle, args.workspace_output)
+            except OSError:
+                args.output.unlink()
+                raise
     print(
         json.dumps(
             {
                 "restored": True,
                 "tables_checked": len(expected),
+                "workspace_entries_verified": workspace_count,
                 "backup": args.output.name,
             }
         )

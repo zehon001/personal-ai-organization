@@ -66,7 +66,7 @@ export default function useMessages(conversationId: string) {
       } catch (reason) {
         if (active) {
           setError(reason as Error);
-          setData(undefined);
+          if (!(reason instanceof TypeError)) setData(undefined);
         }
       } finally {
         reading = false;

@@ -39,11 +39,13 @@ def conversation(conn, ident, *, lock=False):
     return chat
 
 
-def chat_reply(conn, bot, project, text, *, deterministic_only=False):
+def chat_reply(conn, bot, project, text, *, match_only=False):
+    """In hybrid mode return None when the input does not select a business operation."""
     if bot["slug"] == "personal-assistant":
-        from apps.extensions.assistant import assistant_reply
+        from apps.extensions.assistant import assistant_help, assistant_reply
 
-        return assistant_reply(conn, project, text, deterministic_only=deterministic_only)
+        reply = assistant_reply(conn, project, text, deterministic_only=True)
+        return reply if reply or match_only else assistant_help(project)
     if bot["slug"] == "sdk-qa":
         from apps.extensions.pilot import Question, lookup
 
@@ -80,12 +82,25 @@ def chat_reply(conn, bot, project, text, *, deterministic_only=False):
                     "source": "pilot_report",
                     "report": jsonable_encoder(report),
                 }
+            return {
+                "text": "当前项目还没有已导入的报表。",
+                "source": "pilot_report",
+            }
+        if match_only:
+            return None
         return {
             "text": "发送“最近报表”可查已导入的最新窗口。指定平台、应用与时间窗可在知识进化的 Dolphin 试点中筛选。",
             "source": "system",
         }
     if bot["slug"] == "dolphin-investigator":
-        from apps.extensions.assistant import investigation_reply
+        from apps.extensions.assistant import REPORT_ID, investigation_reply
+
+        if (
+            match_only
+            and not REPORT_ID.search(text)
+            and not text.strip().startswith(("排查：", "调查："))
+        ):
+            return None
 
         return investigation_reply(conn, project, text)
     raise HTTPException(409, "该 Bot 没有内置业务服务")
@@ -156,7 +171,7 @@ def new_task(conn, data, key):
     active_bot(conn, data.assignee_bot_id, req["project_id"])
     result = conn.execute(
         """INSERT INTO tasks(request_id,assignee_bot_id,project_id,title,objective,status,risk_level,priority,
-                            acceptance_criteria,idempotency_key) VALUES(%s,%s,%s,%s,%s,'queued','R0',%s,%s,%s) RETURNING *""",
+                            acceptance_criteria,idempotency_key,execution_mode) VALUES(%s,%s,%s,%s,%s,'queued','R0',%s,%s,%s,%s) RETURNING *""",
         (
             req["id"],
             data.assignee_bot_id,
@@ -164,8 +179,14 @@ def new_task(conn, data, key):
             data.title,
             data.objective,
             req["priority"],
-            Jsonb(data.acceptance_criteria),
+            Jsonb(
+                ["按目标生成有来源的 DSH Agent 交付物"]
+                if data.execution_mode == "dsh_agent"
+                and "acceptance_criteria" not in data.model_fields_set
+                else data.acceptance_criteria
+            ),
             key,
+            data.execution_mode,
         ),
     ).fetchone()
     from .gates import attach
@@ -210,6 +231,7 @@ def quoted(conn, msg_id, body, key, with_task):
             m.TaskCreate(
                 request_id=req["id"],
                 assignee_bot_id=chat["bot_id"],
+                execution_mode=body.execution_mode,
                 title=title,
                 objective=objective,
             ),
@@ -303,6 +325,7 @@ def apply_action(conn, task, action, body):
             409, "该任务由固定规则管理。请通过规则触发，以重新检查预算与成员授权。"
         )
     if action == "cancel":
+        status = "cancelled"
         if current in ("completed", "failed", "cancelled", "unknown_outcome"):
             raise HTTPException(409, "该状态无法取消")
         if current in ("running", "waiting_for_input", "waiting_approval"):
@@ -312,17 +335,21 @@ def apply_action(conn, task, action, body):
             ).fetchone()
             if not run or run["runtime_adapter"] not in (
                 adapter.name,
+                "dsh-desktop",
                 "builtin.document_excerpt",
                 "builtin.report_snapshot",
             ):
                 raise HTTPException(409, "须先核对执行结果")
+            if run["runtime_adapter"] == "dsh-desktop":
+                from . import task_agent
+
+                status = task_agent.interrupt(conn, run)
             if run["runtime_adapter"] == adapter.name:
                 adapter.interrupt(run["runtime_session_ref"])
             conn.execute(
-                "UPDATE task_runs SET status='cancelled',updated_at=now() WHERE id=%s",
-                (run["id"],),
+                "UPDATE task_runs SET status=%s,updated_at=now() WHERE id=%s",
+                (status, run["id"]),
             )
-        status = "cancelled"
     elif action == "retry":
         if current != "failed" or not task["retryable"] or task["attempt"] >= 3:
             raise HTTPException(409, "仅可重试尚未达到上限的可恢复故障")
@@ -357,6 +384,10 @@ def apply_action(conn, task, action, body):
             ).fetchone()
             if not run or not body.receipt_checksum:
                 raise HTTPException(422, "需要当前 Run 与外部保存的回执校验和")
+            if run["runtime_adapter"] == "dsh-desktop":
+                from .task_agent import reconcile_receipt
+
+                return reconcile_receipt(conn, task, run, body.receipt_checksum)
             if run["runtime_adapter"] == adapter.name:
                 try:
                     output = demo_receipt(conn, run)

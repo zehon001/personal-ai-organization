@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { FolderOpen, RotateCcw } from "lucide-react";
 import { api, useData } from "./core-client";
+import { ManagedWorkspace, type WorkBinding } from "./AgentPanels";
 import { State } from "./ui";
 
 type WorkspaceSettings = {
@@ -14,6 +15,7 @@ type Workspace = WorkspaceSettings & {
   default_directory: string;
   built_at: string | null;
   busy: boolean;
+  binding: WorkBinding | null;
 };
 type Operation = "save" | "choose" | "build" | "reset";
 
@@ -81,10 +83,18 @@ export function WorkspacePanel({
 
   return (
     <div className="studio-workspace">
+      {data && (
+        <ManagedWorkspace
+          botId={botId}
+          binding={data.binding}
+          refresh={workspace.refresh}
+          readOnly={readOnly}
+        />
+      )}
       <section className="studio-workspace-card">
         <div className="studio-title">
           <div>
-            <h2>工作区</h2>
+            <h2>Studio 工作文件</h2>
             <p>{description}</p>
           </div>
         </div>
@@ -103,8 +113,9 @@ export function WorkspacePanel({
                 hint="通过系统目录选择窗口设置，Bot 会使用所选目录下的专用子目录"
               >
                 <div className="studio-directory-row">
-                  <code title={data.directory ?? data.default_directory}>
-                    {data.directory ?? data.default_directory}
+                  <code>
+                    {data.directory?.split("/").filter(Boolean).at(-1) ??
+                      "默认专用目录"}
                   </code>
                   <button
                     id="workspace-directory"
@@ -166,7 +177,7 @@ export function WorkspacePanel({
               </WorkspaceRow>
               <WorkspaceRow
                 id="workspace-archive"
-                label="执行完毕删除会话"
+                label="执行完毕归档会话"
                 hint="完成后归档 DSH 会话，保留 STATE.md 与记忆"
               >
                 <button
@@ -174,7 +185,7 @@ export function WorkspacePanel({
                   className="studio-workspace-switch"
                   type="button"
                   role="switch"
-                  aria-label="执行完毕删除会话"
+                  aria-label="执行完毕归档会话"
                   aria-checked={data.archive_after_run}
                   aria-describedby="workspace-archive-hint"
                   disabled={disabled}
@@ -263,11 +274,13 @@ export function WorkspacePanel({
           <dl className="studio-workspace-details">
             <dt>当前生效</dt>
             <dd>
-              <code>{data.active_directory}</code>
+              <code>
+                {data.directory ? "所选目录内的专用子目录" : "Studio 默认目录"}
+              </code>
             </dd>
             <dt>默认工作区</dt>
             <dd>
-              <code>{data.default_directory}</code>
+              <code>{"Studio 默认目录"}</code>
             </dd>
             <dt>最近构建</dt>
             <dd>

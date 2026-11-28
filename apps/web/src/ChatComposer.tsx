@@ -78,7 +78,18 @@ export default function ChatComposer({
     : [available.data?.find((m) => m.id === bot.id)];
   const imageNotice = uploads.length > 0 && chosen.some((m) => !m?.vision);
   const archive = ["archived", "retired"].includes(bot.lifecycle);
+  const [online, setOnline] = useState(navigator.onLine);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
   const canSend =
+    online &&
     !blocked &&
     !archive &&
     !busy &&
@@ -519,7 +530,12 @@ export default function ChatComposer({
       <div className="composer-hint">
         <small>Enter 发送 · Shift+Enter 换行</small>
         <small>
-          {connected ? "已连接" : "连接事件流中"} · 发给{" "}
+          {!online
+            ? "离线 · 草稿已保留"
+            : connected
+              ? "已连接"
+              : "正在重连事件流"}{" "}
+          · 发给{" "}
           {mentions.length
             ? mentions.map((m) => m.display_name).join("、")
             : bot.display_name}

@@ -25,6 +25,8 @@ ADAPTER = "dsh"
 RUNTIME = "dsh-agent-v1"
 DEFAULT_MODEL = "dsh-default"
 TURN_TIMEOUT_SECONDS = 600
+MAX_OUTPUT_CHARACTERS = 12000
+MAX_OUTPUT_TOKENS = 12000
 LOG = logging.getLogger(__name__)
 
 
@@ -61,8 +63,9 @@ class Status(Settings):
 
 
 class DSHErr(HTTPException):
-    def __init__(self, detail, *, code="", status=503):
+    def __init__(self, detail, *, code="", status=503, output_tokens=0):
         self.code = code
+        self.output_tokens = output_tokens
         super().__init__(status, detail)
 
 
@@ -383,94 +386,26 @@ def session_title(profile, title):
     return f"{profile.identity.display_name} · {title}"[:120]
 
 
-def create_chat(c, chat_id, project, title, model, plan):
-    config = session_configuration(status(c), model)
-    session_id = f"session-pao-{uuid5(chat_id, f'{plan.generation}:{plan.path}')}"
-    workspace_id = ensure_session(
-        project,
-        session_id,
-        plan.session_title or title,
-        config["selection"],
-        directory=plan.path,
-        permission=config["permission"],
-        follow_default=config["follow_default"],
-        follow_default_reasoning=config["follow_default_reasoning"],
-    )
-    return (
-        workspace_id,
-        session_id,
-        {
-            **config["selection"],
-            "workspace_path": plan.path,
-            "workspace_generation": plan.generation,
-        },
-    )
-
-
-def route(chat, user, bot_id, profile, config, plan, *, attempt):
-    explicit = any(
-        block["type"] == "mention" for block in user["content"].get("blocks", [])
-    )
-    no_history = (
-        "recent_messages" not in profile.context.context_sections
-        or not profile.context.max_history_messages
-    )
-    scope = chat["dsh_selection"] or {}
-    same_workspace = (
-        bot_id == chat["bot_id"]
-        and scope.get("workspace_path") == plan.path
-        and scope.get("workspace_generation") == plan.generation
-    )
-    fresh = not plan.reuse_session or plan.archive_after_run
-    separate = explicit or no_history or fresh
-    split = f"{user['id']}:{attempt}" if separate else user["thread_id"]
-    use_anchor = (
-        same_workspace
-        and chat["dsh_session_id"]
-        and user["thread_id"] is None
-        and (
-            not separate
-            or (
-                fresh
-                and not explicit
-                and not no_history
-                and user["sequence"] == 1
-                and attempt == 1
-            )
-        )
-    )
-    session_id = (
-        chat["dsh_session_id"]
-        if use_anchor
-        else f"session-pao-{uuid5(chat['id'], f'{bot_id}:{split}:{plan.generation}:{plan.path}')}"
-    )
-    return {
-        **config,
-        "session_id": session_id,
-        "workspace_id": chat["dsh_workspace_id"] if same_workspace else None,
-        "workspace_path": plan.path,
-        "workspace_generation": plan.generation,
-        "archive_after_run": plan.archive_after_run,
-        "title": plan.session_title or session_title(profile, chat["title"]),
-        "project_id": chat["project_id"],
-    }
-
-
 def native_turn(config, request_id, prompt, active):
     if not active():
         return None
     session_id = config["session_id"]
     permission = config.get("permission", PERMISSION)
     directory = config.get("workspace_path")
-    workspace_id = ensure_session(
-        config["project_id"],
-        session_id,
-        config["title"],
-        None,
-        workspace_id=config["workspace_id"],
-        directory=directory,
-        permission=permission,
-    )
+    if config.get("managed"):
+        workspace_id = config["workspace_id"]
+        if not workspace_id or verify_scope(session_id, directory) != PERMISSION:
+            raise DSHErr("原 Agent 会话不可恢复，请重置上下文", code="scope-changed")
+    else:
+        workspace_id = ensure_session(
+            config["project_id"],
+            session_id,
+            config["title"],
+            None,
+            workspace_id=config["workspace_id"],
+            directory=directory,
+            permission=permission,
+        )
     instructions, *messages = prompt
     context = "\n\n".join(f"[{row['role']}]\n{row['content']}" for row in messages[:-1])
     text = (
@@ -480,6 +415,17 @@ def native_turn(config, request_id, prompt, active):
     )
     if not active():
         return None
+    if config.get("managed"):
+        from apps.extensions.assets import inspect_content
+
+        try:
+            inspect_content(text)
+        except HTTPException:
+            raise DSHErr(
+                "输入含疑似凭据，请脱敏后重试", code="unsafe-input", status=422
+            ) from None
+    observe = config.get("observe", lambda *_: None)
+    observe("dispatching")
     receipt = call(
         "session/prompt",
         {
@@ -498,8 +444,16 @@ def native_turn(config, request_id, prompt, active):
     )
     if not receipt.get("accepted"):
         raise DSHErr("DSH 未接收本轮消息")
+    try:
+        observe("accepted")
+    except HTTPException:
+        call("session/cancel", {"sessionId": session_id})
+        raise
+    observed_turn = None
     address = {"kind": "session", "sessionId": session_id}
-    until = time.monotonic() + TURN_TIMEOUT_SECONDS
+    until = time.monotonic() + min(
+        config.get("timeout", TURN_TIMEOUT_SECONDS), TURN_TIMEOUT_SECONDS
+    )
     answer = None
     stopped = False
     try:
@@ -508,21 +462,30 @@ def native_turn(config, request_id, prompt, active):
                 stopped = True
                 return None
             page = call("session/events", {"address": address, "maxMessages": 64})
-            answer = turn_result(page, request_id)
+            if observed_turn is None:
+                observed_turn = request_turn(page, request_id)
+                if observed_turn is not None:
+                    observe("turn.started")
+            answer = turn_result(page, request_id, observed_turn)
+
             if answer is not None:
                 text, tokens = answer
                 if directory:
                     text = text.replace(directory, "[Bot 工作区]")
                 return text.replace(str(ROOT), "[PAO 私有目录]"), tokens
             time.sleep(0.4)
-        raise DSHErr("DSH 等待回复超时")
+        raise DSHErr("DSH 等待回复超时", code="timeout")
     finally:
         if answer is None:
             try:
                 call("session/cancel", {"sessionId": session_id})
             except DSHErr:
                 pass
-        if not stopped and config.get("archive_after_run"):
+        if (
+            not config.get("managed")
+            and not stopped
+            and config.get("archive_after_run")
+        ):
             try:
                 call(
                     "session/archive",
@@ -532,20 +495,29 @@ def native_turn(config, request_id, prompt, active):
                 LOG.warning("DSH 工作区会话归档失败 %s", error.code)
 
 
-def turn_result(page, request_id):
-    turn = matched = None
+def request_turn(page, request_id):
+    turn = None
+    for record in page["records"]:
+        event = record.get("event", {})
+        data = event.get("data", {})
+        if event.get("type") == "turn/start":
+            turn = data["turn"]
+        if (
+            event.get("type") == "user/message"
+            and data.get("source", {}).get("rpcId") == request_id
+        ):
+            return data.get("turn", turn)
+    return None
+
+
+def turn_result(page, request_id, matched=None):
+    matched = matched if matched is not None else request_turn(page, request_id)
     text = []
     tokens = 0
     for record in page["records"]:
         event = record.get("event", {})
         kind = event.get("type")
         data = event.get("data", {})
-        if kind == "turn/start":
-            turn = data["turn"]
-        elif (
-            kind == "user/message" and data.get("source", {}).get("rpcId") == request_id
-        ):
-            matched = turn
         if matched is None or data.get("turn") != matched:
             continue
         if kind == "assistant/message":
@@ -559,9 +531,15 @@ def turn_result(page, request_id):
             result = "\n\n".join(text).strip()
             if not result or data.get("reason", {}).get("kind") != "completed":
                 raise DSHErr(
-                    "DSH 本轮未返回完整文本，请检查模型或在 DSH 中查看运行状态"
+                    "DSH 本轮未返回完整文本，请检查模型或在 DSH 中查看运行状态",
+                    code="turn-failed",
+                    output_tokens=tokens,
                 )
-            if len(result) > 12000:
-                raise DSHErr("DSH 回复超过本地消息长度上限，请缩短请求后重试")
+            if len(result) > MAX_OUTPUT_CHARACTERS or tokens > MAX_OUTPUT_TOKENS:
+                raise DSHErr(
+                    "DSH 回复超过单次输出上限，请缩短请求后重试",
+                    code="turn-failed",
+                    output_tokens=tokens,
+                )
             return result, tokens
     return None

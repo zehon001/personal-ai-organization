@@ -1,0 +1,724 @@
+"""PostgreSQL ledger of native sessions, immutable launch snapshots and fenced invocations."""
+
+import hashlib
+import os
+from datetime import datetime
+from typing import Any
+from uuid import UUID, uuid4, uuid5
+
+from fastapi import HTTPException
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel
+
+from apps.extensions.assets import pins, read_memories
+
+from . import bot_studio, core, db, dsh_agent
+from . import managed_workspaces as work
+from .agent_adapter import desktop
+
+PERMISSIONS = {
+    "preset": "pao-chat",
+    "permission": "read-only",
+    "allowed_tools": [],
+    "file_access": False,
+    "project_mounts": [],
+    "external_write": False,
+}
+MAX_BOT_RUNNING = 4
+MAX_OWNER_RUNNING = 12
+MAX_DAILY_INVOCATIONS = 240
+MAX_DAILY_OUTPUT_TOKENS = 240_000
+LEASE_SECONDS = 45
+
+
+class SessionView(BaseModel):
+    id: UUID
+    bot_id: UUID
+    project_id: str
+    kind: str
+    conversation_id: UUID | None
+    task_run_id: UUID | None
+    runtime_adapter: str
+    runtime_session_ref: str
+    owner_id: UUID
+    workspace_binding_id: UUID
+    profile_version_id: UUID
+    runtime_binding_version_id: UUID
+    model_profile_id: str
+    context_snapshot_id: UUID
+    context_snapshot: dict[str, Any]
+    permission_snapshot: dict[str, Any]
+    status: str
+    last_sequence: int
+    created_at: datetime
+    last_activity_at: datetime
+    resume_supported: bool
+    last_resume_verified_at: datetime | None
+    failure_summary: str | None
+
+
+class InvocationView(BaseModel):
+    id: UUID
+    agent_session_id: UUID
+    assistant_message_id: UUID | None
+    status: str
+    attempt: int
+    outcome_certainty: str
+    failure_code: str | None
+    usage_json: dict[str, Any]
+    last_event_sequence: int
+
+
+class EventView(BaseModel):
+    sequence: int
+    event_type: str
+    summary: dict[str, Any]
+    created_at: datetime
+
+
+def session(conn, ident, *, lock=False):
+    row = conn.execute(
+        "SELECT * FROM agent_sessions WHERE id=%s AND owner_id=%s"
+        + (" FOR UPDATE" if lock else ""),
+        (ident, db.OWNER),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "未找到 Agent 会话")
+    db.authorize_project(conn, row["project_id"], row["bot_id"])
+    if row["conversation_id"]:
+        core.conversation(conn, row["conversation_id"])
+    return row
+
+
+def list_sessions(conn, bot_id, kind=None, status=None):
+    core.row(conn, "bots", bot_id)
+    return conn.execute(
+        """SELECT s.* FROM agent_sessions s JOIN current_owner_projects o USING (owner_id,project_id)
+        JOIN current_bot_memberships b USING(bot_id,project_id) WHERE s.owner_id=%s AND s.bot_id=%s
+        AND (%s::text IS NULL OR s.kind=%s) AND (%s::text IS NULL OR s.status=%s)
+        AND (s.conversation_id IS NULL OR EXISTS(SELECT 1 FROM conversations c JOIN current_bot_memberships m
+             ON m.bot_id=c.bot_id AND m.project_id=c.project_id WHERE c.id=s.conversation_id))
+        ORDER BY s.last_activity_at DESC LIMIT 200""",
+        (db.OWNER, bot_id, kind, kind, status, status),
+    ).fetchall()
+
+
+def event(conn, ident, kind, invocation=None, **summary):
+    row = conn.execute(
+        """UPDATE agent_sessions SET last_sequence=last_sequence+1,last_activity_at=now()
+                           WHERE id=%s RETURNING *""",
+        (ident,),
+    ).fetchone()
+    seq = row["last_sequence"]
+    conn.execute(
+        """INSERT INTO agent_runtime_events(agent_session_id,sequence,invocation_id,event_type,summary)
+                    VALUES(%s,%s,%s,%s,%s)""",
+        (ident, seq, invocation, kind, Jsonb(summary)),
+    )
+    if invocation:
+        conn.execute(
+            "UPDATE agent_invocations SET last_event_sequence=%s WHERE id=%s",
+            (seq, invocation),
+        )
+    aggregate = "conversation" if row["conversation_id"] else "task_run"
+    db.emit(
+        conn,
+        "agent." + kind,
+        aggregate,
+        row["conversation_id"] or row["task_run_id"],
+        project=row["project_id"],
+        actor="worker",
+        payload={
+            "agent_session_id": ident,
+            "invocation_id": invocation,
+            "sequence": seq,
+            **summary,
+        },
+    )
+
+
+def bind(conn, workspace, selection):
+    bot = workspace["bot_id"]
+    previous = conn.execute(
+        "SELECT * FROM bot_runtime_bindings WHERE bot_id=%s AND enabled FOR UPDATE",
+        (bot,),
+    ).fetchone()
+    if (
+        previous
+        and previous["selection"] == selection
+        and previous["permission_snapshot"] == PERMISSIONS
+        and previous["workspace_binding_id"] == workspace["id"]
+    ):
+        return previous["id"]
+    if previous:
+        conn.execute(
+            "UPDATE bot_runtime_bindings SET enabled=false WHERE id=%s",
+            (previous["id"],),
+        )
+    return conn.execute(
+        """INSERT INTO bot_runtime_bindings(bot_id,version_number,workspace_binding_id,runtime_adapter,
+                selection,permission_snapshot,created_by,change_reason) VALUES(%s,%s,%s,'dsh-desktop',%s,%s,%s,'创建固定模型与权限绑定') RETURNING id""",
+        (
+            bot,
+            previous["version_number"] + 1 if previous else 1,
+            workspace["id"],
+            Jsonb(selection),
+            Jsonb(PERMISSIONS),
+            db.OWNER,
+        ),
+    ).fetchone()["id"]
+
+
+def current(conn, chat_id, bot_id, key="main"):
+    return conn.execute(
+        """SELECT * FROM agent_sessions WHERE conversation_id=%s AND bot_id=%s AND scope_key=%s
+                        AND closed_at IS NULL""",
+        (chat_id, bot_id, key),
+    ).fetchone()
+
+
+def allocate(
+    conn,
+    *,
+    bot,
+    project,
+    version,
+    config,
+    title,
+    chat_id=None,
+    run_id=None,
+    key="main",
+    context=None,
+    context_id=None,
+    archive=False,
+):
+    kind, parent = ("chat", chat_id) if chat_id else ("task", run_id)
+    if bool(chat_id) == bool(run_id):
+        raise ValueError("Session requires one primary binding")
+    work.lock(conn, bot["id"])
+    if bot["lifecycle"] != "active":
+        raise HTTPException(409, "成员未启用")
+    workspace, path = work.execution_directory(conn, bot["id"], project, kind, parent)
+    prior = current(conn, chat_id, bot["id"], key) if chat_id else None
+    if prior:
+        return prior
+    selection = config["selection"]
+    bound = bind(conn, workspace, selection)
+    if run_id:
+        ident = run_id
+    else:
+        epoch = conn.execute(
+            "SELECT count(*) AS count FROM agent_sessions WHERE conversation_id=%s AND bot_id=%s AND scope_key=%s",
+            (chat_id, bot["id"], key),
+        ).fetchone()["count"]
+        ident = uuid5(chat_id, f"{bot['id']}:{key}:{epoch}")
+    config = {
+        **config,
+        "model": selection["model"],
+        "session_id": f"session-pao-{ident}",
+        "workspace_path": path,
+        "workspace_id": None,
+        "title": title,
+        "project_id": project,
+        "permission": "read-only",
+        "follow_default": False,
+        "follow_default_reasoning": False,
+        "archive_after_run": archive,
+        "managed": True,
+        "timeout": min(int(config.get("timeout", 120)), 120),
+    }
+    snapshot = context
+    if snapshot is None:
+        snapshot = pins(conn, bot["id"], project)
+        policy = bot_studio.profile_for(bot, version).memory_policy
+        snapshot["memory_refs"] = (
+            [
+                str(m["id"])
+                for m in read_memories(
+                    conn, bot["id"], project, "", limit=policy.retrieval_top_k
+                )
+                if not policy.allowed_types or m["memory_type"] in policy.allowed_types
+            ]
+            if policy.enabled and policy.read_scope_refs
+            else []
+        )
+    result = conn.execute(
+        """INSERT INTO agent_sessions(id,owner_id,bot_id,project_id,kind,scope_key,conversation_id,task_run_id,
+           runtime_adapter,runtime_session_ref,workspace_binding_id,working_directory,profile_version_id,runtime_binding_version_id,
+           model_profile_id,permission_snapshot,context_snapshot,context_snapshot_id,runtime_config,status)
+           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'dsh-desktop',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'provisioning') RETURNING *""",
+        (
+            ident,
+            db.OWNER,
+            bot["id"],
+            project,
+            kind,
+            key,
+            chat_id,
+            run_id,
+            config["session_id"],
+            workspace["id"],
+            path,
+            version["id"],
+            bound,
+            selection["model"],
+            Jsonb(PERMISSIONS),
+            Jsonb(snapshot),
+            context_id or uuid4(),
+            Jsonb(config),
+        ),
+    ).fetchone()
+    event(conn, ident, "session.created")
+    return result
+
+
+def provision(conn, row):
+    config = row["runtime_config"]
+    try:
+        if row["native_workspace_id"]:
+            desktop.resume(config)
+            conn.execute(
+                "UPDATE agent_sessions SET last_resume_verified_at=now() WHERE id=%s",
+                (row["id"],),
+            )
+        else:
+            workspace = desktop.create_session(config)
+            config = {**config, "workspace_id": workspace}
+            conn.execute(
+                "UPDATE agent_sessions SET native_workspace_id=%s,runtime_config=%s WHERE id=%s",
+                (workspace, Jsonb(config), row["id"]),
+            )
+    except dsh_agent.DSHErr as error:
+        conn.execute(
+            "UPDATE agent_sessions SET status='failed',failure_code=%s,failure_summary=%s WHERE id=%s",
+            (error.code or "runtime_unavailable", error.detail, row["id"]),
+        )
+        event(conn, row["id"], "session.unavailable")
+    else:
+        conn.execute(
+            "UPDATE agent_sessions SET status='ready',failure_code=NULL,failure_summary=NULL WHERE id=%s",
+            (row["id"],),
+        )
+    return session(conn, row["id"])
+
+
+def new_invocation(conn, row, text, *, chat=None, attempt=1):
+    key = f"{chat['id']}:{attempt}" if chat else f"{row['task_run_id']}:{attempt}"
+    item = conn.execute(
+        """INSERT INTO agent_invocations(agent_session_id,chat_invocation_id,user_message_id,assistant_message_id,
+              idempotency_key,attempt,input_digest) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+        (
+            row["id"],
+            chat["id"] if chat else None,
+            chat["user_message_id"] if chat else None,
+            chat["reply_message_id"] if chat else None,
+            key,
+            attempt,
+            hashlib.sha256(text.encode()).hexdigest(),
+        ),
+    ).fetchone()
+    if chat:
+        conn.execute(
+            "UPDATE chat_invocations SET agent_invocation_id=%s WHERE id=%s",
+            (item["id"], chat["id"]),
+        )
+    event(conn, row["id"], "invocation.queued", item["id"])
+    return item
+
+
+def invocation(conn, ident):
+    row = conn.execute(
+        "SELECT * FROM agent_invocations WHERE id=%s", (ident,)
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "未找到 Agent 调用")
+    session(conn, row["agent_session_id"])
+    return row
+
+
+def acquire(conn, item):
+    conn.execute("SELECT pg_advisory_xact_lock(71387)")
+    if os.environ.get("PAO_DSH_MAX_COST"):
+        raise HTTPException(409, "桌面 DSH 不提供货币限额控制，已阻止有费用上限的派发")
+    spending = conn.execute(
+        """SELECT count(*) AS requests,coalesce(sum((i.usage_json->>'output_tokens')::bigint),0) AS tokens
+        FROM agent_invocations i JOIN agent_sessions s ON i.agent_session_id=s.id WHERE s.owner_id=%s
+        AND i.started_at>=now()-interval '24 hours'""",
+        (db.OWNER,),
+    ).fetchone()
+    if (
+        spending["requests"] >= MAX_DAILY_INVOCATIONS
+        or spending["tokens"] >= MAX_DAILY_OUTPUT_TOKENS
+    ):
+        raise HTTPException(429, "已达到组织最近 24 小时的 DSH 调用或输出预算")
+    row = session(conn, item["agent_session_id"], lock=True)
+    if row["lease_id"] or row["status"] in ("closed", "unknown_outcome"):
+        return False
+    active = conn.execute(
+        "SELECT count(*) AS total,count(*) FILTER(WHERE bot_id=%s) AS bot FROM agent_sessions WHERE owner_id=%s AND lease_id IS NOT NULL",
+        (row["bot_id"], db.OWNER),
+    ).fetchone()
+    if active["bot"] >= MAX_BOT_RUNNING or active["total"] >= MAX_OWNER_RUNNING:
+        return False
+    if not conn.execute(
+        "UPDATE agent_invocations SET status='running',started_at=now() WHERE id=%s AND status='queued' RETURNING id",
+        (item["id"],),
+    ).fetchone():
+        return False
+    conn.execute(
+        """UPDATE agent_sessions SET lease_id=%s,lease_expires_at=now()+make_interval(secs=>%s),status='running' WHERE id=%s""",
+        (item["id"], LEASE_SECONDS, row["id"]),
+    )
+    event(conn, row["id"], "invocation.started", item["id"])
+    return True
+
+
+def heartbeat(conn, item):
+    return bool(
+        conn.execute(
+            """UPDATE agent_sessions SET lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s
+                   AND lease_id=%s AND status='running' RETURNING id""",
+            (LEASE_SECONDS, item["agent_session_id"], item["id"]),
+        ).fetchone()
+    )
+
+
+def finish(conn, item, status, *, tokens=0, code=None, reconciled=False):
+    row = conn.execute(
+        "SELECT * FROM agent_sessions WHERE id=%s FOR UPDATE",
+        (item["agent_session_id"],),
+    ).fetchone()
+    terminal = conn.execute(
+        """UPDATE agent_invocations SET status=%s,ended_at=now(),outcome_certainty=%s,usage_json=%s,failure_code=%s
+            WHERE id=%s AND (status IN ('running','queued') OR (status='unknown_outcome' AND %s)) RETURNING id""",
+        (
+            status,
+            {
+                "completed": "confirmed",
+                "interrupted": "confirmed",
+                "failed": "failed",
+                "unknown_outcome": "unknown",
+            }[status],
+            Jsonb({"output_tokens": tokens}),
+            code,
+            item["id"],
+            reconciled,
+        ),
+    ).fetchone()
+    if not terminal:
+        return False
+    if row["lease_id"] == item["id"] or (
+        row["lease_id"] is None and (row["status"] != "unknown_outcome" or reconciled)
+    ):
+        state = "ready" if status == "completed" else status
+        conn.execute(
+            """UPDATE agent_sessions SET status=%s,lease_id=NULL,lease_expires_at=NULL,failure_code=%s,
+                   failure_summary=%s WHERE id=%s AND closed_at IS NULL""",
+            (
+                state,
+                code,
+                "运行结果待核验，请重置上下文以开启新会话"
+                if status == "unknown_outcome"
+                else None,
+                row["id"],
+            ),
+        )
+    event(conn, row["id"], "invocation." + status, item["id"], output_tokens=tokens)
+    if status == "completed" and row["runtime_config"].get("archive_after_run"):
+        close(conn, session(conn, row["id"], lock=True))
+    return True
+
+
+def close(conn, row):
+    if row["closed_at"]:
+        return row
+    if (
+        row["lease_id"]
+        or conn.execute(
+            "SELECT 1 FROM agent_invocations WHERE agent_session_id=%s AND status='queued' LIMIT 1",
+            (row["id"],),
+        ).fetchone()
+    ):
+        raise HTTPException(409, "该会话仍有排队或运行中的调用")
+    if row["native_workspace_id"]:
+        conn.execute(
+            "INSERT INTO agent_session_archives(agent_session_id) VALUES(%s) ON CONFLICT DO NOTHING",
+            (row["id"],),
+        )
+    conn.execute(
+        "UPDATE agent_sessions SET status='closed',closed_at=now() WHERE id=%s",
+        (row["id"],),
+    )
+    if row["conversation_id"] and row["scope_key"] == "main":
+        conn.execute(
+            "UPDATE conversations SET agent_state='closed' WHERE id=%s AND dsh_session_id=%s",
+            (row["conversation_id"], row["runtime_session_ref"]),
+        )
+    event(conn, row["id"], "session.closed")
+    return session(conn, row["id"])
+
+
+def runnable(conn, row):
+    bot = core.active_bot(conn, row["bot_id"], row["project_id"])
+    profile = bot_studio.profile_for(bot, bot_studio.current(conn, bot))
+    if row["project_id"] not in profile.permissions.project_allowlist:
+        raise HTTPException(403, "项目授权已变更")
+    binding = work.binding(conn, row["bot_id"])
+    if (
+        not binding
+        or binding["status"] != "ready"
+        or row["permission_snapshot"] != PERMISSIONS
+    ):
+        raise HTTPException(409, "工作区或权限快照不可用")
+    snap = row["context_snapshot"]
+    if snap.get("knowledge_refs") or snap.get("skill_version_ids"):
+        visible = pins(conn, row["bot_id"], row["project_id"])
+        if any(
+            not set(snap.get(k, [])) <= set(visible[k])
+            for k in ("knowledge_refs", "skill_version_ids")
+        ):
+            raise HTTPException(403, "固定知识或技能授权已变更，请重置上下文")
+    if snap.get("memory_refs"):
+        count = conn.execute(
+            """SELECT count(*) AS n FROM private_memories WHERE id=ANY(%s::uuid[]) AND bot_id=%s
+               AND project_id=%s AND status='active' AND (valid_until IS NULL OR valid_until>now())""",
+            (snap["memory_refs"], row["bot_id"], row["project_id"]),
+        ).fetchone()["n"]
+        if count != len(snap["memory_refs"]):
+            raise HTTPException(403, "固定记忆授权已变更，请重置上下文")
+    return profile
+
+
+def observe(conn, item, kind):
+    if not heartbeat(conn, item):
+        raise dsh_agent.DSHErr("调用已经停止", code="lease-lost")
+    if (
+        kind == "dispatching"
+        and not conn.execute(
+            """UPDATE agent_invocations SET dispatched_at=now()
+               WHERE id=%s AND dispatched_at IS NULL RETURNING id""",
+            (item["id"],),
+        ).fetchone()
+    ):
+        raise dsh_agent.DSHErr("已派发的调用需要核验", code="already-dispatched")
+    event(conn, item["agent_session_id"], kind, item["id"])
+
+
+def recover(row, item):
+    if not item["dispatched_at"]:
+        return "failed", "Worker 在派发前退出，可以重试。", 0
+    try:
+        final = desktop.result(row["runtime_config"], item["idempotency_key"])
+        if final:
+            text, tokens = final
+            return (
+                "completed",
+                text.replace(row["working_directory"], "[Bot 工作区]").replace(
+                    str(dsh_agent.ROOT), "[PAO 私有目录]"
+                ),
+                tokens,
+            )
+    except dsh_agent.DSHErr as error:
+        if error.code == "turn-failed":
+            return "failed", error.detail, error.output_tokens
+    except (ValueError, KeyError, TypeError):
+        pass
+    return "unknown_outcome", "原生请求的最终结果待核验，可重置上下文开始新会话。", 0
+
+
+def chat_anchor(conn, chat, bot, version, profile, *, reset=False):
+    from . import bot_workspaces
+
+    previous = current(conn, chat["id"], bot["id"])
+    if previous:
+        if not reset:
+            if previous["native_workspace_id"] and previous["status"] != "failed":
+                return previous
+            return sync_chat(conn, chat, provision(conn, previous))
+        close(conn, session(conn, previous["id"], lock=True))
+    elif chat["agent_state"] is None and not reset:
+        raise HTTPException(409, "历史会话保留在原工作区，请显式重置 Agent 上下文")
+    state = desktop.health_check()
+    config = dsh_agent.session_configuration(
+        state, profile.model.model_copy(update={"dsh_permission": "read-only"})
+    )
+    config.update(
+        {
+            "runtime_adapter_id": "dsh",
+            "runtime_profile_id": dsh_agent.RUNTIME,
+            "vision": False,
+        }
+    )
+    policy = bot_workspaces.stored(conn, bot["id"])
+    config["workspace_generation"] = policy["generation"]
+    row = allocate(
+        conn,
+        bot=bot,
+        project=chat["project_id"],
+        version=version,
+        config=config,
+        title=policy["session_title"]
+        or dsh_agent.session_title(profile, chat["title"]),
+        chat_id=chat["id"],
+        archive=policy["archive_after_run"],
+    )
+    return sync_chat(conn, chat, provision(conn, row))
+
+
+def sync_chat(conn, chat, row):
+    config = row["runtime_config"]
+    if row["native_workspace_id"]:
+        conn.execute(
+            """UPDATE conversations SET dsh_workspace_id=%s,dsh_session_id=%s,dsh_selection=%s,agent_state=%s
+                        WHERE id=%s""",
+            (
+                row["native_workspace_id"],
+                row["runtime_session_ref"],
+                Jsonb(config["selection"]),
+                row["status"],
+                chat["id"],
+            ),
+        )
+    else:
+        conn.execute(
+            "UPDATE conversations SET agent_state='runtime_unavailable' WHERE id=%s",
+            (chat["id"],),
+        )
+    return row
+
+
+def for_message(conn, chat, user, bot, version, profile, route, attempt):
+    from . import bot_workspaces
+
+    policy = bot_workspaces.stored(conn, bot["id"])
+    private = any(
+        b["type"] == "mention" for b in user["content"].get("blocks", [])
+    ) or (
+        "recent_messages" not in profile.context.context_sections
+        or not profile.context.max_history_messages
+    )
+    key = (
+        f"message:{user['id']}:{attempt}"
+        if private
+        else (f"thread:{user['thread_id']}" if user["thread_id"] else "main")
+    )
+    row = current(conn, chat["id"], bot["id"], key)
+    if row and row["status"] == "unknown_outcome":
+        raise HTTPException(409, "原生结果待核验，请重置 Agent 上下文")
+    if not row and chat["agent_state"] is None:
+        raise HTTPException(409, "旧会话须先重置 Agent 上下文")
+    if row and (
+        not policy["reuse_session"]
+        or policy["archive_after_run"]
+        or row["runtime_config"].get("workspace_generation") != policy["generation"]
+    ):
+        used = conn.execute(
+            "SELECT 1 FROM agent_invocations WHERE agent_session_id=%s LIMIT 1",
+            (row["id"],),
+        ).fetchone()
+        if used:
+            if (
+                row["lease_id"]
+                or conn.execute(
+                    "SELECT 1 FROM agent_invocations WHERE agent_session_id=%s AND status='queued'",
+                    (row["id"],),
+                ).fetchone()
+            ):
+                key = f"message:{user['id']}:{attempt}"
+            else:
+                close(conn, row)
+            row = None
+    if not row:
+        row = allocate(
+            conn,
+            bot=bot,
+            project=chat["project_id"],
+            version=version,
+            config={**route, "workspace_generation": policy["generation"]},
+            title=policy["session_title"]
+            or dsh_agent.session_title(profile, chat["title"]),
+            chat_id=chat["id"],
+            key=key,
+            archive=policy["archive_after_run"],
+        )
+    if not row["native_workspace_id"]:
+        row = provision(conn, row)
+        if key == "main" and bot["id"] == chat["bot_id"]:
+            sync_chat(conn, chat, row)
+    if row["status"] == "failed" and not row["native_workspace_id"]:
+        raise HTTPException(409, "桌面 DSH 暂不可用，可恢复后重试")
+    return row
+
+
+class RuntimeBindingView(BaseModel):
+    id: UUID
+    version_number: int
+    runtime_adapter: str
+    enabled: bool
+    selection: dict[str, Any]
+    permission_snapshot: dict[str, Any]
+    created_at: datetime
+
+
+class ActivityView(BaseModel):
+    bot_id: UUID
+    chats: int
+    tasks: int
+    waiting: int
+    uncertain: int
+    interrupted: int
+    worker_online: bool
+    runtime_online: bool
+
+
+def activity(c):
+    runtime_online = desktop.health_check().connected
+    return c.execute(
+        """WITH visible AS (SELECT m.bot_id,o.project_id FROM current_bot_memberships m
+        JOIN current_owner_projects o USING(project_id) WHERE owner_id=%s),
+      s AS (SELECT s.bot_id,count(*) FILTER(WHERE s.kind='chat' AND s.lease_id IS NOT NULL) AS chats,
+        count(*) FILTER(WHERE s.status IN ('failed','unknown_outcome')) AS uncertain,
+        count(*) FILTER(WHERE s.status='interrupted') AS interrupted
+        FROM agent_sessions s JOIN visible v USING(bot_id,project_id) WHERE s.closed_at IS NULL AND s.owner_id=%s
+        AND (s.conversation_id IS NULL OR EXISTS(SELECT 1 FROM conversations x JOIN visible m USING(bot_id,project_id)
+        WHERE x.id=s.conversation_id)) GROUP BY s.bot_id),
+      t AS (SELECT assignee_bot_id AS bot_id,count(*) FILTER(WHERE status IN ('running','assigned','queued','retrying')) AS tasks,
+        count(*) FILTER(WHERE status IN ('waiting_for_input','waiting_approval')) AS waiting FROM tasks t JOIN visible v
+        ON t.assignee_bot_id=v.bot_id AND t.project_id=v.project_id GROUP BY assignee_bot_id)
+      SELECT b.id AS bot_id,coalesce(chats,0) AS chats,coalesce(tasks,0) AS tasks,coalesce(waiting,0) AS waiting,
+          coalesce(uncertain,0) AS uncertain,coalesce(interrupted,0) AS interrupted,
+          (SELECT count(*)=2 FROM worker_liveness WHERE name IN ('chat-worker','task-worker') AND last_seen>now()-interval '150 seconds') AS worker_online,
+          %s::boolean AS runtime_online FROM bots b LEFT JOIN s ON s.bot_id=b.id LEFT JOIN t ON t.bot_id=b.id""",
+        (db.OWNER, db.OWNER, runtime_online),
+    ).fetchall()
+
+
+class LinkedTask(BaseModel):
+    id: UUID
+    title: str
+    status: str
+    source_message_id: UUID | None
+    artifact_names: list[str]
+
+
+def deliver_archive(conn):
+    pending = conn.execute("""SELECT s.id,s.runtime_config FROM agent_session_archives a JOIN agent_sessions s ON s.id=a.agent_session_id
+             WHERE s.closed_at IS NOT NULL AND a.acknowledged_at IS NULL AND a.next_attempt_at<=now()
+             ORDER BY a.requested_at LIMIT 1 FOR UPDATE OF a SKIP LOCKED""").fetchone()
+    if not pending:
+        return False
+    try:
+        desktop.close_session(pending["runtime_config"])
+    except dsh_agent.DSHErr:
+        conn.execute(
+            """UPDATE agent_session_archives SET attempts=attempts+1,next_attempt_at=now()+interval '30 seconds'
+                        WHERE agent_session_id=%s""",
+            (pending["id"],),
+        )
+    else:
+        conn.execute(
+            "UPDATE agent_session_archives SET acknowledged_at=now(),attempts=attempts+1 WHERE agent_session_id=%s",
+            (pending["id"],),
+        )
+        event(conn, pending["id"], "archive.confirmed")
+    return True

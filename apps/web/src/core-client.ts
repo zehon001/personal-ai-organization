@@ -14,6 +14,7 @@ export interface Conv {
   bot_id: string;
   project_id: string;
   profile_version_id: string | null;
+  agent_state?: string | null;
   latest_message?: string | null;
   dsh_workspace_id?: string | null;
   dsh_session_id?: string | null;
@@ -89,6 +90,7 @@ export interface Msg {
     bot_name: string;
     status: string;
     failure_reason: string | null;
+    outcome_certainty?: string | null;
     attempt: number;
   };
   content: {
@@ -207,7 +209,15 @@ export function useData<T>(path: string, refreshMs = 0) {
         const data = await api<T>(path);
         if (active) setState({ path, data });
       } catch (reason) {
-        if (active) setState({ path, error: reason as Error });
+        if (active)
+          setState((previous) => ({
+            path,
+            error: reason as Error,
+            data:
+              reason instanceof TypeError && previous.path === path
+                ? previous.data
+                : undefined,
+          }));
       } finally {
         if (active && refreshMs) timer = window.setTimeout(check, refreshMs);
       }

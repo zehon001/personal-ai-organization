@@ -1,9 +1,14 @@
-# Bot Workspace + DSH Agent Session + Chat：下一阶段实施规格
+# Bot Workspace、DSH Agent Session 与 Chat 实施规格
 
 > 目标仓库：`zehon001/personal-ai-organization`  
 > 对照仓库：`zehon001/blueprint-studio`（只读参考）  
-> 阶段代号：BWC-1  
-> 状态：实施前技术规格；必须先完成 DSH Runtime Spike，禁止把 CLI 参数推测当成已验证事实。
+> 实施阶段 BWC-0 至 BWC-6
+>
+> 2026-11-29 按 D18 完成桌面原生链路验收。两套备份恢复、自动化用例与截图见[联合验收报告](../../reports/milestone-BWC-6.md)。
+
+**Owner 确认的传输变更（D18）。** BWC-1 至 BWC-6 使用 Blueprint 的桌面原生 DSH 链路和 PAO 专用 socket。§5.2 的独立 CLI 结果单列，桌面 Session、原生事件和取消回执构成产品验收依据。
+
+**2026-11-29 基线校正。** 本地合并提交 `be1b7f0` 同时包含规划 PR 与此前的 Bot Studio 交付。§1 描述规划时的远端主线。迁移 073–085 已提供 Profile、Conversation、Invocation、图片、Thread、Bot 工作区设置及桌面 DSH 原生会话。实测 CLI 为 `0.2.2-rc.5`。BWC 复用已有模块，桌面桥接和 Headless 分别验收。进度见 [实施状态](STATUS.md) 和 [BWC-0 记录](../../reports/milestone-BWC-0.md)。
 
 ## 0. 决策摘要
 
@@ -34,7 +39,7 @@
 - `apps/web/src/Chat.tsx`：存在演示聊天页面和演示消息。
 - `apps/web/src/Local.tsx`：本地服务模式下有基于 API 的 Bot、Conversation、Message、Profile、Task 页面，是接入真实聊天的现有基础。
 - Bot Profile 已有版本化配置；Bot 生命周期、项目 ACL、任务快照、证据、审批、记忆和知识等模块已存在。
-- `docs/discovery/dsh-runtime-audit.md` 记录本机 DSH 版本为 `0.2.2-rc.1)，可见 headless、TUI resume 和若干 CLI 参数；组织 Runtime 协议兼容性仍明确为 UNKNOWN。
+- `docs/discovery/dsh-runtime-audit.md` 记录本机 DSH 版本为 `0.2.2-rc.1`，可见 headless、TUI resume 和若干 CLI 参数；组织 Runtime 协议兼容性仍明确为 UNKNOWN。
 - `docs/implementation/STATUS.md` 明确：REQ-14 DSH CLI 已审计，但 DSH 模型调用、协议兼容和恢复尚未验收。
 
 ### 1.2 当前核心差距
@@ -511,23 +516,23 @@ Composer：
 
 ## 11. Definition of Done
 
-本阶段只有同时满足以下条件才可标记完成：
+以下结果按 D18 确认的传输路径及权限范围验收。
 
-- [ ] 四名 Bot 都有持久 Workspace Binding。
-- [ ] 不同 Bot Workspace 的文件系统隔离测试通过。
-- [ ] DSH Runtime Adapter 通过真实 CLI Spike。
-- [ ] Personal Assistant 与 Dolphin 排查 Bot 至少有一个真实 DSH Chat Session。
-- [ ] Conversation 与 Agent Session 映射持久化。
-- [ ] 同一 Session 多轮对话能延续上下文。
-- [ ] 两个 Conversation / 两个 Bot 不串上下文。
-- [ ] 页面刷新、Worker/API 重启后恢复行为有真实测试。
-- [ ] 停止生成可终止运行并阻止迟到输出覆盖最终状态。
-- [ ] Task Agent Session 与 Chat Session 独立。
-- [ ] 每次 Session 固定 Profile/Runtime/Permission/Workspace Snapshot。
-- [ ] DSH 工具能力处于已验证的权限范围内。
-- [ ] UI 显示 DSH / Local Text / Deterministic / DEMO 来源。
-- [ ] Lint、Type Check、Build、Unit、Integration、E2E、Security 通过。
-- [ ] 报告列出不支持的 DSH 能力和未完成项，不以模拟结果冒充真实接入。
+- [x] 四名 Bot 都有持久 Workspace Binding。
+- [x] 不同 Bot Workspace 的文件系统隔离测试通过。
+- [x] 桌面 DSH Runtime Adapter 已通过真实推理与恢复。独立 CLI 已实测协议、权限、退出与接续行为，成功推理仍缺独立身份（`MISSING_CREDENTIAL`）。
+- [x] Personal Assistant 与 Dolphin 排查 Bot 至少有一个真实 DSH Chat Session。
+- [x] Conversation 与 Agent Session 映射持久化。
+- [x] 同一 Session 多轮对话能延续上下文。
+- [x] 两个 Conversation / 两个 Bot 不串上下文。
+- [x] 页面刷新、Worker/API 重启后恢复行为有真实测试。
+- [x] 停止生成可终止运行并阻止迟到输出覆盖最终状态。
+- [x] Task Agent Session 与 Chat Session 独立。
+- [x] 每次 Session 固定 Profile/Runtime/Permission/Workspace Snapshot。
+- [x] DSH 工具能力处于已验证的权限范围内。
+- [x] UI 显示 DSH / Local Text / Deterministic / DEMO 来源。
+- [x] Lint、Type Check、Build、Unit、Integration、E2E、Security 通过。
+- [x] 报告列出不支持的 DSH 能力和未完成项，不以模拟结果冒充真实接入。
 
 ## 12. 建议实现顺序与风险控制
 

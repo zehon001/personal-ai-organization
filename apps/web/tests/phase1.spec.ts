@@ -50,6 +50,8 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
     能力: [
       "模型",
       "工作区",
+      "Agent 会话",
+      "运行绑定",
       "运行时",
       "上下文",
       "记忆策略",
@@ -518,7 +520,8 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
     .toBe(440);
   await expect(
     replies.locator(".message.bot").getByText("已完成", { exact: true }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 45000 });
+  await expect(replies.getByText("DSH Agent", { exact: true })).toBeVisible();
   await expect(
     main.getByText("Thread 文字与两张图片", { exact: true }),
   ).toHaveCount(0);

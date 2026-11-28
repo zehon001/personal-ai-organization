@@ -1,5 +1,24 @@
 # 需求追踪
 
+**BWC-6 · 迁移与联合回归。** 四名试点成员工作区已就绪。迁移前后五张历史业务表原字段指纹相同。桌面 DSH 通过多轮、独立任务、取消和进程重启实测。开发库和含原生会话的验收库均完成备份恢复。BWC-6 补充验证桌面导航清理。114 个历史测试入口移除后，完整重跑前后 48 项登记与会话映射指纹一致。 [验收记录](../../reports/milestone-BWC-6.md)
+
+**BWC-5 · Bot 管理与聊天控制台。** Studio 提供组织工作区、文件浏览、Agent 会话与版本化运行绑定。聊天显示运行来源、固定上下文、原生事件、停止/重置和关联任务。总览按服务端数据统计成员活动。 [验收记录](../../reports/milestone-BWC-5.md)
+
+**BWC-4 · 独立 Task Agent Session。** 任务新增 dsh_agent 执行模式，复用 Request、Task Run、审批、Artifact、Evidence 与复盘。每个 Run 独享目录和原生会话，运行与轮询在 HTTP 事务外。 [验收记录](../../reports/milestone-BWC-4.md)
+
+**BWC-3 · 真实多轮聊天。** 总助手、Dolphin 排查及 Dolphin 报表 Bot 的普通提问使用桌面 DSH。报表查询、证据调查及 SDK 客服继续使用组织数据。报表旧版开放会话的迁移、历史消息保留、显式重置和离线分流有 API 回归，Chrome 验证了真实原生轮次、输出用量以及两种回复的来源。 [验收记录](../../reports/milestone-BWC-3.md)
+
+**BWC-2 · 桌面 Adapter 与 Session Registry。** 迁移 087 保存版本化 Runtime Binding、主绑定、模型与权限快照、独占租约、调用摘要与顺序事件。仅 PAO 受限 socket 接收操作。 [验收记录](../../reports/milestone-BWC-2.md)
+
+**BWC-1 · 四名成员的持久工作区。** 迁移 086 为四名试点成员绑定独立根目录。Worker 对账目录、所有者、权限、完整性、深度和配额。按 Conversation 或 Task Run 分配执行目录。 [验收记录](../../reports/milestone-BWC-1.md)
+
+## BWC 增量
+
+|需求|阶段与证据|当前状态|
+|---|---|---|
+|REQ-14 · CLI 协议、权限与模型|BWC-0，真实 `0.2.2-rc.5`。存储、进程接续、模型请求配置、同 ID 写锁、退出码、零工具和模型输入边界。[实测与样本](../discovery/dsh-headless-spike.md)|桌面真实 Flash 多轮、归档和新上下文已通过。独立 CLI 的模型推理仍为 `MISSING_CREDENTIAL`|
+|REQ-03/04/05 · 四名 Bot 的工作区、Chat、Task Session 与 UI|四名成员目录、独占调用、Chat 与 Task 会话、迁移与恢复。[联合验收](../../reports/milestone-BWC-6.md)|BWC-1 至 BWC-6 已验收。旧记录原字段及来源保留，实时桌面服务与协议样本分别列证|
+
 规格路径相对 Personal_AI_Organization_V2_Spec/。阶段报告位于 reports/。表中“已验证”限定于所列的适配器、数据与验收条件。生产执行权限与 DEMO 独立记录。
 
 |编号|来源与章节|实施任务|实现位置|验收方法|证据与状态|

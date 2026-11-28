@@ -1,0 +1,84 @@
+.bwc-card,
+.bwc-context {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bwc-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 12px;
+  background: var(--paper);
+}
+.bwc-card header,
+.bwc-context header,
+.bwc-card h3,
+.bwc-filter,
+.bwc-files span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bwc-card header,
+.bwc-context header {
+  justify-content: space-between;
+}
+.bwc-card h3,
+.bwc-context h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.bwc-card dl,
+.bwc-context dl {
+  margin: 12px 0;
+}
+.bwc-card summary,
+.bwc-context summary {
+  cursor: pointer;
+  padding: 9px 0;
+}
+.bwc-filter {
+  margin: 0 0 16px;
+}
+.bwc-files,
+.bwc-task-link {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+.bwc-files button {
+  justify-self: start;
+}
+.bwc-context {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.bwc-context details {
+  margin-top: 8px;
+}
+.bwc-context summary svg {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.bwc-context ol {
+  padding-left: 20px;
+  font-size: 0.82rem;
+}
+.bwc-context li {
+  margin: 6px 0;
+}
+.bwc-context li small {
+  color: var(--muted);
+}
+.bwc-context button,
+.bwc-files button {
+  min-height: 36px;
+}
+@media (max-width: 700px) {
+  .bwc-context button,
+  .bwc-files button,
+  .bwc-card summary {
+    min-height: 44px;
+  }
+}

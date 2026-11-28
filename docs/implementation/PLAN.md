@@ -1,5 +1,29 @@
 # 实施路线
 
+**BWC-6 已完成。** 迁移与联合回归。真实回归在临时组织库和目录中执行，退出后核对桌面工作区清理结果。 [验收记录](../../reports/milestone-BWC-6.md)
+
+**BWC-5 已完成。** Bot 管理与聊天控制台。 [验收记录](../../reports/milestone-BWC-5.md)
+
+**BWC-4 已完成。** 独立 Task Agent Session。 [验收记录](../../reports/milestone-BWC-4.md)
+
+**BWC-3 已完成。** 真实多轮聊天已覆盖 Dolphin 报表 Bot 的普通提问。浏览器用同一会话依次验证「你是谁」的原生模型回执、「最近报表」的项目查询及刷新后的来源显示。 [验收记录](../../reports/milestone-BWC-3.md)
+
+**BWC-2 已完成。** 桌面 Adapter 与 Session Registry。 [验收记录](../../reports/milestone-BWC-2.md)
+
+**BWC-1 已完成。** 四名成员的持久工作区。 [验收记录](../../reports/milestone-BWC-1.md)
+
+## Bot Workspace、DSH Agent Session 与 Chat
+
+|阶段|前置|本地工作单元及验收出口|
+|---|---|---|
+|BWC-0|已合入规划与本地 Studio 提交|实测 CLI、NDJSON、原生多轮、跨进程接续、停止、权限和模型身份。当前证据见 [Spike](../discovery/dsh-headless-spike.md)|
+|BWC-1|BWC-0 桌面验收已通过|在迁移 085 上扩展四名试点成员的持久工作区、Task 目录、限额与生命周期。验证隔离、路径和重启对账|
+|BWC-2|BWC-1 验收通过|复用 PostgreSQL、已有 Invocation 与事件，增加桌面原生 Adapter、Session 映射、独占租约和恢复|
+|BWC-3|BWC-2 验收通过|接入既有持久消息与独立 Worker。总助手及 Dolphin 排查分别验证多轮、停止、刷新、上下文隔离|
+|BWC-4|BWC-3 验收通过|将独立 Session、目录和权限快照绑定现有 Task Run。验证 Chat/Task 并行与结果未知时的重放限制|
+|BWC-5|BWC-4 验收通过|扩展现有 Studio、Chat 与总览。通过真实 API 和浏览器验证桌面、窄屏、断线、不可用状态并截图|
+|BWC-6|BWC-5 验收通过|验证旧数据、来源、负例、备份恢复和联合回归，归档 OpenAPI、真实运行证据与阶段报告|
+
 按依赖验收。同一阶段中可独立的子任务分别交付。各项证据见 TRACEABILITY 和 reports。
 
 |任务|前置|交付与验收条件|

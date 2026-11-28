@@ -1,5 +1,21 @@
 # 实施状态
 
+**BWC-6 已验收 · 迁移与联合回归。** 四名试点成员工作区已就绪。迁移前后五张历史业务表原字段指纹相同。桌面 DSH 通过多轮、独立任务、取消和进程重启实测。开发库和含原生会话的验收库均完成备份恢复。桌面登记清理已复核。移除 114 个本轮测试工作区，完整重跑后额外登记为零。 [验收记录](../../reports/milestone-BWC-6.md)
+
+**BWC-5 已验收 · Bot 管理与聊天控制台。** Studio 提供组织工作区、文件浏览、Agent 会话与版本化运行绑定。聊天显示运行来源、固定上下文、原生事件、停止/重置和关联任务。总览按服务端数据统计成员活动。 [验收记录](../../reports/milestone-BWC-5.md)
+
+**BWC-4 已验收 · 独立 Task Agent Session。** 任务新增 dsh_agent 执行模式，复用 Request、Task Run、审批、Artifact、Evidence 与复盘。每个 Run 独享目录和原生会话，运行与轮询在 HTTP 事务外。 [验收记录](../../reports/milestone-BWC-4.md)
+
+**BWC-3 已验收 · 真实多轮聊天。** 总助手、Dolphin 排查和报表 Bot 的普通对话使用桌面 DSH。报表 Bot 的「最近报表」「最新报表」查询当前项目，带编号的证据调查和 SDK 客服继续使用各自的业务服务。迁移 092 已升级开发库中一条仅收到过固定回复的开放报表会话，四条原消息的内容和来源核对一致。 [验收记录](../../reports/milestone-BWC-3.md)
+
+**BWC-2 已验收 · 桌面 Adapter 与 Session Registry。** 迁移 087 保存版本化 Runtime Binding、主绑定、模型与权限快照、独占租约、调用摘要与顺序事件。仅 PAO 受限 socket 接收操作。 [验收记录](../../reports/milestone-BWC-2.md)
+
+**BWC-1 已验收 · 四名成员的持久工作区。** 迁移 086 为四名试点成员绑定独立根目录。Worker 对账目录、所有者、权限、完整性、深度和配额。按 Conversation 或 Task Run 分配执行目录。 [验收记录](../../reports/milestone-BWC-1.md)
+
+## BWC · 2026-11-29
+
+**BWC-0 桌面原生路径已通过。** Owner 选择 Blueprint 的桌面 DSH 路径作为 BWC-1 至 BWC-6 的验收后端，CLI 单列。已同步到本地合并提交 `be1b7f0`。DSH `0.2.2-rc.5` 实测完成建 Session、跨进程接续、并发拒绝、模型配置、无工具请求和三种停止场景。独立 CLI 模型路径返回 `MISSING_CREDENTIAL`，独立 CLI 的成功推理待验。桌面 DeepSeek Flash 跨客户端回忆成功，归档后新 ID 独立。[阶段报告](../../reports/milestone-BWC-0.md) · [可复现实测](../discovery/dsh-headless-spike.md)
+
 更新时间 2026-11-29 Asia/Shanghai。本地单 Owner 应用已升级到 Bot & Chat Phase 1。新阶段的单元状态、验证和已知能力边界见 [Phase 1 状态](../phase-1-bot-chat/STATUS.md) 与 [阶段验收](../../reports/phase-1-bot-chat/acceptance.md)。原 M0–M7 的交接记录如下。
 
 ## Bot Studio、插件与 DSH 会话
@@ -32,6 +48,6 @@ M0.1–3、M1.1–3 及 M2–M7 已在 TRACEABILITY 标出的本地范围内实�
 
 1. **M3.2 / REQ-15** 正式 bizarch-issue-investigation 在上游注册表注明尚未上线。现有报表筛选、带行号的日志语义证据、调查记录及人工修复决策可用。正式版本可用后先锁定 commit，选择一个经过脱敏且已有确认结论的故障样例，比对调用链、平台/时间窗和 Evidence，再接入。
 2. **M6.1 / REQ-17** 真实长期效果需要独立标注案例。为 SDK 客服添加带项目、版本、预期与来源的代表性案例，在固定版本下运行评估，再决定升级。
-3. **REQ-14/16** DSH CLI 已审计，跨 Runtime 恢复、第三方脚本、高风险生产工具与远程身份服务尚未完成独立验收。通用任务的 DEMO 回执、真实本机文本回复、只读业务产物和开发沙盒发布演练分别标识。
+3. **REQ-14/16** 桌面 DSH 的重启恢复已通过 BWC-6。独立 CLI 成功推理、跨 Runtime 恢复、第三方脚本、高风险生产工具与远程身份服务尚未完成独立验收。通用任务的 DEMO 回执、真实本机文本回复、只读业务产物和开发沙盒发布演练分别标识。
 
 恢复工作先读 AGENTS.md、PLAN.md 和本文件，核对 git status、API/Worker 健康与对应阶段测试。Phase 1 的实现和报告位于本地工作区。

@@ -20,6 +20,7 @@ def api(monkeypatch, tmp_path):
     dsn = db.dsn()
     with psycopg.connect(dsn, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+    monkeypatch.setenv("PAO_WORKSPACE_ROOT", str((tmp_path / "managed").resolve()))
     monkeypatch.setenv("PGOPTIONS", "-c search_path=" + schema)
     try:
         with TestClient(

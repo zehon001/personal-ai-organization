@@ -123,6 +123,18 @@ function taskActivity(task: Task) {
 export function LocalOverview() {
   const reg = useData<LocalBot[]>("bots", 10000),
     jobs = useData<Task[]>("tasks", 5000);
+  const activity = useData<
+    {
+      bot_id: string;
+      chats: number;
+      tasks: number;
+      waiting: number;
+      uncertain: number;
+      interrupted: number;
+      runtime_online: boolean;
+      worker_online: boolean;
+    }[]
+  >("organization/agent-activity", 4000);
   const decisions = useData<SummaryApproval[]>(
     "approvals?project_id=dolphin&status=pending",
     8000,
@@ -214,6 +226,22 @@ export function LocalOverview() {
                   t.assignee_bot_id === b.id &&
                   (taskActivity(t) || holds.includes(t.status)),
               );
+              const state = activity.data?.find((a) => a.bot_id === b.id);
+              const label = !state
+                ? "读取中"
+                : state.chats
+                  ? "聊天中"
+                  : state.tasks
+                    ? "执行中"
+                    : state.waiting
+                      ? "等待处理"
+                      : state.uncertain
+                        ? "待核验"
+                        : state.interrupted
+                          ? "已中断"
+                          : !state.runtime_online || !state.worker_online
+                            ? "离线"
+                            : "空闲";
               const first = work.find((t) => t.status === "running") ?? work[0];
               return (
                 <a
@@ -233,10 +261,13 @@ export function LocalOverview() {
                             ? " · 共 " + work.length + " 项"
                             : "")
                         : "暂无在办任务"}
+                      {state &&
+                        (state.chats > 0 || state.tasks > 0) &&
+                        ` · ${state.chats} 个聊天 / ${state.tasks} 项任务`}
                     </small>
                   </div>
                   <Tag tone={first ? "blue" : "jade"}>
-                    {first ? statusName(first.status) : statusName(b.lifecycle)}
+                    {b.lifecycle === "active" ? label : statusName(b.lifecycle)}
                   </Tag>
                 </a>
               );

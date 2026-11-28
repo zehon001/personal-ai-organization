@@ -46,6 +46,7 @@ import {
 import { asList, asValues, lifeNames, type Version } from "./bot-profile";
 import { formatTextCards, parseTextCards } from "./studio-text";
 import { StudioSelect, type StudioOption } from "./StudioSelect";
+import { BindingsPanel, SessionsPanel } from "./AgentPanels";
 import { WorkspacePanel } from "./WorkspacePanel";
 import "./bot-studio.css";
 
@@ -57,6 +58,8 @@ const sectionGroups = [
     sections: [
       "model",
       "workspace",
+      "sessions",
+      "bindings",
       "runtime",
       "context",
       "memory_policy",
@@ -995,6 +998,10 @@ function StudioEditor({
                 description={selected.description}
                 readOnly={readOnly}
               />
+            ) : selected.id === "sessions" ? (
+              <SessionsPanel botId={bot.id} readOnly={readOnly} />
+            ) : selected.id === "bindings" ? (
+              <BindingsPanel botId={bot.id} />
             ) : selected.id === "history" ? (
               <div className="studio-history">
                 {versions.error && (

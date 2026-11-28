@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
 from apps.api import (
+    agent_sessions,
     bot_studio,
     bot_workspaces,
     chat_delivery,
@@ -19,6 +20,7 @@ from apps.api import (
     db,
     dsh_agent,
 )
+from apps.api.agent_adapter import desktop
 from apps.api.profile_schema import profile_for
 
 from .assets import inspect_content
@@ -78,7 +80,7 @@ class RuntimeInfo(BaseModel):
 
 @router.get("/runtime/local-text", response_model=RuntimeInfo)
 def status():
-    with db.transaction() as c:
+    with db.command() as c:
         return {
             "model": MODEL,
             "available": available(c),
@@ -87,7 +89,21 @@ def status():
         }
 
 
-def write_message(c, job, state, text, tokens=0):
+def write_message(c, job, state, text, tokens=0, *, outcome=None):
+    managed = job.get("agent_invocation_id")
+    if managed and state in ("completed", "failed", "cancelled"):
+        item = c.execute(
+            "SELECT * FROM agent_invocations WHERE id=%s", (managed,)
+        ).fetchone()
+        terminal = outcome or ("interrupted" if state == "cancelled" else state)
+        if not agent_sessions.finish(
+            c,
+            item,
+            terminal,
+            tokens=tokens,
+            code=terminal if terminal != "completed" else None,
+        ):
+            return
     c.execute(
         """UPDATE text_jobs SET status=%s,generated_tokens=%s,
         completed_at=CASE WHEN %s IN ('completed','failed','cancelled') THEN now() ELSE NULL END WHERE message_id=%s""",
@@ -121,7 +137,7 @@ def write_message(c, job, state, text, tokens=0):
 
 
 JOB_SELECT = """SELECT j.*,v.id AS conversation_id,v.owner_id,v.bot_id AS primary_bot,v.project_id,
- m.sequence,m.thread_id,b.id AS bot_id,b.lifecycle,i.runtime_snapshot,i.attempt
+ m.sequence,m.thread_id,b.id AS bot_id,b.lifecycle,i.runtime_snapshot,i.attempt,i.agent_invocation_id
  FROM text_jobs j JOIN messages m ON m.id=j.message_id JOIN conversations v ON v.id=m.conversation_id
  JOIN bots b ON b.id=m.sender_id LEFT JOIN chat_invocations i ON i.id=j.invocation_id"""
 BUILTIN = (
@@ -173,17 +189,36 @@ class StopResult(BaseModel):
 
 @router.post("/messages/{message_id}/stop", response_model=StopResult)
 def stop(message_id: UUID):
-    with db.transaction() as c:
+    with db.command() as c:
         job = c.execute(
             JOB_SELECT + " WHERE j.message_id=%s FOR UPDATE OF j", (message_id,)
         ).fetchone()
         if not job:
             raise HTTPException(404, "无此生成任务")
-        authorized(c, job, stopping=True)
-        if job["status"] in ("generating", "queued"):
-            write_message(c, job, "cancelled", "已停止生成。", job["generated_tokens"])
-            return {"status": "cancelled"}
+        return stop_job(c, job)
+
+
+def stop_job(c, job):
+    authorized(c, job, stopping=True)
+    if job["status"] not in ("generating", "queued"):
         return {"status": job["status"]}
+    outcome = None
+    if job["agent_invocation_id"]:
+        item = agent_sessions.invocation(c, job["agent_invocation_id"])
+        if item["dispatched_at"] and item["status"] == "running":
+            try:
+                desktop.interrupt(job["runtime_snapshot"])
+            except dsh_agent.DSHErr:
+                outcome = "unknown_outcome"
+    write_message(
+        c,
+        job,
+        "cancelled",
+        "停止回执待核验。" if outcome else "已停止生成。",
+        job["generated_tokens"],
+        outcome=outcome,
+    )
+    return {"status": outcome or "cancelled"}
 
 
 def quoted_text(c, job, user):
@@ -322,10 +357,13 @@ def project_context(c, job, profile):
 
 
 def claim(*, compatible=False):
-    with db.transaction() as c:
+    with db.command() as c:
         job = c.execute(
             JOB_SELECT
-            + f" WHERE j.status='queued' AND ({BUILTIN})=%s ORDER BY j.created_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED",
+            + f""" WHERE j.status='queued' AND ({BUILTIN})=%s AND NOT EXISTS (
+                 SELECT 1 FROM agent_invocations ai JOIN agent_sessions s ON ai.agent_session_id=s.id
+                 WHERE ai.id=i.agent_invocation_id AND s.lease_id IS NOT NULL)
+                 ORDER BY j.created_at,m.sequence LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
             (not compatible,),
         ).fetchone()
         if not job:
@@ -341,25 +379,44 @@ def claim(*, compatible=False):
             inspect_content(current)
             settings = job["runtime_snapshot"] or LEGACY_CONFIG
             native = settings["runtime_adapter_id"] == "dsh"
+            pinned_context = None
+            if job["agent_invocation_id"]:
+                item = agent_sessions.invocation(c, job["agent_invocation_id"])
+                row = agent_sessions.session(c, item["agent_session_id"])
+                agent_sessions.runnable(c, row)
+                if row["status"] in ("unknown_outcome", "closed"):
+                    raise HTTPException(409, "当前 Agent 会话无法继续")
+                if not agent_sessions.acquire(c, item):
+                    return None
+                pinned_context = {
+                    "id": job["project_id"],
+                }
+
             context = chat_prompt.prompt(
                 profile,
                 current,
                 project=job["project_id"],
-                project_context=None
+                project_context=pinned_context
                 if explicit or native
                 else project_context(c, job, profile),
                 history=[]
                 if explicit or native
                 else prior_history(c, job, user, profile),
                 quoted=quoted_text(c, job, user),
+                authorized_refs=row["context_snapshot"]
+                if job["agent_invocation_id"]
+                else None,
                 images=chat_images.vision_input(c, blocks)
                 if settings["vision"]
                 else [],
             )
-        except HTTPException:
-            write_message(
-                c, job, "failed", "授权或输入已变化，无法生成。请检查项目和上下文预算。"
+        except HTTPException as exc:
+            reason = (
+                exc.detail
+                if isinstance(exc.detail, str)
+                else "授权或输入已变化，请检查项目和上下文预算。"
             )
+            write_message(c, job, "failed", reason)
             return None
         write_message(
             c, job, "generating", "DSH 正在回复…" if native else "正在本机生成…"
@@ -367,19 +424,21 @@ def claim(*, compatible=False):
         return job["message_id"], context
 
 
-def checkpoint(message_id, state, text, tokens):
-    with db.transaction() as c:
+def checkpoint(message_id, state, text, tokens, *, attempt=None, outcome=None):
+    with db.command() as c:
         job = c.execute(
             JOB_SELECT + " WHERE j.message_id=%s FOR UPDATE OF j", (message_id,)
         ).fetchone()
-        if job["status"] != "generating":
+        if job["status"] != "generating" or (
+            attempt is not None and job["attempt"] != attempt
+        ):
             return False
         try:
             authorized(c, job)
         except HTTPException:
             write_message(c, job, "failed", "会话范围已变化，生成已停止。")
             return False
-        write_message(c, job, state, text, tokens)
+        write_message(c, job, state, text, tokens, outcome=outcome)
         return True
 
 
@@ -441,7 +500,7 @@ def infer(client, prompt, config, update=None):
 
 def generate(client, job):
     message_id, prompt = job
-    with db.transaction() as c:
+    with db.command() as c:
         job = c.execute(JOB_SELECT + " WHERE j.message_id=%s", (message_id,)).fetchone()
     config = job["runtime_snapshot"] or LEGACY_CONFIG
     if config["runtime_adapter_id"] == "dsh":
@@ -466,8 +525,14 @@ def generate(client, job):
 def generate_dsh(job, prompt, config):
     message_id = job["message_id"]
 
+    def native_event(kind):
+        if job["agent_invocation_id"]:
+            with db.command() as c:
+                item = agent_sessions.invocation(c, job["agent_invocation_id"])
+                agent_sessions.observe(c, item, kind)
+
     def active():
-        with db.transaction() as c:
+        with db.command() as c:
             current = c.execute(
                 JOB_SELECT + " WHERE j.message_id=%s FOR UPDATE OF j", (message_id,)
             ).fetchone()
@@ -478,21 +543,92 @@ def generate_dsh(job, prompt, config):
                 return False
             try:
                 authorized(c, current)
+                if current["agent_invocation_id"]:
+                    item = agent_sessions.invocation(c, current["agent_invocation_id"])
+                    row = agent_sessions.session(c, item["agent_session_id"])
+                    agent_sessions.runnable(c, row)
+                    if not agent_sessions.heartbeat(c, item):
+                        return False
             except HTTPException:
                 write_message(c, current, "failed", "会话范围或 DSHAgent 状态已变化。")
                 return False
             return True
 
     try:
-        result = dsh_agent.native_turn(
-            config, f"{job['invocation_id']}:{job['attempt']}", prompt, active
+        result = desktop.invoke(
+            {**config, "observe": native_event},
+            f"{job['invocation_id']}:{job['attempt']}",
+            prompt,
+            active,
         )
         if result:
             answer, tokens = result
-            bot_workspaces.record_run(job["bot_id"], config, "对话执行完成")
-            checkpoint(message_id, "completed", answer, tokens)
+            if checkpoint(
+                message_id, "completed", answer, tokens, attempt=job["attempt"]
+            ):
+                bot_workspaces.record_run(job["bot_id"], config, "对话执行完成")
     except dsh_agent.DSHErr as error:
-        bot_workspaces.record_run(job["bot_id"], config, "对话执行失败")
-        checkpoint(message_id, "failed", error.detail, 0)
+        outcome = None
+        if job["agent_invocation_id"] and error.code not in (
+            "turn-failed",
+            "bridge/model-unavailable",
+            "scope-changed",
+        ):
+            with db.command() as c:
+                item = c.execute(
+                    "SELECT dispatched_at FROM agent_invocations WHERE id=%s",
+                    (job["agent_invocation_id"],),
+                ).fetchone()
+                if item["dispatched_at"]:
+                    outcome = "unknown_outcome"
+        checkpoint(
+            message_id,
+            "failed",
+            error.detail,
+            error.output_tokens,
+            attempt=job["attempt"],
+            outcome=outcome,
+        )
     except INFERENCE_ERRORS:
-        checkpoint(message_id, "failed", "DSH 返回了无法读取的回复，可重试。", 0)
+        checkpoint(
+            message_id,
+            "failed",
+            "DSH 返回了无法读取的回复，结果待核验。",
+            0,
+            attempt=job["attempt"],
+            outcome="unknown_outcome",
+        )
+
+
+def recover_native_jobs():
+    with db.command() as c:
+        rows = c.execute(
+            JOB_SELECT
+            + " WHERE j.status='generating' AND i.runtime_snapshot->>'runtime_adapter_id'='dsh' FOR UPDATE OF j"
+        ).fetchall()
+        for job in rows:
+            item = c.execute(
+                "SELECT * FROM agent_invocations WHERE id=%s",
+                (job["agent_invocation_id"],),
+            ).fetchone()
+            if not item:
+                write_message(c, job, "failed", "旧 Worker 已退出，原生结果待核验。")
+                c.execute(
+                    "UPDATE chat_invocations SET runtime_snapshot=runtime_snapshot || %s WHERE id=%s",
+                    (Jsonb({"outcome_uncertain": True}), job["invocation_id"]),
+                )
+                continue
+            try:
+                authorized(c, job)
+                row = agent_sessions.session(c, item["agent_session_id"])
+                outcome, text, tokens = agent_sessions.recover(row, item)
+            except HTTPException:
+                outcome, text, tokens = "unknown_outcome", "授权已变更，结果待核验。", 0
+            write_message(
+                c,
+                job,
+                "completed" if outcome == "completed" else "failed",
+                text,
+                tokens,
+                outcome=outcome,
+            )

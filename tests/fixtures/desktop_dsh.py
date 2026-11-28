@@ -21,4 +21,8 @@ def stub_desktop_dsh(monkeypatch):
     monkeypatch.setattr(
         dsh_agent, "ensure_session", lambda project, *args, **kwargs: "dsh-" + project
     )
+    from apps.api.agent_adapter import desktop
+
+    monkeypatch.setattr(desktop, "close_session", lambda config: None)
+    monkeypatch.setattr(desktop, "resume", lambda config: "ready")
     return connection

@@ -188,7 +188,7 @@ function App() {
   else if (page === "settings")
     content = <ModeSettings mode={mode} setMode={setMode} />;
   else if (mode === "local") {
-    if (!online)
+    if (!online && page !== "chat")
       content = (
         <>
           <Heading title={current.label} />

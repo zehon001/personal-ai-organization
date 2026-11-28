@@ -6,7 +6,7 @@ from uuid import uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .db import OWNER
+from .db import OWNER, emit
 
 
 class RuntimeOutput(BaseModel):
@@ -116,3 +116,61 @@ def demo_receipt(c, run):
     if gate and gate["input_answer"]:
         value["content"] += "\n\n所有者补充（节选）：" + gate["input_answer"][:1000]
     return RuntimeOutput.model_validate(value)
+
+
+def deliver_output(
+    conn, task, run, output, artifact_type, source_ref, source_checksum=None
+):
+    artifact = conn.execute(
+        """INSERT INTO artifacts(task_id,run_id,name,mime_type,content,checksum,artifact_type,project_id)
+                               VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        (
+            task["id"],
+            run["id"],
+            output.name,
+            output.mime_type,
+            output.content,
+            digest(output.content),
+            artifact_type,
+            task["project_id"],
+        ),
+    ).fetchone()
+    emit(
+        conn,
+        "artifact.created",
+        "task",
+        task["id"],
+        project=task["project_id"],
+        actor="worker",
+        correlation=task["request_id"],
+        payload={"artifact_id": artifact["id"], "source": output.source},
+    )
+    evidence = conn.execute(
+        """INSERT INTO run_evidence(task_id,artifact_id,project_id,source_type,source_ref,source_checksum,artifact_checksum,verification_status)
+                            VALUES(%s,%s,%s,%s,%s,%s,%s,'verified_local') RETURNING id""",
+        (
+            task["id"],
+            artifact["id"],
+            task["project_id"],
+            run["runtime_adapter"],
+            source_ref,
+            source_checksum,
+            digest(output.content),
+        ),
+    ).fetchone()
+    emit(
+        conn,
+        "evidence.created",
+        "task",
+        task["id"],
+        project=task["project_id"],
+        actor="worker",
+        correlation=task["request_id"],
+        payload={
+            "evidence_id": evidence["id"],
+            "artifact_id": artifact["id"],
+            "runtime": run["runtime_adapter"],
+            "artifact_checksum": digest(output.content),
+            "source_ref": source_ref,
+        },
+    )

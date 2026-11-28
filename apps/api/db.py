@@ -57,6 +57,14 @@ def transaction():
         yield conn
 
 
+@contextmanager
+def command():
+    """Use the same write order as loopback API commands; native inference runs outside this scope."""
+    with transaction() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(71305)")
+        yield conn
+
+
 def authorize_project(conn, project_id, bot_id=None):
     owner = conn.execute(
         "SELECT 1 FROM current_owner_projects WHERE owner_id=%s AND project_id=%s",

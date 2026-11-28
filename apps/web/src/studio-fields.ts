@@ -113,7 +113,7 @@ export const sections = [
       },
       {
         ...f("dsh_permission", "权限", "choice"),
-        hint: "空 = 跟随 DSH profile 的默认权限",
+        hint: "沙盒采用此预设；组织聊天和任务固定为只读、无工具。",
       },
     ],
   },
@@ -121,8 +121,21 @@ export const sections = [
     id: "workspace",
     name: "工作区",
     english: "Workspace",
-    description:
-      "工作区目录留空时使用默认工作区。构建会迁移工作文件，执行时会自动构建。",
+    description: "选择 Studio 沙盒所用的资料目录，管理会话标题、复用和归档。",
+    fields: [],
+  },
+  {
+    id: "sessions",
+    name: "Agent 会话",
+    english: "Sessions",
+    description: "按项目查看聊天和任务的独立执行记录。",
+    fields: [],
+  },
+  {
+    id: "bindings",
+    name: "运行绑定",
+    english: "Runtime Bindings",
+    description: "每次会话固定建立时的模型与权限版本。",
     fields: [],
   },
   {

@@ -16,7 +16,7 @@
 ./scripts/dev.sh
 ```
 
-浏览器打开 http://127.0.0.1:5173。API 文档在 http://127.0.0.1:8875/docs。脚本启动开发库、API、任务 Worker、Web，存在已校验的模型权重时同时启动文本 Worker。Ctrl-C 结束该次启动的应用进程。数据库单独使用 `scripts/db.sh stop` 关闭。只绑定本机，PostgreSQL socket 位于权限为 0700 的 .local 目录。
+浏览器打开 http://127.0.0.1:5173。API 文档在 http://127.0.0.1:8875/docs。脚本启动开发库、API、任务 Worker、Web 和独立的桌面 DSH 对话 Worker。Ctrl-C 结束该次启动的应用进程。数据库单独使用 `scripts/db.sh stop` 关闭。只绑定本机，PostgreSQL socket 位于权限为 0700 的 .local 目录。
 
 新 checkout 使用 Python 3.12+ 和 Node 22.12+。macOS 可通过 Homebrew 安装 postgresql@17，其他环境可指定 PAO_PG_BIN 为 PostgreSQL 17 的 bin 目录。已有专用 PostgreSQL dev 库可设 PAO_DATABASE_URL 跳过本地集群初始化。API 和 Worker 在启动事务中迁移数据库。
 
@@ -33,7 +33,7 @@ npm --prefix apps/web ci
 - 在聊天选择 Bot 和项目创建 DSH 会话。每个会话使用建立时的 Profile，模型可跟随桌面 DSH 默认，也可固定为从目录选择的型号。版本历史可比较字段和回滚，归档会话可查看。
 - 选择、粘贴或拖入 PNG、JPEG、WebP。图片经清理后保存在私有 PostgreSQL。每条最多 10 张，单张默认 10 MiB，可用 `PAO_MAX_IMAGE_BYTES` 调低。文本 Bot 会在发送前提示保存图片的选择。
 - 输入 `@` 后从项目内可用的 Bot 中选择接收者，一条消息最多选择三个。引用卡片可跳回原消息。Thread 有独立上下文和图文回复，窄屏按独立视图打开。
-- 项目报表、客服和其他固定业务回复由对应的业务服务生成。需要模型推理时使用 DSH。
+- 在 Dolphin 错误报表 Bot 中发送「你是谁」或继续追问，由桌面 DSH 回复。发送「最近报表」或「最新报表」可查询当前项目已导入的数据。每条回复下方显示实际来源。SDK 客服使用项目已核验的知识记录。
 
 Phase 1 的 [实施记录](docs/phase-1-bot-chat/STATUS.md) 和 [浏览器验收](reports/phase-1-bot-chat/acceptance.md) 有具体操作。迁移 084 统一模型配置，追加当前 Profile 版本并归档旧运行器的会话。历史版本、消息和附件保留。
 
@@ -71,9 +71,13 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
     scopedSessionPrefix: session-pao-
 ```
 
-在 Bot Studio 的「能力 → 模型」从桌面 DSH 目录选择模型、思考强度和权限。草稿沙盒使用草稿配置，新会话使用已发布的配置。旧 Profile 默认使用只读权限。
+在 Bot Studio 的「能力 → 模型」选择桌面模型和思考强度。组织聊天与任务在建立时固定具体模型，使用专用的 `pao-chat` 空工具集和 `read-only`。草稿沙盒的权限单独设置。
 
-「能力 → 工作区」可选择目录、设置会话标题、切换复用和执行后归档，并手动构建或重置。自选目录下使用 Bot 专用子目录，按项目隔离。
+「能力 → 工作区」展示组织绑定、配额和经过授权的文件列表。默认根目录为 `.local/workspaces`，可通过 `PAO_WORKSPACE_ROOT` 指向当前用户的私有规范目录。Studio 资料仍可单独选择目录、构建或重置。聊天在 `sessions/chat/<conversation-id>` 下运行，任务在 `sessions/task/<run-id>` 下运行。归档保留历史，工作区缺失会标为需要修复。
+
+「Agent 会话」显示聊天、任务和原生会话映射。「运行绑定」显示模型与权限的版本。聊天支持停止、刷新后继续、重置上下文，以及从消息创建独立 DSH 任务。结果待核验时，Worker 会按原请求 ID 对账。旧 API 调用创建任务时沿用原模式，直接创建原生任务可传 `execution_mode: "dsh_agent"`。
+
+桌面协议提供轮次状态、完成文本和输出 token 使用量。每轮最多接受 12,000 个字符及 12,000 个已报告输出 token。用量在原生轮次结束时结算，超限回执计入使用量。组织限制每个 Bot 同时 4 个原生调用、每位 Owner 同时 12 个，单次等待最多 120 秒。最近 24 小时达到 240 次派发或累计报告 240,000 个输出 token 后停止接收新派发。桌面账户未向桥接公开货币计价与单次费用限制。如环境设置了 `PAO_DSH_MAX_COST`，系统会阻止 DSH 派发。独立 CLI 的身份状态见 [BWC-0 实测](reports/milestone-BWC-0.md)。
 
 ## 验证与备份
 
@@ -81,10 +85,12 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 export PAO_DATABASE_URL="$(scripts/db.sh url)"
 npm --prefix apps/web run lint
 npm --prefix apps/web run build
-PAO_UI_SMOKE=1 .venv/bin/python -m pytest apps/api/tests tests
+PAO_UI_SMOKE=1 PAO_STUDIO_LIVE_DSH=1 PAO_BWC_LIVE=1 .venv/bin/python -m pytest apps/api/tests tests
 PAO_E2E_LOCAL=1 npm --prefix apps/web test
-PAO_E2E_LOCAL=1 PAO_E2E_DSH=1 npm --prefix apps/web test
-.venv/bin/python -m scripts.backup --output .local/backups/organization-new.dump
+PAO_E2E_LOCAL=1 PAO_E2E_DSH=1 PAO_E2E_BWC=1 npm --prefix apps/web test -- --workers=1
+.venv/bin/python -m scripts.backup --output .local/backups/organization-new.dump --workspace-output .local/backups/bot-files-new.tar.gz
 ```
 
-后端集成测试新建隔离 PostgreSQL schema，结束后删除该测试 schema。浏览器测试需 Chrome 或 Playwright Chromium；带真实工作台的交互验收会在开发库创建可识别的联调数据。快照、负例和截图见 reports。备份工具用一致性快照导出 PostgreSQL 的 public schema，恢复到新建的临时数据库，对每张表核对行数和数据指纹。成功后才保存 0600 的新文件。恢复演练不会写入原数据库。
+后端集成测试新建隔离 PostgreSQL schema，结束后删除该测试 schema。浏览器测试需 Chrome 或 Playwright Chromium。开启真实联调开关时，Playwright 自动启动临时数据库、API 和独立 Worker。快照、负例和截图见 reports。备份工具用一致性快照导出 PostgreSQL 的 public schema，恢复到新建的临时数据库，对每张表核对行数和数据指纹。指定 `--workspace-output` 时同步打包受管目录，再向空目录恢复并核对内容校验和。成功后才保存 0600 的新文件。桌面账户及 DSH 内部会话存储由 DSH 自身管理。恢复演练不会写入原数据库。
+
+真实浏览器验收默认使用回环端口 18975 和 18976，前者连接桌面 DSH，后者验证断连。可用 `PAO_E2E_TEST_PORT` 修改起始端口。真实测试在独占临时目录下运行，结束时通过桌面管理接口归档测试会话、移除本次新增的工作区登记并撤销路径授权。启用管理认证的桌面实例可为测试进程设置 `PAO_TEST_DSH_TOKEN`。可用 `PAO_E2E_SCREENSHOTS_DIR` 另存截图。[联合验收与截图](reports/milestone-BWC-6.md)

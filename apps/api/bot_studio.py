@@ -13,7 +13,6 @@ from pydantic import BaseModel, Field, model_validator
 from . import chat_registry, core, db, dsh_agent
 from . import models as m
 from .profile_schema import (
-    ASSISTANT_ID,
     SERVICE_BOTS,
     BotProfile,
     KnowledgePolicy,
@@ -169,6 +168,10 @@ def change_lifecycle(conn, bot, body):
         "UPDATE bots SET lifecycle=%s,updated_at=now() WHERE id=%s RETURNING *",
         (body.lifecycle, bot["id"]),
     ).fetchone()
+    if body.lifecycle == "active":
+        from . import managed_workspaces
+
+        managed_workspaces.reconcile(conn, bot["id"])
     db.emit(
         conn,
         "bot.lifecycle.updated",
@@ -333,9 +336,14 @@ def validate(conn, bot, value, revision):
         (warnings if warning else errors).append({"path": path, "message": message})
 
     mode = value.runtime.response_mode
+    service = SERVICE_BOTS.get(bot["id"])
     if mode != "model_runtime" and (
-        bot["id"] not in SERVICE_BOTS
-        or (mode == "hybrid" and bot["id"] != ASSISTANT_ID)
+        not service
+        or (
+            mode == "hybrid"
+            and service
+            not in ("personal-assistant", "dolphin-investigator", "dolphin-reporter")
+        )
     ):
         issue("runtime.response_mode", "该 Bot 没有已注册的固定业务服务")
     if not route and mode == "model_runtime" and not route_errors:
@@ -343,7 +351,7 @@ def validate(conn, bot, value, revision):
     if not route and mode == "hybrid" and not route_errors:
         issue(
             "runtime.runtime_profile_id",
-            "DSH 默认模型未就绪，当前可使用总助手内置服务",
+            "DSH 默认模型未就绪，当前可使用该成员的内置服务",
             warning=True,
         )
     if value.context.include_images and not value.model.vision_enabled:
@@ -692,9 +700,7 @@ def enqueue_sandbox(conn, bot, body):
     if service:
         try:
             with conn.transaction(force_rollback=True):
-                output = core.chat_reply(
-                    conn, bot, body.project_id, body.text, deterministic_only=True
-                )
+                output = core.chat_reply(conn, bot, body.project_id, body.text)
             result = output["text"]
             if output.get("lookup", {}).get("status") == "unknown":
                 result = "该项目内暂无已确认记录。沙盒结果保存在本次测试。"
@@ -724,3 +730,77 @@ def enqueue_sandbox(conn, bot, body):
             status,
         ),
     ).fetchone()
+
+
+def upgrade_service_seed(conn, slug, reason):
+    """Publish a hybrid version for a built-in service that still uses the legacy profile."""
+    bot = conn.execute(
+        "SELECT * FROM bots WHERE slug=%s FOR UPDATE", (slug,)
+    ).fetchone()
+    if not bot or SERVICE_BOTS.get(bot["id"]) != slug or bot["lifecycle"] != "active":
+        return
+    old = current(conn, bot)
+    if not old or old["profile_schema_version"] != 1 or old["version_number"] != 1:
+        return
+    profile = profile_for(bot, old)
+    profile.runtime.response_mode = "hybrid"
+    profile = with_dsh_model(profile)
+    new = append_version(conn, bot, profile, reason, legacy=old["profile"])
+    conn.execute(
+        """UPDATE profile_drafts SET base_published_version_id=%s,profile=%s,
+                  revision=revision+1,updated_at=now()
+           WHERE bot_id=%s AND NOT dirty AND base_published_version_id=%s""",
+        (new["id"], Jsonb(profile.model_dump(mode="json")), bot["id"], old["id"]),
+    )
+    return bot, old, new
+
+
+def upgrade_reporter_chat(conn):
+    from . import agent_sessions
+
+    upgraded = upgrade_service_seed(
+        conn, "dolphin-reporter", "报表成员的普通对话使用 DSH，报表命令查询项目数据"
+    )
+    if not upgraded:
+        return
+    bot, old, new = upgraded
+    # These native-enabled conversations only used the seed's fixed service. Allocate the
+    # first model turn on demand. Preserve model history, explicit closes and custom profiles.
+    chats = conn.execute(
+        """SELECT c.* FROM conversations c
+           WHERE c.bot_id=%s AND c.profile_version_id=%s AND c.status='open'
+             AND (c.dsh_session_id IS NOT NULL OR c.agent_state IS NOT NULL)
+             AND (c.agent_state IS NULL OR c.agent_state IN ('provisioning','ready','runtime_unavailable'))
+             AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.sender_id=c.bot_id
+                 AND (m.content->>'runtime'='dsh' OR lower(m.content->>'source') IN ('demo','local_model')))
+             AND NOT EXISTS (SELECT 1 FROM chat_invocations i WHERE i.conversation_id=c.id
+                 AND i.bot_id=c.bot_id AND i.status IN ('queued','running'))
+             AND NOT EXISTS (SELECT 1 FROM agent_sessions s JOIN agent_invocations i ON i.agent_session_id=s.id
+                 WHERE s.bot_id=c.bot_id AND s.conversation_id=c.id)
+           FOR UPDATE""",
+        (bot["id"], old["id"]),
+    ).fetchall()
+    for chat in chats:
+        for row in conn.execute(
+            "SELECT * FROM agent_sessions WHERE conversation_id=%s AND bot_id=%s AND closed_at IS NULL FOR UPDATE",
+            (chat["id"], bot["id"]),
+        ).fetchall():
+            agent_sessions.close(conn, row)
+        conn.execute(
+            """UPDATE conversations SET profile_version_id=%s,agent_state='provisioning',
+               dsh_workspace_id=NULL,dsh_session_id=NULL,dsh_selection=NULL WHERE id=%s""",
+            (new["id"], chat["id"]),
+        )
+        db.emit(
+            conn,
+            "conversation.profile.upgraded",
+            "conversation",
+            chat["id"],
+            project=chat["project_id"],
+            payload={
+                "previous_profile_version_id": old["id"],
+                "profile_version_id": new["id"],
+                "previous_native_session_id": chat["dsh_session_id"],
+                "previous_native_workspace_id": chat["dsh_workspace_id"],
+            },
+        )

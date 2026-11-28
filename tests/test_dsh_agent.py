@@ -1,6 +1,8 @@
 from unittest.mock import Mock
 from uuid import uuid4
 
+import pytest
+
 from apps.api import dsh_agent, plugins
 from apps.extensions import sandbox, text_runtime
 from tests.test_bot_profiles import command, make_bot
@@ -38,7 +40,7 @@ def test_native_chat_checks_acl_before_allocating_and_replays(client, monkeypatc
     chat = created.json()
     assert chat["dsh_workspace_id"] == "workspace-dolphin"
     assert chat["dsh_model_id"] == "local-fixture"
-    assert ensure.call_args.kwargs["follow_default"] is True
+    assert ensure.call_args.kwargs["follow_default"] is False
     assert "dsh_selection" not in chat
     assert (
         command(client, "conversations", {**body, "project_id": "dolphin"}, key).json()
@@ -205,7 +207,7 @@ def test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox(
     assert chat.json()["dsh_model_id"] == "local-alternative"
     assert ensure.call_args.args[3]["model"] == "local-alternative"
     assert ensure.call_args.args[3]["reasoning"] == "low"
-    assert ensure.call_args.kwargs["permission"] == "workspace-write"
+    assert ensure.call_args.kwargs["permission"] == "read-only"
     assert ensure.call_args.kwargs["follow_default"] is False
     assert send(client, chat.json(), text="请写一句问候").status_code == 201
     job = text_runtime.claim(compatible=True)
@@ -267,7 +269,9 @@ def test_native_turn_archives_after_reply_with_selected_permission(monkeypatch):
         side_effect=[{"accepted": True}, {"records": []}, {"archived": True}]
     )
     monkeypatch.setattr(dsh_agent, "call", mock_call)
-    monkeypatch.setattr(dsh_agent, "turn_result", lambda page, request: ("回复", 3))
+    monkeypatch.setattr(
+        dsh_agent, "turn_result", lambda page, request, turn=None: ("回复", 3)
+    )
     config = {
         "session_id": "session-pao-fixture",
         "workspace_id": None,
@@ -322,6 +326,13 @@ def test_dsh_event_reader_matches_the_native_request_turn():
     }
     assert dsh_agent.turn_result(page, "latest") == ("current", 3)
     assert dsh_agent.turn_result(page, "missing") is None
+    tokens = dsh_agent.MAX_OUTPUT_TOKENS + 1
+    page["records"][-2]["event"]["data"]["usage"]["outputTokens"] = tokens
+    with pytest.raises(dsh_agent.DSHErr) as exceeded:
+        dsh_agent.turn_result(page, "latest")
+    assert (
+        exceeded.value.code == "turn-failed" and exceeded.value.output_tokens == tokens
+    )
 
 
 def test_github_discovery_and_management_use_pinned_native_bundles(client, monkeypatch):

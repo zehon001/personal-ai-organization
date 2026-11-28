@@ -7,18 +7,19 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
 from . import (
+    agent_sessions,
     bot_studio,
     bot_workspaces,
     chat_images,
     chat_registry,
     core,
     db,
-    dsh_agent,
 )
-from .profile_schema import profile_for
+from .profile_schema import SERVICE_ADAPTER, SERVICE_RUNTIME, profile_for
 
-MESSAGE_SQL = """SELECT m.*, to_jsonb(i)-'runtime_snapshot' AS invocation,t.id AS root_thread_id
+MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_object('outcome_certainty',ai.outcome_certainty) AS invocation,t.id AS root_thread_id
  FROM messages m LEFT JOIN chat_invocations i ON i.reply_message_id=m.id
+ LEFT JOIN agent_invocations ai ON ai.id=i.agent_invocation_id
  LEFT JOIN chat_threads t ON t.root_message_id=m.id AND t.conversation_id=m.conversation_id"""
 DENIAL = "当前会话项目内没有此可提及 Bot"
 
@@ -152,6 +153,24 @@ def recipient(
     if not profile_allowed(profile, chat["project_id"]):
         raise HTTPException(403, "项目不在当前会话的固定版本授权范围")
     routes, errors = chat_registry.inspect_route(conn, profile)
+    if (
+        not routes
+        and not mention
+        and profile.runtime.response_mode != "deterministic_service"
+    ):
+        bound = agent_sessions.current(
+            conn, chat["id"], bot_id, f"thread:{topic['id']}" if topic else "main"
+        )
+        if bound:
+            from .agent_adapter import desktop
+
+            state = desktop.health_check()
+            selected = bound["runtime_config"]["selection"]
+            if state.connected and any(
+                m.provider == selected["provider"] and m.model == selected["model"]
+                for m in state.models
+            ):
+                return bot, version, profile, [bound["runtime_config"]]
     return bot, version, profile, routes if not errors else []
 
 
@@ -241,7 +260,7 @@ def response(conn, chat, user, target, *, attempt):
         try:
             with conn.transaction():
                 reply = core.chat_reply(
-                    conn, bot, chat["project_id"], text, deterministic_only=True
+                    conn, bot, chat["project_id"], text, match_only=mode == "hybrid"
                 )
         except (HTTPException, psycopg.Error):
             return (
@@ -254,7 +273,8 @@ def response(conn, chat, user, target, *, attempt):
             return (
                 reply,
                 {
-                    "runtime_profile_id": profile.runtime.runtime_profile_id,
+                    "runtime_adapter_id": SERVICE_ADAPTER,
+                    "runtime_profile_id": SERVICE_RUNTIME,
                     "strategy": mode,
                 },
                 "completed",
@@ -271,10 +291,18 @@ def response(conn, chat, user, target, *, attempt):
             None,
         )
     if routes:
-        workspace = bot_workspaces.prepare(conn, bot["id"], profile, chat["project_id"])
-        route = dsh_agent.route(
-            chat, user, bot["id"], profile, routes[0], workspace, attempt=attempt
-        )
+        try:
+            session = agent_sessions.for_message(
+                conn, chat, user, bot, version, profile, routes[0], attempt
+            )
+        except HTTPException as exc:
+            return (
+                {"text": str(exc.detail), "source": "system"},
+                {},
+                "failed",
+                str(exc.detail),
+            )
+        route = {**session["runtime_config"], "agent_session_id": str(session["id"])}
         return (
             {
                 "text": "等待 DSH…",
@@ -290,10 +318,6 @@ def response(conn, chat, user, target, *, attempt):
             "queued",
             None,
         )
-    if mode == "hybrid":
-        from apps.extensions.assistant import assistant_help
-
-        return assistant_help(chat["project_id"]), {"strategy": mode}, "completed", None
     return (
         {"text": "模型连接当前不可用，可在恢复后重试。", "source": "system"},
         {},
@@ -351,6 +375,15 @@ def invoke(conn, chat, user, target, *, sequence=None, prior=None):
             ),
         ).fetchone()
     if status == "queued":
+        if route.get("agent_session_id"):
+            item = agent_sessions.new_invocation(
+                conn,
+                agent_sessions.session(conn, route["agent_session_id"]),
+                user["content"]["text"],
+                chat=invocation,
+                attempt=invocation["attempt"],
+            )
+            invocation["agent_invocation_id"] = item["id"]
         enqueue(conn, invocation, route)
     event(
         conn,
@@ -448,10 +481,16 @@ def send(conn, chat, data):
     )
     chat_images.bind(conn, chat, user["id"], images)
     event(conn, chat, user)
-    for offset, target in enumerate(targets, 1):
+    replies = [
         invoke(conn, chat, user, target, sequence=seq + offset)
+        for offset, target in enumerate(targets, 1)
+    ]
     conn.execute("UPDATE conversations SET updated_at=now() WHERE id=%s", (chat["id"],))
-    return message_view(user)
+    return {
+        **message_view(user),
+        "assistant_message_ids": [r["id"] for r in replies],
+        "invocation_ids": [r["invocation"]["id"] for r in replies],
+    }
 
 
 def retry(conn, chat, invocation_id):
@@ -464,6 +503,12 @@ def retry(conn, chat, invocation_id):
         raise HTTPException(404, "本会话没有该调用")
     if prior["status"] not in ("failed", "cancelled"):
         raise HTTPException(409, "只有失败或停止的调用可重试")
+    if prior["runtime_snapshot"].get("outcome_uncertain"):
+        raise HTTPException(409, "原生结果待核验，禁止重放")
+    if prior["agent_invocation_id"]:
+        item = agent_sessions.invocation(conn, prior["agent_invocation_id"])
+        if item["outcome_certainty"] == "unknown":
+            raise HTTPException(409, "原生结果待核验，禁止重放")
     user = readable_message(conn, chat, prior["user_message_id"])
     topic = thread(conn, chat, user["thread_id"]) if user["thread_id"] else None
     target = recipient(

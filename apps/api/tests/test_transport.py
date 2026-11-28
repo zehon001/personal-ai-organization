@@ -111,23 +111,27 @@ def test_tcp_sse_resume_and_worker_process_restart(api):
 def test_outbox_retry_dead_letter_and_replay(api):
     seeded_chat(api)
     with db.transaction() as c:
+        pending = c.execute("SELECT count(*) AS n FROM event_outbox").fetchone()["n"]
+        assert pending > 0
         c.execute("""CREATE FUNCTION fail_consumer() RETURNS trigger LANGUAGE plpgsql AS $$
                      BEGIN RAISE EXCEPTION 'test consumer failure'; END; $$""")
         c.execute(
             "CREATE TRIGGER test_consumer_failure BEFORE INSERT ON activities FOR EACH ROW EXECUTE FUNCTION fail_consumer()"
         )
     for _ in range(5):
-        assert worker.deliver_events() == 1
+        assert worker.deliver_events() == pending
         with db.transaction() as c:
             c.execute("UPDATE event_outbox SET available_at=now()")
     assert worker.deliver_events() == 0
-    assert api.get("/api/v1/health").json()["dead_letters"] == 1
+    assert api.get("/api/v1/health").json()["dead_letters"] == pending
     with db.transaction() as c:
         c.execute("DROP TRIGGER test_consumer_failure ON activities")
         c.execute("UPDATE event_outbox SET dead_letter=false,available_at=now()")
-    assert worker.deliver_events() == 1
+    assert worker.deliver_events() == pending
     with db.transaction() as c:
         c.execute("UPDATE event_outbox SET delivered_at=NULL,available_at=now()")
-    assert worker.deliver_events() == 1
+    assert worker.deliver_events() == pending
     with db.transaction() as c:
-        assert c.execute("SELECT count(*) AS n FROM activities").fetchone()["n"] == 1
+        assert (
+            c.execute("SELECT count(*) AS n FROM activities").fetchone()["n"] == pending
+        )

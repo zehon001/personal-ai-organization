@@ -1,5 +1,24 @@
 # 实施决策
 
+- D19（BWC-3）内置 Dolphin 报表 Bot 使用混合策略。「最近报表」「最新报表」交给项目报表服务，普通提问交给桌面 DSH。每条回复按实际调用显示来源。迁移 092 只自动升级已启用原生聊天且仅使用过固定服务的开放旧版会话。显式重置上下文时重新校验项目授权，并采用当前发布的 Profile。 [报表聊天验收](../../reports/milestone-BWC-3.md)
+
+**BWC-6 桌面测试清理。** 会话归档与工作区登记分开处理。真实联调使用临时目录与独立组织数据。测试进程用桌面管理接口移除本轮新登记且属于测试目录的条目，产品 Runtime 仍使用 PAO 专用 socket。[联合验收](../../reports/milestone-BWC-6.md)
+
+**BWC-6 · 迁移与联合回归。** 旧会话显式重置后才创建原生绑定。恢复已派发的调用时只核对原请求 ID，无法确认终态则保存 unknown_outcome。独立 CLI 单列。 [验收记录](../../reports/milestone-BWC-6.md)
+
+**BWC-5 · Bot 管理与聊天控制台。** 组织目录只展示逻辑名称。来源标签区分 DSH Agent、Local Text、Deterministic Service 和 DEMO；实时进度取自已提交的原生事件。 [验收记录](../../reports/milestone-BWC-5.md)
+
+**BWC-4 · 独立 Task Agent Session。** 既有 DEMO 和固定只读任务保持原契约。新任务绑定实际模型、权限、工作区、知识和 Skill 版本，单次派发，停机后按原生请求对账。 [验收记录](../../reports/milestone-BWC-4.md)
+
+**BWC-3 · 真实多轮聊天。** 同一会话保留固定模型及原生上下文。重置显式归档并更换原生 ID，历史消息仍存。Worker 重启仅对账已派发请求，未知结果阻止重放。原生事件和最终文本分开持久化。 [验收记录](../../reports/milestone-BWC-3.md)
+
+**BWC-2 · 桌面 Adapter 与 Session Registry。** 采用 pao-chat、read-only、空工具集，固定具体模型及推理强度。桌面只提供轮次事件和最终文本，不合成 token 流。恢复按原 requestId 查找已确认的结束记录，未知结果禁止自动重发。 [验收记录](../../reports/milestone-BWC-2.md)
+
+**BWC-1 · 四名成员的持久工作区。** 组织根目录由 PAO_WORKSPACE_ROOT 指定，085 的 Studio 文件配置和已有文件保留。归档逻辑只读，保留产物和历史；不提供递归删除入口。Profile 副本按版本和 SHA-256 验证。 [验收记录](../../reports/milestone-BWC-1.md)
+
+- D16（BWC-0）本地 `296fa1c` 和远端 `88aebf9` 在 `be1b7f0` 合并。保留已有桌面桥接、Studio、消息与 Invocation、业务服务和 Task Run。桌面模型目录、原生 RPC 以及历史本机 Qwen 验收只证明各自链路。Headless 的首次调用从其 `session` 事件取得 ID，接续使用相同物理 cwd 与 `--session-id`。组织侧成功还须校验同一 ID、结构化完成原因、退出码与真实回复。运行证据见 [DSH Headless Spike](../discovery/dsh-headless-spike.md)。
+- D17（BWC-0）Headless 采用独立数据目录、服务端固定的组件允许列表、只读 preset、审批策略 never 和零模型工具。桌面登录与 Headless 官方 API 路由的认证边界分别处理。缺少模型身份时记录不可用。原生 resume 失败时保留旧记录并显式建立新 Session，以授权 Context Snapshot 恢复。SIGTERM 可退出 0 且没有 final，监督者须联合取消意图、结构化终态和进程组退出证据作判断。后续 Worker 对已派发且无法确认结果的执行使用 `unknown_outcome`。
+
 - D01 采用 React、TypeScript、Vite、FastAPI、psycopg、PostgreSQL 与独立 Worker。开发库使用项目私有目录的 Unix socket，可复用外部 PostgreSQL DSN。组织事实及版本不依赖 DSH 插件存储。
 - D02 桌面以单 Owner 环回服务开发，演示和服务模式显式切换。外部监听部署需要单独鉴权、TLS、隔离与备份验收。
 - D03 报表先支持已核实格式的本地历史产物，读取白名单字段，重复归档用内容摘要去重。旧结果缺少 appname 不能严格证明范围，跳过并记录。真实采集单独验证。
@@ -16,3 +35,5 @@
 - D13 DSHAgent Provider 由 PAO 私有 DSH 的可路由模型目录提供。Bot 可选择跟随 DSH 默认或保留具体模型引用。迁移 083 注册原生 Runtime。沙盒快照保存实际 DSH 模型，发布后的会话创建时固定该选择并核对项目与只读权限。`pao-local` 是开发联调 Provider，使用 `PAO_DSH_LOCAL_MODEL=1` 显式启动。DeepSeek 账号和 API Key 由私有 DSH 自己管理。
 - D14 迁移 084 将当前模型配置切换到桌面 DSH 默认，历史 Profile、消息和附件可继续查看。PAO 通过本机用户专用 Unix socket 访问同一个桌面 DSH 的真实目录、项目工作区及只读会话。模型管理在桌面 DSH 中完成。项目报表和其他确定性业务回复使用各自的业务服务。
 - D15 Bot Studio 保留「跟随 DSH 默认」并允许从实时目录选择具体模型。已发布 Profile 和沙盒使用所选模型，具体型号只写入目标会话。现有 `dsh-agent-bridge` 提供私有 Unix socket，源码在 [dsh-plugins](https://github.com/zehon001/dsh-plugins)。
+
+- D18 由 Owner 确认使用 Blueprint 桌面原生路径完成 BWC-1 至 BWC-6，保留独立 CLI 的验证结果。PAO 通过专用 socket 使用 pao-chat 预设和只读权限。Blueprint 的归档台账在 PAO 归入 PostgreSQL。归档旧 ID 仍可能出现在原生目录，后继会话分配新 ID。
