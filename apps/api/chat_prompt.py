@@ -1,0 +1,77 @@
+"""Build prompts solely from server-authorized sources and pinned Profile fields."""
+
+import json
+import re
+
+from fastapi import HTTPException
+
+TEMPLATE = re.compile(r"\{\{\s*(bot_name|project_id|language)\s*\}\}")
+
+
+def system_message(profile, project=None, project_context=None):
+    values = {
+        "bot_name": profile.identity.display_name,
+        "language": profile.identity.language,
+        "project_id": project or "sandbox",
+    }
+    sections = {
+        "role": lambda: profile.role.model_dump(),
+        "persona": lambda: profile.persona.model_dump(),
+        "project_context": lambda: project_context or {"id": project},
+    }
+    parts = [
+        f"你是{values['bot_name']}。使用 {values['language']} 回答。",
+        "你只能生成回答。不能调用工具、访问未提供的数据或声称已执行操作。",
+    ]
+    if profile.behavior.clarify_when_ambiguous:
+        parts.append("输入存在歧义时先澄清。")
+    if profile.behavior.summarize_on_completion:
+        parts.append("回答末尾概括结论。")
+    parts.append(
+        TEMPLATE.sub(lambda m: values[m[1]], profile.context.system_instruction)
+    )
+    for source in profile.context.context_sections:
+        if source in sections:
+            parts.append(json.dumps(sections[source](), ensure_ascii=False))
+    parts.append(
+        TEMPLATE.sub(lambda m: values[m[1]], profile.advanced.custom_prompt_appendix)
+    )
+    return {"role": "system", "content": "\n".join(filter(None, parts))}
+
+
+def token_cost(text):
+    # Conservative estimate for the supported local tokenizers, kept below their actual window.
+    return sum(1 if ord(ch) > 127 else 0.37 for ch in text) + 12
+
+
+def prompt(
+    profile,
+    current,
+    *,
+    project=None,
+    project_context=None,
+    history=(),
+    quoted=(),
+    images=(),
+):
+    system = system_message(profile, project, project_context)
+    body = {"role": "user", "content": current or "（图片消息）"}
+    remaining = (
+        profile.context.context_token_budget
+        - token_cost(system["content"])
+        - token_cost(body["content"])
+    )
+    if remaining < 0:
+        raise HTTPException(422, "当前消息和 Profile 超出上下文预算")
+    accepted = []
+    for group in (quoted, history):
+        picked = []
+        for message in group:
+            cost = token_cost(message["content"])
+            if cost <= remaining:
+                remaining -= cost
+                picked.append(message)
+        accepted.append(picked)
+    if images:
+        body["content"] = [{"type": "text", "text": body["content"]}, *images]
+    return [system, *reversed(accepted[1]), *accepted[0], body]

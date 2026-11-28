@@ -8,7 +8,13 @@ interface Attachment {
   mime_type: string;
   byte_size: number;
 }
-export default function MessageAttachments({ message }: { message: string }) {
+export default function MessageAttachments({
+  message,
+  readOnly = false,
+}: {
+  message: string;
+  readOnly?: boolean;
+}) {
   const [open, setOpen] = useState(false),
     [selected, setSelected] = useState(""),
     [busy, setBusy] = useState(false),
@@ -68,20 +74,22 @@ export default function MessageAttachments({ message }: { message: string }) {
       </button>
       {open && (
         <div className="attachment-list">
-          <label>
-            添加文本附件 <small>UTF-8 · .txt / .md · 64 KiB</small>
-            <input
-              type="file"
-              accept=".txt,.md"
-              disabled={busy}
-              aria-label="添加文本附件"
-              onChange={(e) => {
-                const file = e.currentTarget.files?.[0];
-                e.currentTarget.value = "";
-                if (file) void upload(file);
-              }}
-            />
-          </label>
+          {!readOnly && (
+            <label>
+              添加文本附件 <small>UTF-8 · .txt / .md · 64 KiB</small>
+              <input
+                type="file"
+                accept=".txt,.md"
+                disabled={busy}
+                aria-label="添加文本附件"
+                onChange={(e) => {
+                  const file = e.currentTarget.files?.[0];
+                  e.currentTarget.value = "";
+                  if (file) void upload(file);
+                }}
+              />
+            </label>
+          )}
           {problem && <span role="alert">{problem}</span>}
           {list.error ? (
             <span role="alert">{list.error.message}</span>

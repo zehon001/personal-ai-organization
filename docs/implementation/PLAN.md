@@ -27,3 +27,19 @@
 - M3.2 外部排查编排接入的前置为上游提供可调用版本、依赖锁和已脱敏的真实故障样例。接入后第一项验证是同一故障在两平台的过滤贯穿 Evidence、Finding 与报告，证据不足只记录假设。
 - M6.1 长期效果的前置为 Owner 审核的独立历史案例和预期。用现有评估功能登记，按固定 Profile/Skill 版本重复运行，记录样本、失败与修订。
 - DSH/第三方运行器和远程生产治理是独立扩展。绑定新增服务的身份、权限与费用范围后，先验收沙盒、断线重放及工具拒绝。本次完成的是单 Owner 本机验收版。
+
+## Bot & Chat Phase 1
+
+从 `bf37fd1` 增量实施 Registry、Bot Studio、配置化 Runtime 与本地 Chat Workspace。工作单元 A–J、契约和验收入口见 [Phase 1 工作单元](../phase-1-bot-chat/PLAN.md)。
+
+### Bot Studio、插件与 DSH 会话
+
+1. 对照 Blueprint Studio、dsh-bots 和本机 DSH Release 源码，锁定会话、工作区、权限、模型与插件的原生调用契约。
+2. 加入迁移 082、私有 DSH 服务与插件管理 API。在原生服务读回工作区、只读权限、模型和插件安装状态，回归 ACL、固定业务路由和已有会话。
+3. 改造本地 Studio、聊天、插件页，逐项走浏览器操作和截图。验收记录在 [Bot Studio 与 DSHAgent](../../reports/dsh-agent-studio/acceptance.md)。
+
+### 样式与 DSH 模型选择修订
+
+1. 复核 Blueprint Studio 的主题、一级菜单与小节编辑器。应用全站深色 token 和按一级菜单过滤的二级分区。
+2. 以 DSH 原生目录作为模型来源，连接就绪后直接选择 DSHAgent。在草稿沙盒与已发布 Bot 的项目会话中验证选中模型。
+3. 回归桌面、移动、DEMO、本地页面切换及原有 Profile 发布链路。见 [验收与截图](../../reports/blueprint-style/acceptance.md)。

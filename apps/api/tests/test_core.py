@@ -7,12 +7,15 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import sql
 
-from apps.api import db, worker
+from apps.api import bot_workspaces, db, worker
 from apps.api.main import app
+from tests.fixtures.desktop_dsh import stub_desktop_dsh
 
 
 @pytest.fixture
-def api(monkeypatch):
+def api(monkeypatch, tmp_path):
+    monkeypatch.setattr(bot_workspaces, "ROOT", (tmp_path / "workspaces").resolve())
+    stub_desktop_dsh(monkeypatch)
     schema = "pao_test_" + uuid4().hex
     dsn = db.dsn()
     with psycopg.connect(dsn, autocommit=True) as admin:

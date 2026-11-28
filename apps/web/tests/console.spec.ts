@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test("查看任务、知识证据，浏览器返回恢复导航", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("org-mode", "demo"));
   await page.goto("/#/overview");
   await expect(
     page.getByRole("heading", { name: "组织总览", exact: true }),
@@ -23,6 +24,7 @@ test("查看任务、知识证据，浏览器返回恢复导航", async ({ page 
 });
 
 test("聊天消息保留，会话上下文可以切换", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("org-mode", "demo"));
   await page.goto("/#/chat/pa");
   await page.getByRole("textbox", { name: "消息" }).fill("查询过滤条件");
   await page.getByRole("button", { name: "发送消息" }).click();
@@ -42,6 +44,7 @@ test("手机导航、详情和状态页无横向溢出", async ({ page }) => {
     "knowledge/k1",
     "settings?state=error",
   ]) {
+    await page.addInitScript(() => localStorage.setItem("org-mode", "demo"));
     await page.goto("/#/" + route);
     await expect(page.locator("h1")).toBeVisible();
     expect(
@@ -56,6 +59,7 @@ test("手机导航、详情和状态页无横向溢出", async ({ page }) => {
 });
 
 test("十一项导航及五种通用状态均可呈现；搜索和筛选可恢复", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("org-mode", "demo"));
   await page.goto("/#/overview");
   await expect(page.locator("nav a")).toHaveCount(11);
   await page.getByRole("button", { name: "搜索工作区", exact: true }).click();
@@ -116,6 +120,9 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
     .getByRole("combobox", { name: "成员", exact: true })
     .selectOption({ label: "Dolphin 错误报表 Bot" });
   await page.getByLabel("会话名称").fill(title);
+  await expect(page.getByLabel("会话运行时")).toHaveValue(
+    "DSHAgent · 跟随 DSH 默认",
+  );
   await page.getByRole("button", { name: "创建会话" }).click();
   await expect(page.getByText("会话已建立", { exact: true })).toBeVisible();
   const other = await context.newPage();
@@ -196,70 +203,6 @@ test("本地总览按真实提案总数显示待审，阻塞任务独立定位",
   await expect(
     page.getByRole("link", { name: /等待补充证据/ }).last(),
   ).toHaveAttribute("href", "#/tasks/t");
-});
-
-test("本地 Profile 的资料更新携带完整快照和并发版本", async ({ page }) => {
-  const bot = {
-    id: "a",
-    slug: "personal-assistant",
-    display_name: "Personal Assistant",
-    description: "总助手",
-    lifecycle: "active",
-    current_profile_version_id: "v1",
-  };
-  const profile = {
-    identity: { display_name: bot.display_name, description: "总助手" },
-    persona: { tone: "简洁", style_rules: ["给出依据"] },
-    role: {
-      responsibilities: ["澄清需求"],
-      non_responsibilities: [],
-      quality_bar: ["支持复查"],
-      escalation_rules: ["高风险需审批"],
-    },
-    expertise: { project_ids: ["dolphin"], domain_ids: [] },
-    memory_policy: { read: ["private_bot"], write: ["private_bot"] },
-    capability_refs: [],
-    model_policy: { default: "local" },
-  };
-  let updated:
-    | {
-        expected_version: number;
-        profile: typeof profile;
-        change_reason: string;
-      }
-    | undefined;
-  await page.route("**/api/v1/**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (route.request().method() === "PATCH")
-      updated = route.request().postDataJSON();
-    const value = path.endsWith("profile-versions")
-      ? [
-          {
-            id: "v1",
-            version_number: 3,
-            profile,
-            change_reason: "原始资料",
-            created_at: "2026-11-28T12:00:00Z",
-          },
-        ]
-      : path.endsWith("bots")
-        ? [bot]
-        : {};
-    await route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify(value),
-    });
-  });
-  await page.goto("/#/settings");
-  await page.getByRole("button", { name: /本地服务/ }).click();
-  await page.goto("/#/organization/a");
-  await page.getByRole("button", { name: "编辑资料" }).click();
-  await page.getByLabel("沟通风格").fill("简练且给出证据");
-  await page.getByLabel("修改理由").fill("统一输出风格");
-  await page.getByRole("button", { name: "保存新版本" }).click();
-  await expect.poll(() => updated?.expected_version).toBe(3);
-  expect(updated?.profile.model_policy).toEqual(profile.model_policy);
-  expect(updated?.profile.persona.tone).toBe("简练且给出证据");
 });
 
 test("同序号生成事件替换占位，重连与停止保留单条回复", async ({ page }) => {

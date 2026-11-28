@@ -39,11 +39,11 @@ def conversation(conn, ident, *, lock=False):
     return chat
 
 
-def chat_reply(conn, bot, project, text):
+def chat_reply(conn, bot, project, text, *, deterministic_only=False):
     if bot["slug"] == "personal-assistant":
         from apps.extensions.assistant import assistant_reply
 
-        return assistant_reply(conn, project, text)
+        return assistant_reply(conn, project, text, deterministic_only=deterministic_only)
     if bot["slug"] == "sdk-qa":
         from apps.extensions.pilot import Question, lookup
 
@@ -88,48 +88,7 @@ def chat_reply(conn, bot, project, text):
         from apps.extensions.assistant import investigation_reply
 
         return investigation_reply(conn, project, text)
-    return {"text": adapter.send_message(bot["slug"]), "source": "DEMO"}
-
-
-def message_pair(conn, chat, text):
-    bot = active_bot(conn, chat["bot_id"], chat["project_id"])
-    seq = conn.execute(
-        "SELECT COALESCE(max(sequence),0)+1 AS seq FROM messages WHERE conversation_id=%s",
-        (chat["id"],),
-    ).fetchone()["seq"]
-    reply = chat_reply(conn, bot, chat["project_id"], text)
-    result = None
-    for sender, sender_id, content in (
-        ("owner", OWNER, {"text": text}),
-        ("bot", bot["id"], reply),
-    ):
-        message = conn.execute(
-            """INSERT INTO messages(conversation_id,sequence,sender_type,sender_id,message_type,content)
-                                  VALUES(%s,%s,%s,%s,'text',%s) RETURNING *""",
-            (chat["id"], seq, sender, sender_id, Jsonb(content)),
-        ).fetchone()
-        emit(
-            conn,
-            "message.created",
-            "conversation",
-            chat["id"],
-            project=chat["project_id"],
-            actor=sender,
-            payload={
-                "message_id": message["id"],
-                "sequence": seq,
-                "sender_type": sender,
-            },
-        )
-        if sender == "owner":
-            result = message
-        elif content.get("generation_state") == "queued":
-            from apps.extensions.text_runtime import enqueue
-
-            enqueue(conn, bot, result, message)
-        seq += 1
-    conn.execute("UPDATE conversations SET updated_at=now() WHERE id=%s", (chat["id"],))
-    return result
+    raise HTTPException(409, "该 Bot 没有内置业务服务")
 
 
 def new_request(conn, data, source=None, message_id=None):
@@ -233,7 +192,9 @@ def new_task(conn, data, key):
 def quoted(conn, msg_id, body, key, with_task):
     msg = row(conn, "messages", msg_id)
     chat = conversation(conn, msg["conversation_id"])
-    objective = body.objective or msg["content"]["text"]
+    objective = body.objective or msg["content"].get("text")
+    if not objective:
+        raise HTTPException(422, "图片消息创建请求时需要填写目的")
     title = body.title or objective[:60]
     req = new_request(
         conn,

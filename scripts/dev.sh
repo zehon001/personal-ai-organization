@@ -23,13 +23,12 @@ worker=$!
 api=$!
 apps/web/node_modules/.bin/vite --config apps/web/vite.config.ts apps/web --host 127.0.0.1 --port 5173 --strictPort &
 web=$!
-model=""
-if [[ -f .local/models/qwen2.5-0.5b-instruct-q4_k_m.gguf ]] && command -v llama-server >/dev/null; then
-  .venv/bin/python -m scripts.model_service &
-  model=$!
-fi
-cleanup(){ kill "$web" "$api" "$worker" 2>/dev/null || true; if [[ -n "$model" ]]; then kill "$model" 2>/dev/null || true; fi; }
+.venv/bin/python -m scripts.model_service &
+chat_worker=$!
+cleanup(){
+  kill "$web" "$api" "$worker" "$chat_worker" 2>/dev/null || true
+}
 trap cleanup EXIT
 trap 'exit 0' INT TERM
-while kill -0 "$api" "$worker" "$web" 2>/dev/null; do sleep 1; done
+while kill -0 "$api" "$worker" "$web" "$chat_worker" 2>/dev/null; do sleep 1; done
 exit 1

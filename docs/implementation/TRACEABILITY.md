@@ -17,7 +17,27 @@
 |REQ-11 独立评估与反思|04/08；08/01 Evaluation|M6.1|apps/extensions/growth.py、growth.sql|固定预期和留出案例、样本门槛、失败与证据、重大事件及定时整合|tests/test_growth_automation.py、milestone-M6；机制已验证。长期效果见 REQ-17|
 |REQ-12 自动化与第二领域|04/11；08/02 运维|M7.1|apps/extensions/automation.py；apps/web/src/GrowthAutomation.tsx|事件/定时/手动、幂等预算、撤权和全局停止、文档摘录实际交付|tests/test_growth_automation.py、milestone-M7；本地 R0 已验证|
 |REQ-13 资产可迁移与恢复|02/03 部署；08/02 备份|M0.1/M7.1|scripts/backup.py、PostgreSQL 迁移|同一事务快照导出，独立新库恢复，比对全表行数及指纹|reports/acceptance.md；开发库已验证|
-|REQ-14 DSH 适配|02/02 Runtime Adapter；09 审计|M2.3 扩展|docs/discovery/dsh-runtime-audit.md|本机 CLI 存在，检查版本、headless --help、JSON 事件与权限参数说明|CLI 审计已验证；DSH 模型调用、协议兼容及恢复未验收。已验证运行器为本地文本、只读模板和 DEMO|
+|REQ-14 DSH 适配|02/02 Runtime Adapter；09 审计|M2.3 扩展；Phase 1 补充|apps/api/dsh_agent.py；dsh-agent-bridge|在桌面 DSH 选择模型、创建项目会话并读回权限|见 [模型下拉与现有桥接插件](../../reports/blueprint-style/acceptance.md#模型下拉与现有桥接插件)。通用任务 Runtime 使用各自的验证路径|
 |REQ-15 跨仓库/日志根因调查|07/01-02|M3.2 外部接入|bizarch-issue-investigation 上游登记、docs/discovery|需要可调用固定版本及同范围日志/源码案例|阻塞在上游正式调查编排尚未上线；只读聚合与音频日志补证可独立使用|
 |REQ-16 第三方高风险工具与生产部署|04/06、09-10；08/02|M4.2/M5.1 部署扩展|开发沙盒与声明式类型边界见报告|第三方执行器的隔离、授权、审计及真实发布需单独验收|明确延期。当前仅本地受控演练；远程认证、二进制附件扫描及生产压测未执行|
 |REQ-17 真实成长效果|04/08 Growth|M6.1 持续观察|独立评估案例与运行记录|跨期可比较的真实标注集、失败复核与追踪|未开始长期业务观察；目前案例验证机制，不据此推断能力提升|
+
+## Bot & Chat Phase 1
+
+REQ-03 和 REQ-04 的本地交互、配置、消息与会话能力在 [Phase 1 A–J 追踪](../phase-1-bot-chat/TRACEABILITY.md) 追加核验。既有项目试点、任务及知识的测试继续使用原需求 ID。
+
+| 补充需求 | 契约与实现 | 验收 |
+| --- | --- | --- |
+| REQ-03 Bot Studio 视觉与双向文字编辑 | BotStudio.tsx、studio-text.ts；15 个分区与 Profile 草稿契约 | 浏览器双向编辑、独立保存并继续发布、Diff 与回滚。见 [Studio 截图](../../reports/dsh-agent-studio/studio-persona-whole.png) |
+| REQ-04 DSH 原生聊天与项目权限 | 082、dsh_agent.py、chat_delivery.py；工作区及原生会话绑定 | ACL、幂等、权限漂移、实测 DSH 生成、图片、结构化提及及 Thread。见 [聊天截图](../../reports/dsh-agent-studio/chat-native-thread.png) |
+| 插件来源、安装和模型设置 | 082、plugins.py、Plugins.tsx；GitHub 清单、固定版本及 DSH 真实安装状态 | 浏览器读取和刷新公开 GitHub 来源，真实 DSH 禁用安装、查询与卸载。见 [来源截图](../../reports/dsh-agent-studio/plugins-github-source.png) |
+
+| 修订 | 浏览器验收 |
+| --- | --- |
+| REQ-03 全站深色与真实分组 | 控制台路由和 DEMO/本地模式共享根主题。Studio 3＋6＋6 分区、可选小节和整段往返。见 [分节](../../reports/blueprint-style/studio-persona.png) 和 [总览](../../reports/blueprint-style/overview-dark.png) |
+| REQ-03 配色复核 | 截图像素核对一级菜单、分节开关和输入面。Playwright 断言菜单强调色、分节叠色与卡片色点。见 [配色取样](../../reports/blueprint-style/acceptance.md#配色复核) |
+| REQ-04／REQ-14 直接选择 DSH 模型 | 在真实 DSH 连接下选择默认或指定模型，原生沙盒、发布和项目聊天使用绑定。见 [模型选择](../../reports/blueprint-style/studio-dsh-model.png) |
+| REQ-03／REQ-14 控件与实例来源复核 | Chrome 核对按钮和下拉的尺寸、焦点及窄屏表现。对照桌面 DSH 与私有 DSH 目录，在现有联调实例跑通沙盒和原生项目聊天。见 [控件与模型来源](../../reports/blueprint-style/acceptance.md#控件与模型来源复核) |
+| REQ-03／REQ-14 统一桌面 DSH | PAO 与 Blueprint Studio 实测模型和默认值一致。Chrome 核对只读配置、旧会话归档和新建项目会话。见 [统一桌面 DSH](../../reports/blueprint-style/acceptance.md#统一桌面-dsh) |
+| REQ-03／REQ-14 模型下拉与插件合并 | Chrome 实测默认、Flash 和 Pro 可选。隔离测试库发布 Pro 后，原生 DSH 会话记录 Pro 且权限为只读。见 [模型下拉与现有桥接插件](../../reports/blueprint-style/acceptance.md#模型下拉与现有桥接插件) |
+| REQ-03／REQ-04／REQ-14 模型设置与 Bot 工作区 | Chrome 核对思考强度和权限下拉、工作区二级入口、目录保存、构建、重置及窄屏。隔离库新建原生空会话，读回权限与工作目录。见 [模型设置与工作区](../../reports/blueprint-style/acceptance.md#模型设置与工作区) |

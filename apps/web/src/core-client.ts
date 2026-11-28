@@ -5,25 +5,110 @@ export interface LocalBot {
   display_name: string;
   description: string;
   lifecycle: string;
-  current_profile_version_id: string;
+  current_profile_version_id: string | null;
 }
 export interface Conv {
   id: string;
   title: string;
+  status: string;
   bot_id: string;
   project_id: string;
+  profile_version_id: string | null;
+  latest_message?: string | null;
+  dsh_workspace_id?: string | null;
+  dsh_session_id?: string | null;
+  dsh_model_id?: string | null;
 }
+export type DshSelection = {
+  provider: string;
+  model: string;
+  reasoning: string | null;
+};
+export type DshSettings = {
+  enabled: boolean;
+  selection: DshSelection | null;
+  effective_selection: DshSelection | null;
+  connected: boolean;
+  permission: string;
+  permissions: string[];
+  default_permission: string | null;
+  models: (DshSelection & {
+    profile_id: string;
+    label: string;
+    efforts: string[];
+  })[];
+  message: string | null;
+};
+
+export const DSH_ADAPTER = "dsh";
+export const DSH_PROVIDER = "dsh-agent";
+export const DSH_DEFAULT_MODEL = "dsh-default";
+export const dshPermissionNames: Record<string, string> = {
+  "read-only": "只读",
+  "workspace-write": "工作区可写",
+  "danger-full-access": "完全访问",
+};
+
+export function dshReady(
+  settings: DshSettings | undefined,
+  modelRef = DSH_DEFAULT_MODEL,
+) {
+  return !!(
+    settings?.connected &&
+    settings.enabled &&
+    (modelRef === DSH_DEFAULT_MODEL
+      ? settings.effective_selection
+      : settings.models.some((model) => model.profile_id === modelRef))
+  );
+}
+export type Block =
+  | { type: "text"; text: string }
+  | { type: "image"; attachment_id: string; alt_text: string }
+  | { type: "mention"; bot_id: string; display_name: string };
+export type Recipient = {
+  id: string;
+  display_name: string;
+  slug: string;
+  vision: boolean;
+  model_available: boolean;
+};
 export interface Msg {
   id: string;
   sequence: number;
   sender_type: string;
+  sender_id: string;
+  content_json?: Block[];
+  reply_to_message_id?: string | null;
+  thread_id?: string | null;
+  root_thread_id?: string | null;
+  delivery_status?:
+    "sent" | "queued" | "running" | "completed" | "failed" | "cancelled";
+  invocation?: {
+    id: string;
+    bot_id: string;
+    bot_name: string;
+    status: string;
+    failure_reason: string | null;
+    attempt: number;
+  };
   content: {
     text?: string;
     source?: string;
+    runtime?: string;
+    model?: string;
+    show_model_badge?: boolean;
+    report_progress?: boolean;
     generation_state?:
       "queued" | "generating" | "completed" | "failed" | "cancelled";
   };
   created_at: string;
+}
+export interface Topic {
+  id: string;
+  conversation_id: string;
+  root_message_id: string;
+  profile_version_id: string;
+  root: Msg;
 }
 export interface Task {
   id: string;
@@ -62,6 +147,7 @@ export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly issues?: { path: string; message: string }[],
   ) {
     super(message);
   }
@@ -84,11 +170,24 @@ export async function api<T>(
   });
   if (!r.ok) {
     const detail = (await r.json().catch(() => ({}))).detail;
+    const issues = Array.isArray(detail)
+      ? detail.map((i) => ({
+          path:
+            i.path ??
+            (i.loc ?? [])
+              .filter((p: string) => !["body", "profile"].includes(p))
+              .join("."),
+          message: i.message ?? i.msg ?? "字段验证失败",
+        }))
+      : undefined;
     throw new HttpError(
       r.status,
       typeof detail === "string"
         ? detail
-        : "请求失败（HTTP " + r.status + "）。",
+        : issues?.length
+          ? "请检查配置字段。"
+          : "请求失败（HTTP " + r.status + "）。",
+      issues,
     );
   }
   return r.json() as Promise<T>;

@@ -1,19 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState } from "react";
 import {
   ArrowLeft,
+  Bot as BotIcon,
   ArrowRight,
-  ArrowUp,
   CalendarClock,
   ChevronRight,
-  CirclePlus,
   ListTodo,
   MessageCirclePlus,
-  PanelRightClose,
-  PanelRightOpen,
   Plus,
 } from "lucide-react";
 import RichText from "./RichText";
-import MessageAttachments from "./MessageAttachments";
 import { bots, href } from "./data";
 import {
   Action,
@@ -31,13 +27,17 @@ import {
   useData,
   HttpError,
   type LocalBot,
-  type Conv,
-  type Msg,
   type Task,
   type EventItem,
 } from "./core-client";
 import ProfilePanel from "./ProfilePanel";
-function Pending({ error, retry }: { error?: Error; retry?: () => void }) {
+export function Pending({
+  error,
+  retry,
+}: {
+  error?: Error;
+  retry?: () => void;
+}) {
   return (
     <State
       kind={
@@ -77,14 +77,23 @@ const statusNames: Record<string, string> = {
   unknown_outcome: "结果待核验",
   retrying: "重试中",
 };
-const statusName = (s: string) => statusNames[s] ?? s;
-function botDisplay(b: LocalBot) {
+export const statusName = (s: string) => statusNames[s] ?? s;
+export function botDisplay(b: LocalBot) {
+  const style = bots.find((o) => o.slug === b.slug);
   return {
-    ...(bots.find((o) => o.slug === b.slug) ?? bots[0]),
+    id: b.id,
+    slug: b.slug,
     name: b.display_name,
+    short: b.display_name,
+    icon: style?.icon ?? BotIcon,
+    color: style?.color ?? "slate",
+    role: b.description,
+    state: statusName(b.lifecycle),
+    work: "",
+    project: "",
   };
 }
-function time(value: string) {
+export function time(value: string) {
   return value
     ? new Date(value).toLocaleString("zh-CN", {
         month: "2-digit",
@@ -323,7 +332,13 @@ export function LocalOrg({ detail }: { detail: string }) {
       <Heading
         title={record?.display_name ?? "组织成员"}
         sub={record?.description ?? "本地服务登记的成员与当前版本。"}
-      />
+      >
+        {!record && (
+          <Action to="bots/new/studio" primary icon={Plus}>
+            新建 Bot
+          </Action>
+        )}
+      </Heading>
       {!reg.data ? (
         <Panel>
           <Pending error={reg.error} retry={reg.refresh} />
@@ -331,7 +346,7 @@ export function LocalOrg({ detail }: { detail: string }) {
       ) : detail && !record ? (
         <State kind="empty" title="成员不存在" />
       ) : record ? (
-        <ProfilePanel key={record.id} bot={record} refresh={reg.refresh} />
+        <ProfilePanel key={record.id} bot={record} />
       ) : (
         <div className="org-grid">
           {reg.data.map((b) => (
@@ -355,552 +370,6 @@ export function LocalOrg({ detail }: { detail: string }) {
         </div>
       )}
     </>
-  );
-}
-export function LocalChat({
-  detail,
-  query,
-}: {
-  detail: string;
-  query: URLSearchParams;
-}) {
-  const conversations = useData<Conv[]>("conversations"),
-    reg = useData<LocalBot[]>("bots");
-  const [adding, setAdding] = useState(query.has("bot")),
-    [botId, setBotId] = useState(query.get("bot") ?? ""),
-    [project, setProject] = useState("dolphin"),
-    [title, setTitle] = useState("");
-  const [problem, setProblem] = useState(""),
-    [saving, setSaving] = useState(false);
-  const [ctx, setCtx] = useState(() => window.innerWidth > 1100);
-  const selected =
-    conversations.data?.find((c) => c.id === detail) ??
-    (!detail ? conversations.data?.[0] : undefined);
-  const bot = reg.data?.find((b) => b.id === selected?.bot_id),
-    formBot =
-      reg.data?.find((b) => b.id === botId && b.lifecycle === "active") ??
-      reg.data?.find(
-        (b) => b.slug === "personal-assistant" && b.lifecycle === "active",
-      ) ??
-      reg.data?.find((b) => b.lifecycle === "active");
-  const projects = useData<{ id: string; title: string }[]>(
-    adding && formBot
-      ? "projects?bot_id=" + encodeURIComponent(formBot.id)
-      : "",
-  );
-  const scope =
-    projects.data?.find((p) => p.id === project) ?? projects.data?.[0];
-  const req = useRef<{ hash: string; key: string } | null>(null);
-  async function create(e: FormEvent) {
-    e.preventDefault();
-    if (!formBot || !scope || !title.trim() || saving) return;
-    setSaving(true);
-    setProblem("");
-    const body = {
-        title: title.trim(),
-        bot_id: formBot.id,
-        project_id: scope.id,
-      },
-      hash = JSON.stringify(body);
-    if (req.current?.hash !== hash)
-      req.current = { hash, key: crypto.randomUUID() };
-    try {
-      const c = await api<Conv>("conversations", body, req.current.key);
-      req.current = null;
-      setAdding(false);
-      setTitle("");
-      conversations.refresh();
-      location.hash = "/chat/" + c.id;
-    } catch (err) {
-      setProblem((err as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  }
-  return (
-    <>
-      <Heading title="聊天" sub="与本地成员对话，引用消息创建可追踪的任务。">
-        <button
-          className="button primary"
-          onClick={() => {
-            setAdding(!adding);
-            setProblem("");
-          }}
-        >
-          <Plus size={16} />
-          新建会话
-        </button>
-      </Heading>
-      {!reg.data || !conversations.data ? (
-        <Panel>
-          <Pending
-            error={reg.error ?? conversations.error}
-            retry={() => {
-              reg.refresh();
-              conversations.refresh();
-            }}
-          />
-        </Panel>
-      ) : adding ? (
-        <Panel className="article">
-          <Section title="新建会话" />
-          <form className="stack-form" onSubmit={create}>
-            <label>
-              成员
-              <select
-                value={formBot?.id ?? ""}
-                onChange={(e) => {
-                  setBotId(e.target.value);
-                  setProject("dolphin");
-                }}
-              >
-                {reg.data
-                  .filter((b) => b.lifecycle === "active")
-                  .map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.display_name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label>
-              项目
-              <select
-                aria-label="会话项目"
-                value={scope?.id ?? ""}
-                disabled={!projects.data?.length}
-                onChange={(e) => setProject(e.target.value)}
-              >
-                {!scope && (
-                  <option value="">
-                    {projects.error
-                      ? "无法读取授权项目"
-                      : projects.data
-                        ? "无可用授权项目"
-                        : "正在读取授权项目…"}
-                  </option>
-                )}
-                {projects.data?.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              会话名称
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                maxLength={120}
-                required
-              />
-            </label>
-            {projects.error && (
-              <Pending error={projects.error} retry={projects.refresh} />
-            )}
-            {problem && <p role="alert">{problem}</p>}
-            <div className="actions">
-              <button
-                type="button"
-                className="button"
-                onClick={() => setAdding(false)}
-              >
-                返回
-              </button>
-              <button
-                className="button primary"
-                disabled={saving || !formBot || !scope || !title.trim()}
-              >
-                创建会话
-              </button>
-            </div>
-          </form>
-        </Panel>
-      ) : (
-        <div
-          className={"chat-layout " + (ctx && selected ? "with-context" : "")}
-        >
-          <aside className="conversation-list">
-            <div className="list-title">
-              我的会话 <span>{conversations.data.length}</span>
-            </div>
-            {conversations.data.map((c) => (
-              <a
-                key={c.id}
-                className={"conv " + (c.id === selected?.id ? "selected" : "")}
-                href={href("chat/" + c.id)}
-              >
-                <span>
-                  <strong>{c.title}</strong>
-                  <small>{c.project_id}</small>
-                </span>
-              </a>
-            ))}
-          </aside>
-          {selected && bot ? (
-            <LocalMessages
-              key={selected.id}
-              conv={selected}
-              bot={bot}
-              ctx={ctx}
-              messageId={query.get("message") ?? ""}
-              setCtx={setCtx}
-            />
-          ) : (
-            <State
-              kind="empty"
-              title={detail ? "会话不存在" : "暂无会话"}
-              body="新建会话后即可向成员发送消息。"
-            />
-          )}
-          {ctx && selected && bot && (
-            <aside className="context">
-              <div className="list-title">会话上下文</div>
-              <Avatar bot={botDisplay(bot)} />
-              <h3>{bot.display_name}</h3>
-              <p>{bot.description}</p>
-              <dl>
-                <Info label="项目">{selected.project_id}</Info>
-                <Info label="数据来源">本地服务</Info>
-                <Info label="会话标识">{selected.id}</Info>
-              </dl>
-            </aside>
-          )}
-        </div>
-      )}
-    </>
-  );
-}
-function useMessages(conversationId: string) {
-  const [data, setData] = useState<Msg[]>(),
-    [error, setError] = useState<Error>(),
-    [connected, setConnected] = useState(false);
-  const sync = useRef<() => void>(() => {});
-  useEffect(() => {
-    let active = true,
-      reading = false,
-      again = false,
-      sequence = 0;
-    let stream: EventSource | undefined;
-    const collection = new Map<number, Msg>();
-    const changed = new Set<number>();
-    const prefix = "conversations/" + conversationId;
-    function markPending() {
-      for (const [number, m] of collection) {
-        if (
-          m.content.generation_state === "queued" ||
-          m.content.generation_state === "generating"
-        )
-          changed.add(number);
-      }
-    }
-    async function read() {
-      if (reading) {
-        again = true;
-        return;
-      }
-      reading = true;
-      try {
-        do {
-          again = false;
-          // In-place completions keep their sequence. Fetch the changed records alongside the append cursor.
-          for (const number of Array.from(changed)) {
-            changed.delete(number);
-            const rows = await api<Msg[]>(
-              prefix + "/messages?after=" + (number - 1) + "&limit=1",
-            );
-            if (!active) return;
-            if (rows[0]?.sequence === number) collection.set(number, rows[0]);
-          }
-          const batch = await api<Msg[]>(
-            prefix + "/messages?after=" + sequence + "&limit=500",
-          );
-          if (!active) return;
-          for (const record of batch) {
-            collection.set(record.sequence, record);
-            sequence = record.sequence;
-          }
-          if (batch.length === 500) again = true;
-        } while ((again || changed.size) && active);
-        if (active) {
-          setData(
-            [...collection.values()].sort((a, b) => a.sequence - b.sequence),
-          );
-          setError(undefined);
-        }
-      } catch (reason) {
-        if (active) {
-          setError(reason as Error);
-          setData(undefined);
-        }
-      } finally {
-        reading = false;
-      }
-    }
-    async function connect() {
-      try {
-        // Starting the subscription at this watermark covers commits while the first snapshot is loading.
-        const latest = await api<EventItem[]>("events?limit=1");
-        if (!active) return;
-        stream = new EventSource(
-          "/api/v1/" + prefix + "/stream?cursor=" + (latest[0]?.cursor ?? 0),
-        );
-        stream.onopen = () => {
-          if (active) {
-            setConnected(true);
-            markPending();
-            void read();
-          }
-        };
-        stream.onerror = () => {
-          if (active) {
-            setConnected(false);
-            void read();
-          }
-        };
-        stream.addEventListener("message.created", read);
-        stream.addEventListener("message.updated", (event) => {
-          try {
-            const number = JSON.parse(event.data).payload?.sequence;
-            if (Number.isSafeInteger(number) && number > 0) changed.add(number);
-            else markPending();
-          } catch {
-            markPending();
-          }
-          void read();
-        });
-        await read();
-      } catch (reason) {
-        if (active) setError(reason as Error);
-      }
-    }
-    sync.current = () => {
-      if (stream) {
-        markPending();
-        void read();
-      } else void connect();
-    };
-    void connect();
-    return () => {
-      active = false;
-      stream?.close();
-    };
-  }, [conversationId]);
-  return { data, error, connected, refresh: () => sync.current() };
-}
-function LocalMessages({
-  conv,
-  bot,
-  ctx,
-  setCtx,
-  messageId,
-}: {
-  conv: Conv;
-  messageId: string;
-  bot: LocalBot;
-  ctx: boolean;
-  setCtx: (v: boolean) => void;
-}) {
-  const path = "conversations/" + conv.id + "/messages",
-    messages = useMessages(conv.id),
-    log = useRef<HTMLDivElement>(null);
-  const [input, setInput] = useState(""),
-    [busy, setBusy] = useState(false),
-    [problem, setProblem] = useState(""),
-    [created, setCreated] = useState<Record<string, string>>({});
-  const msgKey = useRef<{ text: string; key: string } | null>(null),
-    taskKeys = useRef(new Map<string, string>());
-  useEffect(() => {
-    const target = messageId
-      ? document.getElementById("message-" + messageId)
-      : null;
-    if (target) target.scrollIntoView({ block: "nearest" });
-    else if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [messages.data, messageId]);
-  async function send(e: FormEvent) {
-    e.preventDefault();
-    const text = input.trim();
-    if (!text || busy) return;
-    setBusy(true);
-    setProblem("");
-    if (msgKey.current?.text !== text)
-      msgKey.current = { text, key: crypto.randomUUID() };
-    try {
-      await api(path, { text }, msgKey.current.key);
-      msgKey.current = null;
-      setInput("");
-      messages.refresh();
-    } catch (e) {
-      setProblem((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function stop(m: Msg) {
-    setBusy(true);
-    setProblem("");
-    try {
-      await api("messages/" + m.id + "/stop", {}, "stop-" + m.id);
-      messages.refresh();
-    } catch (e) {
-      setProblem((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function makeTask(m: Msg) {
-    if (busy || created[m.id]) return;
-    setBusy(true);
-    setProblem("");
-    const key = taskKeys.current.get(m.id) ?? "console-quote-" + m.id;
-    taskKeys.current.set(m.id, key);
-    try {
-      const t = await api<Task>(
-        "messages/" + m.id + "/create-task",
-        { title: m.content.text?.slice(0, 80), objective: m.content.text },
-        key,
-      );
-      setCreated((v) => ({ ...v, [m.id]: t.id }));
-    } catch (e) {
-      setProblem((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="chat-main">
-      <div className="chat-top">
-        <Avatar bot={botDisplay(bot)} />
-        <div className="grow">
-          <strong>{conv.title}</strong>
-          <small>
-            {bot.display_name} · {conv.project_id}
-          </small>
-        </div>
-        <button
-          className="icon-button"
-          aria-label={ctx ? "收起上下文" : "展开上下文"}
-          onClick={() => setCtx(!ctx)}
-        >
-          {ctx ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
-        </button>
-      </div>
-      <div ref={log} className="messages" role="log">
-        {messages.data ? (
-          messages.data.length ? (
-            messages.data.map((m) => (
-              <div
-                key={m.id}
-                id={"message-" + m.id}
-                className={
-                  "message " + (m.sender_type === "owner" ? "owner" : "bot")
-                }
-              >
-                <div className="author">
-                  {m.sender_type === "owner" ? "我" : bot.display_name}
-                  <time>{time(m.created_at)}</time>
-                </div>
-                {m.content.text && <RichText text={m.content.text} />}
-                {m.content.source === "local_model" && (
-                  <div className="model-state">
-                    <Tag tone="violet">本地模型 · 候选回复</Tag>
-                    <small>
-                      {
-                        {
-                          queued: "等待生成",
-                          generating: "生成中",
-                          completed: "已完成",
-                          failed: "生成失败",
-                          cancelled: "已停止",
-                        }[m.content.generation_state ?? "completed"]
-                      }
-                    </small>
-                    {(m.content.generation_state === "queued" ||
-                      m.content.generation_state === "generating") && (
-                      <button
-                        disabled={busy}
-                        className="text-action"
-                        onClick={() => stop(m)}
-                      >
-                        停止生成
-                      </button>
-                    )}
-                  </div>
-                )}
-                {m.content.source === "DEMO" && (
-                  <small>DEMO Runtime 回执</small>
-                )}
-                {m.sender_type === "owner" &&
-                  m.content.text &&
-                  (created[m.id] ? (
-                    <a className="more" href={href("tasks/" + created[m.id])}>
-                      查看关联任务 <ArrowRight size={14} />
-                    </a>
-                  ) : (
-                    <button
-                      disabled={busy}
-                      className="text-action"
-                      onClick={() => makeTask(m)}
-                    >
-                      <CirclePlus size={13} />
-                      引用为任务
-                    </button>
-                  ))}
-                {m.sender_type === "owner" && (
-                  <MessageAttachments message={m.id} />
-                )}
-              </div>
-            ))
-          ) : (
-            <State
-              kind="empty"
-              title="会话已建立"
-              body="发送第一条消息开始交流。"
-            />
-          )
-        ) : (
-          <Pending error={messages.error} retry={messages.refresh} />
-        )}
-      </div>
-      {problem && (
-        <p className="notice" role="alert">
-          {problem}
-        </p>
-      )}
-      <form className="composer" onSubmit={send}>
-        <textarea
-          value={input}
-          aria-label="消息"
-          placeholder="输入消息…"
-          maxLength={8000}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault();
-              send(e);
-            }
-          }}
-        />
-        <div>
-          <span>
-            {messages.connected ? "已连接事件流" : "连接事件流中"} ·{" "}
-            {conv.project_id}
-          </span>
-          <button
-            aria-label="发送消息"
-            className="send"
-            disabled={busy || !input.trim() || !messages.data}
-          >
-            <ArrowUp size={17} />
-          </button>
-        </div>
-      </form>
-    </div>
   );
 }
 function TaskActions({ task, refresh }: { task: Task; refresh: () => void }) {

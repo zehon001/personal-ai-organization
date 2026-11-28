@@ -25,30 +25,36 @@ import Overview from "./Overview";
 import Chat from "./Chat";
 import Knowledge from "./Knowledge";
 import { DemoOrg, DemoOther, DemoTasks, ModeSettings } from "./DemoPages";
-import {
-  LocalActivity,
-  LocalChat,
-  LocalOrg,
-  LocalOverview,
-  LocalTasks,
-} from "./Local";
+import { LocalActivity, LocalOrg, LocalOverview, LocalTasks } from "./Local";
 import { Heading, Panel, State, states, type ViewState } from "./ui";
 const Modules = lazy(() => import("./Modules"));
 import "./style.css";
+import "./workbench.css";
+const LocalChat = lazy(() => import("./LocalChat"));
+const BotStudio = lazy(() => import("./BotStudio"));
+const Plugins = lazy(() => import("./Plugins"));
+const NewBot = lazy(() =>
+  import("./BotStudio").then((module) => ({ default: module.NewBot })),
+);
 
 type Mode = "demo" | "local";
 function readRoute() {
-  const [path, search] = location.hash.replace(/^#\/?/, "").split("?");
-  const [page, detail = ""] = (path || "overview").split("/");
-  return { page, detail, query: new URLSearchParams(search) };
+  const direct = /^\/bots\/[^/]+\/studio$/.test(location.pathname)
+    ? location.pathname.slice(1) + location.search
+    : "";
+  const [path, search] = (location.hash.replace(/^#\/?/, "") || direct).split(
+    "?",
+  );
+  const [page, detail = "", subpage = ""] = (path || "overview").split("/");
+  return { page, detail, subpage, query: new URLSearchParams(search) };
 }
 function App() {
   const [route, setRoute] = useState(readRoute);
   const [mode, changeMode] = useState<Mode>(() => {
     try {
-      return localStorage.getItem("org-mode") === "local" ? "local" : "demo";
+      return localStorage.getItem("org-mode") === "demo" ? "demo" : "local";
     } catch {
-      return "demo";
+      return "local";
     }
   });
   const [online, setOnline] = useState(navigator.onLine);
@@ -58,10 +64,21 @@ function App() {
   const dialog = useRef<HTMLDialogElement>(null),
     menuButton = useRef<HTMLButtonElement>(null),
     sidebar = useRef<HTMLElement>(null);
-  const { page, detail, query } = route,
+  const guard = useRef<(() => boolean) | null>(null);
+  const lastLocation = useRef(location.href);
+  const { page, detail, subpage, query } = route,
+    studio = page === "bots" && subpage === "studio",
     current = nav.find((n) => n.id === page);
+  const menuItems = nav.filter(
+    (item) => mode === "local" || item.id !== "plugins",
+  );
   useEffect(() => {
     const update = () => {
+      if (guard.current && !guard.current()) {
+        history.replaceState(null, "", lastLocation.current);
+        return;
+      }
+      lastLocation.current = location.href;
       setRoute(readRoute());
       setSearch(false);
       setMenu(false);
@@ -71,8 +88,10 @@ function App() {
     return () => window.removeEventListener("hashchange", update);
   }, []);
   useEffect(() => {
-    document.title = (current?.label ?? "页面不存在") + " · 个人 AI 组织";
-  }, [current]);
+    document.title =
+      (studio ? "Bot Studio" : (current?.label ?? "页面不存在")) +
+      " · 个人 AI 组织";
+  }, [current, studio]);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener("online", update);
@@ -136,6 +155,25 @@ function App() {
         </Panel>
       </>
     );
+  else if (studio)
+    content =
+      mode === "local" ? (
+        detail === "new" ? (
+          <NewBot key={query.get("from") ?? "new"} query={query} />
+        ) : (
+          <BotStudio key={detail} id={detail} query={query} guard={guard} />
+        )
+      ) : (
+        <>
+          <Heading title="Bot Studio" />
+          <Panel>
+            <State kind="offline" title="请切换到本地服务" />
+            <a className="button" href={href("settings")}>
+              打开数据模式设置
+            </a>
+          </Panel>
+        </>
+      );
   else if (!current)
     content = (
       <>
@@ -170,6 +208,7 @@ function App() {
     else if (page === "tasks")
       content = <LocalTasks detail={detail} query={query} />;
     else if (page === "activity") content = <LocalActivity />;
+    else if (page === "plugins") content = <Plugins />;
     else content = <Modules page={page} detail={detail} query={query} />;
   } else if (page === "overview") content = <Overview />;
   else if (page === "organization")
@@ -180,7 +219,7 @@ function App() {
     content = <DemoTasks detail={detail} query={query} />;
   else content = <DemoOther key={page} page={page} />;
   const entries = [
-    ...nav.map((n) => ({ to: n.id, name: n.label, type: "模块" })),
+    ...menuItems.map((n) => ({ to: n.id, name: n.label, type: "模块" })),
     ...(mode === "demo"
       ? [
           ...tasks.map((t) => ({
@@ -204,7 +243,9 @@ function App() {
     .filter((e) => e.name.toLowerCase().includes(term.trim().toLowerCase()))
     .slice(0, 12);
   return (
-    <div className="app">
+    <div
+      className={"app" + (studio && mode === "local" ? " studio-shell" : "")}
+    >
       <a
         className="skip"
         href="#main"
@@ -237,7 +278,7 @@ function App() {
           {["工作台", "组织资产", "管理"].map((g) => (
             <div key={g} className="nav-group">
               <span className="nav-label">{g}</span>
-              {nav
+              {menuItems
                 .filter((n) => n.group === g)
                 .map((n) => (
                   <a

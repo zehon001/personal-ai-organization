@@ -1,0 +1,116 @@
+.studio-select {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.studio-select-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--control);
+  color: var(--ink);
+  font-size: 12px;
+  text-align: start;
+}
+
+.studio-select-trigger:where(:hover:not(:disabled)) {
+  border-color: var(--line-strong);
+}
+
+.studio-select-trigger:focus-visible,
+.studio-select-trigger[aria-expanded="true"] {
+  outline: 0;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--wash);
+}
+
+.studio-select-trigger span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-select-trigger svg {
+  color: var(--muted);
+}
+
+.studio-select-trigger[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.studio-select-list {
+  position: absolute;
+  z-index: 5;
+  inset: calc(100% + 6px) 0 auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 5px;
+  list-style: none;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow:
+    0 8px 24px rgb(0 0 0 / 50%),
+    0 0 0 1px var(--line);
+}
+
+.studio-select-list[data-above] {
+  inset: auto 0 calc(100% + 6px);
+}
+
+.studio-select-list > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-height: 32px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.studio-select-list > [aria-selected="true"] {
+  background: var(--wash);
+  color: var(--accent);
+}
+
+.studio-select-list > [data-active]:not([aria-selected="true"]) {
+  background: var(--hover);
+}
+
+.studio-select-check {
+  display: grid;
+  place-items: center;
+  flex: 0 0 13px;
+  min-height: 18px;
+}
+
+.studio-select-option-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.studio-select-option-text small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+}
+
+@media (max-width: 760px) {
+  .studio-select-trigger {
+    min-height: 44px;
+  }
+  .studio-select-list > li {
+    min-height: 40px;
+  }
+}

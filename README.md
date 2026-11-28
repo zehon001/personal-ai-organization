@@ -1,6 +1,6 @@
 # 个人 AI 组织
 
-中文、本机单 Owner 的组织控制台。包含总助手、Dolphin 问题排查和错误报表成员，以及一个跨项目 SDK 客服。左侧“知识进化”集中查看经验、Skill、采用与反馈。第一次打开为 DEMO，点右上角的数据模式，在设置中切换到本地服务。
+中文、本机单 Owner 的组织控制台。包含总助手、Dolphin 问题排查和错误报表成员，以及一个跨项目 SDK 客服。左侧“知识进化”集中查看经验、Skill、采用与反馈。首次打开使用本地服务。右上角的数据模式可切换到独立的 DEMO 演示。
 
 ## 规划版本
 
@@ -27,6 +27,16 @@ npm --prefix apps/web ci
 ./scripts/dev.sh
 ```
 
+## Bot Studio 与聊天
+
+- 在聊天的「新建 Bot」按向导保存草稿，或从 Bot 更多操作复制配置。Studio 的 Profile 分区共享一个草稿修订，「保存本分区」保存当前分区。明确授权项目，然后校验、运行沙盒和发布。
+- 在聊天选择 Bot 和项目创建 DSH 会话。每个会话使用建立时的 Profile，模型可跟随桌面 DSH 默认，也可固定为从目录选择的型号。版本历史可比较字段和回滚，归档会话可查看。
+- 选择、粘贴或拖入 PNG、JPEG、WebP。图片经清理后保存在私有 PostgreSQL。每条最多 10 张，单张默认 10 MiB，可用 `PAO_MAX_IMAGE_BYTES` 调低。文本 Bot 会在发送前提示保存图片的选择。
+- 输入 `@` 后从项目内可用的 Bot 中选择接收者，一条消息最多选择三个。引用卡片可跳回原消息。Thread 有独立上下文和图文回复，窄屏按独立视图打开。
+- 项目报表、客服和其他固定业务回复由对应的业务服务生成。需要模型推理时使用 DSH。
+
+Phase 1 的 [实施记录](docs/phase-1-bot-chat/STATUS.md) 和 [浏览器验收](reports/phase-1-bot-chat/acceptance.md) 有具体操作。迁移 084 统一模型配置，追加当前 Profile 版本并归档旧运行器的会话。历史版本、消息和附件保留。
+
 ## 可复核的操作
 
 - 演示总览的任务、待决策和知识候选可下钻。聊天的上下文可收起。经验卡首屏给出结论和适用条件，可展开证据和版本。
@@ -48,11 +58,22 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 
 采集程序从固定 Git 对象取出分析器及 RDS 依赖，只调用上游内置只读模板。应用标签取自已核验的历史映射。来源不可用时保留错误，不合成数据。缺 appname 的旧归档会跳过。业务数据和开发库在 .local 或外部既有工作区中，不进入 Git。
 
-## 本机文本模型
+## DSHAgent 和插件
 
-总助手可在本机进行开放式文字对话。使用 llama.cpp 与固定的 Qwen2.5-0.5B-Instruct Q4_K_M 量化权重，通过私有 Unix socket 推理。模型只接收当前授权会话的有限上下文和绑定的 Profile，文字生成结果在聊天中显示为候选。项目报表、客服、知识发布与审批继续走各自的确定性服务。该小模型用于本机开发和链路验收。
+在现有 `dsh-agent-bridge` 中启用专用会话的 Unix socket。使用支持 DSH 权限预设和工作区登记的版本，本地联调使用提交 `7d53fdd`。桌面 profile 的 `cordis.patch.yml` 需要四个设置，路径使用本项目的绝对路径。保存后重启桌面 DSH。桥接的源码和配置说明见 [dsh-plugins](https://github.com/zehon001/dsh-plugins)。
 
-本机已有权重。新机器可安装 llama.cpp，将 Qwen 官方 GGUF 仓库 9217f5db79a29953eb74d5343926648285ec7e67 的 qwen2.5-0.5b-instruct-q4_k_m.gguf 放入 .local/models/。SHA-256 为 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db，启动时校验。模型选择和来源也见 docs/implementation/DECISIONS.md。缺权重仍可启动核心与试点。健康状态在 /api/v1/runtime/local-text。
+```yaml
+- id: dsh-agent-bridge
+  config:
+    scopedSocketPath: '/absolute/pao/.local/dsh-desktop.sock'
+    scopedWorkspaceRoot: '/absolute/pao/.local/dsh-workspaces'
+    scopedAgentPreset: pao-chat
+    scopedSessionPrefix: session-pao-
+```
+
+在 Bot Studio 的「能力 → 模型」从桌面 DSH 目录选择模型、思考强度和权限。草稿沙盒使用草稿配置，新会话使用已发布的配置。旧 Profile 默认使用只读权限。
+
+「能力 → 工作区」可选择目录、设置会话标题、切换复用和执行后归档，并手动构建或重置。自选目录下使用 Bot 专用子目录，按项目隔离。
 
 ## 验证与备份
 
@@ -62,6 +83,7 @@ npm --prefix apps/web run lint
 npm --prefix apps/web run build
 PAO_UI_SMOKE=1 .venv/bin/python -m pytest apps/api/tests tests
 PAO_E2E_LOCAL=1 npm --prefix apps/web test
+PAO_E2E_LOCAL=1 PAO_E2E_DSH=1 npm --prefix apps/web test
 .venv/bin/python -m scripts.backup --output .local/backups/organization-new.dump
 ```
 

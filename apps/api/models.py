@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AliasPath, BaseModel, ConfigDict, Field, StringConstraints
 
 Short = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
@@ -85,7 +85,7 @@ class Bot(BaseModel):
     display_name: str
     description: str
     lifecycle: Life
-    current_profile_version_id: UUID
+    current_profile_version_id: UUID | None
     created_at: datetime
     updated_at: datetime
 
@@ -115,6 +115,7 @@ class ConversationCreate(Input):
     bot_id: UUID
     title: Short
     project_id: Project
+    runtime: Literal["dsh"] | None = None
 
 
 class Conversation(BaseModel):
@@ -122,14 +123,58 @@ class Conversation(BaseModel):
     bot_id: UUID
     owner_id: UUID
     project_id: str
+    profile_version_id: UUID | None = None
+    latest_message: str | None = None
+    dsh_workspace_id: str | None = None
+    dsh_session_id: str | None = None
+    dsh_model_id: str | None = Field(
+        default=None, validation_alias=AliasPath("dsh_selection", "model")
+    )
     title: str
     status: str
     created_at: datetime
     updated_at: datetime
 
 
-class MessageCreate(Input):
+class TextBlock(Input):
+    type: Literal["text"]
     text: Text
+
+
+class ImageBlock(Input):
+    type: Literal["image"]
+    attachment_id: UUID
+    alt_text: str = Field(default="", max_length=250)
+
+
+class MentionBlock(Input):
+    type: Literal["mention"]
+    bot_id: UUID
+    display_name: str = Field(default="", max_length=80)
+    start: int | None = Field(default=None, ge=0)
+    end: int | None = Field(default=None, ge=0)
+
+
+Block = Annotated[TextBlock | ImageBlock | MentionBlock, Field(discriminator="type")]
+
+
+class MessageCreate(Input):
+    text: Text | None = None
+    content_json: list[Block] | None = Field(default=None, max_length=14, min_length=1)
+    reply_to_message_id: UUID | None = None
+    thread_id: UUID | None = None
+    client_message_id: UUID | None = None
+    allow_unread_images: bool | None = None
+
+
+class InvocationView(BaseModel):
+    id: UUID
+    bot_id: UUID
+    bot_name: str
+    profile_version_id: UUID
+    status: str
+    failure_reason: str | None = None
+    attempt: int
 
 
 class Message(BaseModel):
@@ -140,7 +185,37 @@ class Message(BaseModel):
     sender_id: UUID
     message_type: str
     content: dict[str, Any]
+    content_json: list[Block] = Field(default_factory=list)
+    reply_to_message_id: UUID | None = None
+    thread_id: UUID | None = None
+    client_message_id: UUID | None = None
+    delivery_status: Literal[
+        "sent", "queued", "running", "completed", "failed", "cancelled"
+    ] = "completed"
+    invocation: InvocationView | None = None
+    root_thread_id: UUID | None = None
     created_at: datetime
+
+
+class ThreadView(BaseModel):
+    id: UUID
+    conversation_id: UUID
+    root_message_id: UUID
+    profile_version_id: UUID
+    created_at: datetime
+
+
+class ThreadDetail(ThreadView):
+    root: Message
+    messages: list[Message]
+
+
+class Recipient(BaseModel):
+    id: UUID
+    display_name: str
+    slug: str
+    vision: bool
+    model_available: bool
 
 
 class RequestCreate(Input):

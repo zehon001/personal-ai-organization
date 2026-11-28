@@ -38,7 +38,7 @@ def investigation_reply(conn, project, text):
     }
 
 
-def assistant_reply(conn, project, text):
+def assistant_reply(conn, project, text, *, deterministic_only=False):
     authorize_project(conn, project)
     if (
         any(x in text for x in ("排查", "调查"))
@@ -105,10 +105,16 @@ def assistant_reply(conn, project, text):
             if rows
             else "当前项目暂无任务。可引用一条消息创建请求或任务。",
         }
+    if deterministic_only:
+        return None
     from .text_runtime import pending
 
     if response := pending(conn, text):
         return response
+    return assistant_help(project)
+
+
+def assistant_help(project):
     return {
         "source": "organization",
         "text": f"当前项目是 {project}。我可以查看任务进度，用“客服：问题”查询该项目已确认的 SDK 记录；在 Dolphin 项目也可以查看最近报表或按编号发起调查。",

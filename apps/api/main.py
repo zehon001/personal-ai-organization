@@ -1,22 +1,47 @@
 """Local, single-owner organization API. Run from the repository root."""
 
 import asyncio
+import hashlib
 import json
 from contextlib import asynccontextmanager
 from ipaddress import ip_address
+from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import psycopg
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
-from psycopg.types.json import Jsonb
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from apps.extensions import router as extensions
 
-from . import core, db, gates
+from . import bot_studio as studio
+from . import (
+    bot_workspaces,
+    chat_delivery,
+    chat_images,
+    chat_registry,
+    core,
+    db,
+    dsh_agent,
+    gates,
+    plugins,
+)
 from . import models as m
 from .runtime import adapter
 
@@ -26,6 +51,30 @@ def initialize():
         db.migrate(conn)
         extensions.migrate(conn)
         gates.migrate(conn)
+        for version, name in (
+            (73, "bot_profile"),
+            (74, "bot_drafts"),
+            (75, "bot_publication"),
+            (76, "provider_secrets"),
+            (77, "chat_sessions"),
+            (78, "chat_images"),
+            (79, "chat_invocations"),
+            (80, "chat_threads"),
+            (81, "sandbox_context"),
+            (82, "dsh_agent"),
+            (83, "dsh_runtime"),
+            (84, "unify_dsh_default"),
+            (85, "bot_workspaces"),
+        ):
+            if not conn.execute(
+                "SELECT 1 FROM pao_migrations WHERE version=%s", (version,)
+            ).fetchone():
+                conn.execute(
+                    Path(__file__).with_name(f"{version:03d}_{name}.sql").read_text()
+                )
+                conn.execute(
+                    "INSERT INTO pao_migrations(version) VALUES(%s)", (version,)
+                )
 
 
 @asynccontextmanager
@@ -83,6 +132,17 @@ async def local_owner(request, next_handler):
             denied, request.method, "<local-boundary>", "loopback-only"
         )
         return JSONResponse({"detail": "仅允许本机工作区访问"}, status_code=403)
+    if request.url.path == "/api/v1/attachments/images" and request.method == "POST":
+        length = request.headers.get("content-length")
+        if (
+            length
+            and length.isdecimal()
+            and int(length) > chat_images.byte_limit() + 65536
+        ):
+            return JSONResponse(
+                {"detail": [{"path": "file", "message": "图片超过上传大小上限"}]},
+                status_code=422,
+            )
     response = await next_handler(request)
     if response.status_code == 403:
         route = request.scope.get("route")
@@ -93,6 +153,21 @@ async def local_owner(request, next_handler):
             "resource-access",
         )
     return response
+
+
+@app.exception_handler(RequestValidationError)
+async def redact_studio_input(request: Request, error: RequestValidationError):
+    if request.url.path.startswith(("/api/v1/providers", "/api/v1/bots")):
+        return JSONResponse(
+            {
+                "detail": [
+                    {"loc": item["loc"], "msg": item["msg"], "type": item["type"]}
+                    for item in error.errors()
+                ]
+            },
+            status_code=422,
+        )
+    return await request_validation_exception_handler(request, error)
 
 
 def connection(request: Request):
@@ -139,6 +214,112 @@ def health(conn: Conn):
     }
 
 
+@router.get("/providers", response_model=list[chat_registry.ProviderView])
+def providers(conn: Conn):
+    return chat_registry.providers(conn)
+
+
+@router.post("/providers", status_code=201, response_model=chat_registry.ProviderView)
+def add_provider(body: chat_registry.ProviderCreate, conn: Conn, key: RequiredKey):
+    # A secret is write-only and excluded from both the receipt payload and digest.
+    return db.once(
+        conn,
+        key,
+        "provider_create",
+        body.model_dump(mode="json", exclude={"api_key"}),
+        lambda: chat_registry.ProviderView.model_validate(
+            chat_registry.create_provider(conn, body)
+        ),
+    )
+
+
+@router.post("/providers/{provider_id}/test", response_model=chat_registry.ProviderView)
+def test_provider(provider_id: str, conn: Conn):
+    return chat_registry.probe(conn, provider_id)
+
+
+@router.get("/models", response_model=list[chat_registry.ModelView])
+def models(conn: Conn):
+    return chat_registry.models(conn)
+
+
+@router.get("/runtime-adapters", response_model=list[chat_registry.RuntimeView])
+def runtimes(conn: Conn):
+    return chat_registry.runtimes(conn)
+
+
+@router.post(
+    "/runtime-adapters/{adapter_id}/health-check",
+    response_model=list[chat_registry.RuntimeView],
+)
+def runtime_health(adapter_id: str, conn: Conn):
+    items = [r for r in chat_registry.runtimes(conn) if r["adapter_id"] == adapter_id]
+    if not items:
+        raise HTTPException(404, "Runtime 适配器不存在")
+    return items
+
+
+plugins_api = APIRouter(prefix="/plugins", tags=["插件"])
+
+
+@plugins_api.get("/dsh-agent", response_model=dsh_agent.Status)
+def dsh_settings(conn: Conn):
+    return dsh_agent.status(conn)
+
+
+@plugins_api.put("/dsh-agent", response_model=dsh_agent.Status)
+def save_dsh_settings(body: dsh_agent.Settings, conn: Conn):
+    return dsh_agent.save(conn, body)
+
+
+@plugins_api.get("/sources", response_model=list[plugins.Source])
+def plugin_sources(conn: Conn):
+    return conn.execute("SELECT * FROM plugin_sources ORDER BY title,id").fetchall()
+
+
+@plugins_api.post("/sources", status_code=201, response_model=plugins.Source)
+def add_plugin_source(body: plugins.SourceInput):
+    address, title, entries = plugins.discover(body.url)
+    with db.transaction() as conn:
+        return plugins.save_source(conn, address, title, entries)
+
+
+@plugins_api.post("/sources/{source_id}/refresh", response_model=plugins.Source)
+def refresh_plugin_source(source_id: UUID):
+    with db.transaction() as conn:
+        source = core.row(conn, "plugin_sources", source_id)
+    _, title, entries = plugins.discover(source["url"])
+    with db.transaction() as conn:
+        return plugins.refresh_source(conn, source_id, title, entries)
+
+
+@plugins_api.delete("/sources/{source_id}", response_model=plugins.Removal)
+def delete_plugin_source(source_id: UUID, conn: Conn):
+    if not conn.execute(
+        "DELETE FROM plugin_sources WHERE id=%s RETURNING id", (source_id,)
+    ).fetchone():
+        raise HTTPException(404, "插件来源不存在")
+    return {"status": "removed"}
+
+
+@plugins_api.get("/bundles", response_model=list[plugins.Bundle])
+def plugin_bundles(conn: Conn):
+    return plugins.bundles(conn)
+
+
+@plugins_api.post("/bundles/install", response_model=plugins.Change)
+def install_plugin(body: plugins.Install):
+    return plugins.install(body)
+
+
+@plugins_api.post("/bundles/manage", response_model=plugins.Change)
+def manage_plugin(body: plugins.BundleAction):
+    return plugins.manage(body)
+
+
+router.include_router(plugins_api)
+
+
 @router.get("/projects", response_model=list[m.ProjectView])
 def projects(conn: Conn, bot_id: UUID | None = None):
     if bot_id:
@@ -158,105 +339,280 @@ def bots(conn: Conn):
     ).fetchall()
 
 
+@router.get("/bots/mention-picker", response_model=list[m.Recipient])
+def mention_picker(conversation_id: UUID, conn: Conn, thread_id: UUID | None = None):
+    chat = core.conversation(conn, conversation_id)
+    topic = chat_delivery.thread(conn, chat, thread_id) if thread_id else None
+    return chat_delivery.picker(conn, chat, topic)
+
+
 @router.get("/bots/{bot_id}", response_model=m.Bot)
 def bot(bot_id: UUID, conn: Conn):
     return core.row(conn, "bots", bot_id)
 
 
-@router.get("/bots/{bot_id}/profile-versions", response_model=list[m.ProfileVersion])
+@router.patch("/bots/{bot_id}", response_model=studio.DraftView)
+def bot_metadata(bot_id: UUID, body: studio.EditMetadata, conn: Conn):
+    return studio.metadata(conn, core.row(conn, "bots", bot_id, lock=True), body)
+
+
+@router.get("/bots/{bot_id}/workspace", response_model=bot_workspaces.WorkspaceView)
+def bot_workspace(bot_id: UUID, conn: Conn):
+    core.row(conn, "bots", bot_id)
+    return bot_workspaces.view(conn, bot_id)
+
+
+@router.patch("/bots/{bot_id}/workspace", response_model=bot_workspaces.WorkspaceView)
+def save_bot_workspace(
+    bot_id: UUID, body: bot_workspaces.WorkspaceSettings, conn: Conn
+):
+    return bot_workspaces.save(conn, core.row(conn, "bots", bot_id), body)
+
+
+@router.post(
+    "/bots/{bot_id}/workspace/directory", response_model=bot_workspaces.DirectoryChoice
+)
+def choose_bot_workspace_directory(bot_id: UUID):
+    with db.transaction() as conn:
+        studio.editable(core.row(conn, "bots", bot_id))
+    return bot_workspaces.choose_directory()
+
+
+@router.post(
+    "/bots/{bot_id}/workspace/build", response_model=bot_workspaces.WorkspaceView
+)
+def build_bot_workspace(bot_id: UUID, conn: Conn):
+    return bot_workspaces.build(conn, core.row(conn, "bots", bot_id))
+
+
+@router.post(
+    "/bots/{bot_id}/workspace/reset", response_model=bot_workspaces.WorkspaceView
+)
+def reset_bot_workspace(bot_id: UUID, conn: Conn):
+    return bot_workspaces.reset(conn, core.row(conn, "bots", bot_id))
+
+
+@router.get(
+    "/bots/{bot_id}/profile-versions",
+    response_model=list[m.ProfileVersion],
+    deprecated=True,
+)
 def versions(bot_id: UUID, conn: Conn):
+    bot = core.row(conn, "bots", bot_id)
+    rows = conn.execute(
+        "SELECT * FROM bot_profile_versions WHERE bot_id=%s ORDER BY version_number DESC",
+        (bot_id,),
+    )
+    return [{**v, "profile": studio.to_legacy(bot, v)} for v in rows]
+
+
+@router.patch(
+    "/bots/{bot_id}/profile", response_model=m.ProfileVersion, deprecated=True
+)
+def profile(bot_id: UUID, body: m.ProfileEdit, conn: Conn, key: Key = None):
+    bot = core.row(conn, "bots", bot_id, lock=True)
+    return db.once(
+        conn,
+        key,
+        f"profile/{bot_id}",
+        body,
+        lambda: studio.legacy_write(
+            conn, bot, body.expected_version, body.change_reason, value=body.profile
+        ),
+    )
+
+
+@router.get("/bots/{bot_id}/profile", response_model=studio.VersionView)
+def published_profile(bot_id: UUID, conn: Conn, version_id: UUID | None = None):
+    bot = core.row(conn, "bots", bot_id)
+    version = (
+        studio.lookup_version(conn, bot, version_id)
+        if version_id
+        else studio.current(conn, bot)
+    )
+    if not version:
+        raise HTTPException(404, "该成员尚未发布 Profile")
+    return studio.version_view(bot, version)
+
+
+@router.get("/bots/{bot_id}/profile/versions", response_model=list[studio.VersionView])
+def published_versions(bot_id: UUID, conn: Conn):
+    bot = core.row(conn, "bots", bot_id)
+    return [
+        studio.version_view(bot, v)
+        for v in conn.execute(
+            "SELECT * FROM bot_profile_versions WHERE bot_id=%s ORDER BY version_number DESC",
+            (bot_id,),
+        )
+    ]
+
+
+@router.get("/bots/{bot_id}/profile/draft", response_model=studio.DraftView)
+def profile_draft(bot_id: UUID, conn: Conn):
+    return studio.draft(conn, core.row(conn, "bots", bot_id))
+
+
+@router.put("/bots/{bot_id}/profile/draft", response_model=studio.DraftView)
+def save_profile_draft(
+    bot_id: UUID, body: studio.SaveDraft, conn: Conn, key: Key = None
+):
+    bot = core.row(conn, "bots", bot_id, lock=True)
+    return db.once(
+        conn,
+        key,
+        f"profile_draft/{bot_id}",
+        body,
+        lambda: studio.save_draft(conn, bot, body.expected_revision, body.profile),
+    )
+
+
+@router.post("/bots/{bot_id}/profile/validate", response_model=studio.Validation)
+def validate_profile(bot_id: UUID, body: studio.DraftRevision, conn: Conn):
+    bot = core.row(conn, "bots", bot_id)
+    saved = studio.check_revision(conn, bot, body.expected_revision)
+    return studio.validate(
+        conn, bot, studio.BotProfile.model_validate(saved["profile"]), saved["revision"]
+    )[0]
+
+
+@router.post(
+    "/bots/{bot_id}/profile/test", status_code=202, response_model=studio.SandboxResult
+)
+def test_profile(
+    bot_id: UUID, body: studio.SandboxRequest, conn: Conn, key: RequiredKey
+):
+    bot = core.row(conn, "bots", bot_id)
+    return db.once(
+        conn,
+        key,
+        f"profile_test/{bot_id}",
+        body,
+        lambda: studio.SandboxResult.model_validate(
+            studio.enqueue_sandbox(conn, bot, body)
+        ),
+    )
+
+
+@router.get("/bots/{bot_id}/profile/tests", response_model=list[studio.SandboxResult])
+def profile_tests(bot_id: UUID, conn: Conn):
     core.row(conn, "bots", bot_id)
     return conn.execute(
-        "SELECT * FROM bot_profile_versions WHERE bot_id=%s ORDER BY version_number DESC",
+        "SELECT * FROM profile_sandbox_tests WHERE bot_id=%s ORDER BY created_at DESC,id LIMIT 20",
         (bot_id,),
     ).fetchall()
 
 
-@router.patch("/bots/{bot_id}/profile", response_model=m.ProfileVersion)
-def profile(bot_id: UUID, body: m.ProfileEdit, conn: Conn, key: Key = None):
+@router.post("/bots/{bot_id}/profile/publish", response_model=studio.VersionView)
+def publish_profile(bot_id: UUID, body: studio.Publish, conn: Conn, key: RequiredKey):
     bot = core.row(conn, "bots", bot_id, lock=True)
+    return db.once(
+        conn,
+        key,
+        f"profile_publish/{bot_id}",
+        body,
+        lambda: studio.VersionView.model_validate(
+            studio.confirm_publication(conn, bot, body)
+        ),
+    )
 
-    def edit():
-        if bot["lifecycle"] in ("retired", "archived"):
-            raise HTTPException(409, "退役或归档成员的历史只读")
-        previous = core.row(
-            conn, "bot_profile_versions", bot["current_profile_version_id"]
-        )
-        if previous["version_number"] != body.expected_version:
-            raise HTTPException(409, "Profile 版本已变更")
-        for project in body.profile.expertise.project_ids:
-            db.authorize_project(conn, project, bot_id)
-        latest = conn.execute(
-            """INSERT INTO bot_profile_versions(bot_id,version_number,profile,change_reason,created_by)
-                                 VALUES(%s,%s,%s,%s,%s) RETURNING *""",
-            (
-                bot_id,
-                body.expected_version + 1,
-                Jsonb(body.profile.model_dump()),
-                body.change_reason,
-                db.OWNER,
-            ),
-        ).fetchone()
-        identity = body.profile.identity
-        conn.execute(
-            "UPDATE bots SET current_profile_version_id=%s,display_name=%s,description=%s,updated_at=now() WHERE id=%s",
-            (latest["id"], identity.display_name, identity.description, bot_id),
-        )
-        db.emit(
-            conn,
-            "bot.profile.updated",
-            "bot",
-            bot_id,
-            payload={"profile_version_id": latest["id"]},
-        )
-        return latest
 
-    return db.once(conn, key, f"profile/{bot_id}", body, edit)
+@router.post(
+    "/bots/{bot_id}/profile/rollback/{version_id}", response_model=studio.VersionView
+)
+def restore_profile(
+    bot_id: UUID, version_id: UUID, body: studio.Publish, conn: Conn, key: RequiredKey
+):
+    bot = core.row(conn, "bots", bot_id, lock=True)
+    return db.once(
+        conn,
+        key,
+        f"profile_restore/{bot_id}/{version_id}",
+        body,
+        lambda: studio.VersionView.model_validate(
+            studio.confirm_publication(conn, bot, body, version_id)
+        ),
+    )
+
+
+@router.get("/bots/{bot_id}/profile/diff", response_model=list[studio.Difference])
+def profile_diff(
+    bot_id: UUID,
+    conn: Conn,
+    left: Annotated[UUID, Query(alias="from")],
+    right: Annotated[UUID, Query(alias="to")],
+):
+    bot = core.row(conn, "bots", bot_id)
+    a = studio.profile_for(bot, studio.lookup_version(conn, bot, left))
+    b = studio.profile_for(bot, studio.lookup_version(conn, bot, right))
+    return studio.diff(a.model_dump(mode="json"), b.model_dump(mode="json"))
 
 
 @router.post("/bots/{bot_id}/lifecycle", response_model=m.Bot)
 def lifecycle(bot_id: UUID, body: m.Lifecycle, conn: Conn, key: RequiredKey):
     bot = core.row(conn, "bots", bot_id, lock=True)
 
-    def change():
-        allowed = {
-            "draft": ["configured"],
-            "configured": ["active", "retired"],
-            "active": ["paused", "retired"],
-            "paused": ["active", "retired"],
-            "retired": ["archived"],
-            "archived": [],
-        }
-        if body.lifecycle not in allowed[bot["lifecycle"]]:
-            raise HTTPException(409, "成员状态转换无效")
-        changed = conn.execute(
-            "UPDATE bots SET lifecycle=%s,updated_at=now() WHERE id=%s RETURNING *",
-            (body.lifecycle, bot_id),
-        ).fetchone()
-        db.emit(conn, "bot.lifecycle.updated", "bot", bot_id, payload=body.model_dump())
-        return changed
-
-    return db.once(conn, key, f"lifecycle/{bot_id}", body, change)
+    return db.once(
+        conn,
+        key,
+        f"lifecycle/{bot_id}",
+        body,
+        lambda: studio.change_lifecycle(conn, bot, body),
+    )
 
 
 @router.get("/conversations", response_model=list[m.Conversation])
 def conversations(conn: Conn):
     return conn.execute(
-        """SELECT c.* FROM conversations c JOIN current_owner_projects p USING(owner_id,project_id)
-                           JOIN current_bot_memberships b USING(bot_id,project_id) WHERE c.owner_id=%s
-                           ORDER BY updated_at DESC,c.id""",
+        """SELECT c.*, left(latest.content->>'text',120) AS latest_message
+           FROM conversations c JOIN current_owner_projects p USING(owner_id,project_id)
+           JOIN current_bot_memberships b USING(bot_id,project_id)
+           LEFT JOIN LATERAL (
+               SELECT content FROM messages WHERE conversation_id=c.id AND thread_id IS NULL ORDER BY sequence DESC LIMIT 1
+           ) latest ON true
+           WHERE c.owner_id=%s ORDER BY updated_at DESC,c.id""",
         (db.OWNER,),
     ).fetchall()
 
 
 @router.post("/conversations", status_code=201, response_model=m.Conversation)
 def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
-    core.active_bot(conn, body.bot_id, body.project_id)
+    db.authorize_project(conn, body.project_id, body.bot_id)
+    if key is None:
+        raise HTTPException(422, "创建 DSH 会话需要 Idempotency-Key")
 
     def create():
+        bot = core.active_bot(conn, body.bot_id, body.project_id)
+        version = studio.current(conn, bot)
+        if not version:
+            raise HTTPException(409, "Bot 尚未发布 Profile")
+        profile = studio.profile_for(bot, version)
+        if not chat_delivery.profile_allowed(profile, body.project_id):
+            raise HTTPException(403, "此项目未获 Bot Profile 授权")
+        ident = uuid5(db.OWNER, f"dsh-chat:{key}:{body.bot_id}:{body.project_id}")
+        plan = bot_workspaces.prepare(conn, body.bot_id, profile, body.project_id)
+        workspace_id, session_id, selection = dsh_agent.create_chat(
+            conn,
+            ident,
+            body.project_id,
+            dsh_agent.session_title(profile, body.title),
+            profile.model,
+            plan,
+        )
         chat = conn.execute(
-            """INSERT INTO conversations(bot_id,owner_id,title,project_id) VALUES(%s,%s,%s,%s) RETURNING *""",
-            (body.bot_id, db.OWNER, body.title, body.project_id),
+            """INSERT INTO conversations(id,bot_id,owner_id,title,project_id,profile_version_id,
+                                         dsh_workspace_id,dsh_session_id,dsh_selection)
+               VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb) RETURNING *""",
+            (
+                ident,
+                body.bot_id,
+                db.OWNER,
+                body.title,
+                body.project_id,
+                version["id"],
+                workspace_id,
+                session_id,
+                json.dumps(selection),
+            ),
         ).fetchone()
         db.emit(
             conn,
@@ -267,7 +623,9 @@ def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
         )
         return chat
 
-    return db.once(conn, key, "conversations", body, create)
+    return db.once(
+        conn, key, "conversations", body.model_dump(exclude_none=True), create
+    )
 
 
 @router.get("/conversations/{chat_id}/messages", response_model=list[m.Message])
@@ -278,10 +636,7 @@ def messages(
     limit: int = Query(default=500, ge=1, le=500),
 ):
     core.conversation(conn, chat_id)
-    return conn.execute(
-        "SELECT * FROM messages WHERE conversation_id=%s AND sequence>%s ORDER BY sequence LIMIT %s",
-        (chat_id, after, limit),
-    ).fetchall()
+    return chat_delivery.messages(conn, chat_id, after, limit)
 
 
 @router.post(
@@ -289,13 +644,108 @@ def messages(
 )
 def new_message(chat_id: UUID, body: m.MessageCreate, conn: Conn, key: Key = None):
     chat = core.conversation(conn, chat_id, lock=True)
+    if body.client_message_id:
+        key = f"chat:{chat_id}:{body.client_message_id}"
     return db.once(
         conn,
         key,
         f"message/{chat_id}",
-        body,
-        lambda: core.message_pair(conn, chat, body.text),
+        body.model_dump(mode="json", exclude_none=True),
+        lambda: chat_delivery.send(conn, chat, body),
     )
+
+
+@router.post(
+    "/conversations/{chat_id}/invocations/{invocation_id}/retry",
+    response_model=m.Message,
+)
+def retry_invocation(chat_id: UUID, invocation_id: UUID, conn: Conn, key: RequiredKey):
+    chat = core.conversation(conn, chat_id, lock=True)
+    return db.once(
+        conn,
+        key,
+        f"chat_retry/{invocation_id}",
+        {"chat": chat_id},
+        lambda: chat_delivery.retry(conn, chat, invocation_id),
+    )
+
+
+@router.post(
+    "/messages/{message_id}/threads", status_code=201, response_model=m.ThreadView
+)
+def open_thread(message_id: UUID, conn: Conn):
+    msg = core.row(conn, "messages", message_id)
+    chat = core.conversation(conn, msg["conversation_id"], lock=True)
+    chat_delivery.require_open(chat)
+    return chat_delivery.start_thread(conn, chat, msg)
+
+
+@router.get("/threads/{thread_id}", response_model=m.ThreadDetail)
+def read_thread(
+    thread_id: UUID,
+    conn: Conn,
+    after: int = Query(default=0, ge=0),
+    limit: int = Query(default=500, ge=1, le=500),
+):
+    topic = core.row(conn, "chat_threads", thread_id)
+    chat = core.conversation(conn, topic["conversation_id"])
+    return {
+        **topic,
+        "root": chat_delivery.readable_message(conn, chat, topic["root_message_id"]),
+        "messages": chat_delivery.messages(
+            conn, chat["id"], after, limit, thread_id=thread_id
+        ),
+    }
+
+
+@router.post(
+    "/attachments/images",
+    status_code=201,
+    response_model=chat_images.ImageUpload,
+    max_body_size=10 * 1024 * 1024 + 65536,
+)
+def add_image(
+    conn: Conn,
+    conversation_id: Annotated[UUID, Form()],
+    file: Annotated[UploadFile, File()],
+    key: Key = None,
+):
+    chat = core.conversation(conn, conversation_id)
+    chat_delivery.require_open(chat)
+    size = chat_images.byte_limit()
+    source = file.file.read(size + 1)
+    if len(source) > size:
+        raise chat_images.invalid("图片超过上传大小上限")
+    mime = file.content_type
+    signature = {
+        "chat": conversation_id,
+        "mime": mime,
+        "sha256": hashlib.sha256(source).hexdigest(),
+    }
+    return db.once(
+        conn,
+        key,
+        "chat_image_upload",
+        signature,
+        lambda: chat_images.store(conn, chat, source, mime),
+    )
+
+
+@router.get(
+    "/attachments/images/{attachment_id}",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "已授权的图片字节",
+            "content": {
+                mime: {"schema": {"type": "string", "format": "binary"}}
+                for mime in chat_images.FORMATS
+            },
+        }
+    },
+)
+def download_image(attachment_id: UUID, conn: Conn):
+    return chat_images.download(conn, attachment_id)
 
 
 def quote(message_id, body, conn, key, with_task):
@@ -458,7 +908,10 @@ def stream(request, cursor, last, chat=None):
         nonlocal cursor
         idle = 0
         while not await request.is_disconnected():
-            batch = await run_in_threadpool(read_events, cursor, chat)
+            try:
+                batch = await run_in_threadpool(read_events, cursor, chat)
+            except HTTPException:
+                return
             for event in batch:
                 cursor = event["cursor"]
                 yield f"id: {cursor}\nevent: {event['event_type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
@@ -507,61 +960,36 @@ def chat_events(
 
 
 @router.post("/bots", status_code=201, response_model=m.Bot)
-def draft_bot(body: m.DraftBot, conn: Conn, key: RequiredKey):
-    def create():
-        if conn.execute("SELECT 1 FROM bots WHERE slug=%s", (body.slug,)).fetchone():
-            raise HTTPException(409, "成员标识已存在")
-        identity = body.profile.identity
-        # New draft identities do not inherit grants, sessions, adoption or private memory.
-        record = conn.execute(
-            "INSERT INTO bots(slug,display_name,description,lifecycle) VALUES(%s,%s,%s,'draft') RETURNING id",
-            (body.slug, identity.display_name, identity.description),
-        ).fetchone()
-        profile_id = conn.execute(
-            """INSERT INTO bot_profile_versions(bot_id,version_number,profile,change_reason,created_by)
-                                   VALUES(%s,1,%s,%s,%s) RETURNING id""",
-            (
-                record["id"],
-                Jsonb(body.profile.model_dump()),
-                body.change_reason,
-                db.OWNER,
-            ),
-        ).fetchone()["id"]
-        result = conn.execute(
-            "UPDATE bots SET current_profile_version_id=%s WHERE id=%s RETURNING *",
-            (profile_id, record["id"]),
-        ).fetchone()
-        db.emit(
-            conn,
-            "bot.created",
-            "bot",
-            record["id"],
-            payload={"profile_version_id": profile_id},
-        )
-        return result
-
-    return db.once(conn, key, "bot_draft", body, create)
+def draft_bot(body: studio.CreateBot, conn: Conn, key: RequiredKey):
+    return db.once(conn, key, "bot_draft", body, lambda: studio.new_bot(conn, body))
 
 
-@router.post("/bots/{bot_id}/profile-rollback", response_model=m.ProfileVersion)
+@router.post("/bots/{bot_id}/duplicate", status_code=201, response_model=m.Bot)
+def copy_bot(bot_id: UUID, body: studio.CopyBot, conn: Conn, key: RequiredKey):
+    bot = core.row(conn, "bots", bot_id)
+    return db.once(
+        conn,
+        key,
+        f"bot_duplicate/{bot_id}",
+        body,
+        lambda: studio.duplicate(conn, bot, body),
+    )
+
+
+@router.post(
+    "/bots/{bot_id}/profile-rollback", response_model=m.ProfileVersion, deprecated=True
+)
 def rollback(bot_id: UUID, body: m.Rollback, conn: Conn, key: RequiredKey):
-    previous = core.row(conn, "bot_profile_versions", body.version_id)
-    if previous["bot_id"] != bot_id:
-        raise HTTPException(404, "此成员没有该版本")
-
-    def apply():
-        return profile(
-            bot_id,
-            m.ProfileEdit(
-                expected_version=body.expected_version,
-                profile=previous["profile"],
-                change_reason=body.reason,
-            ),
-            conn,
-            None,
-        )
-
-    return db.once(conn, key, f"rollback/{bot_id}", body, apply)
+    bot = core.row(conn, "bots", bot_id, lock=True)
+    return db.once(
+        conn,
+        key,
+        f"rollback/{bot_id}",
+        body,
+        lambda: studio.legacy_write(
+            conn, bot, body.expected_version, body.reason, restore_id=body.version_id
+        ),
+    )
 
 
 @router.post(

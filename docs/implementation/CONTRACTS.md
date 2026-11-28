@@ -69,6 +69,24 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 
 `schemas/task-envelope.schema.json` 校验 Worker 交给 Runtime 的完整对象；`schemas/experience-card.schema.json` 校验完整经验版本。存储层继续检查外键、版本、权属、证据时效；输出验证器还须检查 output_contract 本身是受支持的 JSON Schema。前端 M1 演示不产生经验证的领域资产。
 
+## Phase 1 DSH 会话与插件
+
+| 接口 | 契约 |
+| --- | --- |
+| POST /conversations | `runtime` 可省略，填写时仅接受 `dsh`。须携带 `Idempotency-Key`。成功响应包含当前授权项目的原生工作区 ID、会话 ID 和按已发布 Profile 解析的 DSH 模型 ID。 |
+| GET / PUT /plugins/dsh-agent | 读取桌面 DSH 连接状态、可路由模型和各型号支持的思考强度，以及权限预设和实际默认值。每个 Bot 在 Profile 中保存模型、思考强度和 DSH 权限。 |
+| GET /providers、GET /models、GET /runtime-adapters | 读取 DSH Provider、桌面实时模型目录和运行时。`dsh-default` 跟随默认，`dsh-model-…` 固定一个由 DSH 返回的型号。旧本机 Provider 创建接口返回 410。 |
+| GET / POST /plugins/sources | 列出或读取公开 GitHub 清单，保存当前条目。来源支持刷新与移除。 |
+| GET /plugins/bundles | 读取桌面 DSH 已安装插件。在 DSH 桌面端管理安装和启用状态。 |
+| GET / PATCH /bots/{id}/workspace | 读取和更新本地目录、会话标题、复用及执行后归档设置。工作区设置独立于 Profile 草稿和历史。 |
+| POST /bots/{id}/workspace/directory、/build、/reset | 系统选取目录，或构建、重置 Bot 的私有工作区。执行中暂停修改。重置清空生成的工作文件与记忆，并使下一次执行新建原生会话。 |
+
+PAO 通过现有 `dsh-agent-bridge` 的私有 Unix socket 访问桌面 DSH，模型列表和会话使用同一实例。应用服务先校验项目和 Bot 授权。桥接核对专用工作目录和会话权限，且会话的 Agent 预设关闭工具。旧 Profile 的 DSH 权限继承只读。已保存的模型、强度和权限随 Profile 应用于草稿沙盒和发布后的新会话。OpenAPI 定义见 [本地 API 快照](openapi.yaml)。
+
+DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-agent-v1`。采样与模型默认值在 DSH 管理。固定业务服务仍按原有回复策略执行。迁移 084 为变更的当前配置追加版本，保留原版本并更新草稿。迁移前的开放会话归档，消息与旧模型绑定继续可读。
+
+迁移 085 保存每个 Bot 的工作区设置。默认目录位于 PAO 私有工作区，选取文件夹后使用其中的 Bot 专用子目录。项目对话与沙盒分别使用隔离的执行子目录，STATE.md 与 memory 保存在工作区。
+
 ## 复现契约检查
 
 在项目根目录用 `requirements.lock` 创建开发环境后，运行：
@@ -79,3 +97,7 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 ```
 
 `test_schemas.py` 使用合成样例检验必填字段、预算和身份版本、作用域绑定、证据与发布条件。业务状态转换、ACL 和并发另由数据库及端到端测试验证。
+
+## Bot & Chat Phase 1
+
+旧 Profile 写入、历史和回滚 API 继续支持 V1 客户端。Studio 通过版本化 Profile、独立 Draft、字段级校验和发布接口保存 V2。旧 `{text}` 仍可发送；消息新增 `content_json`、客户端消息 ID、引用与 Thread 指针，以及调用状态。图片走独立 multipart 和授权下载。路由和载荷以本目录 OpenAPI 快照为准，历史兼容与 ACL 见 [Phase 1 决策](../phase-1-bot-chat/DECISIONS.md)。

@@ -1,0 +1,474 @@
+"""Conversation messages, explicit recipients and scoped response invocations."""
+
+from uuid import UUID
+
+import psycopg
+from fastapi import HTTPException
+from psycopg.types.json import Jsonb
+
+from . import (
+    bot_studio,
+    bot_workspaces,
+    chat_images,
+    chat_registry,
+    core,
+    db,
+    dsh_agent,
+)
+from .profile_schema import profile_for
+
+MESSAGE_SQL = """SELECT m.*, to_jsonb(i)-'runtime_snapshot' AS invocation,t.id AS root_thread_id
+ FROM messages m LEFT JOIN chat_invocations i ON i.reply_message_id=m.id
+ LEFT JOIN chat_threads t ON t.root_message_id=m.id AND t.conversation_id=m.conversation_id"""
+DENIAL = "当前会话项目内没有此可提及 Bot"
+
+
+def message_view(row):
+    value = row["content"]
+    blocks = value.get("blocks")
+    if blocks is None:
+        blocks = [{"type": "text", "text": value["text"]}] if value.get("text") else []
+    return {**row, "content_json": blocks}
+
+
+def messages(conn, conversation_id, after=0, limit=500, *, thread_id=None):
+    return [
+        message_view(row)
+        for row in conn.execute(
+            MESSAGE_SQL
+            + """ WHERE m.conversation_id=%s AND m.sequence>%s
+               AND (%s::uuid IS NULL OR m.thread_id=%s) ORDER BY m.sequence LIMIT %s""",
+            (conversation_id, after, thread_id, thread_id, limit),
+        )
+    ]
+
+
+def readable_message(conn, chat, ident):
+    row = conn.execute(
+        MESSAGE_SQL + " WHERE m.id=%s AND m.conversation_id=%s", (ident, chat["id"])
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "当前会话没有该消息")
+    return message_view(row)
+
+
+def thread(conn, chat, ident):
+    row = conn.execute(
+        "SELECT * FROM chat_threads WHERE id=%s AND conversation_id=%s",
+        (ident, chat["id"]),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "当前会话没有该 Thread")
+    return row
+
+
+def start_thread(conn, chat, msg):
+    if msg["thread_id"]:
+        return thread(conn, chat, msg["thread_id"])
+    bot = core.row(conn, "bots", chat["bot_id"])
+    if bot["lifecycle"] in ("retired", "archived"):
+        raise HTTPException(409, "该会话已只读")
+    pinned = bot_studio.lookup_version(conn, bot, chat["profile_version_id"])
+    if profile_for(bot, pinned).runtime.session_policy == "per_thread":
+        pinned = bot_studio.current(conn, bot)
+    created = conn.execute(
+        """INSERT INTO chat_threads(conversation_id,root_message_id,profile_version_id)
+           VALUES(%s,%s,%s) ON CONFLICT(conversation_id,root_message_id) DO NOTHING RETURNING *""",
+        (chat["id"], msg["id"], pinned["id"]),
+    ).fetchone()
+    if created:
+        db.emit(
+            conn,
+            "thread.created",
+            "conversation",
+            chat["id"],
+            project=chat["project_id"],
+            payload={
+                "thread_id": created["id"],
+                "root_message_id": msg["id"],
+                "sequence": msg["sequence"],
+            },
+        )
+    return (
+        created
+        or conn.execute(
+            "SELECT * FROM chat_threads WHERE conversation_id=%s AND root_message_id=%s",
+            (chat["id"], msg["id"]),
+        ).fetchone()
+    )
+
+
+def profile_allowed(profile, project):
+    return (
+        project in profile.permissions.project_allowlist
+        and "chat.respond" not in profile.permissions.action_denylist
+    )
+
+
+def recipient(
+    conn, chat, bot_id, topic=None, *, mention=False, pin=False, existing_version=None
+):
+    bot = conn.execute("SELECT * FROM bots WHERE id=%s", (bot_id,)).fetchone()
+    if not bot:
+        raise HTTPException(403 if mention else 404, DENIAL)
+    db.authorize_project(conn, chat["project_id"], bot_id)
+    if bot["lifecycle"] != "active":
+        raise HTTPException(403 if mention else 409, "该 Bot 已暂停或不可接收新消息")
+    latest = bot_studio.current(conn, bot)
+    if not latest:
+        raise HTTPException(409, "Bot 尚未发布 Profile")
+    policy = profile_for(bot, latest)
+    if not profile_allowed(policy, chat["project_id"]):
+        raise HTTPException(403, "项目或聊天动作已被 Bot Profile 禁止")
+    if existing_version:
+        pinned = existing_version
+    elif bot_id == chat["bot_id"]:
+        pinned = (topic or chat)["profile_version_id"]
+    else:
+        sessions = conn.execute(
+            """SELECT session_id,profile_version_id FROM chat_recipient_sessions
+               WHERE conversation_id=%s AND bot_id=%s AND session_id IN (%s,%s)""",
+            (chat["id"], bot_id, chat["id"], topic["id"] if topic else chat["id"]),
+        ).fetchall()
+        versions = {r["session_id"]: r["profile_version_id"] for r in sessions}
+        session_id = (
+            topic["id"]
+            if topic and policy.runtime.session_policy == "per_thread"
+            else chat["id"]
+        )
+        pinned = (
+            versions.get(topic["id"] if topic else chat["id"])
+            or versions.get(session_id)
+            or latest["id"]
+        )
+        if pin:
+            conn.execute(
+                """INSERT INTO chat_recipient_sessions(conversation_id,bot_id,session_id,profile_version_id)
+                   VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                (chat["id"], bot_id, session_id, pinned),
+            )
+    version = bot_studio.lookup_version(conn, bot, pinned)
+    profile = profile_for(bot, version)
+    if not profile_allowed(profile, chat["project_id"]):
+        raise HTTPException(403, "项目不在当前会话的固定版本授权范围")
+    routes, errors = chat_registry.inspect_route(conn, profile)
+    return bot, version, profile, routes if not errors else []
+
+
+def picker(conn, chat, topic=None):
+    result = []
+    for row in conn.execute(
+        """SELECT b.id FROM bots b JOIN current_bot_memberships m ON b.id=m.bot_id
+           WHERE m.project_id=%s AND b.lifecycle='active' ORDER BY b.display_name,b.id""",
+        (chat["project_id"],),
+    ):
+        try:
+            bot, _, profile, routes = recipient(
+                conn, chat, row["id"], topic, mention=True
+            )
+        except HTTPException:
+            continue
+        available = bool(routes)
+        if available or profile.runtime.response_mode != "model_runtime":
+            result.append(
+                {
+                    "id": bot["id"],
+                    "slug": bot["slug"],
+                    "display_name": bot["display_name"],
+                    "model_available": available,
+                    "vision": False,
+                }
+            )
+    return result
+
+
+def insert_message(
+    conn,
+    chat,
+    sequence,
+    sender_type,
+    sender_id,
+    content,
+    *,
+    reply=None,
+    topic=None,
+    client_message_id=None,
+    status="completed",
+):
+    return conn.execute(
+        """INSERT INTO messages(conversation_id,sequence,sender_type,sender_id,message_type,content,
+                 reply_to_message_id,thread_id,client_message_id,delivery_status)
+           VALUES(%s,%s,%s,%s,'text',%s,%s,%s,%s,%s) RETURNING *""",
+        (
+            chat["id"],
+            sequence,
+            sender_type,
+            sender_id,
+            Jsonb(content),
+            reply,
+            topic,
+            client_message_id,
+            status,
+        ),
+    ).fetchone()
+
+
+def event(conn, chat, message, kind="message.created", invocation=None):
+    db.emit(
+        conn,
+        kind,
+        "conversation",
+        chat["id"],
+        project=chat["project_id"],
+        actor=message["sender_type"],
+        payload={
+            "message_id": message["id"],
+            "sequence": message["sequence"],
+            "sender_type": message["sender_type"],
+            "sender_id": message["sender_id"],
+            "invocation_id": invocation,
+            "status": message["delivery_status"],
+        },
+    )
+
+
+def response(conn, chat, user, target, *, attempt):
+    bot, version, profile, routes = target
+    mode = profile.runtime.response_mode
+    text = user["content"]["text"]
+    if mode != "model_runtime" and text:
+        # Fixed services may persist existing business evidence. A failed response rolls back only that service.
+        try:
+            with conn.transaction():
+                reply = core.chat_reply(
+                    conn, bot, chat["project_id"], text, deterministic_only=True
+                )
+        except (HTTPException, psycopg.Error):
+            return (
+                {"text": "该 Bot 未能完成本次业务回复，可重试。", "source": "system"},
+                {},
+                "failed",
+                "固定服务回复失败",
+            )
+        if reply:
+            return (
+                reply,
+                {
+                    "runtime_profile_id": profile.runtime.runtime_profile_id,
+                    "strategy": mode,
+                },
+                "completed",
+                None,
+            )
+    if not text:
+        return (
+            {
+                "text": "图片已保存。DSH 会话目前支持文字输入。",
+                "source": "system",
+            },
+            {"strategy": mode},
+            "completed",
+            None,
+        )
+    if routes:
+        workspace = bot_workspaces.prepare(conn, bot["id"], profile, chat["project_id"])
+        route = dsh_agent.route(
+            chat, user, bot["id"], profile, routes[0], workspace, attempt=attempt
+        )
+        return (
+            {
+                "text": "等待 DSH…",
+                "source": "local_model",
+                "runtime": "dsh",
+                "model": route["model"],
+                "generation_state": "queued",
+                "profile_version_id": str(version["id"]),
+                "show_model_badge": profile.appearance.show_model_badge,
+                "report_progress": profile.behavior.report_progress,
+            },
+            route,
+            "queued",
+            None,
+        )
+    if mode == "hybrid":
+        from apps.extensions.assistant import assistant_help
+
+        return assistant_help(chat["project_id"]), {"strategy": mode}, "completed", None
+    return (
+        {"text": "模型连接当前不可用，可在恢复后重试。", "source": "system"},
+        {},
+        "failed",
+        "模型连接不可用",
+    )
+
+
+def invoke(conn, chat, user, target, *, sequence=None, prior=None):
+    from apps.extensions.text_runtime import enqueue
+
+    bot, version, profile, _ = target
+    result, route, status, error = response(
+        conn, chat, user, target, attempt=prior["attempt"] + 1 if prior else 1
+    )
+    if prior:
+        if prior["runtime_snapshot"].get("project_context_used"):
+            route["project_context_used"] = True
+        reply = conn.execute(
+            "UPDATE messages SET content=%s,delivery_status=%s WHERE id=%s RETURNING *",
+            (Jsonb(result), status, prior["reply_message_id"]),
+        ).fetchone()
+        invocation = conn.execute(
+            """UPDATE chat_invocations SET status=%s,runtime_snapshot=%s,failure_reason=%s,
+                completed_at=CASE WHEN %s='queued' THEN NULL ELSE now() END,attempt=attempt+1 WHERE id=%s RETURNING *""",
+            (status, Jsonb(route), error, status, prior["id"]),
+        ).fetchone()
+    else:
+        reply = insert_message(
+            conn,
+            chat,
+            sequence,
+            "bot",
+            bot["id"],
+            result,
+            reply=user["id"],
+            topic=user["thread_id"],
+            status=status,
+        )
+        invocation = conn.execute(
+            """INSERT INTO chat_invocations(conversation_id,bot_id,profile_version_id,user_message_id,reply_message_id,
+               status,runtime_snapshot,bot_name,failure_reason,completed_at)
+               VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='queued' THEN NULL ELSE now() END) RETURNING *""",
+            (
+                chat["id"],
+                bot["id"],
+                version["id"],
+                user["id"],
+                reply["id"],
+                status,
+                Jsonb(route),
+                profile.appearance.display_label or profile.identity.display_name,
+                error,
+                status,
+            ),
+        ).fetchone()
+    if status == "queued":
+        enqueue(conn, invocation, route)
+    event(
+        conn,
+        chat,
+        reply,
+        "message.updated" if prior else "message.created",
+        invocation["id"],
+    )
+    return message_view({**reply, "invocation": invocation})
+
+
+def require_open(chat):
+    if chat["status"] != "open":
+        raise HTTPException(409, "该会话已归档，请新建 DSH 会话")
+
+
+def send(conn, chat, data):
+    require_open(chat)
+    main = core.row(conn, "bots", chat["bot_id"])
+    if main["lifecycle"] in ("retired", "archived"):
+        raise HTTPException(409, "已归档或退役成员的会话只读")
+    if data.text and data.content_json:
+        raise HTTPException(422, "发送 text 或 content_json 其中一项")
+    blocks = (
+        [b.model_dump(mode="json") for b in data.content_json]
+        if data.content_json
+        else ([{"type": "text", "text": data.text}] if data.text else [])
+    )
+    text = "\n".join(b["text"] for b in blocks if b["type"] == "text")
+    images = [b for b in blocks if b["type"] == "image"]
+    mentions = [b for b in blocks if b["type"] == "mention"]
+    if len(text) > 12000 or len(images) > 10 or len(mentions) > 3:
+        raise HTTPException(422, "每条消息支持 12000 字、10 张图片、3 个提及")
+    if (not text and not images) or len({b["attachment_id"] for b in images}) != len(
+        images
+    ):
+        raise HTTPException(422, "请输入文字或添加不同的图片")
+    if len({b["bot_id"] for b in mentions}) != len(mentions):
+        raise HTTPException(422, "同一 Bot 只能提及一次")
+    topic = thread(conn, chat, data.thread_id) if data.thread_id else None
+    reply_id = data.reply_to_message_id
+    if not reply_id and topic:
+        previous = conn.execute(
+            "SELECT id FROM messages WHERE thread_id=%s ORDER BY sequence DESC LIMIT 1",
+            (topic["id"],),
+        ).fetchone()
+        reply_id = previous["id"] if previous else topic["root_message_id"]
+    if reply_id:
+        readable_message(conn, chat, reply_id)
+    for block in mentions:
+        # A structured chip may omit offsets. When supplied, offsets describe a valid span in text.
+        start, end = block["start"], block["end"]
+        if (start is None) != (end is None) or (
+            start is not None and not 0 <= start < end <= len(text)
+        ):
+            raise HTTPException(422, "提及位置超出消息文本")
+    recipients = [UUID(b["bot_id"]) for b in mentions] or [chat["bot_id"]]
+    targets = [
+        recipient(conn, chat, b, topic, mention=bool(mentions), pin=True)
+        for b in recipients
+    ]
+    for bot_id in sorted(target[0]["id"] for target in targets if target[3] and text):
+        bot_workspaces.lock(conn, bot_id)
+    for mention, (bot, *_rest) in zip(mentions, targets):
+        mention["display_name"] = bot["display_name"]
+    if (
+        images
+        and not data.allow_unread_images
+        and any(
+            chat["dsh_session_id"]
+            or not routes
+            or not routes[0]["vision"]
+            or profile.runtime.response_mode != "model_runtime"
+            for _, _, profile, routes in targets
+        )
+    ):
+        raise HTTPException(
+            422, "部分接收 Bot 无法理解图片。请更换接收者或明确选择仅保存图片"
+        )
+    seq = conn.execute(
+        "SELECT COALESCE(max(sequence),0)+1 AS seq FROM messages WHERE conversation_id=%s",
+        (chat["id"],),
+    ).fetchone()["seq"]
+    user = insert_message(
+        conn,
+        chat,
+        seq,
+        "owner",
+        db.OWNER,
+        {"text": text, "blocks": blocks},
+        reply=reply_id,
+        topic=data.thread_id,
+        client_message_id=data.client_message_id,
+        status="sent",
+    )
+    chat_images.bind(conn, chat, user["id"], images)
+    event(conn, chat, user)
+    for offset, target in enumerate(targets, 1):
+        invoke(conn, chat, user, target, sequence=seq + offset)
+    conn.execute("UPDATE conversations SET updated_at=now() WHERE id=%s", (chat["id"],))
+    return message_view(user)
+
+
+def retry(conn, chat, invocation_id):
+    require_open(chat)
+    prior = conn.execute(
+        "SELECT * FROM chat_invocations WHERE id=%s AND conversation_id=%s FOR UPDATE",
+        (invocation_id, chat["id"]),
+    ).fetchone()
+    if not prior:
+        raise HTTPException(404, "本会话没有该调用")
+    if prior["status"] not in ("failed", "cancelled"):
+        raise HTTPException(409, "只有失败或停止的调用可重试")
+    user = readable_message(conn, chat, prior["user_message_id"])
+    topic = thread(conn, chat, user["thread_id"]) if user["thread_id"] else None
+    target = recipient(
+        conn, chat, prior["bot_id"], topic, existing_version=prior["profile_version_id"]
+    )
+    if target[3]:
+        bot_workspaces.lock(conn, prior["bot_id"])
+    return invoke(conn, chat, user, target, prior=prior)

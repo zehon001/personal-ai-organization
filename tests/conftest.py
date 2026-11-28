@@ -5,12 +5,19 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import sql
 
-from apps.api import db
+from apps.api import bot_workspaces, db
 from apps.api.main import app
+from tests.fixtures.desktop_dsh import stub_desktop_dsh
 
 
 @pytest.fixture
-def client(monkeypatch):
+def desktop_dsh(monkeypatch):
+    return stub_desktop_dsh(monkeypatch)
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    monkeypatch.setattr(bot_workspaces, "ROOT", (tmp_path / "workspaces").resolve())
     schema = "pao_pilot_" + uuid4().hex
     with psycopg.connect(db.dsn(), autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))

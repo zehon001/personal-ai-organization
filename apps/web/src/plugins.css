@@ -1,0 +1,118 @@
+.plugins-page {
+  max-width: 950px;
+}
+.plugins-group {
+  margin-top: 26px;
+}
+.plugins-group h2 {
+  margin-bottom: 12px;
+}
+.plugins-card,
+.plugins-source,
+.plugins-group > .plugins-row,
+.plugins-group > .state {
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--paper);
+  margin-bottom: 10px;
+}
+.plugins-row {
+  min-height: 88px;
+  padding: 15px clamp(12px, 2vw, 20px);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.plugin-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: var(--blue);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.plugin-mark.dsh {
+  color: var(--link);
+  border-color: var(--accent-border);
+  background: linear-gradient(150deg, var(--wash), var(--panel-head));
+}
+.plugin-title,
+.plugins-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.plugin-title h3,
+.plugins-row .grow {
+  overflow-wrap: anywhere;
+}
+.plugins-row p,
+.plugins-entry p,
+.plugins-config p,
+.plugins-dialog p {
+  color: var(--muted);
+  margin-top: 4px;
+}
+.plugins-source-link {
+  color: var(--blue);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  overflow-wrap: anywhere;
+}
+.plugins-source-link:hover {
+  text-decoration: underline;
+}
+.plugins-entry,
+.plugins-config {
+  margin-inline: clamp(12px, 2vw, 20px);
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+}
+.plugins-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.plugins-config label {
+  max-width: 460px;
+}
+.plugins-config .plugin-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plugins-feedback {
+  margin-block: 12px;
+  color: var(--jade);
+}
+.plugins-dialog {
+  width: min(520px, calc(100vw - 28px));
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 22px;
+}
+.plugins-dialog .stack-form {
+  margin-top: 16px;
+}
+.plugins-dialog::backdrop {
+  background: var(--scrim);
+}
+@media (max-width: 640px) {
+  .plugins-page .page-title .actions,
+  .plugins-row,
+  .plugins-entry {
+    flex-wrap: wrap;
+  }
+  .plugins-row .grow {
+    min-width: 120px;
+  }
+  .plugins-entry .grow {
+    flex-basis: 100%;
+  }
+}

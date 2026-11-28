@@ -1,0 +1,21 @@
+import type { Value, Values } from "./studio-fields";
+
+export type Version = {
+  id: string;
+  version_number: number;
+  status: string;
+  profile: Values;
+  change_reason: string;
+  created_at: string;
+  restored_from_id?: string;
+};
+export const lifeNames: Record<string, string> = {
+  draft: "草稿",
+  configured: "已配置",
+  active: "可用",
+  paused: "已暂停",
+  retired: "已退役",
+  archived: "已归档",
+};
+export const asValues = (value: Value | undefined) => (value ?? {}) as Values;
+export const asList = (value: Value | undefined) => (value ?? []) as Value[];

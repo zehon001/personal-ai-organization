@@ -32,6 +32,7 @@ try {
     task: ["tasks/t1", "核查异常样本的证据链"],
   };
   for (const [name, [route, title]] of Object.entries(routes)) {
+    await page.addInitScript(() => localStorage.setItem("org-mode", "demo"));
     await page.goto(url + route);
     await page
       .getByRole("heading", { name: title, exact: true, level: 1 })

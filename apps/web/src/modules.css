@@ -31,9 +31,9 @@
 .module-form input,
 .module-filters input,
 .module-filters select {
-  border: 1px solid #bdc9c2;
-  background: white;
-  color: #253a32;
+  border: 1px solid var(--line-strong);
+  background: var(--control);
+  color: var(--ink);
   border-radius: 7px;
   padding: 9px;
   min-width: 0;
@@ -65,7 +65,7 @@
   border-radius: 6px;
 }
 .report-row.selected {
-  background: #e6efe9;
+  background: var(--wash);
 }
 .report-row span {
   flex: 1;
@@ -86,7 +86,7 @@
 }
 .finding-result {
   margin-top: 20px;
-  border-top: 1px solid #dae3dc;
+  border-top: 1px solid var(--line);
 }
 .module-stack details > summary {
   cursor: pointer;
@@ -183,8 +183,8 @@
   border-radius: 6px;
 }
 .log-timeline {
-  border-left: 2px solid #94b09b;
-  background: #f5f8f3;
+  border-left: 2px solid var(--accent);
+  background: var(--panel-head);
   padding: 8px 12px;
   margin-top: 10px;
 }

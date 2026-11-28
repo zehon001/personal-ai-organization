@@ -42,7 +42,7 @@ function CollaborationMap() {
             <path d="M116 100H383" />
             <path d="M116 100 H234 Q246 100 256 114 L279 147 Q290 162 304 162 H383" />
           </g>
-          <g fill="#a9e9b8">
+          <g fill="var(--jade)">
             <circle cx="250" cy="93" r="3" />
             <circle cx="289" cy="100" r="3" />
             <circle cx="276" cy="141" r="3" />
