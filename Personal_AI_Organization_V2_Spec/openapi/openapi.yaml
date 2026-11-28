@@ -1,0 +1,28 @@
+openapi: 3.1.0
+info:
+  title: Personal AI Organization API
+  version: 0.1.0-draft
+servers:
+  - url: /api/v1
+paths:
+  /bots:
+    get: {summary: List authorized bots, responses: {'200': {description: Bot list}}}
+    post: {summary: Create bot draft, responses: {'201': {description: Created}}}
+  /conversations:
+    get: {summary: List conversations, responses: {'200': {description: Conversation list}}}
+    post: {summary: Create conversation, responses: {'201': {description: Created}}}
+  /requests:
+    post: {summary: Create request, responses: {'201': {description: Created}}}
+  /tasks:
+    post: {summary: Create task, responses: {'201': {description: Created}}}
+  /tasks/{taskId}/timeline:
+    get: {summary: Get task timeline, responses: {'200': {description: Timeline}}}
+  /memory/retrieve:
+    post: {summary: Retrieve authorized memories, responses: {'200': {description: Results}}}
+  /knowledge/experience-cards:
+    get: {summary: List visible cards, responses: {'200': {description: Cards}}}
+    post: {summary: Create candidate card, responses: {'201': {description: Created}}}
+  /approvals:
+    get: {summary: List pending approvals, responses: {'200': {description: Approvals}}}
+  /events/stream:
+    get: {summary: SSE event stream, responses: {'200': {description: Event stream}}}

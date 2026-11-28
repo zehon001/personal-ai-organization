@@ -1,0 +1,11 @@
+flowchart TD
+ A[Task / Event] --> B[Candidate Extraction] --> C[Source / Scope / Sensitivity Check] --> D{Evidence sufficient?}
+ D -- No --> E[Candidate / Validation] --> F[More Cases / Human Review] --> G[Validated]
+ D -- Yes --> G
+ G --> H{Sharing Scope}
+ H -- Private --> I[Private Knowledge]
+ H -- Project/Domain --> J[Scoped Publish]
+ H -- Organization --> K[Owner Approval] --> L[Organization Publish]
+ J --> M[Discovery / Adoption] ; L --> M
+ M --> N[Fixed Version Adoption] --> O[Feedback] --> P{Effective?}
+ P -- Yes --> Q[Retain] ; P -- Partial/No --> R[Revision Proposal] --> B

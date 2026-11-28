@@ -1,0 +1,13 @@
+.DS_Store
+.venv/
+.local/
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
