@@ -1,0 +1,81 @@
+# 工程规格差异与实施契约
+
+原始依据为项目根目录的 `Personal_AI_Organization_V2_Spec/`。下表的路径与行号均相对于该目录。原文件保留原样。本文中的验收条件由各阶段执行，证据与完成状态见 `TRACEABILITY.md` 和阶段报告。
+
+## 差异清单
+
+| 编号 | 来源与发现 | 实施约定 | 验收证据 |
+|---|---|---|---|
+| C01 | `README.md` 末段、`09_codex/MASTER_EXECUTION_PROMPT.md` 末段要求停在 M0，目标文件 §2、§5 调整了节奏 | 按依赖验收工作单元。Dolphin 私有数据的缺口只阻塞真实接入 | PLAN 分开记录控制台、组织核心、DEMO 与真实接入 |
+| C02 | `02_architecture/02_runtime_agent.md:26` 与 `schemas/task-envelope.schema.json:4` 的必填列表不同 | 派发前必须具备身份版本、允许/拒绝工具、作用域、快照、固定 Skill/Knowledge 引用、预算、截止与输出契约。前端创建任务的 DTO 可以更小，由服务端补齐后再派发 | 校正 Schema 及缺字段、空验收、非法预算反例；运行验收另检查持久化快照 |
+| C03 | `03_data_model/01_domain_model.md:15` 与 `schemas/experience-card.schema.json:89` 分别使用 private_bot 与 private | 公用 scope 枚举及绑定规则见下。旧方案中的 private 只有明确 bot 归属时才能迁移 | Schema 拒绝裸 private；检索在分页、排行和计数之前裁剪未授权数据 |
+| C04 | `04_modules/05_knowledge_experience.md:3` 所述必填聚合大部分在原 Schema 可选；`prototype/index.html` 的演示卡仅覆盖显示字段 | 经验卡使用版本 Schema，要求结论、条件、步骤、限制、风险、来源、维护者等字段。候选允许验证列表为空，已验证及发布需至少一条带证据的成功验证记录 | 正反例；M4 还须检查真实 Evidence 范围、来源和有效期 |
+| C05 | `03_data_model/02_field_contracts.md:17` 将内容与版本放在一行；`05_workflows/02_knowledge_skill_lifecycle.md:3` 把采用/迭代写成版本状态，反馈只在 Skill 有归属 | 稳定资产、不可变内容版本、审核记录、采用与使用反馈各归其主。一项知识可同时被多个 Bot 采用，也可在旧版持续使用时验证新版 | 发布 v2 后 v1 使用可重放、回滚留下新记录；详见下表 |
+| C06 | `openapi/openapi.yaml:8` 起的 9 条路径、12 个操作都只有状态描述，缺请求字段、响应内容、错误、鉴权；`{taskId}` 没有相应 path 参数，消息和状态转换等模块端点缺失 | 当前可调用 API 由 FastAPI 生成，保留 `openapi.yaml` 快照。尚未接入的模块在计划中追踪。新增路由必须有必填 path 声明、实际成功码/数据形状、领域错误与执行主体说明 | 用 OpenAPI 3.1 校验器和运行时快照比较；通过 HTTP 测未知资源、重复命令、错误输入、无权访问 |
+| C07 | `02_architecture/03_events_reliability.md:7` 引入 unknown_outcome，`05_workflows/01_task_state_machine.md:5` 未列；重试/重开/取消/批准恢复缺完整条件 | 遇到外部副作用结果不明时挂起。重试区分同一操作重放和新 attempt；取消与回调同事务竞争 | 中断/重放、重复决策、旧 attempt 回调、取消与完成竞争测试 |
+| C08 | `02_architecture/03_events_reliability.md:3` 只有事件 ID，`04_modules/02_chat.md:7` 要求 SSE 断线续传 | event_id 负责去重；服务端有序游标负责续传；conversation.sequence 单独负责消息顺序。只下发当前主体可见事件 | 重连+重复投递后，消息/交付数量、序号与原运行一致 |
+| C09 | `04_modules/09_governance.md:5` 要求审批绑定与过期，`05_workflows/03_investigation_change.md:9` 只列 approval_status 与建议窗口 | 审批决定批准特定动作及参数。修复决策、窗口、执行、验证、发布各自留痕。批准后再次校验资源版本、权限与票据时效 | 针对过期、变参、撤权、窗口外、重复回调进行拒绝/幂等验证 |
+| C10 | `03_data_model/02_field_contracts.md:25` 的索引使用 priority，Task 字段未列 priority；Actor 与 owner 的来源也未指定 | Task 带独立 priority 列及有默认值的队列复合索引，分派依据 Task 的已存储优先级。主体解自可信会话/运行上下文 | 实施时检查外键/索引及关键查询；主体不能由客户端任意提交 |
+| C11 | `07_dolphin_pilot/01_discovery.md:3` 明确列为历史线索，但原型包含示例结论/数量 | 原型的名称、示例日志和统计不可作为真实字段、过滤语义或黄金数据。私有接入每项依据记录源码位置/版本和输入输出证据 | 审计记录保留 UNKNOWN；同一数据集对照真实 Skill 输出 |
+| C12 | `09_codex/MILESTONE_TEMPLATE.md` 为通用清单；`08_quality_security_ops/01_testing.md` 有验收主题，缺分阶段可观察结果 | PLAN 对齐 M0–M7；M1 以浏览器操作和截图验界面，M2–M7 需要各自的运行、数据和权限证据 | 按阶段证据表验收；模拟与真实测试分别登记 |
+
+## 数据归属与修订
+
+| 对象 | 写入边界 | 历史与约束 |
+|---|---|---|
+| Bot / Profile | 稳定 Bot ID，配置修订产生同 Bot 的新 profile_version_id，运行引用启动时版本 | 同 Bot 版本号唯一。回滚配置保留旧快照与当前修订原因 |
+| Memory | 来源、bot_id、Scope、有效期、认知状态；private_bot 要求发起 Bot 与记录相同 | 发布经验仅提炼获准内容。修正建立 supersedes 链；含来源的候选经许可方可转 active |
+| Knowledge / Experience | 稳定知识 ID，版本有独立 ID、版本号、范围、正文、来源、证据。经验字段随知识版本绑定 | 内容快照发布后不可变；状态变更追加 actor/reason/time。adopted 从采用表派生，iterating 从有后继草案派生 |
+| Skill | 稳定 Skill ID；每一版本保存 manifest、内容摘要/引用、依赖锁、测试与扫描结论、权限差异 | released 必须对应本版本通过的测试/扫描。运行引用 skill_version_id；修改 manifest 或可执行文件产生新版本 |
+| Adoption | 目标为一条 Knowledge Version 或 Skill Version，包含 bot_id、可选 project_id、决定人、采用时间、状态 | 同一 Bot/项目/资产同时仅一条活跃采用。升级或回滚原子地结束前一采用并追加指定版本，保留每次批准和使用历史 |
+| Invocation / Feedback | 使用时记录 adoption_id、task_id、实际版本、时间与有限证据引用；反馈含 outcome 和说明 | 数据库约束保证实际版本与采用一致。success/partial/failed/outdated/not_applicable；升级后仍能按旧版本还原反馈 |
+| Proposal / Approval | Finding 提出事实与不确定性。Proposal 表达建议；Approval 绑定具体 action/resource/version/params_digest/risk/expiry | 排期、实际执行、验证和发布各记独立事件；Owner 的延期也要保留理由与记录 |
+
+`private_bot` 绑定单个 Bot，`owner` 绑定所有者，`project/team/domain/organization` 各自绑定相应资源。每个作用域保存可解析的绑定标识，私有范围缺主体时拒绝读取。旧资料标为 external_reference 时仍须有授权上下文和来源，外部可见性不授予组织成员权限。项目 membership 的生效与失效时间参与检查。返回标题、计数、排序、证据片段和 SSE 流使用同一可见集合。多项目 QA 的问题缺少项目时先澄清，未命中只登记缺口或启动调查。
+
+### 跨项目发布
+
+发布请求绑定源版本、接收项目、显式 Team/Domain/Organization 成员范围、两项独立任务产物与各自原文引用。服务核对两侧项目权限、Run/Artifact 归属与内容校验和。Owner 审阅脱敏正文、引用与范围；消费项目只发现批准的目标版本。对技能，脱敏清单有独立版本 ID，消费项目可在批准前运行独立评估。采用/反馈只绑定目标资产和目标版本；原证据与源私有记忆留在源项目。撤销发布、成员关系或项目授权后，后续检索、派发 pin 和执行都会重新裁剪。历史决定和使用关联保留。对应服务为 `apps/extensions/sharing.py`，可见范围查询见 `asset_scope.sql`。
+
+## 任务与恢复
+
+Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当前状态。Run 保存 attempt、Session、Profile、Scope、Skill 与上下文快照。Accountable Bot 可跨 Run 保持同一身份。进行中的 Run 固定内容与方法版本；工具调用仍按调用时的有效权限决定。
+
+| 起点与事件 | 条件与结果 |
+|---|---|
+| draft → queued → assigned | 标题、目标、范围和无环依赖已检查；依赖满足且 Bot active、具备能力及授权才派发 |
+| assigned → running | 持久化新 Run、稳定 dispatch key、快照与 Session。重放同一次派发返回同一结果 |
+| running → waiting_for_input / waiting_approval / blocked | 分别持久化问题、绑定的 Approval 或具体阻塞原因。相应条件满足后重检策略并恢复同一逻辑任务 |
+| waiting_approval 收到决定 | 原子记录一条决定并匹配原审批。批准且仍有效才进入恢复；拒绝/过期停止执行并记录原因；暂缓保留等待；补充资料后重新判断参数是否变化 |
+| retrying | 仅用于已知可重试且仍有预算/次数的错误。指数退避，保存 attempt 与 retry_at。超过上限失败并记录死信 |
+| unknown_outcome | 已向外提交、结果无法确认。保存命令 ID、对象与已知证据，先对账。已成功按原结果收敛；确认无副作用后方可决定重试；无法确定时保留等待 |
+| 可取消状态请求 cancel | 记录意图及原因，撤销尚未派发工作。运行中先 interrupt 并确认结果；结果不明先对账。终态反复投递同一命令返回原响应；新冲突命令返回 409 |
+| running → completed | 验证输出契约，保存交付物与证据关联，再提交状态、Activity 与 Outbox。迟到或重复 Runtime 回调不得替换当前 attempt 的结果 |
+| completed / failed / cancelled → reopen | 仅受权发起方可设置原因并建立新 attempt。旧 Run、交付、证据及终态审计保留 |
+
+幂等键绑定调用主体、命令、资源与规范化参数指纹；同键同内容返回原响应，同键异内容为冲突。领域写入和 Outbox 同事务；消费者在应用效果同一事务标记 event_id 已处理。并发取消/完成和重复审批均须锁定同一任务/审批行或检查版本。Worker 领取后异常退出时，通过持久化 Run、外部幂等键及只读状态查询恢复。任何需要重新授权的写操作均经过服务端 Policy 与 Tool Gateway。存在历史审计的对象归档后仍可追踪。
+
+## 接口与执行主体
+
+本地 API 使用 `/api/v1`。当前部署面向回环地址上的单个 Owner，由 API 解析主体。浏览器 Origin 与 Host 的校验适用于这个本地使用范围，同机多用户隔离、远程访问和身份提供商另有前置工作。受保护项目和 Bot 的许可仍在每次请求与数据库查询检查。DEMO 的前端导航标识与数据库 UUID 分开，HTTP 请求使用 API 返回的 ID。本地预置项目可使用稳定 slug。
+
+| 契约面 | 必须覆盖的输入与返回 |
+|---|---|
+| 枚举与 ID | path 参数名逐一与模板匹配。状态、枚举、必填项、UUID 和时间格式在 DTO 校验；未知 JSON 字段拒绝。成功码及列表/对象以当前快照为准 |
+| 创建与命令 | 具有副作用的可重放命令携带 Idempotency-Key，Body 只接受可由调用者表达的意图；实际 assignee/lifecycle/state 按职责校验 |
+| 领域错误 | 本地 API 的错误体使用 detail；输入错误返回结构化校验详情。找不到资源、拒绝权限、状态/幂等冲突需区分，越权响应不得泄漏隐藏项目的数据 |
+| 流与重连 | SSE 每条已提交事件有游标和 event_id，重连从确认游标之后补发。客户端按 event_id 去重，终态与交付物可以通过资源详情再次读取 |
+| M3–M7 | 审计后的 Dolphin 适配器、记忆/知识/Skill、提案审批、评估、自动化分别在对应模块开工时扩充；可调用范围由运行时路由确定 |
+
+`schemas/task-envelope.schema.json` 校验 Worker 交给 Runtime 的完整对象；`schemas/experience-card.schema.json` 校验完整经验版本。存储层继续检查外键、版本、权属、证据时效；输出验证器还须检查 output_contract 本身是受支持的 JSON Schema。前端 M1 演示不产生经验证的领域资产。
+
+## 复现契约检查
+
+在项目根目录用 `requirements.lock` 创建开发环境后，运行：
+
+```sh
+.venv/bin/python tests/contracts/export_openapi.py
+.venv/bin/python -m unittest discover -s tests/contracts -v
+```
+
+`test_schemas.py` 使用合成样例检验必填字段、预算和身份版本、作用域绑定、证据与发布条件。业务状态转换、ACL 和并发另由数据库及端到端测试验证。

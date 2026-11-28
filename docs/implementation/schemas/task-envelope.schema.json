@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Task Envelope",
+  "description": "授权完成后交给 Runtime 的不可变任务上下文。每个 attempt 保存其输入快照。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "task_id", "request_id", "correlation_id", "bot_id", "profile_version_id",
+    "workspace_id", "context_snapshot_id", "idempotency_key", "objective", "scope",
+    "acceptance_criteria", "input_artifacts", "allowed_tools", "denied_actions",
+    "risk_level", "deadline", "budget", "memory_refs", "knowledge_refs",
+    "skill_version_ids", "output_contract"
+  ],
+  "properties": {
+    "task_id": {"$ref": "#/$defs/id"},
+    "request_id": {"$ref": "#/$defs/id"},
+    "correlation_id": {"$ref": "#/$defs/text"},
+    "bot_id": {"$ref": "#/$defs/id"},
+    "profile_version_id": {"$ref": "#/$defs/id"},
+    "workspace_id": {"$ref": "#/$defs/id"},
+    "context_snapshot_id": {"$ref": "#/$defs/id"},
+    "idempotency_key": {"$ref": "#/$defs/text"},
+    "objective": {"$ref": "#/$defs/text"},
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_id", "domain_ids"],
+      "properties": {
+        "project_id": {"type": ["string", "null"], "minLength": 1},
+        "domain_ids": {"$ref": "#/$defs/text_list"}
+      }
+    },
+    "acceptance_criteria": {"allOf": [{"$ref": "#/$defs/text_list"}], "minItems": 1},
+    "input_artifacts": {"$ref": "#/$defs/id_list"},
+    "allowed_tools": {"$ref": "#/$defs/text_list"},
+    "denied_actions": {"$ref": "#/$defs/text_list"},
+    "risk_level": {"enum": ["R0", "R1", "R2", "R3"]},
+    "deadline": {"type": "string", "format": "date-time"},
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_tokens", "max_tool_calls", "max_runtime_seconds", "max_cost"],
+      "properties": {
+        "max_tokens": {"type": "integer", "minimum": 0},
+        "max_tool_calls": {"type": "integer", "minimum": 0},
+        "max_runtime_seconds": {"type": "integer", "exclusiveMinimum": 0},
+        "max_cost": {"type": "number", "minimum": 0}
+      }
+    },
+    "memory_refs": {"$ref": "#/$defs/id_list"},
+    "knowledge_refs": {"$ref": "#/$defs/id_list"},
+    "skill_version_ids": {"$ref": "#/$defs/id_list"},
+    "output_contract": {"type": "object", "minProperties": 1}
+  },
+  "$defs": {
+    "id": {"type": "string", "format": "uuid"},
+    "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "text_list": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+    "id_list": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}
+  }
+}

@@ -2,8 +2,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 root="$(pwd)"
-pgbin="${PAO_PG_BIN:-$(command -v pg_config >/dev/null && pg_config --bindir || brew --prefix postgresql@17)/bin}"
-if ! test -x "$pgbin/pg_ctl"; then pgbin="${pgbin%/bin}"; fi
+if [[ -n "${PAO_PG_BIN:-}" ]]; then
+  pgbin="$PAO_PG_BIN"
+elif command -v pg_config >/dev/null; then
+  pgbin="$(pg_config --bindir)"
+else
+  pgbin="$(brew --prefix postgresql@17)/bin"
+fi
 dir="$root/.local/postgres"
 socket="$root/.local"
 port=55439

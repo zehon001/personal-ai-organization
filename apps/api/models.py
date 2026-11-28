@@ -1,0 +1,350 @@
+from datetime import datetime
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+Short = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+]
+Text = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12000)
+]
+Project = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+]
+Life = Literal["draft", "configured", "active", "paused", "retired", "archived"]
+TaskStatus = Literal[
+    "draft",
+    "queued",
+    "assigned",
+    "running",
+    "waiting_for_input",
+    "waiting_approval",
+    "blocked",
+    "retrying",
+    "unknown_outcome",
+    "completed",
+    "failed",
+    "cancelled",
+]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Identity(Input):
+    display_name: Short
+    description: Text
+    avatar: str | None = None
+
+
+class Role(Input):
+    responsibilities: list[Text] = Field(min_length=1, max_length=20)
+    non_responsibilities: list[Text]
+    quality_bar: list[Text]
+    escalation_rules: list[Text]
+
+
+class Persona(Input):
+    tone: Short
+    style_rules: list[Text]
+
+
+class Expertise(Input):
+    domain_ids: list[Short]
+    project_ids: list[Project]
+
+
+class Behavior(Input):
+    proactivity: Short
+    clarify_when_ambiguous: bool
+
+
+class MemoryPolicy(Input):
+    read: list[Short]
+    write: list[Short]
+
+
+class Profile(Input):
+    identity: Identity
+    role: Role
+    persona: Persona
+    expertise: Expertise
+    behavior: Behavior
+    memory_policy: MemoryPolicy
+    capability_refs: list[Short]
+    model_policy: dict[str, Short]
+    reporting: dict[str, Short]
+
+
+class Bot(BaseModel):
+    id: UUID
+    slug: str
+    display_name: str
+    description: str
+    lifecycle: Life
+    current_profile_version_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProfileVersion(BaseModel):
+    id: UUID
+    bot_id: UUID
+    version_number: int
+    profile: Profile
+    change_reason: str
+    created_by: UUID
+    created_at: datetime
+
+
+class ProfileEdit(Input):
+    expected_version: int = Field(ge=1)
+    change_reason: Text
+    profile: Profile
+
+
+class Lifecycle(Input):
+    lifecycle: Life
+    reason: Text
+
+
+class ConversationCreate(Input):
+    bot_id: UUID
+    title: Short
+    project_id: Project
+
+
+class Conversation(BaseModel):
+    id: UUID
+    bot_id: UUID
+    owner_id: UUID
+    project_id: str
+    title: str
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class MessageCreate(Input):
+    text: Text
+
+
+class Message(BaseModel):
+    id: UUID
+    conversation_id: UUID
+    sequence: int
+    sender_type: Literal["owner", "bot", "system"]
+    sender_id: UUID
+    message_type: str
+    content: dict[str, Any]
+    created_at: datetime
+
+
+class RequestCreate(Input):
+    title: Short
+    objective: Text
+    project_id: Project
+    priority: int = Field(default=0, ge=0, le=5)
+
+
+class RequestView(BaseModel):
+    id: UUID
+    owner_id: UUID
+    title: str
+    objective: str
+    status: str
+    priority: int
+    project_id: str
+    source_conversation_id: UUID | None
+    source_message_id: UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class FromQuote(Input):
+    title: Short | None = None
+    objective: Text | None = None
+
+
+class TaskCreate(Input):
+    input_question: Text | None = None
+    approval_id: UUID | None = None
+    request_id: UUID
+    assignee_bot_id: UUID
+    title: Short
+    objective: Text
+    acceptance_criteria: list[Text] = Field(
+        default_factory=lambda: ["生成带 DEMO 来源标注的 Markdown 工作回执"],
+        min_length=1,
+        max_length=20,
+    )
+    dependency_ids: list[UUID] = Field(default_factory=list, max_length=50)
+
+
+class TaskView(BaseModel):
+    execution_mode: Literal["demo_receipt", "local_readonly"] = "demo_receipt"
+    id: UUID
+    request_id: UUID
+    assignee_bot_id: UUID
+    project_id: str
+    title: str
+    objective: str
+    status: TaskStatus
+    risk_level: str
+    attempt: int
+    priority: int
+    acceptance_criteria: list[str]
+    retryable: bool
+    error_message: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class Run(BaseModel):
+    cost_metadata: dict[str, Any]
+    id: UUID
+    attempt: int
+    runtime_adapter: str
+    runtime_session_ref: str
+    profile_version_id: UUID
+    status: str
+    input_snapshot: dict[str, Any]
+    output_summary: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class Artifact(BaseModel):
+    id: UUID
+    task_id: UUID
+    run_id: UUID
+    name: str
+    mime_type: str
+    content: str
+    checksum: str
+    artifact_type: str
+    project_id: str
+    created_at: datetime
+
+
+class RequirementView(BaseModel):
+    input_question: str | None
+    input_answer: str | None
+    approval_id: UUID | None
+    approval_digest: str | None
+    answered_at: datetime | None
+
+
+class TaskDetail(TaskView):
+    requirements: RequirementView | None = None
+    runs: list[Run]
+    artifacts: list[Artifact]
+    dependency_ids: list[UUID]
+
+
+class Event(BaseModel):
+    event_id: UUID
+    cursor: int
+    event_type: str
+    schema_version: int
+    aggregate_type: str
+    aggregate_id: UUID
+    occurred_at: datetime
+    actor: str
+    scope: dict[str, Any]
+    correlation_id: UUID
+    payload: dict[str, Any]
+
+
+class Action(Input):
+    reason: Text
+
+
+class Assign(Action):
+    assignee_bot_id: UUID
+
+
+class Dependencies(Input):
+    prerequisite_id: UUID
+
+
+class Reconcile(Action):
+    outcome: Literal["no_effect", "cancelled", "verified_receipt"]
+    receipt_checksum: (
+        Annotated[str, StringConstraints(pattern="^[0-9a-f]{64}$")] | None
+    ) = None
+
+
+class Health(BaseModel):
+    api: str
+    db: str
+    runtime: str
+    pending_events: int
+    dead_letters: int
+    worker: Literal["ready", "stale", "not_started"]
+    worker_last_seen: datetime | None
+    running_tasks: int
+    blocked_tasks: int
+
+
+class ProjectView(BaseModel):
+    id: str
+    title: str
+
+
+class DraftBot(Input):
+    slug: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{2,63}$")]
+    profile: Profile
+    change_reason: Text
+
+
+class DecomposedTask(Input):
+    input_question: Text | None = None
+    approval_id: UUID | None = None
+    assignee_bot_id: UUID
+    title: Short
+    objective: Text
+    acceptance_criteria: list[Text] = Field(min_length=1, max_length=20)
+    dependency_ids: list[UUID] = Field(default_factory=list, max_length=50)
+
+
+class Decompose(Input):
+    tasks: list[DecomposedTask] = Field(min_length=1, max_length=20)
+
+
+class Rollback(Action):
+    version_id: UUID
+    expected_version: int = Field(ge=1)
+
+
+class DomainError(BaseModel):
+    detail: str
+
+
+class EvidenceNote(Action):
+    evidence_ref: Short
+
+
+class AttachmentInput(Input):
+    name: Annotated[
+        str, StringConstraints(pattern=r"^[^/\\\x00-\x1f]{1,120}\.(txt|md)$")
+    ]
+    mime_type: Literal["text/plain", "text/markdown"]
+    content: Annotated[str, StringConstraints(min_length=1, max_length=65536)]
+
+
+class Attachment(BaseModel):
+    id: UUID
+    message_id: UUID
+    name: str
+    mime_type: str
+    byte_size: int
+    checksum: str
+    scanned_at: datetime
+
+
+class AttachmentContent(Attachment):
+    content: str

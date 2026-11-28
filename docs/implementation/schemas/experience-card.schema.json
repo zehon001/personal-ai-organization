@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Experience Card Version",
+  "description": "完整经验卡的版本快照。采集阶段可保留空的验证记录，升级状态需要服务端核对证据与审批。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id", "version_id", "version", "title", "summary", "problem_context", "observations",
+    "evidence_refs", "root_cause", "recommended_steps", "applicability", "limitations",
+    "risks", "validation_records", "source_refs", "contributor_ids", "maintainer_id",
+    "related_skill_version_ids", "scope", "scope_id", "status"
+  ],
+  "properties": {
+    "id": {"$ref": "#/$defs/id"},
+    "version_id": {"$ref": "#/$defs/id"},
+    "version": {"$ref": "#/$defs/text"},
+    "title": {"allOf": [{"$ref": "#/$defs/text"}], "minLength": 8},
+    "summary": {"$ref": "#/$defs/text"},
+    "problem_context": {"$ref": "#/$defs/text"},
+    "observations": {"$ref": "#/$defs/nonempty_texts"},
+    "evidence_refs": {"$ref": "#/$defs/ids"},
+    "root_cause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["statement", "certainty"],
+      "properties": {
+        "statement": {"$ref": "#/$defs/text"},
+        "certainty": {"enum": ["confirmed", "probable", "hypothesis", "unknown"]}
+      }
+    },
+    "recommended_steps": {"$ref": "#/$defs/nonempty_texts"},
+    "applicability": {"$ref": "#/$defs/nonempty_texts"},
+    "limitations": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+    "risks": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+    "validation_records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "project_id", "result", "evidence_refs", "validated_at"],
+        "properties": {
+          "kind": {"enum": ["case", "authoritative_source"]},
+          "project_id": {"type": ["string", "null"], "minLength": 1},
+          "result": {"enum": ["success", "partial", "failed"]},
+          "evidence_refs": {"allOf": [{"$ref": "#/$defs/ids"}], "minItems": 1},
+          "validated_at": {"type": "string", "format": "date-time"}
+        }
+      }
+    },
+    "source_refs": {"$ref": "#/$defs/nonempty_texts"},
+    "contributor_ids": {"allOf": [{"$ref": "#/$defs/ids"}], "minItems": 1},
+    "maintainer_id": {"$ref": "#/$defs/id"},
+    "related_skill_version_ids": {"$ref": "#/$defs/ids"},
+    "scope": {"enum": ["private_bot", "owner", "project", "team", "domain", "organization", "external_reference"]},
+    "scope_id": {"$ref": "#/$defs/text"},
+    "status": {"enum": ["captured", "candidate", "validating", "validated", "proposed_for_sharing", "approved", "published", "deprecated", "rejected", "withdrawn"]},
+    "valid_until": {"type": "string", "format": "date-time"},
+    "review_after": {"type": "string", "format": "date-time"}
+  },
+  "allOf": [{
+    "if": {"properties": {"status": {"enum": ["validated", "proposed_for_sharing", "approved", "published"]}}},
+    "then": {
+      "properties": {
+        "evidence_refs": {"minItems": 1},
+        "validation_records": {"contains": {"properties": {"result": {"const": "success"}}}}
+      }
+    }
+  }],
+  "$defs": {
+    "id": {"type": "string", "format": "uuid"},
+    "ids": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "nonempty_texts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}}
+  }
+}
