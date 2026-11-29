@@ -56,6 +56,7 @@ test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, req
     await page.screenshot({ path: reports + "plugins-github-source.png" });
 
     await page.getByRole("link", { name: "聊天", exact: true }).click();
+    await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
     await page.getByRole("button", { name: "新建会话", exact: true }).click();
     await page
       .getByRole("combobox", { name: "成员", exact: true })

@@ -84,6 +84,7 @@ test("首发无项目 Bot 自动打开默认聊天，也能另建全局会话", 
   });
 
   await page.goto("/#/chat");
+  await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
   await page.getByRole("link", { name: "新建 Bot", exact: true }).click();
   await page.getByLabel("显示名称").fill(bot.display_name);
   await page.getByLabel("稳定标识").fill(bot.slug);
@@ -100,6 +101,7 @@ test("首发无项目 Bot 自动打开默认聊天，也能另建全局会话", 
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeEditable();
   expect(manualCreations).toBe(0);
 
+  await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   await expect(page.getByLabel("会话范围")).toHaveValue("");
   await expect(page.getByLabel("会话范围").locator("option")).toHaveText(["组织全局"]);

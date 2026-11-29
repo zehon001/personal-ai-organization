@@ -398,6 +398,7 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   const nonce = Date.now().toString(36);
   await page.goto("/#/chat");
   await expect(page.getByRole("link", { name: "本地服务" })).toBeVisible();
+  await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   await page
     .getByRole("combobox", { name: "成员", exact: true })

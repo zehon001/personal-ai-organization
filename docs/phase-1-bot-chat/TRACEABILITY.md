@@ -1,5 +1,7 @@
 # Phase 1 需求追踪
 
+D/F 布局专项：聊天成员优先、最近会话默认收起、搜索旁统一新建菜单；编辑、只读 Profile 和版本历史在大弹窗打开。Chrome 验证当前路由、历史与输入保留、发布成功后关闭刷新、失败与未保存关闭、窄屏及键盘返回。隔离 PostgreSQL 验证真实创建和 v1/v2 发布。[验收证据](../../reports/chat-layout/acceptance.md)
+
 F/G 附件专项：文件随消息提交，历史仅预览和下载。DSH 通过原生文件句柄读取 Session 临时副本，用户正文不包含附件 JSON 或工具说明。覆盖真实工具调用、多文件、原消息重试、幂等、作用域、恢复清理和 Composer 浏览器操作。[原生证据](../../reports/chat-attachments/native-file-acceptance.md)
 
 | ID | 规格 | 实现与证据 |

@@ -1,5 +1,7 @@
 # 实施路线
 
+**聊天界面改造已完成。** 成员优先，成员与最近会话均可折叠，成员默认展开、最近会话默认收起；搜索旁「+」统一新建入口。Bot Studio 编辑改为大弹窗，发布后关闭才刷新聊天数据。通过真实 API 隔离库操作及桌面、窄屏回归，成员折叠追加 3 项定向浏览器验收。[验收记录](../../reports/chat-layout/acceptance.md)
+
 **聊天附件交互与原生文件传递已完成。** 附件仅随新消息提交，历史只读；DSH 使用 Session 临时 input、原生文件 receipt 和受限按需读取，用户正文不含文件内容或内部 JSON。[原生验收](../../reports/chat-attachments/native-file-acceptance.md) · [初版交互验收](../../reports/chat-attachments/acceptance.md)
 
 **BWC-7.6** BWC-7 本地验收完成。四名 Bot 均使用第 2 代 Binding，5 个旧根只读封存，90 张表及 217 个文件系统条目已恢复。83 项后端测试、221 个子检查和 18 项浏览器用例通过。 [验收记录](../../reports/milestone-BWC-7.6.md)

@@ -1,4 +1,6 @@
+import { useRef, useState } from "react";
 import { useData, type LocalBot } from "./core-client";
+import BotStudioModal from "./BotStudioModal";
 import {
   asList,
   asValues,
@@ -11,7 +13,15 @@ import {
 import RichText from "./RichText";
 import { Action, Info, Panel, Section, State, Tag } from "./ui";
 
-export default function ProfilePanel({ bot }: { bot: LocalBot }) {
+export default function ProfilePanel({
+  bot,
+  refresh,
+}: {
+  bot: LocalBot;
+  refresh: () => void;
+}) {
+  const [studio, setStudio] = useState<string | null>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
   const path = "bots/" + bot.id + "/profile";
   const data = useData<Version>(bot.current_profile_version_id ? path : "");
   const profile = data.data?.profile;
@@ -62,14 +72,28 @@ export default function ProfilePanel({ bot }: { bot: LocalBot }) {
           </Info>
         </dl>
         <div className="actions">
-          <Action to={"bots/" + bot.id + "/studio"} primary>
+          <button
+            type="button"
+            className="button primary"
+            onClick={(event) => {
+              opener.current = event.currentTarget;
+              setStudio("");
+            }}
+          >
             {["archived", "retired"].includes(bot.lifecycle)
               ? "查看 Bot Profile"
               : "编辑 Bot"}
-          </Action>
-          <Action to={"bots/" + bot.id + "/studio?section=history"}>
+          </button>
+          <button
+            type="button"
+            className="button"
+            onClick={(event) => {
+              opener.current = event.currentTarget;
+              setStudio("section=history");
+            }}
+          >
             版本历史
-          </Action>
+          </button>
           {bot.lifecycle === "active" && bot.default_conversation_id && (
             <Action to={"chat/" + bot.default_conversation_id}>打开聊天</Action>
           )}
@@ -78,6 +102,20 @@ export default function ProfilePanel({ bot }: { bot: LocalBot }) {
           )}
         </div>
       </Panel>
+      {studio !== null && (
+        <BotStudioModal
+          id={bot.id}
+          query={new URLSearchParams(studio)}
+          onClose={(published) => {
+            setStudio(null);
+            if (published) {
+              data.refresh();
+              refresh();
+            }
+            opener.current?.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -9,6 +9,49 @@
   max-width: none;
   padding: 0;
 }
+.bot-studio-modal {
+  width: min(1480px, calc(100vw - 48px));
+  height: calc(100dvh - 48px);
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+}
+.bot-studio-modal::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+.bot-studio-modal .studio {
+  height: 100%;
+}
+.bot-studio-close {
+  position: absolute;
+  z-index: 4;
+  top: 24px;
+  right: 24px;
+  width: 44px;
+  height: 44px;
+  background: var(--paper);
+}
+.bot-studio-modal .studio-header {
+  padding-right: 62px;
+}
+@media (max-width: 760px) {
+  .bot-studio-modal {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 16px);
+    border-radius: 14px;
+  }
+  .bot-studio-close {
+    top: 14px;
+    right: 16px;
+  }
+}
 .studio {
   --studio-gutter: clamp(12px, 2.2vw, 24px);
   --studio-card-width: 1032px;
