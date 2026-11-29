@@ -149,14 +149,12 @@ def acquire_job():
             )
             if question and question["input_answer"]:
                 text += "\n所有者补充\n" + question["input_answer"][:1000]
-            prompt = chat_prompt.prompt(
+            prompt = chat_prompt.dsh_prompt(
                 bot_studio.profile_for(bot, version),
                 text,
                 project=row["project_id"],
                 authorized_refs=row["context_snapshot"],
-                project_context={
-                    "id": row["project_id"],
-                },
+                include_project=True,
             )
         except HTTPException as exc:
             finalize(

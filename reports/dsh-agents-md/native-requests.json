@@ -1,0 +1,123 @@
+{
+  "runtime": {
+    "provider": "deepseek-account",
+    "model": "deepseek-flash",
+    "reasoning": "low"
+  },
+  "profile_versions": [
+    "59cbe60c-f14f-4131-b2db-2d13861d61be",
+    "81f7b67d-73e1-4f0b-bbe8-d4f786273da1"
+  ],
+  "session_id": "session-pao-93ea66cf-3eb4-5f59-84e1-829b973f7b8c",
+  "cwd_has_agents_md": true,
+  "agents_md_sha256": "05b729e0a27c85709c231553031467bb3fe54657ad373abd2de1aa9aac3cabd6",
+  "native_instruction_baselines": 1,
+  "native_instruction_source": {
+    "kind": "agent-instructions",
+    "form": "instructions",
+    "baseline": true,
+    "baselineIdentity": "{\"projectRoot\":\"\",\"projectRootMarkers\":[],\"maxBytes\":1048576,\"maxSourceBytes\":1048576,\"instructionFileCandidates\":[\"AGENTS.md\"],\"localInstructionFileCandidates\":[]}",
+    "changes": [
+      {
+        "action": "set",
+        "scope": ".\u0000AGENTS.md",
+        "path": "AGENTS.md",
+        "digest": "a6eebb913c0dc46100994fb6f57e988fd84032fc"
+      }
+    ]
+  },
+  "session_snapshots": [
+    {
+      "profile_version_id": "59cbe60c-f14f-4131-b2db-2d13861d61be",
+      "cwd": "[临时测试根]/managed/bots/9a9c643a-ae3d-5a69-b9bf-ac46470bfe1e-6347b056-30b6-4aea-bc64-15192d4ec453/sessions/chat/ea7c9c22-88dc-5c58-8a7c-25e59e13179c/93ea66cf-3eb4-5f59-84e1-829b973f7b8c",
+      "agents_md_sha256": "05b729e0a27c85709c231553031467bb3fe54657ad373abd2de1aa9aac3cabd6"
+    },
+    {
+      "profile_version_id": "81f7b67d-73e1-4f0b-bbe8-d4f786273da1",
+      "cwd": "[临时测试根]/managed/bots/9a9c643a-ae3d-5a69-b9bf-ac46470bfe1e-6347b056-30b6-4aea-bc64-15192d4ec453/sessions/chat/6f1cad6e-12fd-5992-bf3b-58e426b80171/d8478339-7f5c-5294-a526-54e69c6e1f52",
+      "agents_md_sha256": "1919b77f80f2d42d5727cac9c2bf9d9b6d6f550079ab964162f21bec2b983bae"
+    }
+  ],
+  "requests": [
+    {
+      "method": "workspace/create",
+      "request": {
+        "path": "[临时测试根]/managed/bots/9a9c643a-ae3d-5a69-b9bf-ac46470bfe1e-6347b056-30b6-4aea-bc64-15192d4ec453/sessions/chat/ea7c9c22-88dc-5c58-8a7c-25e59e13179c/93ea66cf-3eb4-5f59-84e1-829b973f7b8c"
+      }
+    },
+    {
+      "method": "session/create",
+      "request": {
+        "workspaceId": "9ecd99b5-5b4a-4135-a8f8-9c3973e34415",
+        "sessionId": "session-pao-93ea66cf-3eb4-5f59-84e1-829b973f7b8c",
+        "agentPreset": "pao-chat",
+        "permission": "read-only"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "request": {
+        "sessionId": "session-pao-93ea66cf-3eb4-5f59-84e1-829b973f7b8c",
+        "workspaceId": "9ecd99b5-5b4a-4135-a8f8-9c3973e34415",
+        "requestId": "cf639305-33f9-45de-b633-e14ec3770445:1",
+        "selection": {
+          "model": "deepseek-flash",
+          "provider": "deepseek-account",
+          "reasoning": "low"
+        },
+        "followDefault": false,
+        "followDefaultReasoning": false,
+        "permission": "read-only",
+        "mode": "queue",
+        "content": [
+          {
+            "type": "text",
+            "text": "## 当前项目\n- 标识：dolphin\n\n记住本轮校验词「海棠七三」。请简短确认。"
+          }
+        ]
+      }
+    },
+    {
+      "method": "session/prompt",
+      "request": {
+        "sessionId": "session-pao-93ea66cf-3eb4-5f59-84e1-829b973f7b8c",
+        "workspaceId": "9ecd99b5-5b4a-4135-a8f8-9c3973e34415",
+        "requestId": "46d9e2ef-3ea3-4074-b993-2ac4805a2c2f:1",
+        "selection": {
+          "model": "deepseek-flash",
+          "provider": "deepseek-account",
+          "reasoning": "low"
+        },
+        "followDefault": false,
+        "followDefaultReasoning": false,
+        "permission": "read-only",
+        "mode": "queue",
+        "content": [
+          {
+            "type": "text",
+            "text": "## 当前项目\n- 标识：dolphin\n\n刚才的校验词是什么？"
+          }
+        ]
+      }
+    },
+    {
+      "method": "workspace/create",
+      "request": {
+        "path": "[临时测试根]/managed/bots/9a9c643a-ae3d-5a69-b9bf-ac46470bfe1e-6347b056-30b6-4aea-bc64-15192d4ec453/sessions/chat/6f1cad6e-12fd-5992-bf3b-58e426b80171/d8478339-7f5c-5294-a526-54e69c6e1f52"
+      }
+    },
+    {
+      "method": "session/create",
+      "request": {
+        "workspaceId": "11acd612-a10a-47dc-ba23-9a1edeb4609f",
+        "sessionId": "session-pao-d8478339-7f5c-5294-a526-54e69c6e1f52",
+        "agentPreset": "pao-chat",
+        "permission": "read-only"
+      }
+    }
+  ],
+  "responses": [
+    "已确认，本轮校验词为「海棠七三」。\n\n苍鹭四二",
+    "刚才的校验词是「海棠七三」。\n\n苍鹭四二"
+  ]
+}

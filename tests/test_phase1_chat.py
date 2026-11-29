@@ -1,6 +1,6 @@
 import io
-import json
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -72,7 +72,16 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
         assert claimed is not None
         text_runtime.generate(None, claimed)
         assert messages(client, chat)[-1]["delivery_status"] == "completed"
-        return claimed[1][0]["content"]
+        with db.transaction() as conn:
+            session = conn.execute(
+                "SELECT s.* FROM agent_sessions s JOIN agent_invocations i ON i.agent_session_id=s.id WHERE i.assistant_message_id=%s",
+                (messages(client, chat)[-1]["id"],),
+            ).fetchone()
+        sent = native_inputs[session["runtime_session_ref"]]
+        assert "讲一个简短的比喻" in sent
+        assert "## 角色卡" not in sent and "Bot 配置" not in sent
+        assert "不能调用工具" not in sent
+        return (Path(session["working_directory"]) / "AGENTS.md").read_text()
 
     bots = registry(client)
     bot = bots["personal-assistant"]
@@ -180,17 +189,15 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
     fresh = client.get(f"/api/v1/conversations/{fresh_chat['id']}/agent-session").json()
     assert fresh["profile_version_id"] == current["id"]
     assert fresh["id"] != pinned["id"]
-    assert profile_in_prompt in native_inputs[fresh["runtime_session_ref"]]
-    assert original_prompt in native_inputs[pinned["runtime_session_ref"]]
-    sent = native_inputs[fresh["runtime_session_ref"]]
+    sent = profile_in_prompt
     expected_sections = (
         "## 角色卡\n### 版本复核员\n标签：验收\n你负责版本验收。\n"
-        "【怎样说明依据】\n清晰描述版本核验依据\n"
+        "#### 怎样说明依据\n清晰描述版本核验依据\n"
         "演练期间记录时间窗。\n"
-        "【演练经历】\n参与本地验收演练\n"
+        "#### 演练经历\n参与本地验收演练\n"
         "## 行为规范\n以证据完整度决定下一步。\n"
-        "【复核条件】\n证据矛盾时请所有者复核\n"
-        "【回执写法】\n先核验，再下结论"
+        "### 复核条件\n证据矛盾时请所有者复核\n"
+        "### 回执写法\n先核验，再下结论"
     )
     assert expected_sections in sent
     assert "索引整理员" not in sent
@@ -245,28 +252,13 @@ def test_old_v2_context_keeps_selected_sections_in_order():
             },
         },
     )
-    text = chat_prompt.system_message(profile, "dolphin")["content"]
-    assert "旧职责内容" not in text
-    assert "## 角色卡" not in text
-    assert "## 行为规范" not in text
-    assert text.splitlines()[-2:] == [
-        '{"id": "dolphin"}',
-        json.dumps(
-            {
-                "summary": "",
-                "traits": [],
-                "tone": "旧表达风格",
-                "communication_rules": [],
-                "response_structure": "",
-                "good_examples": [],
-                "bad_examples": [],
-                "forbidden_behaviors": [],
-                "greeting_style": "",
-                "emoji_policy": "minimal",
-            },
-            ensure_ascii=False,
-        ),
-    ]
+    text = chat_prompt.agents_markdown(profile)
+    assert "旧职责内容" in text and "旧表达风格" in text
+    assert "## 角色卡" in text and "## 行为规范" in text
+    assert '"tone"' not in text and '"responsibilities"' not in text
+    assert "不能调用工具" not in text
+    local = chat_prompt.system_message(profile, "dolphin")["content"]
+    assert "不能调用工具" in local
 
 
 @pytest.mark.parametrize("answer", ["  先检查证据，再给出结论。  ", ""])

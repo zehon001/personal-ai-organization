@@ -115,6 +115,7 @@ Chat 控制台用 `scope=main` 读取主时间线，旧的组合查询保留。T
 |传输与权限|桌面 DSH 通过私有 Unix socket，Agent 预设固定为 `pao-chat`，工具白名单为空。新 Chat 使用当前发布的 DSH 权限，开放 Chat 同步已发布的权限，PAO 正在执行的轮次结束后生效。R0 Task 使用自己的只读快照。工作区可写的边界由实际登记给 DSH 的 Session 目录和 DSH 允许的临时目录决定，工作区外写入受 DSH 审批及沙箱约束。CLI 兼容性按 D18 单列。|
 |工作区|迁移 086 保存成员、Owner、逻辑根、规范绝对路径、配额与状态。文件浏览使用服务端限定的逻辑根。归档保留数据；临时清理默认预览，仅清理结束保留期且无会话、任务、产物引用的 `tmp` 文件。|
 |会话|迁移 087 保存 Chat 或 Task Run 的单一主绑定、固定模型、cwd 和创建权限快照。开放 Chat 在权限同步后返回 `effective_permission`，正在同步时返回 `pending_permission`，失败可返回 `permission_sync_error`。恢复核对原生 cwd 及当前有效权限投影，发生外部漂移须显式重置。关闭先提交组织记录，Worker 幂等执行原生归档，失败时重试。归档后的新会话采用独立原生 ID。|
+|角色指令与连续历史|已发布 Profile 按版本生成 Markdown `AGENTS.md`，Session 实际 cwd 保存固定版本副本，现有 `runtime_config.agents_md_sha256` 固定文件哈希。原生指令组件读取单份 cwd 文件，DSH 用户请求不再拼入 Profile 或整份历史。每轮保留当前消息与必要的授权动态上下文。旧版 Profile 兼容转换，历史版本与消息不重写。详见 D32 与 [实测](../../reports/dsh-agents-md/acceptance.md)。|
 |消息与游标|POST 消息返回用户消息、`assistant_message_ids` 和 `invocation_ids`。消息序列用于分页，Outbox cursor 用于断线续传。桌面交付轮次事件、最终文本和输出 token 数。|
 |报表聊天|内置 `dolphin-reporter` 的混合策略把「最近报表」「最新报表」交给当前项目的报表服务，Invocation 记录 `builtin.service`。普通提问由桌面 DSH 生成，消息记录 `runtime=dsh` 并关联 Agent Invocation。模型不可用时保留失败状态。|
 |上下文重置|`POST /conversations/{id}/reset-agent-context` 校验固定版本和当前发布版本的项目授权。新的 Agent 上下文使用当前发布版本，已有消息保留原始内容与来源。|

@@ -435,6 +435,10 @@ def native_turn(config, request_id, prompt, active):
     permission = config.get("permission", PERMISSION)
     require_permission_mode(permission)
     directory = config.get("workspace_path")
+    if config.get("agents_md_sha256"):
+        from . import profile_instructions
+
+        profile_instructions.verify_file(directory, config["agents_md_sha256"])
     if config.get("managed"):
         workspace_id = config["workspace_id"]
         if not workspace_id or verify_scope(session_id, directory) != permission:
@@ -449,13 +453,7 @@ def native_turn(config, request_id, prompt, active):
             directory=directory,
             permission=permission,
         )
-    instructions, *messages = prompt
-    context = "\n\n".join(f"[{row['role']}]\n{row['content']}" for row in messages[:-1])
-    text = (
-        f"Bot 配置\n{instructions['content']}\n\n"
-        + (f"引用\n{context}\n\n" if context else "")
-        + f"用户消息\n{messages[-1]['content']}"
-    )
+    text = "\n\n".join(row["content"] for row in prompt if row.get("content"))
     if not active():
         return None
     if config.get("managed"):
@@ -480,9 +478,7 @@ def native_turn(config, request_id, prompt, active):
             "followDefaultReasoning": config.get("follow_default_reasoning", True),
             "permission": permission,
             "mode": "queue",
-            "content": [
-                {"type": "text", "text": "用户对话内容。按 Bot 配置回应。\n\n" + text}
-            ],
+            "content": [{"type": "text", "text": text}],
         },
     )
     if not receipt.get("accepted"):

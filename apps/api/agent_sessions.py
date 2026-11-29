@@ -12,7 +12,7 @@ from pydantic import AliasChoices, AliasPath, BaseModel, Field
 
 from apps.extensions.assets import pins, read_memories
 
-from . import bot_studio, core, db, dsh_agent
+from . import bot_studio, core, db, dsh_agent, profile_instructions
 from . import managed_workspaces as work
 from .agent_adapter import desktop
 
@@ -240,6 +240,9 @@ def allocate(
     workspace, path = work.execution_directory(
         conn, bot["id"], project, kind, parent, ident if chat_id else None
     )
+    instructions = profile_instructions.write_file(
+        path, profile_instructions.published(bot, version)
+    )
     bound = runtime_binding_id or bind(conn, workspace, selection, permission)
     config = {
         **config,
@@ -254,6 +257,7 @@ def allocate(
         "follow_default_reasoning": False,
         "archive_after_run": archive,
         "managed": True,
+        profile_instructions.SNAPSHOT_KEY: instructions,
         "binding_generation": workspace["generation"],
         "timeout": min(int(config.get("timeout", 120)), 120),
     }
@@ -435,8 +439,29 @@ def sync_chat_permission(conn):
     return True
 
 
+def ensure_instructions(conn, row):
+    config = row["runtime_config"]
+    key = profile_instructions.SNAPSHOT_KEY
+    path = row["working_directory"]
+    if key in config:
+        profile_instructions.verify_file(path, config[key])
+        return
+    bot = core.row(conn, "bots", row["bot_id"])
+    version = bot_studio.lookup_version(conn, bot, row["profile_version_id"])
+    digest = profile_instructions.write_file(
+        path, profile_instructions.published(bot, version)
+    )
+    row["runtime_config"] = conn.execute(
+        """UPDATE agent_sessions SET runtime_config=runtime_config||%s
+           WHERE id=%s RETURNING runtime_config""",
+        (Jsonb({key: digest}), row["id"]),
+    ).fetchone()["runtime_config"]
+
+
 def provision(conn, row):
     try:
+        launch_config(row)
+        ensure_instructions(conn, row)
         config = launch_config(row)
         if row["native_workspace_id"]:
             desktop.resume(config)
@@ -668,6 +693,7 @@ def runnable(conn, row):
         ).fetchone()["n"]
         if count != len(snap["memory_refs"]):
             raise HTTPException(403, "固定记忆授权已变更，请重置上下文")
+    ensure_instructions(conn, row)
     return profile
 
 

@@ -1,0 +1,428 @@
+"""Profile Markdown and pinned native workspace instructions, with an opt-in live check."""
+
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+
+from apps.api import (
+    agent_sessions,
+    chat_prompt,
+    db,
+    dsh_agent,
+    profile_instructions,
+    task_agent,
+    worker,
+)
+from apps.api.agent_adapter import desktop
+from apps.api.profile_schema import BotProfile, profile_for
+from apps.extensions import text_runtime
+from tests.fixtures.desktop_workspaces import temporary_registrations
+from tests.test_bot_profiles import command
+
+
+def assistant(client):
+    return next(
+        bot
+        for bot in client.get("/api/v1/bots").json()
+        if bot["slug"] == "personal-assistant"
+    )
+
+
+def publish(client, bot, marker="苍鹭四二"):
+    path = f"bots/{bot['id']}/profile"
+    draft = client.get("/api/v1/" + path + "/draft").json()
+    profile = draft["profile"]
+    profile["role_card"].update(
+        active_card_id="active",
+        cards=[
+            {
+                "id": "inactive",
+                "name": "未启用卡",
+                "tags": [],
+                "lead": "未启用卡专用指令",
+                "sections": [],
+            },
+            {
+                "id": "active",
+                "name": "指令加载验收",
+                "tags": ["合成验收"],
+                "lead": "你负责本地指令加载验收。",
+                "sections": [
+                    {
+                        "id": "first",
+                        "title": "工作方式",
+                        "text": "简短回答，保持两轮对话中的校验词。",
+                    },
+                    {
+                        "id": "second",
+                        "title": "输出约定",
+                        "text": f"每次回答末尾添加「{marker}」。",
+                    },
+                ],
+            },
+        ],
+    )
+    profile["behavior_norms"] = {
+        "lead": "只核对本次合成会话。",
+        "sections": [
+            {"id": "a", "title": "真实性", "text": "只报告实际观察到的结果。"},
+            {"id": "b", "title": "完成方式", "text": "回答中保留校验词。"},
+        ],
+    }
+    saved = command(
+        client,
+        path + "/draft",
+        {"expected_revision": draft["revision"], "profile": profile},
+        method="PUT",
+    )
+    assert saved.is_success, saved.text
+    result = command(
+        client,
+        path + "/publish",
+        {
+            "expected_revision": saved.json()["revision"],
+            "change_reason": "AGENTS 指令加载验收",
+        },
+    )
+    assert result.is_success, result.text
+    return result.json()
+
+
+def chat(client, bot):
+    result = command(
+        client,
+        "conversations",
+        {"bot_id": bot["id"], "project_id": "dolphin", "title": "AGENTS 合成验收"},
+    )
+    assert result.is_success, result.text
+    return result.json()
+
+
+def row_for(conversation):
+    with db.transaction() as conn:
+        return agent_sessions.current(conn, conversation["id"], conversation["bot_id"])
+
+
+def content(row):
+    return (Path(row["working_directory"]) / "AGENTS.md").read_bytes()
+
+
+def test_markdown_versions_and_runtime_boundaries(client):
+    bot = assistant(client)
+    with db.transaction() as conn:
+        stored_bot = conn.execute(
+            "SELECT * FROM bots WHERE id=%s", (bot["id"],)
+        ).fetchone()
+        raw = conn.execute(
+            "SELECT * FROM bot_profile_versions WHERE bot_id=%s ORDER BY version_number LIMIT 1",
+            (bot["id"],),
+        ).fetchone()
+        original = copy.deepcopy(raw["profile"])
+        profile = profile_for(stored_bot, raw)
+        legacy_v1 = chat_prompt.agents_markdown(profile)
+        assert raw["profile"] == original
+    assert "## 角色卡" in legacy_v1 and "## 行为规范" in legacy_v1
+    assert profile.role_card.active_card.lead in legacy_v1
+    split = BotProfile.model_validate(
+        {
+            "identity": {"display_name": "旧版验收", "slug": "legacy-fixture"},
+            "role": {
+                "mission": "旧使命",
+                "responsibilities": ["旧职责"],
+                "non_responsibilities": ["旧边界"],
+                "quality_standards": ["旧质量"],
+                "escalation_rules": ["旧升级"],
+            },
+            "persona": {
+                "tone": "旧语气",
+                "summary": "旧人设",
+                "communication_rules": ["旧沟通"],
+            },
+        }
+    )
+    markdown = chat_prompt.agents_markdown(split)
+    for phrase in (
+        "旧使命",
+        "旧职责",
+        "旧边界",
+        "旧质量",
+        "旧升级",
+        "旧语气",
+        "旧人设",
+        "旧沟通",
+    ):
+        assert phrase in markdown
+    assert '"responsibilities"' not in markdown and '"tone"' not in markdown
+    assert "不能调用工具" not in markdown
+    assert "按当前 DSH 会话提供的工具" in markdown
+    assert "不能调用工具" in chat_prompt.prompt(split, "本机消息")[0]["content"]
+    current = chat_prompt.dsh_prompt(split, "本轮消息")
+    assert current == [{"role": "user", "content": "本轮消息"}]
+    dynamic = chat_prompt.dsh_prompt(
+        split,
+        "本轮消息",
+        project="dolphin",
+        include_project=True,
+        authorized_refs={"knowledge_refs": ["authorized-version"]},
+        quoted=[{"role": "user", "content": "显式引用：证据"}],
+    )
+    assert "dolphin" in dynamic[0]["content"] and "显式引用：证据" in str(dynamic)
+    assert "旧职责" not in str(dynamic)
+    assert "authorized-version" in str(dynamic)
+
+
+def test_published_file_and_session_snapshots(client, desktop_dsh):
+    bot = assistant(client)
+    first = publish(client, bot)
+    archived = (
+        profile_instructions.ROOT
+        / "profile-instructions"
+        / bot["id"]
+        / first["id"]
+        / "AGENTS.md"
+    )
+    assert archived.is_file()
+    old = chat(client, bot)
+    old_row = row_for(old)
+    old_bytes = content(old_row)
+    assert old_bytes == archived.read_bytes()
+    assert "未启用卡专用指令" not in old_bytes.decode()
+    assert old_bytes.decode().index("#### 工作方式") < old_bytes.decode().index(
+        "#### 输出约定"
+    )
+    assert old_bytes.decode().index("### 真实性") < old_bytes.decode().index(
+        "### 完成方式"
+    )
+    assert (
+        old_row["runtime_config"]["agents_md_sha256"]
+        == hashlib.sha256(old_bytes).hexdigest()
+    )
+    request = command(
+        client,
+        "requests",
+        {
+            "project_id": "dolphin",
+            "title": "指令隔离验收",
+            "objective": "核对独立目录",
+        },
+    )
+    assert request.is_success, request.text
+    task = command(
+        client,
+        "tasks",
+        {
+            "request_id": request.json()["id"],
+            "title": "指令隔离验收",
+            "objective": "只核对本任务的合成说明",
+            "assignee_bot_id": bot["id"],
+            "execution_mode": "dsh_agent",
+        },
+    )
+    assert task.is_success, task.text
+    assert worker.claim_one()
+    _, _, task_row, _, task_prompt = task_agent.acquire_job()
+    assert task_row["working_directory"] != old_row["working_directory"]
+    assert content(task_row) == old_bytes
+    assert "苍鹭四二" not in str(task_prompt) and "不能调用工具" not in str(task_prompt)
+    second = publish(client, bot, "银杏六八")
+    new = chat(client, bot)
+    new_row = row_for(new)
+    assert new_row["profile_version_id"] != old_row["profile_version_id"]
+    assert "银杏六八" in content(new_row).decode()
+    assert content(old_row) == old_bytes
+    assert content(task_row) == old_bytes
+    assert old_row["working_directory"] != new_row["working_directory"]
+    with db.transaction() as conn:
+        # A pre-change native Session gets a copy of its pinned version, never the current one.
+        conn.execute(
+            "UPDATE agent_sessions SET runtime_config=runtime_config-'agents_md_sha256' WHERE id=%s",
+            (old_row["id"],),
+        )
+    path = Path(old_row["working_directory"]) / "AGENTS.md"
+    path.unlink()
+    with db.transaction() as conn:
+        resumed = agent_sessions.session(conn, old_row["id"])
+        agent_sessions.ensure_instructions(conn, resumed)
+    assert path.read_bytes() == old_bytes
+    path.chmod(0o600)
+    path.write_text("被修改的指令")
+    with pytest.raises(HTTPException, match="AGENTS.md"):
+        profile_instructions.verify_file(
+            path.parent, old_row["runtime_config"]["agents_md_sha256"]
+        )
+    assert (
+        client.get(f"/api/v1/bots/{bot['id']}/profile?version_id={first['id']}").json()[
+            "profile"
+        ]
+        == first["profile"]
+    )
+    assert second["id"] != first["id"]
+
+
+def test_native_thread_only_seeds_root_once(client, desktop_dsh):
+    bot = assistant(client)
+    publish(client, bot)
+    conversation = chat(client, bot)
+    path = f"conversations/{conversation['id']}/messages"
+
+    def send(text, **scope):
+        result = command(
+            client, path, {"text": text, "client_message_id": str(uuid4()), **scope}
+        )
+        assert result.is_success, result.text
+        return result.json()
+
+    def complete():
+        message_id, prompt = text_runtime.claim(compatible=True)
+        assert text_runtime.checkpoint(message_id, "completed", "原生历史中的回复", 1)
+        return str(prompt)
+
+    root = send("线程的根消息")
+    complete()
+    topic = command(client, f"messages/{root['id']}/threads", {}).json()
+    send("第一轮分支问题", thread_id=topic["id"])
+    first = complete()
+    assert "显式引用：线程的根消息" in first
+    send("第二轮分支问题", thread_id=topic["id"])
+    second = complete()
+    assert "第二轮分支问题" in second
+    assert all(
+        previous not in second
+        for previous in (
+            "线程的根消息",
+            "第一轮分支问题",
+            "原生历史中的回复",
+            "苍鹭四二",
+        )
+    )
+    send("明确再引用", thread_id=topic["id"], reply_to_message_id=root["id"])
+    assert "显式引用：线程的根消息" in complete()
+
+
+@pytest.mark.skipif(
+    os.environ.get("PAO_AGENTS_LIVE") != "1", reason="requires real desktop DSH"
+)
+def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path):
+    assert desktop.health_check().connected
+    calls = []
+    original = dsh_agent.call
+
+    def record(method, request):
+        result = original(method, request)
+        if method in ("workspace/create", "session/create", "session/prompt"):
+            calls.append({"method": method, "request": copy.deepcopy(request)})
+        return result
+
+    monkeypatch.setattr(dsh_agent, "call", record)
+    with temporary_registrations(tmp_path):
+        bot = assistant(client)
+        first = publish(client, bot)
+        conversation = chat(client, bot)
+        row = row_for(conversation)
+        assert row["native_workspace_id"] and row["status"] == "ready"
+        actual = content(row).decode()
+        assert "苍鹭四二" in actual
+        outputs = []
+        for text in (
+            "记住本轮校验词「海棠七三」。请简短确认。",
+            "刚才的校验词是什么？",
+        ):
+            sent = command(
+                client,
+                f"conversations/{conversation['id']}/messages",
+                {"text": text, "client_message_id": str(uuid4())},
+            )
+            assert sent.is_success, sent.text
+            claimed = text_runtime.claim(compatible=True)
+            assert claimed is not None
+            text_runtime.generate(None, claimed)
+            replies = client.get(
+                f"/api/v1/conversations/{conversation['id']}/messages"
+            ).json()
+            reply = replies[-1]
+            assert reply["delivery_status"] == "completed", reply
+            answer = reply["content"]["text"]
+            outputs.append(answer)
+            assert "苍鹭四二" in answer
+        assert "海棠七三" in outputs[1]
+        prompts = [item for item in calls if item["method"] == "session/prompt"]
+        assert len(prompts) == 2
+        assert "海棠七三" not in prompts[1]["request"]["content"][0]["text"]
+        for request in prompts:
+            text = request["request"]["content"][0]["text"]
+            assert (
+                "苍鹭四二" not in text
+                and "Bot 配置" not in text
+                and "## 角色卡" not in text
+            )
+        events = original(
+            "session/events",
+            {
+                "address": {"kind": "session", "sessionId": row["runtime_session_ref"]},
+                "maxMessages": 64,
+            },
+        )
+        baseline = []
+
+        def collect(value):
+            if isinstance(value, dict):
+                if (
+                    value.get("type") == "user/message"
+                    and value.get("data", {}).get("source", {}).get("kind")
+                    == "agent-instructions"
+                ):
+                    baseline.append(value)
+                for item in value.values():
+                    collect(item)
+            elif isinstance(value, list):
+                for item in value:
+                    collect(item)
+
+        collect(events)
+        assert len(baseline) == 1, len(baseline)
+        loaded = json.dumps(baseline, ensure_ascii=False)
+        assert "苍鹭四二" in loaded
+        assert "未启用卡专用指令" not in loaded and "从根目录工作" not in loaded
+        second = publish(client, bot, "银杏六八")
+        fresh = chat(client, bot)
+        fresh_row = row_for(fresh)
+        assert fresh_row["profile_version_id"] != row["profile_version_id"]
+        assert "银杏六八" in content(fresh_row).decode()
+        assert content(row).decode() == actual
+        if dest := os.environ.get("PAO_AGENTS_EVIDENCE"):
+            target = Path(dest)
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "AGENTS.example.md").write_text(actual)
+            evidence = {
+                "runtime": desktop.health_check().effective_selection.model_dump(),
+                "profile_versions": [first["id"], second["id"]],
+                "session_id": row["runtime_session_ref"],
+                "cwd_has_agents_md": True,
+                "agents_md_sha256": row["runtime_config"]["agents_md_sha256"],
+                "native_instruction_baselines": len(baseline),
+                "native_instruction_source": baseline[0]["data"]["source"],
+                "session_snapshots": [
+                    {
+                        "profile_version_id": str(snapshot["profile_version_id"]),
+                        "cwd": snapshot["working_directory"],
+                        "agents_md_sha256": snapshot["runtime_config"][
+                            "agents_md_sha256"
+                        ],
+                    }
+                    for snapshot in (row, fresh_row)
+                ],
+                "requests": calls,
+                "responses": outputs,
+            }
+            serialized = json.dumps(evidence, ensure_ascii=False, indent=2).replace(
+                str(tmp_path), "[临时测试根]"
+            )
+            (target / "native-requests.json").write_text(serialized + "\n")
+        desktop.close_session(row["runtime_config"])
+        desktop.close_session(fresh_row["runtime_config"])

@@ -233,9 +233,9 @@ def stop_job(c, job):
     return {"status": outcome or "cancelled"}
 
 
-def quoted_text(c, job, user):
+def quoted_text(c, job, user, *, include_thread_root=True):
     ids = []
-    if job["thread_id"]:
+    if job["thread_id"] and include_thread_root:
         root = c.execute(
             "SELECT root_message_id FROM chat_threads WHERE id=%s AND conversation_id=%s",
             (job["thread_id"], job["conversation_id"]),
@@ -262,24 +262,18 @@ def quoted_text(c, job, user):
     return result
 
 
-def prior_history(c, job, user, profile, *, native_session_id=None):
+def prior_history(c, job, user, profile):
     limit = profile.context.max_history_messages
     if "recent_messages" not in profile.context.context_sections or not limit:
         return []
     if job["thread_id"]:
-        # DSH already has the turns completed in this native session. Seed only unseen history.
         rows = c.execute(
             """SELECT id,sender_type,sender_id,content,delivery_status FROM messages
                WHERE conversation_id=%s AND thread_id=%s AND sequence<%s
-               AND sequence>COALESCE((SELECT max(seen.sequence) FROM agent_invocations ai
-                   JOIN messages seen ON seen.id=ai.assistant_message_id
-                   WHERE ai.agent_session_id=%s AND ai.status='completed' AND seen.sequence<%s),0)
                ORDER BY sequence DESC LIMIT %s""",
             (
                 job["conversation_id"],
                 job["thread_id"],
-                user["sequence"],
-                native_session_id,
                 user["sequence"],
                 min(limit * 4, 400),
             ),
@@ -395,7 +389,6 @@ def claim(*, compatible=False):
             inspect_content(current)
             settings = job["runtime_snapshot"] or LEGACY_CONFIG
             native = settings["runtime_adapter_id"] == "dsh"
-            pinned_context = None
             row = None
             if job["agent_invocation_id"]:
                 item = agent_sessions.invocation(c, job["agent_invocation_id"])
@@ -415,31 +408,44 @@ def claim(*, compatible=False):
                     raise HTTPException(409, "排队调用的权限与原生会话不同步，请重试")
                 if not agent_sessions.acquire(c, item):
                     return None
-                pinned_context = {
-                    "id": job["project_id"],
-                }
-
-            context = chat_prompt.prompt(
-                profile,
-                current,
-                project=job["project_id"],
-                project_context=pinned_context
-                if explicit or native
-                else project_context(c, job, profile),
-                history=prior_history(
-                    c, job, user, profile, native_session_id=row["id"] if row else None
+            if native:
+                first_turn = (
+                    not row
+                    or not c.execute(
+                        "SELECT 1 FROM agent_invocations WHERE agent_session_id=%s AND status='completed' LIMIT 1",
+                        (row["id"],),
+                    ).fetchone()
                 )
-                if job["thread_id"] or not (explicit or native)
-                else [],
-                quoted=quoted_text(c, job, user),
-                authorized_refs=row["context_snapshot"]
-                if job["agent_invocation_id"]
-                else None,
-                include_project=bool(job["thread_id"]),
-                images=chat_images.vision_input(c, blocks)
-                if settings["vision"]
-                else [],
-            )
+                context = chat_prompt.dsh_prompt(
+                    profile,
+                    current,
+                    project=job["project_id"],
+                    quoted=quoted_text(c, job, user, include_thread_root=first_turn),
+                    authorized_refs=row["context_snapshot"] if row else None,
+                    include_project=True,
+                )
+            else:
+                context = chat_prompt.prompt(
+                    profile,
+                    current,
+                    project=job["project_id"],
+                    project_context={"id": job["project_id"]}
+                    if explicit
+                    else project_context(c, job, profile),
+                    history=prior_history(
+                        c,
+                        job,
+                        user,
+                        profile,
+                    )
+                    if job["thread_id"] or not explicit
+                    else [],
+                    quoted=quoted_text(c, job, user),
+                    include_project=bool(job["thread_id"]),
+                    images=chat_images.vision_input(c, blocks)
+                    if settings["vision"]
+                    else [],
+                )
         except HTTPException as exc:
             reason = (
                 exc.detail

@@ -10,6 +10,7 @@ from apps.api import (
     chat_registry,
     db,
     dsh_agent,
+    profile_instructions,
 )
 from apps.api.profile_schema import BotProfile
 
@@ -42,9 +43,25 @@ def run_one(client, *, local=True):
                 for image in job["attachment_ids"]
             ]
             images = chat_images.vision_input(c, blocks)
-        messages = chat_prompt.prompt(
-            config, job["input_text"], project=job["project_id"], images=images
-        )
+        native = snapshot["runtime_adapter_id"] == dsh_agent.ADAPTER
+        if native:
+            snapshot = {
+                **snapshot,
+                profile_instructions.SNAPSHOT_KEY: profile_instructions.write_file(
+                    snapshot["workspace_path"],
+                    chat_prompt.agents_markdown(config).encode("utf-8"),
+                ),
+            }
+            messages = chat_prompt.dsh_prompt(
+                config,
+                job["input_text"],
+                project=job["project_id"],
+                include_project=True,
+            )
+        else:
+            messages = chat_prompt.prompt(
+                config, job["input_text"], project=job["project_id"], images=images
+            )
         if config.advanced.debug_context_preview:
             preview = [
                 messages[0]["content"],

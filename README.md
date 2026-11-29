@@ -60,7 +60,7 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 
 ## DSHAgent 和插件
 
-在现有 `dsh-agent-bridge` 中启用专用会话的 Unix socket。使用支持 DSH 权限预设和工作区登记的版本，本地联调使用提交 `7d53fdd`。桌面 profile 的 `cordis.patch.yml` 需要四个设置，路径使用本项目的绝对路径。保存后重启桌面 DSH。桥接的源码和配置说明见 [dsh-plugins](https://github.com/zehon001/dsh-plugins)。
+在现有 `dsh-agent-bridge` 中启用专用会话的 Unix socket。使用支持 DSH 权限预设、工作区登记和原生指令文件加载的版本，本地联调使用独立分支 `codex/pao-agents-md` 的提交 `74fe062`（未推送）。基于 `7d53fdd` 的安装可应用仓库中的 [最小补丁](scripts/dsh-desktop-bridge/scoped-agents-md.patch)，使 `pao-chat` 挂载 DSH 原生 `agent-instructions`。桌面 profile 的 `cordis.patch.yml` 需要四个设置，路径使用本项目的绝对路径。保存后重启桌面 DSH。桥接的源码和配置说明见 [dsh-plugins](https://github.com/zehon001/dsh-plugins)。
 
 ```yaml
 - id: dsh-agent-bridge
@@ -78,6 +78,8 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 Owner 在工作区的「文件」上传至隔离区，显式导入后可预览、下载、提交新版本、移动或恢复。「会话文件」要求选择具体会话。「产物」显示来源和 SHA-256，历史任务产物保留原 Task 与 Run。聊天中点击「保存回复为文件」可将一条已确认的原生回复登记为产物。桌面桥的 PAO 文件工具注册能力仍为 `agent_file_tools=unsupported`，会话使用 `pao-chat` 空工具集。[实测能力矩阵](docs/discovery/bwc7-dsh-tool-capability.md)
 
 「Agent 会话」显示聊天、任务和原生会话映射。「运行绑定」显示模型与权限的版本。聊天支持停止、刷新后继续、重置上下文，以及从消息创建独立 DSH 任务。结果待核验时，Worker 会按原请求 ID 对账。旧 API 调用创建任务时沿用原模式，直接创建原生任务可传 `execution_mode: "dsh_agent"`。
+
+Profile 发布时生成版本专属 `AGENTS.md`，Session 使用自己实际工作目录中的固定版本副本。DSH 原生组件加载角色卡与行为规范，并管理连续对话历史；每轮不再重复发送 Profile 和历史消息。文件缺失或被改动时要求显式重置上下文。[真实两轮验证、生成样例与实际请求](reports/dsh-agents-md/acceptance.md)
 
 桌面协议提供轮次状态、完成文本和输出 token 使用量。每轮最多接受 12,000 个字符及 12,000 个已报告输出 token。用量在原生轮次结束时结算，超限回执计入使用量。组织限制每个 Bot 同时 4 个原生调用、每位 Owner 同时 12 个，单次等待最多 120 秒。最近 24 小时达到 240 次派发或累计报告 240,000 个输出 token 后停止接收新派发。桌面账户未向桥接公开货币计价与单次费用限制。如环境设置了 `PAO_DSH_MAX_COST`，系统会阻止 DSH 派发。独立 CLI 的身份状态见 [BWC-0 实测](reports/milestone-BWC-0.md)。
 

@@ -1,5 +1,7 @@
 # 需求追踪
 
+**REQ-04/05/14 · AGENTS.md 固定版本指令** `profile_instructions.py` 负责发布归档和 Session cwd 副本，既有 `runtime_config` 保存哈希，不增加表或修改协议。新旧 Profile 都输出 Markdown；Chat/Task 隔离、新旧版本、旧会话补写与文件漂移拒绝、Thread 首轮引用、Local Text 无工具边界均有定向测试。真实 DSH 验证仅 cwd 内的一份指令基线生效，第二轮未发送历史但正确回忆第一轮。[实际文件与 RPC 证据](../../reports/dsh-agents-md/acceptance.md)
+
 **REQ-04/14 · Chat Thread** 已验证显式引用和分支时间线、幂等创建、分支分页与 SSE、跨项目与 Owner 拒绝和固定 Profile。真实桌面 DSH 三轮接续及隔离通过。Chrome 验证桌面摘要、手机独立页、滚动与草稿、引用定位、图片和 @Bot、刷新后复用 Session。[专项证据](../../reports/phase-1-bot-chat/thread-acceptance.md)
 
 **REQ-03/04 · Bot Studio 资料入口** Chrome 核对页头改名、换头像，以及新增和切换角色卡时自动显示禁用的 Bot 稳定标识。稳定标识框屏蔽双击和拖选，Tab 跳过该框。Profile 读取与发布按生效卡提供简介和标签。[验收证据](../../reports/bot-profile/acceptance.md#bot-资料入口)

@@ -1,5 +1,7 @@
 # 实施决策
 
+**D32 · DSH 的长期角色指令只来自 AGENTS.md** 参考 Blueprint Studio `2d1b4c8` 在实际执行工作目录写入指令文件的方式。PAO 在发布时按 Profile Version 生成不可变 Markdown，Session 按固定版本复制到自己的 cwd，现有 `runtime_config` 保存 SHA-256。兼容读取 V1/V2，不重写历史版本。旧 Session 缺文件时只补写自身固定版本；已有文件缺失、被改动或封存目录不可写则要求显式重置，不静默换角色。`pao-chat` 挂载 DSH 原生 `agent-instructions`，只发现实际 cwd 的 `AGENTS.md`，不依赖父目录搜索；原生组件维护并去重基线。原生 Session 管理连续历史，PAO 每轮只发送当前消息与必要的项目、授权引用和显式引用；Thread 仅首轮自动带根消息，此处替代 D31 的 DSH 历史补入方式。AGENTS.md 只提供工作指令，不授予权限；DSH 使用实际授权工具，Local Text 保持无工具限制，固定服务沿用业务逻辑。工具白名单与三种权限配置不变。桥接依赖、实际两轮与兼容边界见 [专项验收](../../reports/dsh-agents-md/acceptance.md)。
+
 **D31 · Chat Thread 对话分支** 保留迁移 080 的分支表和引用字段。`thread_id` 决定时间线，`reply_to_message_id` 表达显式消息引用。`scope=main` 与分支分页分别读取，组合视图继续兼容旧客户端。根消息摘要从已持久化的分支回复计算。DSH 按分支与接收 Bot 固定 Session、工作目录及 Profile，既有 Bot 工作区的单轮归档与复用偏好继续适用于主会话。Thread 延续原生轮次，按预算补入同分支尚未由该 Session 处理的历史。链接、面板开关和刷新只读，失败重试复用原消息，结果待核验时保留原 Session 并禁止重放。[专项验收](../../reports/phase-1-bot-chat/thread-acceptance.md)
 
 **D30 · Bot Studio 资料入口** 显示名和头像从页头写入 Profile 草稿，发布后用于已发布 Bot。简介和标签以生效角色卡的开场与标签为源，兼容字段从卡片投影。稳定标识在创建或复制 Bot 时设置，各张角色卡自动显示同一个禁用值。头像引用随 Profile Version 固定，图片按 Bot 隔离存储于本地。[验收记录](../../reports/bot-profile/acceptance.md#bot-资料入口)

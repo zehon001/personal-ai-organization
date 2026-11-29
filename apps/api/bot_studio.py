@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, StrictBool, model_validator
 
-from . import chat_registry, core, db, dsh_agent, profile_avatars
+from . import chat_registry, core, db, dsh_agent, profile_avatars, profile_instructions
 from . import models as m
 from .profile_schema import (
     SERVICE_BOTS,
@@ -637,6 +637,7 @@ def append_version(
             bot["id"],
         ),
     ).fetchone()
+    profile_instructions.published(bot, version)
     conn.execute(
         """UPDATE bots SET current_profile_version_id=%s,display_name=%s,description=%s,updated_at=now(),
            lifecycle=CASE WHEN lifecycle IN ('draft','configured') THEN 'active' ELSE lifecycle END WHERE id=%s""",
