@@ -1,6 +1,6 @@
 # DSH AGENTS.md 指令专项验收
 
-2026-11-29，Asia/Shanghai。PAO 分支 `codex/dsh-agents-md`，从 `440f9ab` 继续，包含 `codex/bot-profile-role-card-norms` 的全部提交。没有合并 main。
+2026-11-29，Asia/Shanghai。PAO 实现提交 `2916b23` 原位于 `codex/dsh-agents-md`，从 `440f9ab` 继续，包含 `codex/bot-profile-role-card-norms` 的全部提交。经 Owner 后续明确要求，PAO 和配套桥接的全部工作分支已合入并推送至各自 `main`，本地及远端仅保留 `main`。
 
 ## 交付结果
 
@@ -20,7 +20,7 @@ PAO 的持久消息、事件、审计、Session 绑定、权限同步及派发�
 - `projectRootMarkers: []`、`instructionFileCandidates: ['AGENTS.md']`、`localInstructionFileCandidates: []` 将工作区发现限制到实际 cwd，不向 PAO 仓库父目录搜寻指令。本机 DSH/Agent 全局指令文件不存在；实际基线只有 cwd 的 `AGENTS.md`，不包含 PAO 根目录开发指令或未启用卡。
 - 原生指令加载预算为 1 MiB；PAO 发布文件超过 1,000,000 字节时明确拒绝，预留原生包装空间。
 
-配套桥接修改在 `/Users/azusako/Project/AITools/dsh-plugins` 的独立分支 `codex/pao-agents-md`，提交 `74fe062`，基于原有 `7d53fdd`。已应用到本机已安装的桥接源码并重启 DSH，未推送。PAO 中保留了可复核的 [7 行最小补丁](../../scripts/dsh-desktop-bridge/scoped-agents-md.patch)。三种权限预设、工具白名单、Sandbox 和 PAO Policy 均未改变；当前桥接仍为空工具集。
+配套桥接修改在 `/Users/azusako/Project/AITools/dsh-plugins`，提交 `74fe062`，基于原有 `7d53fdd`，现已合入并推送至 `main`。已应用到本机已安装的桥接源码并重启 DSH。PAO 中保留了可复核的 [7 行最小补丁](../../scripts/dsh-desktop-bridge/scoped-agents-md.patch)。三种权限预设、工具白名单、Sandbox 和 PAO Policy 均未改变；当前桥接仍为空工具集。
 
 AGENTS.md 是工作说明，不能授权。文件不再给 DSH 一刀切的禁止工具提示；DSH 只能使用实际 Session 允许的工具。Local Text 独立保留“不能调用工具、访问未提供的数据或声称已执行操作”的文本生成限制。Deterministic Service 沿用业务路由与执行逻辑。
 

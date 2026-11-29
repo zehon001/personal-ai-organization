@@ -60,7 +60,7 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 
 ## DSHAgent 和插件
 
-在现有 `dsh-agent-bridge` 中启用专用会话的 Unix socket。使用支持 DSH 权限预设、工作区登记和原生指令文件加载的版本，本地联调使用独立分支 `codex/pao-agents-md` 的提交 `74fe062`（未推送）。基于 `7d53fdd` 的安装可应用仓库中的 [最小补丁](scripts/dsh-desktop-bridge/scoped-agents-md.patch)，使 `pao-chat` 挂载 DSH 原生 `agent-instructions`。桌面 profile 的 `cordis.patch.yml` 需要四个设置，路径使用本项目的绝对路径。保存后重启桌面 DSH。桥接的源码和配置说明见 [dsh-plugins](https://github.com/zehon001/dsh-plugins)。
+在现有 `dsh-agent-bridge` 中启用专用会话的 Unix socket。使用支持 DSH 权限预设、工作区登记和原生指令文件加载的版本，本地联调使用已合入并推送至桥接仓库 `main` 的提交 `74fe062`。基于 `7d53fdd` 的安装可应用仓库中的 [最小补丁](scripts/dsh-desktop-bridge/scoped-agents-md.patch)，使 `pao-chat` 挂载 DSH 原生 `agent-instructions`。桌面 profile 的 `cordis.patch.yml` 需要四个设置，路径使用本项目的绝对路径。保存后重启桌面 DSH。桥接的源码和配置说明见 [dsh-plugins](https://github.com/zehon001/dsh-plugins)。
 
 ```yaml
 - id: dsh-agent-bridge
