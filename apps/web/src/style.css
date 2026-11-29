@@ -673,6 +673,14 @@ main {
   height: 34px;
   border-radius: 9px;
 }
+.avatar:has(img) {
+  overflow: hidden;
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .node-mark {
   width: 28px;
   height: 28px;

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Version } from "../src/bot-profile";
+import type { Values } from "../src/studio-fields";
 
 const bot = {
   id: "profile-fixture",
@@ -304,6 +305,7 @@ test("新建 Bot 的向导提交可切换的角色卡草稿", async ({ page }) =
   await page.goto("/#/bots/new/studio");
   await page.getByLabel("显示名称").fill(bot.display_name);
   await page.getByLabel("稳定标识").fill(bot.slug);
+  await expect(page.getByLabel("简介", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "下一步" }).click();
   await page.getByLabel("开场").fill("负责检查发布记录。");
   await page.getByRole("button", { name: "下一步" }).click();
@@ -319,7 +321,6 @@ test("新建 Bot 的向导提交可切换的角色卡草稿", async ({ page }) =
         identity: {
           slug: bot.slug,
           display_name: bot.display_name,
-          description: "",
         },
         active_card_id: "default",
         cards: [
@@ -336,5 +337,160 @@ test("新建 Bot 的向导提交可切换的角色卡草稿", async ({ page }) =
   });
   await expect(
     page.getByRole("region", { name: "角色卡", exact: true }),
+  ).toBeVisible();
+});
+
+test("在页头编辑名字和头像，稳定标识随角色卡草稿保存并在首发后固定", async ({
+  page,
+}) => {
+  const assetId = "avatar-" + "a".repeat(64);
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOI7vkPAAMsAefO18POAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  let draft = {
+    profile: original as Values,
+    revision: 1,
+    dirty: false,
+    base_published_version_id: null as string | null,
+  };
+  const versions: Version[] = [];
+  const saves: { expected_revision: number; profile: Values }[] = [];
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice("/api/v1".length);
+    switch (path) {
+      case `/bots/${bot.id}`:
+        return route.fulfill({
+          json: {
+            ...bot,
+            lifecycle: versions.length ? "active" : "draft",
+            current_profile_version_id: draft.base_published_version_id,
+          },
+        });
+      case `${profilePath}/draft`:
+        if (request.method() === "PUT") {
+          const body = request.postDataJSON();
+          saves.push(body);
+          draft = {
+            ...draft,
+            profile: body.profile,
+            revision: draft.revision + 1,
+            dirty: true,
+          };
+        }
+        return route.fulfill({ json: draft });
+      case `${profilePath}/avatar`:
+        expect(request.method()).toBe("POST");
+        expect(request.headers()["content-type"]).toMatch(
+          /^multipart\/form-data;/,
+        );
+        expect(request.postDataBuffer()?.includes(png)).toBe(true);
+        return route.fulfill({
+          status: 201,
+          json: { avatar_asset_id: assetId },
+        });
+      case `${profilePath}/avatar/${assetId}`:
+        return route.fulfill({ contentType: "image/png", body: png });
+      case `${profilePath}/versions`:
+        return route.fulfill({ json: versions });
+      case `${profilePath}/publish`: {
+        expect(request.postDataJSON().expected_revision).toBe(draft.revision);
+        const version = {
+          id: "profile-v1",
+          version_number: 1,
+          status: "published",
+          profile: draft.profile,
+          change_reason: "确认身份资料",
+          created_at: "2026-11-29T00:00:00Z",
+        };
+        versions.push(version);
+        draft = {
+          ...draft,
+          base_published_version_id: version.id,
+          dirty: false,
+        };
+        return route.fulfill({ json: version });
+      }
+      default:
+        return route.fulfill({ json: [] });
+    }
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/#/bots/${bot.id}/studio?section=role_card`);
+  await expect(page.getByRole("button", { name: "编辑 Bot 资料" })).toHaveCount(
+    0,
+  );
+  const name = page.getByRole("textbox", { name: "显示名称" });
+  const rename = page.getByRole("button", { name: "修改名字" });
+  await rename.click();
+  await name.fill("   ");
+  await name.press("Enter");
+  await expect(page.getByText("名字不能为空", { exact: true })).toBeVisible();
+  await name.press("Escape");
+  await expect(
+    page.getByRole("heading", { name: bot.display_name }),
+  ).toBeVisible();
+  await rename.click();
+  await name.fill("更新后的 Bot 名称");
+  await name.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "更新后的 Bot 名称" }),
+  ).toBeVisible();
+
+  const avatar = page.getByRole("button", { name: "更换头像" });
+  await avatar.hover();
+  await expect(avatar.locator(".studio-avatar-overlay")).toHaveCSS(
+    "opacity",
+    "1",
+  );
+  await page
+    .locator("[data-profile-avatar-input]")
+    .setInputFiles({ name: "avatar.png", mimeType: "image/png", buffer: png });
+  await expect(avatar.locator("img")).toHaveAttribute(
+    "src",
+    `/api/v1${profilePath}/avatar/${assetId}`,
+  );
+  await expect(
+    page.getByText("头像已应用到草稿", { exact: true }),
+  ).toBeVisible();
+  const slug = page.getByRole("textbox", { name: "稳定标识" });
+  await expect(
+    page.locator(".studio-role-meta .studio-field > label"),
+  ).toHaveText(["名字", "标签", "稳定标识"]);
+  await slug.fill("profile-fixture-next");
+  await page.getByRole("button", { name: "保存本分区" }).click();
+  await expect(page.getByText("已保存本分区", { exact: true })).toBeVisible();
+  expect(saves[0]).toMatchObject({
+    expected_revision: 1,
+    profile: {
+      role_card: {
+        ...original.role_card,
+        identity: {
+          slug: "profile-fixture-next",
+          display_name: "更新后的 Bot 名称",
+          avatar_asset_id: assetId,
+        },
+      },
+    },
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "更新后的 Bot 名称" }),
+  ).toBeVisible();
+  await expect(slug).toHaveValue("profile-fixture-next");
+  await expect(avatar.locator("img")).toBeVisible();
+  await page.getByRole("button", { name: "发布", exact: true }).click();
+  await page.getByLabel("变更理由").fill("确认身份资料");
+  await page.getByRole("button", { name: "确认发布" }).click();
+  await expect(page.getByText("已发布 v1", { exact: true })).toBeVisible();
+  await expect(slug).toHaveJSProperty("readOnly", true);
+  await expect(
+    page.getByText("首次发布后固定。", { exact: true }),
   ).toBeVisible();
 });

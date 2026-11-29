@@ -7,10 +7,11 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import HTTPException
+from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, StrictBool, model_validator
 
-from . import chat_registry, core, db, dsh_agent
+from . import chat_registry, core, db, dsh_agent, profile_avatars
 from . import models as m
 from .profile_schema import (
     SERVICE_BOTS,
@@ -27,6 +28,7 @@ from .profile_schema import (
     profile_for,
     read_saved_profile,
     schema_issues,
+    set_role_lead,
     to_legacy,
     with_dsh_model,
 )
@@ -80,6 +82,56 @@ def current(conn, bot):
     return core.row(conn, "bot_profile_versions", version) if version else None
 
 
+def registry_metadata(profile):
+    return {
+        "display_name": profile.identity.display_name,
+        "description": profile.identity.description,
+        "tags": profile.identity.tags,
+        "avatar_asset_id": profile.identity.avatar_asset_id,
+    }
+
+
+def registry(conn, bot_id=None):
+    rows = conn.execute(
+        """SELECT b.*,v.profile_schema_version,v.profile,v.legacy_profile,d.profile AS draft_profile
+           FROM bots b
+           LEFT JOIN bot_profile_versions v ON v.id=b.current_profile_version_id
+           LEFT JOIN profile_drafts d ON d.bot_id=b.id
+           WHERE (%s::uuid IS NULL OR b.id=%s)
+           ORDER BY b.created_at,b.display_name""",
+        (bot_id, bot_id),
+    ).fetchall()
+    bots = []
+    for row in rows:
+        profile = None
+        if row["profile"] is not None:
+            profile = profile_for(row, row)
+        elif row["draft_profile"] is not None:
+            profile = read_saved_profile(row["draft_profile"])
+        public = {
+            key: value
+            for key, value in row.items()
+            if key
+            not in {
+                "profile_schema_version",
+                "profile",
+                "legacy_profile",
+                "draft_profile",
+            }
+        }
+        if profile is not None:
+            public.update(registry_metadata(profile))
+        bots.append(public)
+    return bots
+
+
+def registry_bot(conn, bot_id):
+    matches = registry(conn, bot_id)
+    if not matches:
+        raise HTTPException(404, "资源不存在")
+    return matches[0]
+
+
 def draft(conn, bot):
     saved = conn.execute(
         "SELECT * FROM profile_drafts WHERE bot_id=%s", (bot["id"],)
@@ -116,6 +168,7 @@ def editable(bot):
 
 
 def put_draft(conn, bot_id, base, revision, value, *, dirty=True):
+    value.role_card.sync_identity()
     return conn.execute(
         """INSERT INTO profile_drafts(bot_id,base_published_version_id,revision,profile,dirty)
            VALUES(%s,%s,%s,%s,%s) ON CONFLICT(bot_id) DO UPDATE
@@ -129,6 +182,7 @@ def put_draft(conn, bot_id, base, revision, value, *, dirty=True):
 def create(conn, slug, value, reason, source=None):
     from apps.extensions.assets import inspect_content
 
+    value.role_card.sync_identity()
     value = with_dsh_model(value)
     inspect_content(value.model_dump(mode="json"))
     if value.identity.slug != slug:
@@ -151,13 +205,15 @@ def create(conn, slug, value, reason, source=None):
         bot["id"],
         payload={"reason": reason, "copied_from": source},
     )
-    return bot
+    return {**bot, **registry_metadata(value)}
 
 
 def new_bot(conn, body):
     value = body.profile
     if isinstance(value, m.Profile):
         value = from_legacy(body.slug, value.model_dump(mode="json"))
+    elif not value._legacy_prompt_sections and value.identity.avatar_asset_id:
+        raise HTTPException(422, "请先创建成员，再上传头像")
     require_danger_confirmation(value, body.confirm_danger_full_access)
     return create(conn, body.slug, value, body.change_reason)
 
@@ -217,7 +273,7 @@ def change_lifecycle(conn, bot, body):
             "from": bot["lifecycle"],
         },
     )
-    return changed
+    return registry_bot(conn, changed["id"])
 
 
 class EditMetadata(m.Input):
@@ -336,15 +392,50 @@ def save_draft(conn, bot, expected, value, *, confirm_danger_full_access=False):
     saved = check_revision(conn, bot, expected)
     previous = BotProfile.model_validate(saved["profile"])
     require_danger_confirmation(value, confirm_danger_full_access, previous)
-    if value.identity.slug != bot["slug"]:
-        raise HTTPException(422, "成员 slug 创建后不可修改")
+    can_rename = (
+        bot["lifecycle"] == "draft" and bot["current_profile_version_id"] is None
+    )
+    if not can_rename and value.identity.slug != bot["slug"]:
+        raise HTTPException(422, "成员首次发布后不可修改稳定标识")
     if value._legacy_prompt_sections:
         merge_split_profile(value, **value._legacy_prompt_sections, previous=previous)
+    value.role_card.sync_identity()
+    avatar = value.identity.avatar_asset_id
+    if (
+        avatar
+        and (
+            profile_avatars.managed(avatar)
+            or avatar != previous.identity.avatar_asset_id
+        )
+        and not profile_avatars.present(bot["id"], avatar)
+    ):
+        raise HTTPException(
+            422,
+            [{"path": profile_avatars.FIELD, "message": "请选择此成员上传的头像"}],
+        )
     value = with_dsh_model(value)
     serialized = value.model_dump(mode="json")
     inspect_content(serialized)
     if issues := schema_issues(serialized):
         raise HTTPException(422, issues)
+    if can_rename and (
+        value.identity.slug != bot["slug"]
+        or value.identity.display_name != bot["display_name"]
+        or value.identity.description != bot["description"]
+    ):
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "UPDATE bots SET slug=%s,display_name=%s,description=%s,updated_at=now() WHERE id=%s",
+                    (
+                        value.identity.slug,
+                        value.identity.display_name,
+                        value.identity.description,
+                        bot["id"],
+                    ),
+                )
+        except UniqueViolation:
+            raise HTTPException(409, "成员标识已存在") from None
     return put_draft(
         conn, bot["id"], saved["base_published_version_id"], expected + 1, value
     )
@@ -353,13 +444,10 @@ def save_draft(conn, bot, expected, value, *, confirm_danger_full_access=False):
 def metadata(conn, bot, body):
     saved = check_revision(conn, bot, body.expected_revision)
     value = BotProfile.model_validate(saved["profile"])
-    value.role_card.identity = value.identity.model_copy(
-        update={
-            key: val
-            for key, val in body.model_dump(exclude_none=True).items()
-            if key != "expected_revision"
-        }
-    )
+    if body.display_name is not None:
+        value.identity.display_name = body.display_name
+    if body.description is not None:
+        set_role_lead(value, body.description)
     return save_draft(conn, bot, body.expected_revision, value)
 
 
@@ -516,16 +604,22 @@ def validate(conn, bot, value, revision):
         )
     if value.notifications.events or value.notifications.quiet_hours:
         issue("notifications", "当前保存通知偏好，事件投递未接入", warning=True)
-    for path, section in (
-        ("role_card.identity", value.identity),
-        ("appearance", value.appearance),
-    ):
-        if section.avatar_asset_id:
+    avatar = value.identity.avatar_asset_id
+    if avatar:
+        if not profile_avatars.managed(avatar):
             issue(
-                f"{path}.avatar_asset_id",
-                "头像资产引用仅保存，当前使用主题头像",
+                profile_avatars.FIELD,
+                "历史头像引用无法读取，当前使用主题头像",
                 warning=True,
             )
+        elif not profile_avatars.present(bot["id"], avatar):
+            issue(profile_avatars.FIELD, "头像不存在或文件校验失败")
+    if value.appearance.avatar_asset_id:
+        issue(
+            "appearance.avatar_asset_id",
+            "头像资产引用仅保存，当前使用主题头像",
+            warning=True,
+        )
     return {
         "revision": revision,
         "status": "rejected" if errors else "valid",
@@ -537,6 +631,7 @@ def validate(conn, bot, value, revision):
 def append_version(
     conn, bot, value, reason, *, legacy=None, restored=None, confirm_danger=False
 ):
+    value.role_card.sync_identity()
     version = conn.execute(
         """INSERT INTO bot_profile_versions(bot_id,version_number,profile_schema_version,profile,
                     legacy_profile,change_reason,created_by,restored_from_id)

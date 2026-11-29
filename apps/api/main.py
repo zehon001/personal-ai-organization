@@ -40,6 +40,7 @@ from . import (
     gates,
     managed_workspaces,
     plugins,
+    profile_avatars,
     profile_polish,
 )
 from . import bot_studio as studio
@@ -399,9 +400,7 @@ def project_workspace_artifacts(project_id: str, conn: Conn):
 
 @router.get("/bots", response_model=list[m.Bot])
 def bots(conn: Conn):
-    return conn.execute(
-        "SELECT * FROM bots ORDER BY created_at,display_name"
-    ).fetchall()
+    return studio.registry(conn)
 
 
 @router.get("/bots/mention-picker", response_model=list[m.Recipient])
@@ -413,12 +412,43 @@ def mention_picker(conversation_id: UUID, conn: Conn, thread_id: UUID | None = N
 
 @router.get("/bots/{bot_id}", response_model=m.Bot)
 def bot(bot_id: UUID, conn: Conn):
-    return core.row(conn, "bots", bot_id)
+    return studio.registry_bot(conn, bot_id)
 
 
 @router.patch("/bots/{bot_id}", response_model=studio.DraftView)
 def bot_metadata(bot_id: UUID, body: studio.EditMetadata, conn: Conn):
     return studio.metadata(conn, core.row(conn, "bots", bot_id, lock=True), body)
+
+
+@router.post(
+    "/bots/{bot_id}/profile/avatar",
+    status_code=201,
+    response_model=profile_avatars.AvatarUpload,
+    max_body_size=profile_avatars.MAX_BYTES + 65536,
+)
+def upload_profile_avatar(
+    bot_id: UUID, conn: Conn, file: Annotated[UploadFile, File()]
+):
+    studio.editable(core.row(conn, "bots", bot_id))
+    source = file.file.read(profile_avatars.byte_limit() + 1)
+    return profile_avatars.store(bot_id, source, file.content_type)
+
+
+@router.get(
+    "/bots/{bot_id}/profile/avatar/{asset_id}",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "该成员的头像 PNG",
+            "content": {
+                "image/png": {"schema": {"type": "string", "format": "binary"}}
+            },
+        }
+    },
+)
+def profile_avatar(bot_id: UUID, asset_id: str, conn: Conn):
+    core.row(conn, "bots", bot_id)
+    return profile_avatars.download(bot_id, asset_id)
 
 
 @router.get(
@@ -911,7 +941,11 @@ def profile_diff(
     bot = core.row(conn, "bots", bot_id)
     a = studio.profile_for(bot, studio.lookup_version(conn, bot, left))
     b = studio.profile_for(bot, studio.lookup_version(conn, bot, right))
-    return studio.diff(a.model_dump(mode="json"), b.model_dump(mode="json"))
+    derived = {"role_card": {"identity": {"description", "tags"}}}
+    return studio.diff(
+        a.model_dump(mode="json", exclude=derived),
+        b.model_dump(mode="json", exclude=derived),
+    )
 
 
 @router.post("/bots/{bot_id}/lifecycle", response_model=m.Bot)

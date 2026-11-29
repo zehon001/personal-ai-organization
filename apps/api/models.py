@@ -84,6 +84,8 @@ class Bot(BaseModel):
     slug: str
     display_name: str
     description: str
+    tags: list[str] = Field(default_factory=list)
+    avatar_asset_id: str | None = None
     lifecycle: Life
     current_profile_version_id: UUID | None
     created_at: datetime

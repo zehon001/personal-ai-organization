@@ -25,7 +25,6 @@ Slug = Annotated[
 Name = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)
 ]
-Description = Annotated[str, StringConstraints(max_length=160)]
 Ref = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
 ]
@@ -55,7 +54,7 @@ class Section(legacy.Input):
 class Identity(Section):
     display_name: Name
     slug: Slug
-    description: Description = ""
+    description: str = ""
     avatar_asset_id: Ref | None = None
     tags: Refs = Field(default_factory=list)
     language: Ref = "zh-CN"
@@ -127,6 +126,15 @@ class RoleCards(Section):
             (card for card in self.cards if card.id == self.active_card_id), None
         )
 
+    def sync_identity(self):
+        active = self.active_card
+        self.identity = self.identity.model_copy(
+            update={
+                "description": active.lead if active else "",
+                "tags": list(active.tags) if active else [],
+            }
+        )
+
     @model_validator(mode="after")
     def validate_cards(self):
         card_ids = {card.id for card in self.cards}
@@ -136,6 +144,7 @@ class RoleCards(Section):
             not self.cards and self.active_card_id is not None
         ):
             raise ValueError("当前角色卡必须指向已有角色卡")
+        self.sync_identity()
         return self
 
 
@@ -438,6 +447,18 @@ def default_role_card(identity):
     )
 
 
+def set_role_lead(profile: BotProfile, lead: str):
+    group = profile.role_card
+    active = group.active_card
+    if active:
+        active.lead = lead
+    elif lead:
+        active = default_role_card({"description": lead})
+        group.cards.append(active)
+        group.active_card_id = active.id
+    group.sync_identity()
+
+
 def legacy_text(value):
     if isinstance(value, list):
         return "\n".join("- " + item.replace("\n", "\n  ") for item in value)
@@ -549,11 +570,19 @@ def merge_split_profile(profile, role, persona, previous=None):
     values = split_legacy_fields(role, persona)
     prior = {}
     if previous:
+        identity = profile.identity
         profile.role_card = previous.role_card.model_copy(
-            deep=True, update={"identity": profile.identity}
+            deep=True, update={"identity": identity}
         )
         profile.behavior_norms = previous.behavior_norms.model_copy(deep=True)
         if previous._legacy_prompt_sections:
+            if identity.description != previous.identity.description:
+                set_role_lead(profile, identity.description)
+            if (
+                identity.tags != previous.identity.tags
+                and profile.role_card.active_card
+            ):
+                profile.role_card.active_card.tags = identity.tags
             prior = split_legacy_fields(**previous._legacy_prompt_sections)
         else:
             prior = {
@@ -562,6 +591,7 @@ def merge_split_profile(profile, role, persona, previous=None):
             }
     write_legacy_role_text(profile, values, prior)
     write_legacy_text(profile.behavior_norms, NORMS_TEXT_GROUPS, values, prior)
+    profile.role_card.sync_identity()
 
 
 def seed_expertise(profile, expertise, prior=None):
@@ -593,7 +623,6 @@ def from_legacy(slug, raw, *, seed=None, projects=None, base=None, prior=None):
                 identity=Identity(
                     slug=slug,
                     display_name=details["display_name"][:40],
-                    description=details["description"][:160],
                 ),
                 active_card_id="default",
                 cards=[default_role_card(details)],
@@ -604,7 +633,7 @@ def from_legacy(slug, raw, *, seed=None, projects=None, base=None, prior=None):
     if details["display_name"] != prior_identity.get("display_name"):
         profile.identity.display_name = details["display_name"][:40]
     if details["description"] != prior_identity.get("description"):
-        profile.identity.description = details["description"][:160]
+        set_role_lead(profile, details["description"])
     if details.get("avatar") != prior_identity.get("avatar"):
         profile.identity.avatar_asset_id = details.get("avatar") or None
     language = raw.get("reporting", {}).get("language")
@@ -634,6 +663,7 @@ def from_legacy(slug, raw, *, seed=None, projects=None, base=None, prior=None):
         profile.runtime = Runtime(response_mode="hybrid")
     elif not base and seed in SERVICE_BOTS:
         profile.runtime = Runtime(response_mode="deterministic_service")
+    profile.role_card.sync_identity()
     return with_dsh_model(profile)
 
 
@@ -713,7 +743,9 @@ def to_legacy(bot, version):
     return {
         "identity": {
             "display_name": p.identity.display_name,
-            "description": p.identity.description or p.identity.display_name,
+            "description": (p.identity.description.strip() or p.identity.display_name)[
+                :12000
+            ],
             "avatar": p.identity.avatar_asset_id,
         },
         "role": role,

@@ -4,6 +4,8 @@ export interface LocalBot {
   slug: string;
   display_name: string;
   description: string;
+  tags?: string[];
+  avatar_asset_id?: string | null;
   lifecycle: string;
   current_profile_version_id: string | null;
 }

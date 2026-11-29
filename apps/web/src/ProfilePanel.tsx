@@ -3,8 +3,9 @@ import {
   asList,
   asValues,
   lifeNames,
-  profileActiveRole,
+  profileRoleDescription,
   profileRoleSections,
+  profileRoleTags,
   type Version,
 } from "./bot-profile";
 import RichText from "./RichText";
@@ -14,8 +15,8 @@ export default function ProfilePanel({ bot }: { bot: LocalBot }) {
   const path = "bots/" + bot.id + "/profile";
   const data = useData<Version>(bot.current_profile_version_id ? path : "");
   const profile = data.data?.profile;
-  const role = profileActiveRole(profile);
   const sections = profileRoleSections(profile);
+  const tags = profile ? profileRoleTags(profile) : (bot.tags ?? []);
   const permissions = asValues(profile?.permissions);
   return (
     <div className="article-grid">
@@ -27,7 +28,7 @@ export default function ProfilePanel({ bot }: { bot: LocalBot }) {
               {bot.slug}
             </div>
             <h2>角色卡</h2>
-            <RichText text={String(role.lead || bot.description)} />
+            <RichText text={profileRoleDescription(profile, bot.description)} />
             {sections.map(({ id, title, text }) => (
               <div key={String(id)}>
                 {title && <h3>{String(title)}</h3>}
@@ -55,6 +56,7 @@ export default function ProfilePanel({ bot }: { bot: LocalBot }) {
         <Section title="成员上下文" />
         <dl>
           <Info label="状态">{lifeNames[bot.lifecycle]}</Info>
+          {!!tags.length && <Info label="标签">{tags.join("、")}</Info>}
           <Info label="项目">
             {asList(permissions.project_allowlist).join("、") || "无"}
           </Info>

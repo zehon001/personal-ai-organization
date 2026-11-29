@@ -33,3 +33,21 @@ export function profileActiveRole(profile?: Values) {
 }
 export const profileRoleSections = (profile?: Values) =>
   asList(profileActiveRole(profile).sections).map(asValues);
+
+export const profileRoleDescription = (profile?: Values, fallback = "") =>
+  String(
+    profileActiveRole(profile).lead ??
+      profileIdentity(profile).description ??
+      fallback,
+  );
+
+export const profileRoleTags = (profile?: Values) =>
+  asList(profileActiveRole(profile).tags ?? profileIdentity(profile).tags).map(
+    String,
+  );
+
+export function profileAvatarSrc(botId: string, asset: Value | undefined) {
+  if (typeof asset !== "string" || !/^avatar-[a-f0-9]{64}$/.test(asset))
+    return undefined;
+  return `/api/v1/bots/${encodeURIComponent(botId)}/profile/avatar/${asset}`;
+}

@@ -37,7 +37,7 @@ def invalid(message):
     return HTTPException(422, [{"path": "file", "message": message}])
 
 
-def normalize(source, mime):
+def normalize(source, mime, *, output_mime=None, thumbnail=None):
     if mime not in FORMATS:
         raise invalid("请选择 PNG、JPEG 或 WebP 图片")
     if not source or len(source) > byte_limit():
@@ -54,11 +54,14 @@ def normalize(source, mime):
             original.verify()
         with Image.open(io.BytesIO(source), formats=[FORMATS[mime]]) as original:
             oriented = ImageOps.exif_transpose(original)
-            clean = oriented.convert("RGB" if mime == "image/jpeg" else "RGBA")
+            target = output_mime or mime
+            clean = oriented.convert("RGB" if target == "image/jpeg" else "RGBA")
+            if thumbnail is not None:
+                clean.thumbnail(thumbnail, Image.Resampling.LANCZOS)
             width, height = clean.size
             clean.info.clear()
             output = io.BytesIO()
-            clean.save(output, format=FORMATS[mime])
+            clean.save(output, format=FORMATS[target])
     except (
         UnidentifiedImageError,
         Image.DecompressionBombError,
@@ -126,9 +129,13 @@ def data_for(conn, image_id):
 
 def download(conn, image_id):
     item = data_for(conn, image_id)
+    return image_response(item["bytes"], item["mime_type"])
+
+
+def image_response(data, media_type):
     return Response(
-        item["bytes"],
-        media_type=item["mime_type"],
+        data,
+        media_type=media_type,
         headers={
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",

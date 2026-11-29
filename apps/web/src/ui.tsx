@@ -7,14 +7,23 @@ import {
   LockKeyhole,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { href, type Bot } from "./data";
 
 export function Avatar({ bot, size = "" }: { bot: Bot; size?: string }) {
   const Icon = bot.icon;
+  const [failedSrc, setFailedSrc] = useState<string>();
   return (
     <span className={"avatar " + bot.color + " " + size} aria-hidden="true">
-      <Icon size={19} />
+      {bot.avatarSrc && bot.avatarSrc !== failedSrc ? (
+        <img
+          src={bot.avatarSrc}
+          alt=""
+          onError={() => setFailedSrc(bot.avatarSrc)}
+        />
+      ) : (
+        <Icon size={19} />
+      )}
     </span>
   );
 }

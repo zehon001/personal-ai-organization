@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ChangeEvent,
   type FormEvent,
   type RefObject,
 } from "react";
@@ -13,6 +14,7 @@ import {
   Component,
   FlaskConical,
   IdCard,
+  LoaderCircle,
   Pencil,
   PanelRightClose,
   Plus,
@@ -50,6 +52,7 @@ import {
   asList,
   asValues,
   lifeNames,
+  profileAvatarSrc,
   profileIdentity,
   type Version,
 } from "./bot-profile";
@@ -93,15 +96,7 @@ const sectionGroups = [
 const requiredCards = {
   context: ["system_instruction", "context_sections"],
 } as Record<string, string[] | undefined>;
-const identityFields: FieldSpec[] = [
-  { key: "display_name", label: "显示名称" },
-  { key: "slug", label: "稳定标识", readonly: true },
-  { key: "description", label: "简介", kind: "multiline" },
-  { key: "tags", label: "Bot 标签", kind: "lines" },
-  { key: "language", label: "语言" },
-  { key: "timezone", label: "时区", kind: "nullable" },
-  { key: "avatar_asset_id", label: "头像资产引用", kind: "nullable" },
-];
+const avatarImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const reasoningNames: Record<string, string> = {
   off: "关闭",
   minimal: "最低",
@@ -530,9 +525,13 @@ function StudioEditor({
   } | null>(null);
   const [openedCards, setOpenedCards] = useState<string[]>([]);
   const [cardError, setCardError] = useState("");
-  const [identityDraft, setIdentityDraft] = useState<Values>({});
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [nameError, setNameError] = useState("");
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [failedAvatar, setFailedAvatar] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
-  const identityDialog = useRef<HTMLDialogElement>(null);
+  const avatarInput = useRef<HTMLInputElement>(null);
+  const renameButton = useRef<HTMLButtonElement>(null);
   const subnav = useRef<HTMLElement>(null);
   const lastSection = useRef(new Map<string, string>());
   const receipts = useRef(new Map<string, string>());
@@ -574,6 +573,11 @@ function StudioEditor({
       ? current?.profile
       : undefined) ??
     value;
+  const identity = profileIdentity(shown);
+  const displayName = String(identity.display_name ?? bot.display_name);
+  const slug = String(identity.slug ?? bot.slug);
+  const avatarSrc = profileAvatarSrc(bot.id, identity.avatar_asset_id);
+  const headerDisabled = busy || !!cardError;
   const differences = useData<Diff[]>(
     left && right
       ? base + "/diff?" + new URLSearchParams({ from: left, to: right })
@@ -712,6 +716,67 @@ function StudioEditor({
     } finally {
       setBusy(false);
     }
+  }
+
+  function editIdentity(key: string, next: string) {
+    setValue((previous) => ({
+      ...previous,
+      role_card: {
+        ...asValues(previous.role_card),
+        identity: { ...profileIdentity(previous), [key]: next },
+      },
+    }));
+    setValidation(undefined);
+    setIssues([]);
+    setError("");
+    setFeedback("");
+  }
+
+  function finishRename(apply: boolean) {
+    if (apply) {
+      const next = nameDraft?.trim();
+      if (!next) {
+        setNameError("名字不能为空");
+        return;
+      }
+      if (next !== displayName) editIdentity("display_name", next);
+    }
+    setNameDraft(null);
+    setNameError("");
+    requestAnimationFrame(() => renameButton.current?.focus());
+  }
+
+  function uploadAvatar(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file || readOnly || headerDisabled) return;
+    void action(async () => {
+      if (!avatarImageTypes.includes(file.type))
+        throw new Error("请选择 PNG、JPEG 或 WebP 图片");
+      if (file.size > 5 * 1024 * 1024) throw new Error("头像不能超过 5 MB");
+      setUploadingAvatar(true);
+      try {
+        const data = new FormData();
+        data.append("file", file);
+        const response = await fetch("/api/v1/" + base + "/avatar", {
+          method: "POST",
+          body: data,
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok || !profileAvatarSrc(bot.id, body.avatar_asset_id)) {
+          throw new Error(
+            typeof body.detail === "string" ? body.detail : "上传头像失败",
+          );
+        }
+        editIdentity("avatar_asset_id", body.avatar_asset_id);
+        setFeedback("头像已应用到草稿");
+      } finally {
+        setUploadingAvatar(false);
+        requestAnimationFrame(() =>
+          document.getElementById("studio-avatar-button")?.focus(),
+        );
+      }
+    });
   }
 
   async function save(part?: string) {
@@ -915,6 +980,12 @@ function StudioEditor({
       setCardError((reason as Error).message);
     }
   }
+  const avatarImage =
+    avatarSrc && avatarSrc !== failedAvatar ? (
+      <img src={avatarSrc} alt="" onError={() => setFailedAvatar(avatarSrc)} />
+    ) : (
+      <BotIcon size={22} aria-hidden="true" />
+    );
   return (
     <div className="studio">
       <header className="studio-header">
@@ -923,30 +994,108 @@ function StudioEditor({
           <span>返回工作区</span>
         </a>
         <span className="studio-separator" />
-        <span className="studio-mark">
-          <BotIcon size={22} />
-        </span>
-        <div className="grow">
-          <h1>
-            {String(profileIdentity(shown).display_name ?? bot.display_name)}
-          </h1>
-          <small>Bot Studio · {bot.slug}</small>
-        </div>
-        {!readOnly && (
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="编辑 Bot 资料"
-            title="编辑 Bot 资料"
-            disabled={busy || !!cardError}
-            onClick={() => {
-              setIdentityDraft(profileIdentity(value));
-              identityDialog.current?.showModal();
-            }}
-          >
-            <Pencil size={16} aria-hidden="true" />
-          </button>
+        {readOnly ? (
+          <span className="studio-mark" aria-hidden="true">
+            {avatarImage}
+          </span>
+        ) : (
+          <>
+            <button
+              type="button"
+              id="studio-avatar-button"
+              className="studio-mark studio-avatar-button"
+              aria-label="更换头像"
+              aria-busy={uploadingAvatar}
+              title="点击更换头像"
+              disabled={headerDisabled || uploadingAvatar}
+              onClick={() => avatarInput.current?.click()}
+            >
+              {avatarImage}
+              <span className="studio-avatar-overlay" aria-hidden="true">
+                {uploadingAvatar ? <LoaderCircle size={16} /> : "更换头像"}
+              </span>
+            </button>
+            <input
+              ref={avatarInput}
+              type="file"
+              hidden
+              data-profile-avatar-input
+              accept={avatarImageTypes.join(",")}
+              onChange={uploadAvatar}
+            />
+          </>
         )}
+        <div className="grow">
+          <div className="studio-hero-name">
+            {nameDraft !== null && !readOnly ? (
+              <>
+                <input
+                  className="studio-name-input"
+                  aria-label="显示名称"
+                  value={nameDraft}
+                  maxLength={40}
+                  autoFocus
+                  aria-invalid={!!nameError}
+                  aria-describedby={nameError ? "studio-name-error" : undefined}
+                  disabled={headerDisabled}
+                  onChange={(event) => {
+                    setNameDraft(event.target.value);
+                    setNameError("");
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key !== "Enter" && event.key !== "Escape") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    finishRename(event.key === "Enter");
+                  }}
+                />
+                <button
+                  type="button"
+                  className="icon-button"
+                  title="保存名字"
+                  aria-label="保存名字"
+                  disabled={headerDisabled}
+                  onClick={() => finishRename(true)}
+                >
+                  <Check size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  title="取消"
+                  aria-label="取消修改名字"
+                  onClick={() => finishRename(false)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </>
+            ) : (
+              <>
+                <h1 title={displayName}>{displayName}</h1>
+                {!readOnly && (
+                  <button
+                    ref={renameButton}
+                    type="button"
+                    className="icon-button"
+                    aria-label="修改名字"
+                    title="修改名字"
+                    disabled={headerDisabled}
+                    onClick={() => setNameDraft(displayName)}
+                  >
+                    <Pencil size={13} aria-hidden="true" />
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          {nameError && nameDraft !== null && !readOnly && (
+            <small className="field-error" id="studio-name-error" role="alert">
+              {nameError}
+            </small>
+          )}
+          <small>Bot Studio · {slug}</small>
+        </div>
         <Tag tone={life === "active" ? "jade" : "amber"}>{lifeNames[life]}</Tag>
         <button
           type="button"
@@ -1192,6 +1341,12 @@ function StudioEditor({
                 key={`${selected.id}-${view}`}
                 kind={selected.id === "role_card" ? "card" : "norms"}
                 value={partValue}
+                slug={slug}
+                slugEditable={
+                  life === "draft" &&
+                  !saved.base_published_version_id &&
+                  !bot.current_profile_version_id
+                }
                 dirty={!equals(partValue, asValues(saved.profile[selected.id]))}
                 disabled={readOnly || busy}
                 issues={allIssues}
@@ -1716,58 +1871,6 @@ function StudioEditor({
           )}
         </form>
       </dialog>
-      <dialog
-        ref={identityDialog}
-        className="studio-dialog"
-        aria-labelledby="studio-identity-title"
-      >
-        <form
-          className="stack-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setValue((previous) => ({
-              ...previous,
-              role_card: {
-                ...asValues(previous.role_card),
-                identity: identityDraft,
-              },
-            }));
-            setFeedback("");
-            setValidation(undefined);
-            identityDialog.current?.close();
-          }}
-        >
-          <div className="studio-dialog-title">
-            <h2 id="studio-identity-title">编辑 Bot 资料</h2>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="取消"
-              onClick={() => identityDialog.current?.close()}
-            >
-              <X size={18} />
-            </button>
-          </div>
-          {identityFields.map((field) => (
-            <Field
-              key={field.key}
-              spec={field}
-              path={"role_card.identity." + field.key}
-              value={identityDraft[field.key]}
-              set={(next) =>
-                setIdentityDraft((previous) => ({
-                  ...previous,
-                  [field.key]: next,
-                }))
-              }
-              issues={allIssues}
-            />
-          ))}
-          <button type="submit" className="button primary">
-            应用到草稿
-          </button>
-        </form>
-      </dialog>
     </div>
   );
 }
@@ -1779,7 +1882,6 @@ export function NewBot({ query }: { query: URLSearchParams }) {
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
-  const [description, setDescription] = useState("");
   const [lead, setLead] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -1799,7 +1901,7 @@ export function NewBot({ query }: { query: URLSearchParams }) {
             slug,
             profile: {
               role_card: {
-                identity: { slug, display_name: name, description },
+                identity: { slug, display_name: name },
                 active_card_id: "default",
                 cards: [
                   {
@@ -1894,16 +1996,6 @@ export function NewBot({ query }: { query: URLSearchParams }) {
                   onChange={(e) => setSlug(e.target.value)}
                 />
               </label>
-              {!source && (
-                <label>
-                  简介
-                  <textarea
-                    maxLength={160}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                  />
-                </label>
-              )}
             </>
           ) : step === 1 && !source ? (
             <label>
@@ -1919,10 +2011,7 @@ export function NewBot({ query }: { query: URLSearchParams }) {
           ) : (
             <>
               <h2>{name}</h2>
-              <p>
-                {slug}
-                {description && " · " + description}
-              </p>
+              <p>{slug}</p>
               <p>
                 默认无项目授权及工具 Grant。发布前可在 Studio 选择模型、Runtime
                 和项目范围。

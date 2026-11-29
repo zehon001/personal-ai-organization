@@ -2246,6 +2246,105 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/profile/avatar:
+    post:
+      summary: Upload Profile Avatar
+      operationId: upload_profile_avatar_api_v1_bots__bot_id__profile_avatar_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_upload_profile_avatar_api_v1_bots__bot_id__profile_avatar_post'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AvatarUpload'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/profile/avatar/{asset_id}:
+    get:
+      summary: Profile Avatar
+      operationId: profile_avatar_api_v1_bots__bot_id__profile_avatar__asset_id__get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: asset_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Asset Id
+      responses:
+        '200':
+          description: 该成员的头像 PNG
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/organization/agent-activity:
     get:
       summary: Agent Activity
@@ -10211,6 +10310,15 @@ components:
       - max_concurrency
       - runtime_seconds
       title: AutomationView
+    AvatarUpload:
+      properties:
+        avatar_asset_id:
+          type: string
+          title: Avatar Asset Id
+      type: object
+      required:
+      - avatar_asset_id
+      title: AvatarUpload
     Binding:
       properties:
         id:
@@ -10326,6 +10434,16 @@ components:
       - generation
       - file
       title: Body_upload_api_v1_bots__bot_id__workspace_upload_post
+    Body_upload_profile_avatar_api_v1_bots__bot_id__profile_avatar_post:
+      properties:
+        file:
+          type: string
+          contentMediaType: application/octet-stream
+          title: File
+      type: object
+      required:
+      - file
+      title: Body_upload_profile_avatar_api_v1_bots__bot_id__profile_avatar_post
     Bot:
       properties:
         id:
@@ -10341,6 +10459,16 @@ components:
         description:
           type: string
           title: Description
+        tags:
+          items:
+            type: string
+          type: array
+          title: Tags
+        avatar_asset_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Avatar Asset Id
         lifecycle:
           type: string
           enum:
@@ -17165,7 +17293,6 @@ components:
           title: Slug
         description:
           type: string
-          maxLength: 160
           title: Description
           default: ''
         avatar_asset_id:

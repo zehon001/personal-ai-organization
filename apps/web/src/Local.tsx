@@ -31,6 +31,7 @@ import {
   type EventItem,
 } from "./core-client";
 import ProfilePanel from "./ProfilePanel";
+import { profileAvatarSrc } from "./bot-profile";
 export function Pending({
   error,
   retry,
@@ -86,6 +87,7 @@ export function botDisplay(b: LocalBot) {
     name: b.display_name,
     short: b.display_name,
     icon: style?.icon ?? BotIcon,
+    avatarSrc: profileAvatarSrc(b.id, b.avatar_asset_id),
     color: style?.color ?? "slate",
     role: b.description,
     state: statusName(b.lifecycle),

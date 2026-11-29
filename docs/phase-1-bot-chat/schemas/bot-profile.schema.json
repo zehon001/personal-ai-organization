@@ -270,7 +270,6 @@
         },
         "description": {
           "default": "",
-          "maxLength": 160,
           "title": "Description",
           "type": "string"
         },

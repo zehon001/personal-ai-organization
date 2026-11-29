@@ -167,6 +167,86 @@ def make_bot(client, slug="acceptance-bot"):
     )
 
 
+def test_profile_active_card_metadata_and_unpublished_slug(client, desktop_dsh):
+    created = make_bot(client)
+    assert created.status_code == 201, created.text
+    bot = created.json()
+    path = f"bots/{bot['id']}"
+    api = "/api/v1/" + path
+    role_doc = client.get(api + "/profile/draft").json()["profile"]
+    role = role_doc["role_card"]
+    lead = "完整开场。\n" + "具体工作说明。" * 1800
+    role["cards"].append(
+        {
+            "id": "chosen",
+            "name": "新角色卡",
+            "tags": ["新标签", "发布标签"],
+            "lead": lead,
+        }
+    )
+    role["active_card_id"] = "chosen"
+    role["identity"].update(
+        slug="personal-assistant",
+        display_name="换名后的成员",
+        description="旧简介",
+        tags=["旧标签"],
+    )
+
+    def save(revision):
+        return command(
+            client,
+            path + "/profile/draft",
+            {"expected_revision": revision, "profile": role_doc},
+            method="PUT",
+        )
+
+    def publish(revision):
+        return command(
+            client,
+            path + "/profile/publish",
+            {"expected_revision": revision, "change_reason": "验收当前卡片元数据"},
+        )
+
+    assert save(1).status_code == 409
+    assert client.get(api).json()["slug"] == bot["slug"]
+    assert client.get(api + "/profile/draft").json()["revision"] == 1
+    role["identity"]["slug"] = "renamed-acceptance"
+    saved = save(1)
+    assert saved.status_code == 200, saved.text
+    identity = saved.json()["profile"]["role_card"]["identity"]
+    assert identity["description"] == lead and identity["tags"] == [
+        "新标签",
+        "发布标签",
+    ]
+    registry = client.get(api).json()
+    assert registry["slug"] == "renamed-acceptance"
+    assert registry["display_name"] == "换名后的成员"
+    assert registry["description"] == lead and registry["tags"] == identity["tags"]
+    assert registry in client.get("/api/v1/bots").json()
+    published = publish(2)
+    assert published.status_code == 200, published.text
+    assert published.json()["profile"]["role_card"]["identity"] == identity
+    with db.transaction() as conn:
+        assert bot_studio.core.row(conn, "bots", bot["id"])["description"] == lead
+    legacy = client.get(api + "/profile-versions")
+    assert legacy.status_code == 200, legacy.text
+    assert legacy.json()[0]["profile"]["identity"]["description"] == lead[:12000]
+
+    role["identity"]["slug"] = "second-rename"
+    assert save(3).status_code == 422
+    role["identity"]["slug"] = "renamed-acceptance"
+    role["active_card_id"] = "default"
+    switched = save(3)
+    assert switched.status_code == 200, switched.text
+    assert (
+        switched.json()["profile"]["role_card"]["identity"]["description"] == "验证草稿"
+    )
+    assert client.get(api).json()["description"] == lead
+    assert publish(4).status_code == 200
+    assert client.get(api).json()["description"] == "验证草稿"
+    assert client.get(api).json()["tags"] == []
+
+
 def test_old_split_profile_read_save_and_publish_preserves_history(client, desktop_dsh):
     ident = uuid5(db.OWNER, "sdk-qa")
     path = f"bots/{ident}/profile"
@@ -304,6 +384,7 @@ def test_old_split_profile_read_save_and_publish_preserves_history(client, deskt
         client, path + "/draft", {"expected_revision": 5, "profile": doc}, method="PUT"
     )
     assert response.status_code == 200, response.text
+    role["identity"]["description"] = card["lead"]
     assert response.json()["profile"] == doc
     assert client.get(api + "/draft").json()["profile"] == doc
 

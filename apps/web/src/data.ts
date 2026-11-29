@@ -51,6 +51,7 @@ export interface Bot {
   name: string;
   short: string;
   icon: LucideIcon;
+  avatarSrc?: string;
   color: string;
   role: string;
   state: string;

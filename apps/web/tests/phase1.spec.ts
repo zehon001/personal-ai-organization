@@ -35,7 +35,6 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   const name = "验收 Bot " + nonce;
   await page.getByLabel("显示名称").fill(name);
   await page.getByLabel("稳定标识").fill("phase-one-" + nonce);
-  await page.getByLabel("简介").fill("本机浏览器验收成员");
   await page.getByRole("button", { name: "下一步" }).click();
   await page
     .getByRole("textbox", { name: "开场", exact: true })

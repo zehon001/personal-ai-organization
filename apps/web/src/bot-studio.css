@@ -83,11 +83,14 @@
   line-height: 1.4;
 }
 .studio-mark {
+  position: relative;
   flex: none;
   display: grid;
   place-items: center;
-  width: 51px;
-  height: 51px;
+  width: 76px;
+  height: 76px;
+  padding: 0;
+  overflow: hidden;
   border-radius: 50%;
   border: 3px solid var(--paper);
   box-shadow: 0 0 0 2px var(--accent);
@@ -97,6 +100,60 @@
     var(--accent),
     color-mix(in srgb, var(--accent) 55%, var(--jade))
   );
+}
+.studio-mark img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.studio-avatar-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(8, 12, 24, 0.55);
+  color: #fff;
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.studio-avatar-button:is(:hover, :focus-visible, [aria-busy="true"])
+  .studio-avatar-overlay {
+  opacity: 1;
+}
+.studio-avatar-overlay svg {
+  animation: spin 1.4s linear infinite;
+}
+.studio-hero-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.studio-hero-name h1 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-name-input {
+  width: min(320px, 100%);
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: var(--control);
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 640;
+  box-shadow: 0 0 0 3px var(--studio-control-ring);
+}
+.studio-name-input:focus {
+  outline: 0;
 }
 .studio-separator {
   height: 30px;
@@ -690,6 +747,10 @@
   padding: 2px 0;
   border: 0;
 }
+.studio-role-slug-help {
+  display: block;
+  margin-top: 2px;
+}
 .studio-profile-card .studio-card-head {
   align-items: center;
   flex-wrap: wrap;
@@ -1143,8 +1204,24 @@
     padding: 0 9px;
   }
   .studio-header > a > span,
-  .studio-mark,
   .studio-separator {
+    display: none;
+  }
+  .studio-mark {
+    width: 44px;
+    height: 44px;
+    border-width: 2px;
+  }
+  .studio-avatar-overlay {
+    font-size: 9px;
+  }
+  .studio-hero-name {
+    gap: 2px;
+  }
+  .studio-name-input {
+    font-size: 16px;
+  }
+  .studio-header:has(.studio-name-input) > .tag {
     display: none;
   }
   .studio-body,
@@ -1153,6 +1230,7 @@
     position: relative;
   }
   .studio {
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
   }
   .studio .button,
@@ -1223,6 +1301,11 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .studio-avatar-overlay,
+  .studio-avatar-overlay svg {
+    transition: none;
+    animation: none;
+  }
   .studio
     :is(.button, .icon-button, .studio-groups button, .studio-nav button) {
     transition: none;

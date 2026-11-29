@@ -271,9 +271,8 @@ export const sections = [
     id: "appearance",
     name: "外观",
     english: "Appearance",
-    description: "设置头像主题、聊天显示标签和模型徽标。",
+    description: "设置主题色、聊天显示标签和模型徽标。",
     fields: [
-      f("avatar_asset_id", "头像资产引用", "nullable"),
       f("accent_color", "主题色", "choice", [
         ["blue", "蓝色"],
         ["violet", "紫色"],

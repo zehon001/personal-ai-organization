@@ -43,8 +43,11 @@ import {
 import {
   asValues,
   profileActiveRole,
+  profileAvatarSrc,
   profileIdentity,
+  profileRoleDescription,
   profileRoleSections,
+  profileRoleTags,
   type Version,
 } from "./bot-profile";
 import { href } from "./data";
@@ -131,11 +134,20 @@ export default function LocalChat({
   const role = profileRoleSections(part).find(
     ({ id, title }) => id === "responsibilities" || title === "职责与非职责",
   );
+  const tags = profileRoleTags(part);
+  const identity = profileIdentity(part);
   const botName = String(
-    asValues(part?.appearance).display_label || bot?.display_name || "",
+    asValues(part?.appearance).display_label ||
+      identity.display_name ||
+      bot?.display_name ||
+      "",
   );
   const avatar = bot && {
     ...botDisplay(bot),
+    avatarSrc: profileAvatarSrc(
+      bot.id,
+      part ? identity.avatar_asset_id : bot.avatar_asset_id,
+    ),
     color: String(
       asValues(part?.appearance).accent_color || botDisplay(bot).color,
     ),
@@ -469,14 +481,13 @@ export default function LocalChat({
               </div>
               <Avatar bot={avatar ?? botDisplay(bot)} />
               <h3>{botName}</h3>
-              <p>
-                {String(profileIdentity(part).description ?? bot.description)}
-              </p>
+              <RichText text={profileRoleDescription(part, bot.description)} />
               <dl>
                 <Info label="项目">{selected.project_id}</Info>
                 <Info label="Profile 版本">
                   {pinned.data ? "v" + pinned.data.version_number : "—"}
                 </Info>
+                {!!tags.length && <Info label="标签">{tags.join("、")}</Info>}
                 <Info label="职责">
                   <RichText
                     text={String(
