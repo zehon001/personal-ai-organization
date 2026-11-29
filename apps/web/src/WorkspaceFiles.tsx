@@ -6,7 +6,7 @@ import {
   ChevronRight,
   Download,
 } from "lucide-react";
-import { api, useData } from "./core-client";
+import { api, useData, workspaceScopeQuery } from "./core-client";
 
 type Entry = {
   name: string;
@@ -26,7 +26,7 @@ type Activity = {
   created_at: string;
 };
 export type FileScope = {
-  project_id: string;
+  project_id: string | null;
   generation: number;
   session_id?: string;
 };
@@ -54,11 +54,8 @@ export function WorkspaceFiles({
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
-  const params = new URLSearchParams({
-    project_id: scope.project_id,
-    ...(scope.session_id ? { session_id: scope.session_id } : {}),
-  });
-  const query = params.toString();
+  const query = workspaceScopeQuery(scope.project_id) +
+    (scope.session_id ? "&session_id=" + encodeURIComponent(scope.session_id) : "");
   const files = useData<Entry[]>(
     base + "/files?" + query + "&path=" + encodeURIComponent(folder),
   );
@@ -349,7 +346,8 @@ export function WorkspaceFiles({
               void run(async () => {
                 const form = new FormData();
                 form.append("file", f);
-                form.append("project_id", scope.project_id);
+                if (scope.project_id !== null)
+                  form.append("project_id", scope.project_id);
                 form.append("generation", String(scope.generation));
                 const res = await fetch("/api/v1/" + base + "/upload", {
                   method: "POST",
@@ -398,10 +396,10 @@ export function WorkspaceActivity({
   project,
 }: {
   base: string;
-  project: string;
+  project: string | null;
 }) {
   const data = useData<Activity[]>(
-    base + "/activity?project_id=" + encodeURIComponent(project),
+    base + "/activity?" + workspaceScopeQuery(project),
   );
   const actions: Record<string, string> = {
     read_text: "读取文本",

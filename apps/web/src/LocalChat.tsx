@@ -1,5 +1,10 @@
 import { ArtifactCard, type WorkspaceArtifact } from "./WorkspaceArtifacts";
-import { agentStatus, ChatAgentContext, type LinkedTask } from "./AgentPanels";
+import {
+  agentStatus,
+  ChatAgentContext,
+  useChatAgent,
+  type LinkedTask,
+} from "./AgentPanels";
 import {
   useCallback,
   useEffect,
@@ -32,7 +37,9 @@ import {
   DSH_DEFAULT_PERMISSION,
   dshPermissionNames,
   dshReady,
+  organizationScopeName,
   useData,
+  workspaceScopeQuery,
   type Conv,
   type DshSettings,
   type LocalBot,
@@ -72,6 +79,35 @@ function chatLink(id: string, options: Record<string, string> = {}) {
   return "chat/" + id + (query ? "?" + query : "");
 }
 
+const agentNotices: Record<string, [string, string]> = {
+  archived: ["Agent 会话已在 DSH 归档", "发送消息可建立新的 Agent 会话，聊天记录仍可查看。"],
+  missing: ["DSH 中找不到 Agent 会话", "发送消息可建立新的 Agent 会话，聊天记录仍可查看。"],
+  runtime_unavailable: ["DSH 暂不可用", "连接恢复后可继续聊天。"],
+  provisioning: ["正在建立 Agent 会话", "你可以先编辑消息。"],
+  unknown_outcome: ["Agent 执行结果待核验", "请先核对上一轮执行结果。"],
+  needs_reset: ["Agent 会话需要重置", "重置后将建立新的 Agent 会话。"],
+};
+
+function AgentNotice({
+  state,
+  action,
+}: {
+  state: string | null | undefined;
+  action?: ReactNode;
+}) {
+  const notice = state && agentNotices[state];
+  if (!notice) return null;
+  return (
+    <div className="notice agent-recovery">
+      <div role="status" aria-atomic="true">
+        <strong>{notice[0]}</strong>
+        <span>{notice[1]}</span>
+      </div>
+      {action}
+    </div>
+  );
+}
+
 export default function LocalChat({
   detail,
   query,
@@ -83,7 +119,7 @@ export default function LocalChat({
     reg = useData<LocalBot[]>("bots");
   const [adding, setAdding] = useState(query.has("bot")),
     [botId, setBotId] = useState(query.get("bot") ?? ""),
-    [project, setProject] = useState("dolphin"),
+    [project, setProject] = useState(""),
     [title, setTitle] = useState("");
   const dsh = useData<DshSettings>(adding ? "plugins/dsh-agent" : "");
   const [problem, setProblem] = useState(""),
@@ -97,14 +133,27 @@ export default function LocalChat({
       Number(a.status === "archived") - Number(b.status === "archived") ||
       Number(!!preview[b.id]) - Number(!!preview[a.id]),
   );
+  const memberConversation = sortedConversations.find(
+    (c) => c.bot_id === member && c.is_default && c.status === "open",
+  );
   const selected =
     conversations.data?.find((c) => c.id === detail) ??
     (!detail && member
-      ? sortedConversations.find((c) => c.bot_id === member)
+      ? memberConversation ?? sortedConversations.find((c) => c.bot_id === member)
       : !detail
         ? sortedConversations[0]
         : undefined);
   const bot = reg.data?.find((b) => b.id === (selected?.bot_id ?? member));
+  const agent = useChatAgent(adding ? undefined : selected, conversations.refresh);
+  const awaitingProvision = selected?.agent_state === "provisioning" && agent.data === null;
+  const refreshConversations = conversations.refresh;
+  useEffect(() => {
+    if (!awaitingProvision) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) refreshConversations();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [awaitingProvision, refreshConversations]);
   const threadOpen = Boolean(query.get("thread") && selected && bot);
   const formBot =
     reg.data?.find((b) => b.id === botId && b.lifecycle === "active") ??
@@ -132,8 +181,7 @@ export default function LocalChat({
   const projects = useData<{ id: string; title: string }[]>(
     adding && formBot ? "projects?bot_id=" + formBot.id : "",
   );
-  const scope =
-    projects.data?.find((p) => p.id === project) ?? projects.data?.[0];
+  const selectedProject = projects.data?.find((p) => p.id === project);
   const req = useRef<{ hash: string; key: string } | null>(null);
   const pinned = useData<Version>(
     selected?.profile_version_id && bot
@@ -166,19 +214,21 @@ export default function LocalChat({
   const matches = (value: string) => value.toLocaleLowerCase().includes(term);
   function newConversation(id?: string) {
     setBotId(id ?? "");
+    setProject("");
     setAdding(true);
     setProblem("");
   }
   async function create(e: FormEvent) {
     e.preventDefault();
-    if (!formBot || !formProfile.data || !scope || !title.trim() || saving)
+    if (!formBot || !formProfile.data || (project && !selectedProject) || !title.trim() || saving)
       return;
     setSaving(true);
     setProblem("");
     const body = {
       title: title.trim(),
       bot_id: formBot.id,
-      project_id: scope.id,
+      scope: project ? "project" : "organization",
+      project_id: selectedProject?.id ?? null,
       runtime: "dsh",
     };
     const hash = JSON.stringify(body);
@@ -199,7 +249,7 @@ export default function LocalChat({
   }
   return (
     <div className={"phase-chat-page" + (threadOpen ? " thread-page" : "")}>
-      <Heading title="聊天" sub="在所选项目中与 Bot 交流。">
+      <Heading title="聊天" sub="与 Bot 交流，按会话范围使用项目资料。">
         <div className="actions">
           <Action to={"bots/new/studio?return=chat"} icon={BotIcon}>
             新建 Bot
@@ -235,7 +285,7 @@ export default function LocalChat({
                 value={formBot?.id ?? ""}
                 onChange={(e) => {
                   setBotId(e.target.value);
-                  setProject("dolphin");
+                  setProject("");
                 }}
               >
                 {reg.data
@@ -248,22 +298,12 @@ export default function LocalChat({
               </select>
             </label>
             <label>
-              项目
+              会话范围
               <select
-                aria-label="会话项目"
-                value={scope?.id ?? ""}
-                disabled={!projects.data?.length}
+                value={project}
                 onChange={(e) => setProject(e.target.value)}
               >
-                {!scope && (
-                  <option value="">
-                    {projects.error
-                      ? "无法读取授权项目"
-                      : projects.data
-                        ? "无可用授权项目"
-                        : "正在读取授权项目…"}
-                  </option>
-                )}
+                <option value="">{organizationScopeName}</option>
                 {projects.data?.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.title}
@@ -288,7 +328,9 @@ export default function LocalChat({
                 ? !dsh.data?.permissions.includes(permissionMode)
                   ? `当前 DSH 暂不支持已发布的权限 ${permissionMode}。`
                   : permissionMode === DSH_DEFAULT_PERMISSION
-                    ? "在 DSH 项目工作区创建只读会话。"
+                    ? project
+                      ? "在 DSH 项目工作区创建只读会话。"
+                      : "在 Bot 独立工作区创建只读会话。"
                     : `在独立的 DSH 会话工作区建立会话，权限为${dshPermissionNames[permissionMode] ?? permissionMode}。`
                 : dsh.data?.message ||
                   dsh.error?.message ||
@@ -340,7 +382,7 @@ export default function LocalChat({
                   saving ||
                   !formBot ||
                   !formProfile.data ||
-                  !scope ||
+                  (!!project && !selectedProject) ||
                   !title.trim()
                 }
               >
@@ -380,7 +422,7 @@ export default function LocalChat({
                     matches(
                       [
                         c.title,
-                        c.project_id,
+                        c.project_id ?? organizationScopeName,
                         preview[c.id] ?? c.latest_message,
                       ].join(" "),
                     ),
@@ -404,7 +446,7 @@ export default function LocalChat({
                         <strong>{c.title}</strong>
                         <small>
                           {c.status === "archived" && "已归档 · "}
-                          {preview[c.id] || c.latest_message || c.project_id}
+                          {preview[c.id] || c.latest_message || c.project_id || organizationScopeName}
                         </small>
                       </span>
                     </a>
@@ -436,6 +478,7 @@ export default function LocalChat({
             <MessagesWorkspace
               key={selected.id}
               conv={selected}
+              agent={agent}
               bot={bot}
               botName={botName}
               avatar={avatar ?? botDisplay(bot)}
@@ -493,7 +536,7 @@ export default function LocalChat({
               <h3>{botName}</h3>
               <RichText text={profileRoleDescription(part, bot.description)} />
               <dl>
-                <Info label="项目">{selected.project_id}</Info>
+                <Info label="会话范围">{selected.project_id ?? organizationScopeName}</Info>
                 <Info label="Profile 版本">
                   {pinned.data ? "v" + pinned.data.version_number : "—"}
                 </Info>
@@ -509,7 +552,7 @@ export default function LocalChat({
               <ChatAgentContext
                 key={selected.id}
                 conv={selected}
-                onChange={conversations.refresh}
+                agent={agent}
               />
             </aside>
           )}
@@ -727,6 +770,7 @@ function MessageQuote({
 
 function MessagesWorkspace({
   conv,
+  agent,
   bot,
   botName,
   avatar,
@@ -739,6 +783,7 @@ function MessagesWorkspace({
   sent,
 }: {
   conv: Conv;
+  agent: ReturnType<typeof useChatAgent>;
   bot: LocalBot;
   botName: string;
   avatar: ReturnType<typeof botDisplay>;
@@ -762,18 +807,20 @@ function MessagesWorkspace({
     8000,
   );
   const runtimeState = topic?.runtime_state;
-  const unavailable =
-    runtimeState === "runtime_unavailable" || health.data?.connected === false;
+  const threadState =
+    runtimeState && agentNotices[runtimeState]
+      ? runtimeState
+      : health.data?.connected === false
+        ? "runtime_unavailable"
+        : runtimeState;
   const sessionLabel =
     runtimeState === "unknown_outcome" ||
     runtimeState === "needs_reset" ||
     runtimeState === "closed"
       ? agentStatus(runtimeState)
-      : unavailable
-        ? "DSH 暂不可用"
-        : topic?.agent_session
-          ? "Agent · " + agentStatus(topic.agent_session.status)
-          : "Agent 未启动";
+      : topic?.agent_session
+        ? "Agent · " + agentStatus(topic.agent_session.status)
+        : "Agent 未启动";
   const log = useRef<HTMLDivElement>(null);
   const replyLog = useRef<HTMLDivElement>(null);
   const threadPanel = useRef<HTMLElement>(null);
@@ -809,15 +856,13 @@ function MessagesWorkspace({
     archivedConversation || ["retired", "archived"].includes(bot.lifecycle);
   const fileBase = "bots/" + bot.id + "/workspace";
   const artifacts = useData<WorkspaceArtifact[]>(
-    fileBase +
-      "/artifacts?project_id=" +
-      encodeURIComponent(conv.project_id) +
+    fileBase + "/artifacts?" + workspaceScopeQuery(conv.project_id) +
       "&conversation_id=" +
       conv.id,
     4000,
   );
   const linked = useData<LinkedTask[]>(
-    "conversations/" + conv.id + "/linked-tasks",
+    conv.project_id ? "conversations/" + conv.id + "/linked-tasks" : "",
     4000,
   );
   const linkedIds = Object.fromEntries(
@@ -919,6 +964,7 @@ function MessagesWorkspace({
   function refreshMessages() {
     messages.refresh();
     replies.refresh();
+    agent.refresh();
   }
   function go(target: Msg) {
     const existing = document.getElementById("message-" + target.id);
@@ -1166,7 +1212,7 @@ function MessagesWorkspace({
                 {isThread ? "在 Thread 中继续讨论" : "在 Thread 中讨论"}
               </button>
             )}
-            {!taskId && !archivedConversation && (
+            {conv.project_id && !taskId && !archivedConversation && (
               <button
                 type="button"
                 disabled={
@@ -1312,13 +1358,13 @@ function MessagesWorkspace({
           <div className="grow">
             <div className="chat-bot-heading">
               <strong>{botName}</strong>
-              {conv.agent_state === "runtime_unavailable" && (
-                <Tag tone="amber">DSH 暂不可用</Tag>
+              {!archivedConversation && agent.state === "ready" && (
+                <Tag tone="jade">Agent 就绪</Tag>
               )}
               {archivedConversation && <Tag>已归档</Tag>}
             </div>
             <small title={bot.description}>
-              {conv.title} · {conv.project_id} · {statusName(bot.lifecycle)}
+              {conv.title} · {conv.project_id ?? organizationScopeName} · {statusName(bot.lifecycle)}
               {bot.description && " · " + bot.description}
             </small>
           </div>
@@ -1374,9 +1420,9 @@ function MessagesWorkspace({
             <Pending error={messages.error} retry={messages.refresh} />
           )}
         </div>
-        {problem && !topicId && (
+        {(problem || agent.failure) && !topicId && (
           <p className="notice" role="alert">
-            {problem}
+            {problem || agent.failure}
           </p>
         )}
         {archivedConversation ? (
@@ -1387,19 +1433,46 @@ function MessagesWorkspace({
             </button>
           </div>
         ) : (
-          <ChatComposer
-            conv={conv}
-            bot={bot}
-            quote={quote}
-            clearQuote={() => setQuote(undefined)}
-            connected={messages.connected}
-            blocked={!messages.data}
-            sent={(m) => {
-              mainScroll.current.follow = true;
-              messages.refresh();
-              sent(m);
-            }}
-          />
+          <>
+            <AgentNotice
+              state={agent.state}
+              action={
+                (agent.recoverable || agent.state === "needs_reset" || agent.state === "unknown_outcome") && (
+                  <button
+                    className="button"
+                    type="button"
+                    disabled={agent.busy || bot.lifecycle !== "active"}
+                    onClick={() => {
+                      if (agent.state === "unknown_outcome") refreshMessages();
+                      else void agent.change(agent.state === "needs_reset");
+                    }}
+                  >
+                    {agent.busy
+                      ? "正在连接…"
+                      : agent.state === "unknown_outcome"
+                        ? "核对结果"
+                        : agent.state === "needs_reset"
+                          ? "重置 Agent 上下文"
+                          : "重试连接"}
+                  </button>
+                )
+              }
+            />
+            <ChatComposer
+              conv={conv}
+              bot={bot}
+              quote={quote}
+              clearQuote={() => setQuote(undefined)}
+              connected={messages.connected}
+              blocked={!messages.data || agent.state === "unknown_outcome" || agent.state === "needs_reset"}
+              sent={(m) => {
+                mainScroll.current.follow = true;
+                messages.refresh();
+                agent.refresh();
+                sent(m);
+              }}
+            />
+          </>
         )}
       </div>
       <section
@@ -1458,15 +1531,7 @@ function MessagesWorkspace({
                 {bot.lifecycle === "paused" && (
                   <Tag tone="amber">Bot 已暂停</Tag>
                 )}
-                <Tag
-                  tone={
-                    unavailable || runtimeState === "unknown_outcome"
-                      ? "amber"
-                      : undefined
-                  }
-                >
-                  {sessionLabel}
-                </Tag>
+                {(!threadState || !agentNotices[threadState]) && <Tag>{sessionLabel}</Tag>}
                 {topic.agent_session?.runtime_session_ref && (
                   <code title={topic.agent_session.runtime_session_ref}>
                     {topic.agent_session.runtime_session_ref.slice(-12)}
@@ -1508,6 +1573,16 @@ function MessagesWorkspace({
             )}
             {archivedConversation && (
               <p className="notice">此会话已归档，讨论仅供查看。</p>
+            )}
+            {!archivedConversation && (
+              <AgentNotice
+                state={threadState}
+                action={threadState === "unknown_outcome" && (
+                  <button className="button" type="button" onClick={refreshMessages}>
+                    核对结果
+                  </button>
+                )}
+              />
             )}
           </>
         ) : topicId ? (

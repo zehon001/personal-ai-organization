@@ -73,7 +73,9 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 
 | 接口 | 契约 |
 | --- | --- |
-| POST /conversations | `runtime` 可省略，填写时仅接受 `dsh`。须携带 `Idempotency-Key`。成功响应包含当前授权项目的原生工作区 ID、会话 ID 和按已发布 Profile 解析的 DSH 模型 ID。 |
+| GET / POST /conversations | `scope` 为 `organization` 或 `project`，`project_id` 缺省或为 `null` 时创建组织会话。指定项目时校验 Owner 与 Bot。POST 须携带 `Idempotency-Key`，`runtime` 可省略或设为 `dsh`。响应含 `is_default`、`agent_state` 和可空的原生标识。 |
+| POST /bots/{id}/profile/publish、POST /bots/{id}/lifecycle | 发布或首次激活后返回 `default_conversation_id`。首次激活创建一条组织会话，DSH 暂不可用时可稍后重试。 |
+| GET / POST /conversations/{id}/agent-session | GET 对账当前原生会话并可返回最近的外部归档或缺失映射。POST 建立或重试连接，复用有效会话，在可确认的原生映射失效时补建。 |
 | GET / PUT /plugins/dsh-agent | 读取桌面 DSH 连接状态、可路由模型和各型号支持的思考强度，以及权限预设和实际默认值。每个 Bot 在 Profile 中保存模型、思考强度和 DSH 权限。 |
 | GET /providers、GET /models、GET /runtime-adapters | 读取 DSH Provider、桌面实时模型目录和运行时。`dsh-default` 跟随默认，`dsh-model-…` 固定一个由 DSH 返回的型号。旧本机 Provider 创建接口返回 410。 |
 | GET / POST /plugins/sources | 列出或读取公开 GitHub 清单，保存当前条目。来源支持刷新与移除。 |
@@ -89,7 +91,7 @@ DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-a
 
 更换父目录先 dry-run。计划回执含 `target_parent`，值为 `null` 时使用默认父目录。复制核对后增加 Binding 代次并把旧根原地封为只读。回滚恢复上一指针与原权限并再次增加代次。Owner 文件写命令要求 Idempotency-Key，每次重查 Bot、项目、Binding 及可选 Session。文本提交分暂存和提交两步，覆盖需先匹配原 SHA-256，回收站保存可恢复条目。下载重新校验内容与授权。
 
-新产物引用已提交的文件操作、真实 Session 或 Run 和 SHA-256。默认限 Bot 私有，显式分享后进入项目产物列表。历史任务产物按数据库中的原 Task、Run 和内容指纹回读。PAO 文件工具注册能力为 `unsupported`，专用桥使用 `pao-chat` 和空工具集。[BWC-7 契约](BWC7_WORKSPACE_FILE_GATEWAY.md)
+新产物引用已提交的文件操作、真实 Session 或 Run 和 SHA-256。默认限 Bot 私有，项目产物显式分享后进入项目列表。Bot 私有组织文件的读取可传 `scope=organization`，写入传 `project_id: null`，multipart 上传省略 `project_id`。组织产物留在该 Bot 的组织工作区。历史任务产物按数据库中的原 Task、Run 和内容指纹回读。PAO 文件工具注册能力为 `unsupported`，专用桥使用 `pao-chat` 和空工具集。[BWC-7 契约](BWC7_WORKSPACE_FILE_GATEWAY.md)
 
 ## 复现契约检查
 

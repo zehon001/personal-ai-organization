@@ -60,10 +60,12 @@ class DesktopDshAdapter:
     def get_status(self, config):
         permission = config["permission"]
         dsh_agent.require_permission_mode(permission)
-        if (
-            dsh_agent.verify_scope(config["session_id"], config["workspace_path"])
-            != permission
-        ):
+        if dsh_agent.verify_scope(
+            config["session_id"],
+            config["workspace_path"],
+            workspace_id=config["workspace_id"],
+            check_lifecycle=True,
+        ) not in (permission, config.get("permission_target", permission)):
             raise dsh_agent.DSHErr(
                 "原 Agent 会话权限已变化，请重置上下文",
                 code="scope-changed",

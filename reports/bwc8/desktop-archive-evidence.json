@@ -1,0 +1,158 @@
+{
+  "source": "真实 DeepSeek Harness 桌面，手动点击「归档会话」，界面显示「会话已归档，可撤销」",
+  "conversation": {
+    "id": "fa62b529-f7e7-51f3-8db2-f4e72ad3d635",
+    "bot_id": "c2d7b21d-fa96-46ef-a078-3719ee48e8e4",
+    "title": "与 BWC-8 组织验收 Bot 聊天",
+    "scope": "organization",
+    "project_id": null,
+    "is_default": true,
+    "profile_version_id": "349e14b7-8ad6-4227-bc41-444ec79438c9",
+    "dsh_session_id": "session-pao-6945ef69-1c90-50de-b1d3-bb92a5be837a"
+  },
+  "project_membership_count": 0,
+  "workspace_binding_id": "2083ef1c-ed09-419d-af26-70dd80bde9b3",
+  "model": "deepseek-flash",
+  "permission": "read-only",
+  "archive_acknowledged_at": "2026-11-29T10:19:28.930395+08:00",
+  "sessions": [
+    {
+      "id": "c28aaf0b-18b4-50d3-85b3-73d870a28918",
+      "status": "archived",
+      "runtime_session_ref": "session-pao-c28aaf0b-18b4-50d3-85b3-73d870a28918",
+      "native_workspace_id": "6146aad2-8bd5-49b6-b438-b7de1946d294",
+      "working_directory": "sessions/chat/fa62b529-f7e7-51f3-8db2-f4e72ad3d635/c28aaf0b-18b4-50d3-85b3-73d870a28918",
+      "closed_at": "2026-11-29T10:19:28.930395+08:00",
+      "agents_md_sha256": "440f9624cf4e4a26b7467a179ebb7476d6a877c2ea73b3a2f08c3126c72decaa",
+      "desktop_registry_state": "archived"
+    },
+    {
+      "id": "6945ef69-1c90-50de-b1d3-bb92a5be837a",
+      "status": "ready",
+      "runtime_session_ref": "session-pao-6945ef69-1c90-50de-b1d3-bb92a5be837a",
+      "native_workspace_id": "14f2cad8-a6d2-4852-84c7-f08c46b019d9",
+      "working_directory": "sessions/chat/fa62b529-f7e7-51f3-8db2-f4e72ad3d635/6945ef69-1c90-50de-b1d3-bb92a5be837a",
+      "closed_at": null,
+      "agents_md_sha256": "440f9624cf4e4a26b7467a179ebb7476d6a877c2ea73b3a2f08c3126c72decaa",
+      "desktop_registry_state": "registered"
+    }
+  ],
+  "events": {
+    "session-pao-c28aaf0b-18b4-50d3-85b3-73d870a28918": [
+      {
+        "event_type": "session.created",
+        "created_at": "2026-11-29T10:19:07.213144+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "invocation.queued",
+        "created_at": "2026-11-29T10:19:07.709359+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "invocation.started",
+        "created_at": "2026-11-29T10:19:08.143268+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "dispatching",
+        "created_at": "2026-11-29T10:19:08.196685+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "accepted",
+        "created_at": "2026-11-29T10:19:08.212629+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "turn.started",
+        "created_at": "2026-11-29T10:19:08.243716+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "invocation.completed",
+        "created_at": "2026-11-29T10:19:09.123805+08:00",
+        "summary": {
+          "output_tokens": 21
+        }
+      },
+      {
+        "event_type": "session.archived",
+        "created_at": "2026-11-29T10:19:28.930395+08:00",
+        "summary": {
+          "status": "archived",
+          "external": true
+        }
+      }
+    ],
+    "session-pao-6945ef69-1c90-50de-b1d3-bb92a5be837a": [
+      {
+        "event_type": "session.created",
+        "created_at": "2026-11-29T10:19:34.261822+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "invocation.queued",
+        "created_at": "2026-11-29T10:19:34.261822+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "invocation.started",
+        "created_at": "2026-11-29T10:19:34.778623+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "dispatching",
+        "created_at": "2026-11-29T10:19:34.822845+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "accepted",
+        "created_at": "2026-11-29T10:19:34.838067+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "turn.started",
+        "created_at": "2026-11-29T10:19:34.864698+08:00",
+        "summary": {}
+      },
+      {
+        "event_type": "invocation.completed",
+        "created_at": "2026-11-29T10:19:36.145815+08:00",
+        "summary": {
+          "output_tokens": 69
+        }
+      }
+    ]
+  },
+  "messages": [
+    {
+      "id": "06df07ed-c697-4f2b-b917-6fa6b6c25cfb",
+      "sender_type": "owner",
+      "sequence": 1,
+      "delivery_status": "sent",
+      "text": "请只回复「纸鸢七三」。"
+    },
+    {
+      "id": "86bfb4f2-07f5-4abc-b193-50ae39478937",
+      "sender_type": "bot",
+      "sequence": 2,
+      "delivery_status": "completed",
+      "text": "纸鸢七三"
+    },
+    {
+      "id": "0333fc22-e615-4568-96f5-0a8e77965a27",
+      "sender_type": "owner",
+      "sequence": 3,
+      "delivery_status": "sent",
+      "text": "如果你记得前一轮要求你回复的校验词，只回复那个词。如果这是第一次收到消息，只回复「海风六八」。"
+    },
+    {
+      "id": "ba28b094-b237-445d-afd8-60118cabf827",
+      "sender_type": "bot",
+      "sequence": 4,
+      "delivery_status": "completed",
+      "text": "海风六八"
+    }
+  ]
+}

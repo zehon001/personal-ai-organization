@@ -19,6 +19,9 @@ MODELS = [
 def test_native_chat_checks_acl_before_allocating_and_replays(client, monkeypatch):
     ensure = Mock(side_effect=lambda project, *_, **options: "workspace-" + project)
     monkeypatch.setattr(dsh_agent, "ensure_session", ensure)
+    monkeypatch.setattr(
+        dsh_agent, "verify_scope", lambda *_, **__: dsh_agent.PERMISSION
+    )
     monkeypatch.setattr(dsh_agent, "catalog", lambda: (MODELS, MODELS[0]))
     monkeypatch.setattr(
         dsh_agent,

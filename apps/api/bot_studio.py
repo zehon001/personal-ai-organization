@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from itertools import zip_longest
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
@@ -92,13 +92,15 @@ def registry_metadata(profile):
 
 def registry(conn, bot_id=None):
     rows = conn.execute(
-        """SELECT b.*,v.profile_schema_version,v.profile,v.legacy_profile,d.profile AS draft_profile
+        """SELECT b.*,v.profile_schema_version,v.profile,v.legacy_profile,d.profile AS draft_profile,
+                  c.id AS default_conversation_id
            FROM bots b
            LEFT JOIN bot_profile_versions v ON v.id=b.current_profile_version_id
            LEFT JOIN profile_drafts d ON d.bot_id=b.id
+           LEFT JOIN conversations c ON c.bot_id=b.id AND c.owner_id=%s AND c.is_default
            WHERE (%s::uuid IS NULL OR b.id=%s)
            ORDER BY b.created_at,b.display_name""",
-        (bot_id, bot_id),
+        (db.OWNER, bot_id, bot_id),
     ).fetchall()
     bots = []
     for row in rows:
@@ -181,6 +183,8 @@ def put_draft(conn, bot_id, base, revision, value, *, dirty=True):
 def create(conn, slug, value, reason, source=None):
     from apps.extensions.assets import inspect_content
 
+    from . import managed_workspaces
+
     value.role_card.sync_identity()
     value = with_dsh_model(value)
     inspect_content(value.model_dump(mode="json"))
@@ -197,6 +201,7 @@ def create(conn, slug, value, reason, source=None):
     value.permissions = Permissions()
     value.tools = []
     put_draft(conn, bot["id"], None, 1, value)
+    managed_workspaces.reconcile(conn, bot["id"])
     db.emit(
         conn,
         "bot.created",
@@ -251,7 +256,8 @@ def change_lifecycle(conn, bot, body):
         published = current(conn, bot)
         if not published:
             raise HTTPException(409, "需要先发布有效的 Bot Profile")
-        errors, _ = validate(conn, bot, profile_for(bot, published), 0)
+        profile = profile_for(bot, published)
+        errors, _ = validate(conn, bot, profile, 0)
         if errors["errors"]:
             raise HTTPException(422, errors["errors"])
     changed = conn.execute(
@@ -259,9 +265,7 @@ def change_lifecycle(conn, bot, body):
         (body.lifecycle, bot["id"]),
     ).fetchone()
     if body.lifecycle == "active":
-        from . import managed_workspaces
-
-        managed_workspaces.reconcile(conn, bot["id"])
+        activate_workspace(conn, changed, published, profile)
     db.emit(
         conn,
         "bot.lifecycle.updated",
@@ -273,6 +277,47 @@ def change_lifecycle(conn, bot, body):
         },
     )
     return registry_bot(conn, changed["id"])
+
+
+def default_conversation_id(conn, bot_id):
+    row = conn.execute(
+        "SELECT id FROM conversations WHERE owner_id=%s AND bot_id=%s AND is_default",
+        (db.OWNER, bot_id),
+    ).fetchone()
+    return row["id"] if row else None
+
+
+def activate_workspace(conn, bot, version, profile):
+    from . import managed_workspaces
+
+    managed_workspaces.reconcile(conn, bot["id"])
+    if default_conversation_id(conn, bot["id"]) is None:
+        core.new_conversation(
+            conn,
+            bot,
+            version,
+            profile,
+            ident=uuid5(bot["id"], f"default-conversation:{db.OWNER}"),
+            title=f"与 {bot['display_name']} 聊天",
+            project=None,
+            is_default=True,
+        )
+
+
+def provision_default_conversation(chat_id):
+    with db.command() as conn:
+        chat = core.conversation(conn, chat_id, lock=True)
+        if (
+            not chat["is_default"]
+            or chat["agent_state"] != "provisioning"
+            or chat["status"] != "open"
+        ):
+            return
+        bot = core.row(conn, "bots", chat["bot_id"])
+        if bot["lifecycle"] != "active":
+            return
+        version = lookup_version(conn, bot, chat["profile_version_id"])
+        core.provision_conversation(conn, chat, bot, version, profile_for(bot, version))
 
 
 class EditMetadata(m.Input):
@@ -366,6 +411,7 @@ class VersionView(BaseModel):
     change_reason: str
     created_by: UUID
     created_at: datetime
+    default_conversation_id: UUID | None = None
 
 
 class Difference(m.Input):
@@ -460,7 +506,9 @@ def project_changes(conn, bot, value):
 
 
 def validate(conn, bot, value, revision):
-    route, route_errors = chat_registry.inspect_route(conn, value)
+    route, route_errors = chat_registry.inspect_route(
+        conn, value, defer_unavailable=True
+    )
     errors = schema_issues(value.model_dump(mode="json"))
     errors.extend({"path": field, "message": msg} for field, msg in route_errors)
     warnings = []
@@ -480,7 +528,11 @@ def validate(conn, bot, value, revision):
     ):
         issue("runtime.response_mode", "该 Bot 没有已注册的固定业务服务")
     if not route and mode == "model_runtime" and not route_errors:
-        issue("runtime.runtime_profile_id", "模型连接不可用，请检查 Provider 和 Worker")
+        issue(
+            "runtime.runtime_profile_id",
+            "DSH 模型暂不可用，可在连接恢复后继续聊天",
+            warning=True,
+        )
     if not route and mode == "hybrid" and not route_errors:
         issue(
             "runtime.runtime_profile_id",
@@ -638,16 +690,19 @@ def append_version(
         ),
     ).fetchone()
     profile_instructions.published(bot, version)
-    conn.execute(
+    changed = conn.execute(
         """UPDATE bots SET current_profile_version_id=%s,display_name=%s,description=%s,updated_at=now(),
-           lifecycle=CASE WHEN lifecycle IN ('draft','configured') THEN 'active' ELSE lifecycle END WHERE id=%s""",
+           lifecycle=CASE WHEN lifecycle IN ('draft','configured') THEN 'active' ELSE lifecycle END WHERE id=%s
+           RETURNING *""",
         (
             version["id"],
             value.identity.display_name,
             value.identity.description,
             bot["id"],
         ),
-    )
+    ).fetchone()
+    if changed["lifecycle"] == "active" and bot["lifecycle"] != "active":
+        activate_workspace(conn, changed, version, value)
     db.emit(
         conn,
         "bot.profile.updated",
@@ -662,9 +717,10 @@ def append_version(
     return version
 
 
-def version_view(bot, version, *, current_id=None):
+def version_view(bot, version, *, current_id=None, default_conversation_id=None):
     return {
         **version,
+        "default_conversation_id": default_conversation_id,
         "profile": profile_for(bot, version),
         "status": "published"
         if version["id"] == (current_id or bot["current_profile_version_id"])
@@ -732,7 +788,12 @@ def confirm_publication(conn, bot, body, restore_id=None):
     put_draft(
         conn, bot["id"], version["id"], body.expected_revision + 1, value, dirty=False
     )
-    return version_view(bot, version, current_id=version["id"])
+    return version_view(
+        bot,
+        version,
+        current_id=version["id"],
+        default_conversation_id=default_conversation_id(conn, bot["id"]),
+    )
 
 
 def legacy_write(conn, bot, expected_version, reason, *, value=None, restore_id=None):

@@ -41,7 +41,7 @@ COLUMNS = """SELECT a.id,a.name,a.mime_type,a.artifact_type,s.bot_id,b.display_n
 def one(conn, scope, ident):
     item = conn.execute(
         COLUMNS
-        + " WHERE s.artifact_id=%s AND s.binding_id=%s AND s.project_id=%s AND s.owner_id=%s",
+        + " WHERE s.artifact_id=%s AND s.binding_id=%s AND s.project_id IS NOT DISTINCT FROM %s AND s.owner_id=%s",
         (ident, scope.row["id"], scope.project, db.OWNER),
     ).fetchone()
     if not item:
@@ -62,7 +62,7 @@ def promote(
 ):
     record = conn.execute(
         """SELECT * FROM workspace_file_stages WHERE id=%s AND binding_id=%s AND generation=%s AND state='committed'
-           AND session_id IS NOT DISTINCT FROM %s AND project_id=%s""",
+           AND session_id IS NOT DISTINCT FROM %s AND project_id IS NOT DISTINCT FROM %s""",
         (stage_id, scope.row["id"], scope.row["generation"], scope.sid, scope.project),
     ).fetchone()
     if (
@@ -84,7 +84,7 @@ def promote(
         raise HTTPException(409, "文件与提交回执指纹不符")
     # A prior stage with identical bytes does not supersede a newer source operation.
     latest = conn.execute(
-        """SELECT id FROM workspace_file_stages WHERE binding_id=%s AND project_id=%s AND
+        """SELECT id FROM workspace_file_stages WHERE binding_id=%s AND project_id IS NOT DISTINCT FROM %s AND
        session_id IS NOT DISTINCT FROM %s AND task_run_id IS NOT DISTINCT FROM %s AND logical_path=%s AND state='committed'
        ORDER BY version DESC LIMIT 1""",
         (scope.row["id"], scope.project, scope.sid, run, path),
@@ -97,7 +97,7 @@ def promote(
     ).fetchone():
         return one(conn, scope, ident)
     prior = conn.execute(
-        """SELECT artifact_id,version FROM artifact_sources WHERE binding_id=%s AND project_id=%s
+        """SELECT artifact_id,version FROM artifact_sources WHERE binding_id=%s AND project_id IS NOT DISTINCT FROM %s
        AND session_id IS NOT DISTINCT FROM %s AND task_run_id IS NOT DISTINCT FROM %s AND logical_path=%s ORDER BY version DESC LIMIT 1""",
         (scope.row["id"], scope.project, scope.sid, run, path),
     ).fetchone()

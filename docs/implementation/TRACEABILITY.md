@@ -1,5 +1,7 @@
 # 需求追踪
 
+**BWC-8 · REQ-03/04/14/16** 验证无项目 Bot 与独立 Workspace、唯一默认会话、首发提交后启动 DSH、项目越权隔离、原生归档与缺失补建、离线重试、排队和运行中归档、Worker 中断后的结果核对及历史不变。实际 Chrome 和桌面 DSH 完成两轮回执，隔离数据库覆盖并发和异常情况。[用例与证据](../../reports/milestone-BWC-8.md)
+
 **REQ-04/05/14 · AGENTS.md 固定版本指令** `profile_instructions.py` 负责发布归档和 Session cwd 副本，既有 `runtime_config` 保存哈希，不增加表或修改协议。新旧 Profile 都输出 Markdown；Chat/Task 隔离、新旧版本、旧会话补写与文件漂移拒绝、Thread 首轮引用、Local Text 无工具边界均有定向测试。真实 DSH 验证仅 cwd 内的一份指令基线生效，第二轮未发送历史但正确回忆第一轮。[实际文件与 RPC 证据](../../reports/dsh-agents-md/acceptance.md)
 
 **REQ-04/14 · Chat Thread** 已验证显式引用和分支时间线、幂等创建、分支分页与 SSE、跨项目与 Owner 拒绝和固定 Profile。真实桌面 DSH 三轮接续及隔离通过。Chrome 验证桌面摘要、手机独立页、滚动与草稿、引用定位、图片和 @Bot、刷新后复用 Session。[专项证据](../../reports/phase-1-bot-chat/thread-acceptance.md)

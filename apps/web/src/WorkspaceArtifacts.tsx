@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Download, FileText } from "lucide-react";
-import { api } from "./core-client";
+import { api, workspaceScopeQuery } from "./core-client";
 import type { FileScope } from "./WorkspaceFiles";
 
 export type WorkspaceArtifact = {
@@ -9,7 +9,7 @@ export type WorkspaceArtifact = {
   mime_type: string;
   bot_name: string;
   bot_id: string;
-  project_id: string;
+  project_id: string | null;
   session_id: string | null;
   task_run_id: string | null;
   message_id: string | null;
@@ -34,7 +34,7 @@ export function ArtifactCard({
   const [text, setText] = useState<string>();
   const [error, setError] = useState("");
   const base = "bots/" + item.bot_id + "/workspace/artifacts/" + item.id;
-  const query = "?project_id=" + encodeURIComponent(item.project_id);
+  const query = "?" + workspaceScopeQuery(item.project_id);
   return (
     <section className="bwc-card workspace-files" aria-label="已提交文件">
       <header>
@@ -53,7 +53,9 @@ export function ArtifactCard({
       <span>
         {item.task_run_id
           ? "任务 " + item.task_run_id
-          : "会话 " + item.session_id}
+          : item.session_id
+            ? "会话 " + item.session_id
+            : "Bot 工作区"}
       </span>
       <code className="workspace-digest">SHA-256 {item.sha256}</code>
       <small>
@@ -87,7 +89,7 @@ export function ArtifactCard({
           <Download size={14} />
           下载产物
         </a>
-        {scope && item.visibility === "bot_private" && (
+        {scope && item.project_id !== null && item.visibility === "bot_private" && (
           <button
             type="button"
             onClick={async () => {

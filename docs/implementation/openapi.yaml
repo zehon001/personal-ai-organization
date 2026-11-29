@@ -32,6 +32,8 @@ paths:
         schema:
           anyOf:
           - type: string
+            minLength: 1
+            maxLength: 100
           - type: 'null'
           title: Project Id
       - name: session_id
@@ -43,6 +45,17 @@ paths:
             format: uuid
           - type: 'null'
           title: Session Id
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - organization
+            - project
+            type: string
+          - type: 'null'
+          title: Scope
       responses:
         '200':
           description: Successful Response
@@ -155,12 +168,6 @@ paths:
         schema:
           type: string
           title: Path
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
       - name: session_id
         in: query
         required: false
@@ -170,6 +177,27 @@ paths:
             format: uuid
           - type: 'null'
           title: Session Id
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Project Id
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - organization
+            - project
+            type: string
+          - type: 'null'
+          title: Scope
       responses:
         '200':
           description: Successful Response
@@ -221,12 +249,6 @@ paths:
         schema:
           type: string
           title: Path
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
       - name: session_id
         in: query
         required: false
@@ -236,6 +258,27 @@ paths:
             format: uuid
           - type: 'null'
           title: Session Id
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Project Id
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - organization
+            - project
+            type: string
+          - type: 'null'
+          title: Scope
       responses:
         '200':
           description: Successful Response
@@ -287,12 +330,6 @@ paths:
         schema:
           type: string
           title: Path
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
       - name: session_id
         in: query
         required: false
@@ -302,6 +339,27 @@ paths:
             format: uuid
           - type: 'null'
           title: Session Id
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Project Id
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - organization
+            - project
+            type: string
+          - type: 'null'
+          title: Scope
       responses:
         '200':
           description: 经权限和 SHA-256 核验的附件
@@ -656,12 +714,6 @@ paths:
           type: string
           format: uuid
           title: Bot Id
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
       - name: session_id
         in: query
         required: false
@@ -671,6 +723,27 @@ paths:
             format: uuid
           - type: 'null'
           title: Session Id
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Project Id
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - organization
+            - project
+            type: string
+          - type: 'null'
+          title: Scope
       responses:
         '200':
           description: Successful Response
@@ -785,12 +858,6 @@ paths:
           type: string
           format: uuid
           title: Bot Id
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
       - name: session_id
         in: query
         required: false
@@ -800,6 +867,27 @@ paths:
             format: uuid
           - type: 'null'
           title: Session Id
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Project Id
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - organization
+            - project
+            type: string
+          - type: 'null'
+          title: Scope
       responses:
         '200':
           description: Successful Response
@@ -906,12 +994,6 @@ paths:
           type: string
           format: uuid
           title: Bot Id
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
       - name: conversation_id
         in: query
         required: false
@@ -930,6 +1012,27 @@ paths:
             format: uuid
           - type: 'null'
           title: Session Id
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Project Id
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - organization
+            - project
+            type: string
+          - type: 'null'
+          title: Scope
       responses:
         '200':
           description: Successful Response
@@ -1114,10 +1217,25 @@ paths:
           title: Ident
       - name: project_id
         in: query
-        required: true
+        required: false
         schema:
-          type: string
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
           title: Project Id
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - organization
+            - project
+            type: string
+          - type: 'null'
+          title: Scope
       responses:
         '200':
           description: 经权限和 SHA-256 核验的附件
@@ -1173,10 +1291,25 @@ paths:
           title: Ident
       - name: project_id
         in: query
-        required: true
+        required: false
         schema:
-          type: string
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
           title: Project Id
+      - name: scope
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - organization
+            - project
+            type: string
+          - type: 'null'
+          title: Scope
       responses:
         '200':
           description: Successful Response
@@ -10556,9 +10689,6 @@ components:
       title: Body_add_image_api_v1_attachments_images_post
     Body_upload_api_v1_bots__bot_id__workspace_upload_post:
       properties:
-        project_id:
-          type: string
-          title: Project Id
         generation:
           type: integer
           title: Generation
@@ -10566,9 +10696,15 @@ components:
           type: string
           contentMediaType: application/octet-stream
           title: File
+        project_id:
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
+          title: Project Id
       type: object
       required:
-      - project_id
       - generation
       - file
       title: Body_upload_api_v1_bots__bot_id__workspace_upload_post
@@ -10623,6 +10759,12 @@ components:
             format: uuid
           - type: 'null'
           title: Current Profile Version Id
+        default_conversation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Default Conversation Id
         created_at:
           type: string
           format: date-time
@@ -11303,8 +11445,20 @@ components:
           format: uuid
           title: Owner Id
         project_id:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Project Id
+        scope:
+          type: string
+          enum:
+          - organization
+          - project
+          title: Scope
+        is_default:
+          type: boolean
+          title: Is Default
+          default: false
         profile_version_id:
           anyOf:
           - type: string
@@ -11356,6 +11510,7 @@ components:
       - bot_id
       - owner_id
       - project_id
+      - scope
       - title
       - status
       - created_at
@@ -11373,10 +11528,20 @@ components:
           minLength: 1
           title: Title
         project_id:
-          type: string
-          maxLength: 100
-          minLength: 1
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
           title: Project Id
+        scope:
+          anyOf:
+          - type: string
+            enum:
+            - organization
+            - project
+          - type: 'null'
+          title: Scope
         runtime:
           anyOf:
           - type: string
@@ -11388,7 +11553,6 @@ components:
       required:
       - bot_id
       - title
-      - project_id
       title: ConversationCreate
     CopyBot:
       properties:
@@ -13635,9 +13799,11 @@ components:
     MoveInput:
       properties:
         project_id:
-          type: string
-          maxLength: 100
-          minLength: 1
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
           title: Project Id
         generation:
           type: integer
@@ -13742,9 +13908,11 @@ components:
     PathInput:
       properties:
         project_id:
-          type: string
-          maxLength: 100
-          minLength: 1
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
           title: Project Id
         generation:
           type: integer
@@ -14055,9 +14223,11 @@ components:
     Promote:
       properties:
         project_id:
-          type: string
-          maxLength: 100
-          minLength: 1
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
           title: Project Id
         generation:
           type: integer
@@ -15529,9 +15699,11 @@ components:
     ScopeInput:
       properties:
         project_id:
-          type: string
-          maxLength: 100
-          minLength: 1
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
           title: Project Id
         generation:
           type: integer
@@ -15599,7 +15771,9 @@ components:
           format: uuid
           title: Bot Id
         project_id:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Project Id
         kind:
           type: string
@@ -15679,6 +15853,8 @@ components:
         status:
           type: string
           title: Status
+          description: 原生会话状态包含 ready、running、archived、missing、interrupted、runtime_unavailable、unknown_outcome 和
+            provisioning。历史状态兼容读取。
         last_sequence:
           type: integer
           title: Last Sequence
@@ -17159,9 +17335,11 @@ components:
     WriteInput:
       properties:
         project_id:
-          type: string
-          maxLength: 100
-          minLength: 1
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
           title: Project Id
         generation:
           type: integer
@@ -17292,6 +17470,12 @@ components:
           type: string
           format: date-time
           title: Created At
+        default_conversation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Default Conversation Id
       type: object
       required:
       - id
@@ -17667,7 +17851,9 @@ components:
           type: string
           title: Bot Name
         project_id:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Project Id
         binding_id:
           type: string

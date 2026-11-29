@@ -12,6 +12,7 @@ from uuid import UUID, uuid5
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     FastAPI,
     File,
     Form,
@@ -110,6 +111,8 @@ def initialize():
             (95, "workspace_gateway"),
             (96, "workspace_artifacts"),
             (97, "workspace_source_modes"),
+            (98, "conversation_scope"),
+            (99, "workspace_organization"),
         ):
             if not conn.execute(
                 "SELECT 1 FROM pao_migrations WHERE version=%s", (version,)
@@ -476,6 +479,8 @@ def bot_runtime_bindings(bot_id: UUID, conn: Conn):
 )
 def linked_tasks(chat_id: UUID, conn: Conn):
     chat = core.conversation(conn, chat_id)
+    if chat["project_id"] is None:
+        return []
     return conn.execute(
         """SELECT t.id,t.title,t.status,r.source_message_id,ARRAY(SELECT a.name FROM artifacts a
             WHERE a.task_id=t.id AND a.project_id=t.project_id ORDER BY a.created_at) AS artifact_names
@@ -504,7 +509,7 @@ def bot_sessions(
 
 @router.get("/agent-sessions/{session_id}", response_model=agent_sessions.SessionView)
 def get_agent_session(session_id: UUID, conn: Conn):
-    return agent_sessions.session(conn, session_id)
+    return agent_sessions.reconcile(conn, agent_sessions.session(conn, session_id))
 
 
 @router.get(
@@ -531,7 +536,13 @@ def agent_invocation(invocation_id: UUID, conn: Conn):
     "/agent-sessions/{session_id}/resume", response_model=agent_sessions.SessionView
 )
 def resume_agent_session(session_id: UUID, conn: Conn):
-    row = agent_sessions.session(conn, session_id, lock=True)
+    row = agent_sessions.reconcile(
+        conn, agent_sessions.session(conn, session_id, lock=True)
+    )
+    if row["status"] in ("archived", "missing") or (
+        row["status"] == "runtime_unavailable" and row["native_workspace_id"]
+    ):
+        return row
     if row["lease_id"] or row["closed_at"] or row["status"] == "unknown_outcome":
         raise HTTPException(409, "当前会话不可恢复，请查看执行状态")
     agent_sessions.runnable(conn, row)
@@ -816,14 +827,19 @@ def published_profile(bot_id: UUID, conn: Conn, version_id: UUID | None = None):
     )
     if not version:
         raise HTTPException(404, "该成员尚未发布 Profile")
-    return studio.version_view(bot, version)
+    return studio.version_view(
+        bot,
+        version,
+        default_conversation_id=studio.default_conversation_id(conn, bot_id),
+    )
 
 
 @router.get("/bots/{bot_id}/profile/versions", response_model=list[studio.VersionView])
 def published_versions(bot_id: UUID, conn: Conn):
     bot = core.row(conn, "bots", bot_id)
+    default_chat = studio.default_conversation_id(conn, bot_id)
     return [
-        studio.version_view(bot, v)
+        studio.version_view(bot, v, default_conversation_id=default_chat)
         for v in conn.execute(
             "SELECT * FROM bot_profile_versions WHERE bot_id=%s ORDER BY version_number DESC",
             (bot_id,),
@@ -900,9 +916,15 @@ def polish_profile(bot_id: UUID, body: profile_polish.PolishRequest):
 
 
 @router.post("/bots/{bot_id}/profile/publish", response_model=studio.VersionView)
-def publish_profile(bot_id: UUID, body: studio.Publish, conn: Conn, key: RequiredKey):
+def publish_profile(
+    bot_id: UUID,
+    body: studio.Publish,
+    conn: Conn,
+    key: RequiredKey,
+    background: BackgroundTasks,
+):
     bot = core.row(conn, "bots", bot_id, lock=True)
-    return db.once(
+    result = db.once(
         conn,
         key,
         f"profile_publish/{bot_id}",
@@ -911,16 +933,24 @@ def publish_profile(bot_id: UUID, body: studio.Publish, conn: Conn, key: Require
             studio.confirm_publication(conn, bot, body)
         ),
     )
+    if default_chat := result.get("default_conversation_id"):
+        background.add_task(studio.provision_default_conversation, default_chat)
+    return result
 
 
 @router.post(
     "/bots/{bot_id}/profile/rollback/{version_id}", response_model=studio.VersionView
 )
 def restore_profile(
-    bot_id: UUID, version_id: UUID, body: studio.Publish, conn: Conn, key: RequiredKey
+    bot_id: UUID,
+    version_id: UUID,
+    body: studio.Publish,
+    conn: Conn,
+    key: RequiredKey,
+    background: BackgroundTasks,
 ):
     bot = core.row(conn, "bots", bot_id, lock=True)
-    return db.once(
+    result = db.once(
         conn,
         key,
         f"profile_restore/{bot_id}/{version_id}",
@@ -929,6 +959,9 @@ def restore_profile(
             studio.confirm_publication(conn, bot, body, version_id)
         ),
     )
+    if default_chat := result.get("default_conversation_id"):
+        background.add_task(studio.provision_default_conversation, default_chat)
+    return result
 
 
 @router.get("/bots/{bot_id}/profile/diff", response_model=list[studio.Difference])
@@ -949,35 +982,49 @@ def profile_diff(
 
 
 @router.post("/bots/{bot_id}/lifecycle", response_model=m.Bot)
-def lifecycle(bot_id: UUID, body: m.Lifecycle, conn: Conn, key: RequiredKey):
+def lifecycle(
+    bot_id: UUID,
+    body: m.Lifecycle,
+    conn: Conn,
+    key: RequiredKey,
+    background: BackgroundTasks,
+):
     bot = core.row(conn, "bots", bot_id, lock=True)
 
-    return db.once(
+    result = db.once(
         conn,
         key,
         f"lifecycle/{bot_id}",
         body,
         lambda: studio.change_lifecycle(conn, bot, body),
     )
+    if body.lifecycle == "active" and (
+        default_chat := result.get("default_conversation_id")
+    ):
+        background.add_task(studio.provision_default_conversation, default_chat)
+    return result
 
 
 @router.get("/conversations", response_model=list[m.Conversation])
 def conversations(conn: Conn):
     return conn.execute(
         """SELECT c.*, left(latest.content->>'text',120) AS latest_message
-           FROM conversations c JOIN current_owner_projects p USING(owner_id,project_id)
-           JOIN current_bot_memberships b USING(bot_id,project_id)
+           FROM conversations c
            LEFT JOIN LATERAL (
                SELECT content FROM messages WHERE conversation_id=c.id AND thread_id IS NULL ORDER BY sequence DESC LIMIT 1
            ) latest ON true
-           WHERE c.owner_id=%s ORDER BY updated_at DESC,c.id""",
+           WHERE c.owner_id=%s AND (c.project_id IS NULL OR EXISTS (
+               SELECT 1 FROM current_owner_projects p JOIN current_bot_memberships m USING(project_id)
+               WHERE p.owner_id=c.owner_id AND m.bot_id=c.bot_id AND p.project_id=c.project_id
+           )) ORDER BY c.updated_at DESC,c.id""",
         (db.OWNER,),
     ).fetchall()
 
 
 @router.post("/conversations", status_code=201, response_model=m.Conversation)
 def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
-    db.authorize_project(conn, body.project_id, body.bot_id)
+    if body.project_id is not None:
+        db.authorize_project(conn, body.project_id, body.bot_id)
     if key is None:
         raise HTTPException(422, "创建 DSH 会话需要 Idempotency-Key")
 
@@ -988,34 +1035,24 @@ def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
             raise HTTPException(409, "Bot 尚未发布 Profile")
         profile = studio.profile_for(bot, version)
         if not chat_delivery.profile_allowed(profile, body.project_id):
-            raise HTTPException(403, "此项目未获 Bot Profile 授权")
+            raise HTTPException(403, "此会话未获 Bot Profile 授权")
         ident = uuid5(db.OWNER, f"dsh-chat:{key}:{body.bot_id}:{body.project_id}")
-        chat = conn.execute(
-            """INSERT INTO conversations(id,bot_id,owner_id,title,project_id,profile_version_id,agent_state)
-               VALUES(%s,%s,%s,%s,%s,%s,'provisioning') RETURNING *""",
-            (ident, body.bot_id, db.OWNER, body.title, body.project_id, version["id"]),
-        ).fetchone()
-        try:
-            agent_sessions.chat_anchor(conn, chat, bot, version, profile)
-        except HTTPException as exc:
-            if exc.status_code not in (409, 422, 503):
-                raise
-            conn.execute(
-                "UPDATE conversations SET agent_state='runtime_unavailable' WHERE id=%s",
-                (ident,),
-            )
-        chat = core.conversation(conn, ident)
-        db.emit(
+        return core.new_conversation(
             conn,
-            "conversation.created",
-            "conversation",
-            chat["id"],
+            bot,
+            version,
+            profile,
+            ident=ident,
+            title=body.title,
             project=body.project_id,
         )
-        return chat
 
     return db.once(
-        conn, key, "conversations", body.model_dump(exclude_none=True), create
+        conn,
+        key,
+        "conversations",
+        body.model_dump(exclude_none=True, exclude={"scope"}),
+        create,
     )
 
 
@@ -1025,7 +1062,7 @@ def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
 )
 def conversation_agent_session(chat_id: UUID, conn: Conn):
     chat = core.conversation(conn, chat_id)
-    return agent_sessions.current(conn, chat_id, chat["bot_id"])
+    return agent_sessions.observe_chat(conn, chat)
 
 
 @router.post(
@@ -1064,9 +1101,15 @@ def change_chat_session(conn, chat_id, *, reset):
     ):
         raise HTTPException(403, "聊天授权已变更")
     selected = published if reset else version
-    row = agent_sessions.chat_anchor(
-        conn, chat, bot, selected, studio.profile_for(bot, selected), reset=reset
-    )
+    try:
+        row = agent_sessions.chat_anchor(
+            conn, chat, bot, selected, studio.profile_for(bot, selected), reset=reset
+        )
+    except dsh_agent.DSHErr:
+        previous = agent_sessions.latest_external(conn, chat_id, bot["id"])
+        if reset or previous is None:
+            raise
+        return previous
     if selected["id"] != version["id"]:
         conn.execute(
             "UPDATE conversations SET profile_version_id=%s WHERE id=%s",
@@ -1354,7 +1397,16 @@ def timeline(task_id: UUID, conn: Conn):
     ).fetchall()
 
 
-EVENT_ACL = """(e.project_id IS NULL OR EXISTS (SELECT 1 FROM current_owner_projects p WHERE e.project_id=p.project_id AND p.owner_id=%s))"""
+EVENT_ACL = """(SELECT (
+       (e.project_id IS NULL AND e.scope->>'owner_id'=actor.id::text) OR EXISTS (
+           SELECT 1 FROM current_owner_projects p WHERE p.project_id=e.project_id AND p.owner_id=actor.id
+       )
+    ) AND (e.aggregate_type<>'conversation' OR EXISTS (
+       SELECT 1 FROM conversations c WHERE c.id=e.aggregate_id AND c.owner_id=actor.id
+       AND c.project_id IS NOT DISTINCT FROM e.project_id
+       AND (c.project_id IS NULL OR EXISTS (SELECT 1 FROM current_bot_memberships m
+           WHERE m.bot_id=c.bot_id AND m.project_id=c.project_id))
+    )) FROM (SELECT %s::uuid AS id) actor)"""
 
 
 @router.get("/events", response_model=list[m.Event])

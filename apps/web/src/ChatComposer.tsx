@@ -19,6 +19,26 @@ type Upload = {
   error?: string;
 };
 const imageMime = ["image/png", "image/jpeg", "image/webp"];
+type SendReceipt = { request: string; uuid: string };
+type Draft = { text: string; editId: string; receipt?: SendReceipt | null };
+
+function readDraft(key: string): Draft | undefined {
+  try {
+    const saved = sessionStorage.getItem(key);
+    return saved ? JSON.parse(saved) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function storeDraft(key: string, draft: Draft) {
+  try {
+    if (draft.text || draft.receipt) sessionStorage.setItem(key, JSON.stringify(draft));
+    else sessionStorage.removeItem(key);
+  } catch {
+    // The mounted editor remains usable when browser storage is unavailable.
+  }
+}
 
 export default function ChatComposer({
   conv,
@@ -51,7 +71,10 @@ export default function ChatComposer({
     active ? "bots/mention-picker?" + pickerQuery : "",
     6000,
   );
-  const [input, setInput] = useState("");
+  const draftKey = `pao-chat-draft:${conv.id}:${topic ?? "main"}`;
+  const [restored] = useState(() => readDraft(draftKey));
+  const [input, setInput] = useState(restored?.text ?? "");
+  const edit = useRef({ text: restored?.text ?? "", editId: restored?.editId ?? "" });
   const [mentions, setMentions] = useState<Recipient[]>([]);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [picker, setPicker] = useState<{
@@ -69,7 +92,8 @@ export default function ChatComposer({
   const requests = useRef(new Map<string, XMLHttpRequest>());
   const urls = useRef(new Map<string, string>());
   const composing = useRef(false);
-  const key = useRef<{ request: string; uuid: string } | null>(null);
+  const key = useRef<SendReceipt | null>(restored?.receipt ?? null);
+  const sending = useRef(false);
   const options = (available.data ?? []).filter(
     (member) =>
       !mentions.some((m) => m.id === member.id) &&
@@ -197,11 +221,17 @@ export default function ChatComposer({
     setUploads((old) => old.filter((u) => u.id !== id));
   }
 
-  function inputChanged(text: string, cursor: number) {
+  function updateDraft(text: string) {
+    edit.current = { text, editId: crypto.randomUUID() };
     setInput(text);
+    storeDraft(draftKey, { ...edit.current, receipt: key.current });
+  }
+
+  function inputChanged(text: string, cursor: number) {
+    updateDraft(text);
     setProblem("");
     const match = /@([^@\s]*)$/.exec(text.slice(0, cursor));
-    if (match && mentions.length < 3) {
+    if (match && !busy && !blocked && mentions.length < 3) {
       setPicker({ query: match[1], from: match.index, end: cursor });
       setActiveOption(0);
     } else setPicker(undefined);
@@ -211,7 +241,7 @@ export default function ChatComposer({
     if (mentions.length === 3) return;
     setMentions((prior) => [...prior, member]);
     if (picker) {
-      setInput(input.slice(0, picker.from) + input.slice(picker.end));
+      updateDraft(input.slice(0, picker.from) + input.slice(picker.end));
       requestAnimationFrame(() =>
         field.current?.setSelectionRange(picker.from, picker.from),
       );
@@ -223,11 +253,13 @@ export default function ChatComposer({
 
   async function send(e: FormEvent) {
     e.preventDefault();
-    if (!canSend) return;
+    if (!canSend || sending.current) return;
+    sending.current = true;
     setBusy(true);
     setProblem("");
+    const draft = edit.current;
     const blocks: Block[] = [
-      ...(input.trim() ? [{ type: "text" as const, text: input.trim() }] : []),
+      ...(draft.text.trim() ? [{ type: "text" as const, text: draft.text.trim() }] : []),
       ...mentions.map((m) => ({
         type: "mention" as const,
         bot_id: m.id,
@@ -248,14 +280,22 @@ export default function ChatComposer({
     const request = JSON.stringify(body);
     if (key.current?.request !== request)
       key.current = { request, uuid: crypto.randomUUID() };
+    const receipt = key.current;
+    storeDraft(draftKey, { ...draft, receipt });
     try {
       const message = await api<Msg>(
         "conversations/" + conv.id + "/messages",
-        { ...body, client_message_id: key.current.uuid },
-        key.current.uuid,
+        { ...body, client_message_id: receipt.uuid },
+        receipt.uuid,
       );
       key.current = null;
-      setInput("");
+      const stored = readDraft(draftKey);
+      if (stored?.receipt?.uuid === receipt.uuid)
+        storeDraft(draftKey, { ...stored, text: stored.editId === draft.editId ? "" : stored.text, receipt: null });
+      if (edit.current.editId === draft.editId) {
+        edit.current = { text: "", editId: "" };
+        setInput("");
+      }
       setMentions([]);
       setPicker(undefined);
       setConsent(false);
@@ -265,6 +305,7 @@ export default function ChatComposer({
     } catch (reason) {
       setProblem((reason as Error).message);
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
@@ -305,6 +346,7 @@ export default function ChatComposer({
             type="button"
             className="icon-button"
             aria-label="取消引用"
+            disabled={busy}
             onClick={clearQuote}
           >
             <X size={15} />
@@ -318,6 +360,7 @@ export default function ChatComposer({
               type="button"
               key={m.id}
               className="mention-chip"
+              disabled={busy}
               onClick={() => {
                 setMentions(mentions.filter((v) => v.id !== m.id));
                 setConsent(false);
@@ -422,7 +465,7 @@ export default function ChatComposer({
           aria-label={topic ? "Thread 消息" : "消息"}
           placeholder="输入消息，输入 @ 选择 Bot…"
           maxLength={12000}
-          disabled={busy || blocked}
+          disabled={!active}
           aria-controls={picker ? prefix + "-mention-options" : undefined}
           aria-activedescendant={
             picker && options[activeOption]
@@ -450,7 +493,7 @@ export default function ChatComposer({
             const images = files.filter((file) =>
               file.type.startsWith("image/"),
             );
-            if (images.length) {
+            if (images.length && !busy && !blocked) {
               e.preventDefault();
               addImages(images);
             }
@@ -540,7 +583,9 @@ export default function ChatComposer({
       <div className="composer-hint">
         <small>Enter 发送 · Shift+Enter 换行</small>
         <small>
-          {!online
+          {busy
+            ? "正在提交"
+            : !online
             ? "离线 · 草稿已保留"
             : connected
               ? "已连接"

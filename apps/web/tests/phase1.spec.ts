@@ -274,9 +274,10 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   await page.getByRole("button", { name: "发布", exact: true }).click();
   await page.getByLabel("变更理由").fill("浏览器首发");
   await page.getByRole("checkbox", { name: /确认项目授权变更/ }).check();
+  const studioUrl = page.url();
   await page.getByRole("button", { name: "确认发布" }).click();
-  await expect(page.getByText("已发布 v1", { exact: true })).toBeVisible();
-  await page.reload();
+  await expect(page).toHaveURL(/#\/chat\/[^/?]+$/);
+  await page.goto(studioUrl);
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   await section("角色卡");
   await page
@@ -401,6 +402,7 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await page
     .getByRole("combobox", { name: "成员", exact: true })
     .selectOption({ label: "Dolphin 错误报表 Bot" });
+  await page.getByLabel("会话范围").selectOption("dolphin");
   await page.getByLabel("会话名称").fill("Phase 1 聊天与图片 " + nonce);
   await expect(page.getByLabel("会话运行时")).toHaveValue(
     "DSHAgent · 跟随 DSH 默认",

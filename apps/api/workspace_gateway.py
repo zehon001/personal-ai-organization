@@ -47,7 +47,7 @@ IMAGE_MIMES = {
 
 
 class ScopeInput(Input):
-    project_id: str = Field(min_length=1, max_length=100)
+    project_id: str | None = Field(min_length=1, max_length=100)
     generation: int = Field(gt=0)
     session_id: UUID | None = None
 
@@ -88,18 +88,11 @@ class Scope:
 
 def authorize(conn, bot, project, session=None, generation=None):
     work.lock(conn, bot)
-    if not project:
-        default = conn.execute(
-            """SELECT p.project_id FROM current_owner_projects p JOIN current_bot_memberships m USING(project_id)
-                    WHERE owner_id=%s AND bot_id=%s ORDER BY p.project_id LIMIT 1""",
-            (db.OWNER, bot),
-        ).fetchone()
-        if not default:
-            raise HTTPException(403, "没有获授权的项目")
-        project = default["project_id"]
-    db.authorize_project(conn, project, bot)
+    if project is not None:
+        db.authorize_project(conn, project, bot)
+    member = core.row(conn, "bots", bot)
     row = domain.resolve_binding(conn, bot)
-    if not row or core.row(conn, "bots", bot)["lifecycle"] in (
+    if not row or member["lifecycle"] in (
         "paused",
         "archived",
         "retired",
@@ -144,11 +137,15 @@ def physical(scope, path):
     head, *rest = bits
     if head in ("identity", "profile", "memory", "knowledge", "skills"):
         return ("identity" if head == "profile" else head, *rest)
-    project = uuid5(db.OWNER, scope.project).hex
+    namespace = (
+        uuid5(db.OWNER, scope.project).hex
+        if scope.project is not None
+        else "organization"
+    )
     if head == "shared" and rest and rest[0] in ("inbox", "reference"):
-        return ("shared", rest[0], project, *rest[1:])
+        return ("shared", rest[0], namespace, *rest[1:])
     if head == "quarantine":
-        return (".pao", "quarantine", project, *rest)
+        return (".pao", "quarantine", namespace, *rest)
     if head in AREAS and scope.run_id and not scope.session:
         return ("sessions", "task", str(scope.run_id), head, *rest)
     if head in AREAS and scope.session:
@@ -212,7 +209,8 @@ def guarded(bot, operation, project=None, session=None):
             if row:
                 linked = (
                     log.execute(
-                        "SELECT * FROM agent_sessions WHERE id=%s AND owner_id=%s AND bot_id=%s AND project_id=%s",
+                        """SELECT * FROM agent_sessions WHERE id=%s AND owner_id=%s AND bot_id=%s
+                        AND project_id IS NOT DISTINCT FROM %s""",
                         (session, db.OWNER, bot, project),
                     ).fetchone()
                     if session
@@ -357,7 +355,7 @@ def read(conn, scope, path, operation):
     if scope.sid and path.startswith("output/"):
         stage = conn.execute(
             """SELECT id FROM workspace_file_stages WHERE binding_id=%s AND generation=%s AND
-              project_id=%s AND session_id=%s AND logical_path=%s AND sha256=%s AND state='committed' ORDER BY version DESC LIMIT 1""",
+              project_id IS NOT DISTINCT FROM %s AND session_id=%s AND logical_path=%s AND sha256=%s AND state='committed' ORDER BY version DESC LIMIT 1""",
             (
                 scope.row["id"],
                 scope.row["generation"],
@@ -446,7 +444,7 @@ def stage(conn, scope, path, data, op, expected=None, *, ident=None):
 def staged(conn, scope, ident):
     row = conn.execute(
         """SELECT *,created_at>now()-interval '15 minutes' fresh FROM workspace_file_stages WHERE id=%s AND
-        binding_id=%s AND generation=%s AND project_id=%s AND session_id IS NOT DISTINCT FROM %s
+        binding_id=%s AND generation=%s AND project_id IS NOT DISTINCT FROM %s AND session_id IS NOT DISTINCT FROM %s
         AND actor=%s AND task_run_id IS NOT DISTINCT FROM %s AND invocation_id IS NOT DISTINCT FROM %s FOR UPDATE""",
         (
             ident,
@@ -536,7 +534,7 @@ def commit(conn, scope, ident, *, cancel=False):
             used = work.verify_tree(fd, scope.row["quota_bytes"])
     version = conn.execute(
         """SELECT coalesce(max(version),0)+1 v FROM workspace_file_stages WHERE binding_id=%s AND
-                 project_id=%s AND session_id IS NOT DISTINCT FROM %s AND task_run_id IS NOT DISTINCT FROM %s AND logical_path=%s""",
+                 project_id IS NOT DISTINCT FROM %s AND session_id IS NOT DISTINCT FROM %s AND task_run_id IS NOT DISTINCT FROM %s AND logical_path=%s""",
         (scope.row["id"], scope.project, scope.sid, scope.task_run, path),
     ).fetchone()["v"]
     op_id = audit(
@@ -675,7 +673,7 @@ def relocate(conn, scope, source, target, expected, action, ident):
 
 def trash_rows(conn, scope):
     return conn.execute(
-        """SELECT id,logical_path,sha256 FROM workspace_trash WHERE binding_id=%s AND project_id=%s
+        """SELECT id,logical_path,sha256 FROM workspace_trash WHERE binding_id=%s AND project_id IS NOT DISTINCT FROM %s
          AND session_id IS NOT DISTINCT FROM %s AND restored_at IS NULL ORDER BY created_at DESC""",
         (scope.row["id"], scope.project, scope.sid),
     ).fetchall()
@@ -719,7 +717,7 @@ def issue_capability(conn, scope, invocation):
 def revoke_capability(conn, scope, invocation):
     return conn.execute(
         """UPDATE workspace_file_capabilities SET revoked_at=now()
-        WHERE owner_id=%s AND binding_id=%s AND project_id=%s AND session_id=%s
+        WHERE owner_id=%s AND binding_id=%s AND project_id IS NOT DISTINCT FROM %s AND session_id=%s
         AND invocation_id=%s AND revoked_at IS NULL""",
         (db.OWNER, scope.row["id"], scope.project, scope.sid, invocation),
     ).rowcount

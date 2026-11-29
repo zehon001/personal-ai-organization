@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, FolderLock, FolderOpen, RotateCcw } from "lucide-react";
-import { api, useData } from "./core-client";
+import {
+  api,
+  organizationScopeName,
+  useData,
+  workspaceScopeQuery,
+  type AgentSession,
+} from "./core-client";
 import { agentStatus, type WorkBinding } from "./AgentPanels";
 import { ArtifactCard, type WorkspaceArtifact } from "./WorkspaceArtifacts";
 import { WorkspaceFiles, WorkspaceActivity } from "./WorkspaceFiles";
@@ -24,13 +30,6 @@ type Workspace = WorkspaceSettings & {
   pending_migration_id: string | null;
 };
 type Operation = "save" | "choose" | "build" | "reset" | "plan" | "apply";
-type WorkspaceSession = {
-  id: string;
-  kind: string;
-  project_id: string;
-  status: string;
-  last_activity_at: string;
-};
 const sessionTime = new Intl.DateTimeFormat("zh-CN", {
   month: "numeric",
   day: "numeric",
@@ -90,18 +89,17 @@ export function WorkspacePanel({
   const projects = useData<{ id: string; title: string }[]>(
     "projects?bot_id=" + botId,
   );
-  const sessions = useData<WorkspaceSession[]>("bots/" + botId + "/sessions");
-  const [chosen, setChosen] = useState("");
+  const sessions = useData<AgentSession[]>("bots/" + botId + "/sessions");
+  const [chosen, setChosen] = useState<string>();
   const [session, setSession] = useState("");
   const [tab, setTab] = useState("概览");
-  const projectOptions: StudioOption[] = (projects.data ?? []).map((p) => [
-    p.id,
-    p.title,
-  ]);
-  const project =
-    projectOptions.find(([id]) => id === chosen)?.[0] ??
-    projectOptions[0]?.[0] ??
-    "";
+  const scopeReady = !!(projects.data || projects.error);
+  const projectOptions: StudioOption[] = scopeReady
+    ? [["", organizationScopeName], ...(projects.data ?? []).map((p): StudioOption => [p.id, p.title])]
+    : [];
+  const project = chosen === ""
+    ? null
+    : projects.data?.find((p) => p.id === chosen)?.id ?? projects.data?.[0]?.id ?? null;
   const sessionOptions: StudioOption[] = (sessions.data ?? [])
     .filter((s) => s.project_id === project)
     .map((s) => [
@@ -138,8 +136,8 @@ export function WorkspacePanel({
   const scopedTab = tab !== "概览" && tab !== "权限";
   const fileTab = tab === "文件" || tab === "会话文件";
   const artifacts = useData<WorkspaceArtifact[]>(
-    tab === "产物" && project && workspaceReady
-      ? path + "/artifacts?project_id=" + encodeURIComponent(project)
+    tab === "产物" && scopeReady && workspaceReady
+      ? path + "/artifacts?" + workspaceScopeQuery(project)
       : "",
   );
   const history = useData<
@@ -153,7 +151,7 @@ export function WorkspacePanel({
     }[]
   >(
     tab === "产物" && project && workspaceReady
-      ? path + "/artifacts/history?project_id=" + encodeURIComponent(project)
+      ? path + "/artifacts/history?" + workspaceScopeQuery(project)
       : "",
   );
   const disabled = readOnly || !data || data.busy || !!pending;
@@ -247,20 +245,18 @@ export function WorkspacePanel({
           <div className="studio-fields workspace-scope-fields">
             <WorkspaceRow
               id="workspace-project"
-              label="项目"
+              label="工作区范围"
               hint="限定可查看的文件、会话和产物范围"
             >
               <StudioSelect
                 id="workspace-project"
-                label="项目"
-                value={project}
+                label="工作区范围"
+                value={project ?? ""}
                 options={projectOptions}
                 placeholder={
                   projects.error
                     ? "项目读取失败"
-                    : projects.data
-                      ? "暂无可用项目"
-                      : "正在读取项目…"
+                    : "正在读取项目…"
                 }
                 onChange={(next) => {
                   setChosen(next);
@@ -275,7 +271,7 @@ export function WorkspacePanel({
                 hint="按最近活动时间排列"
               >
                 <StudioSelect
-                  key={project}
+                  key={project ?? ""}
                   id="workspace-file-session"
                   label="选择会话"
                   value={selectedSession}
@@ -288,7 +284,7 @@ export function WorkspacePanel({
                     sessions.error
                       ? "会话读取失败"
                       : sessions.data
-                        ? "当前项目暂无会话"
+                        ? "当前范围暂无会话"
                         : "正在读取会话…"
                   }
                   onChange={setSession}
@@ -384,7 +380,7 @@ export function WorkspacePanel({
         {tab === "权限" && (
           <dl className="studio-workspace-details">
             <dt>Owner 文件管理</dt>
-            <dd>当前项目的收件箱、参考目录和隔离区；会话文件需单独选择。</dd>
+            <dd>按组织或项目范围访问收件箱、参考目录和隔离区，会话文件需单独选择。</dd>
             <dt>PAO 工作区工具</dt>
             <dd>
               {capabilities.data?.agent_file_tools === "unsupported"
@@ -451,7 +447,7 @@ export function WorkspacePanel({
           </div>
         )}
         {fileTab &&
-          project &&
+          scopeReady &&
           workspaceReady &&
           binding &&
           (tab === "文件" || selectedSession) && (
@@ -473,8 +469,8 @@ export function WorkspacePanel({
           <>
             {artifacts.error && <p role="alert">{artifacts.error.message}</p>}
             {history.error && <p role="alert">{history.error.message}</p>}
-            {artifacts.data?.length === 0 && history.data?.length === 0 && (
-              <p>当前项目暂无已提交产物</p>
+            {artifacts.data?.length === 0 && (project === null || history.data?.length === 0) && (
+              <p>当前范围暂无已提交产物</p>
             )}
             {artifacts.data?.map((item) => (
               <ArtifactCard
@@ -507,7 +503,7 @@ export function WorkspacePanel({
             )}
           </>
         )}
-        {tab === "活动" && project && workspaceReady && (
+        {tab === "活动" && scopeReady && workspaceReady && (
           <WorkspaceActivity base={path} project={project} />
         )}
       </section>

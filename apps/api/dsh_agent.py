@@ -32,6 +32,10 @@ TURN_TIMEOUT_SECONDS = 600
 MAX_OUTPUT_CHARACTERS = 12000
 MAX_OUTPUT_TOKENS = 12000
 LOG = logging.getLogger(__name__)
+SESSION_UNAVAILABLE = {
+    "archived": "Agent 会话已在 DSH 归档",
+    "missing": "Agent 会话已从 DSH 移除",
+}
 
 
 class Selection(m.Input):
@@ -257,7 +261,34 @@ def workspace(project, directory=None):
     return item
 
 
-def verify_scope(session_id, path):
+def native_registration(session_id, workspace_id, path):
+    # Desktop keeps archived IDs in its workspace registry even when projections still resolve.
+    root = Path(os.environ.get("DSH_HOME", Path.home() / ".dsh"))
+    try:
+        with workspace_files.absolute_directory(root / "storages") as at:
+            fd = os.open("workspace.json", workspace_files.READ, dir_fd=at)
+            with os.fdopen(fd, "rb") as source:
+                workspace_files.check(os.fstat(source.fileno()), folder=False)
+                data = json.load(source)
+        if data["unit"] != {"name": "workspace", "version": 2}:
+            return None
+        workspaces = data["tables"]["workspaces"]
+        archives = data["global"]["archivedSessionIds"]
+        if not isinstance(archives, list):
+            return None
+        workspace = workspaces.get(workspace_id)
+        if workspace and workspace["path"] != path:
+            return "mismatch"
+        if session_id in archives:
+            return "archived"
+        if not any(session_id in entry["sessionIds"] for entry in workspaces.values()):
+            return "missing"
+        return "registered"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def verify_scope(session_id, path, *, workspace_id=None, check_lifecycle=False):
     try:
         with workspace_files.absolute_directory(path) as at:
             workspace_files.check(os.fstat(at), folder=True)
@@ -265,7 +296,22 @@ def verify_scope(session_id, path):
         raise DSHErr(
             "原工作目录不可用，请重置上下文", code="scope-changed", status=409
         ) from None
-    projection = call("session/projections", {"sessionId": session_id})
+    try:
+        projection = call("session/projections", {"sessionId": session_id})
+    except DSHErr as error:
+        if check_lifecycle and error.code in ("session/not-found", "session/missing"):
+            raise DSHErr(
+                SESSION_UNAVAILABLE["missing"], code="missing", status=409
+            ) from None
+        if check_lifecycle and error.code == "bridge/session-scope":
+            evidence = native_registration(session_id, workspace_id, path)
+            if evidence in SESSION_UNAVAILABLE:
+                raise DSHErr(
+                    SESSION_UNAVAILABLE[evidence], code=evidence, status=409
+                ) from None
+            if evidence is None:
+                raise DSHErr("暂时无法核对 DSH 会话登记，请恢复连接后重试") from None
+        raise
     values = (projection or {}).get("values", {})
     if (
         (projection or {}).get("kind") != "sequenced"
@@ -273,6 +319,18 @@ def verify_scope(session_id, path):
         or values.get("agentPreset") != PRESET
     ):
         raise DSHErr("DSH 会话已超出项目工作区", code="scope-changed", status=403)
+    if check_lifecycle:
+        evidence = native_registration(session_id, workspace_id, path)
+        if evidence == "archived":
+            raise DSHErr(SESSION_UNAVAILABLE["archived"], code="archived", status=409)
+        if evidence == "mismatch":
+            raise DSHErr(
+                "原 Agent 会话登记已变化，请重置上下文",
+                code="scope-changed",
+                status=409,
+            )
+        if evidence is None:
+            raise DSHErr("暂时无法核对 DSH 会话登记，请恢复连接后重试")
     return values.get("permissions", {}).get("currentValue")
 
 
@@ -441,7 +499,13 @@ def native_turn(config, request_id, prompt, active):
         profile_instructions.verify_file(directory, config["agents_md_sha256"])
     if config.get("managed"):
         workspace_id = config["workspace_id"]
-        if not workspace_id or verify_scope(session_id, directory) != permission:
+        if (
+            not workspace_id
+            or verify_scope(
+                session_id, directory, workspace_id=workspace_id, check_lifecycle=True
+            )
+            != permission
+        ):
             raise DSHErr("原 Agent 会话不可恢复，请重置上下文", code="scope-changed")
     else:
         workspace_id = ensure_session(
@@ -495,6 +559,7 @@ def native_turn(config, request_id, prompt, active):
     )
     answer = None
     stopped = False
+    checked_lifecycle = 0.0
     try:
         while time.monotonic() < until:
             if not active():
@@ -512,6 +577,15 @@ def native_turn(config, request_id, prompt, active):
                 if directory:
                     text = text.replace(directory, "[Bot 工作区]")
                 return text.replace(str(ROOT), "[PAO 私有目录]"), tokens
+            if config.get("managed") and time.monotonic() - checked_lifecycle >= 2:
+                checked_lifecycle = time.monotonic()
+                if (
+                    native_registration(session_id, workspace_id, directory)
+                    == "archived"
+                ):
+                    raise DSHErr(
+                        SESSION_UNAVAILABLE["archived"], code="archived", status=409
+                    )
             time.sleep(0.4)
         raise DSHErr("DSH 等待回复超时", code="timeout")
     finally:

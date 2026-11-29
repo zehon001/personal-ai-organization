@@ -89,7 +89,17 @@ def status():
         }
 
 
-def write_message(c, job, state, text, tokens=0, *, outcome=None, runtime_failure=None):
+def write_message(
+    c,
+    job,
+    state,
+    text,
+    tokens=0,
+    *,
+    outcome=None,
+    runtime_failure=None,
+    reconciled=False,
+):
     managed = job.get("agent_invocation_id")
     if managed and state in ("completed", "failed", "cancelled"):
         item = c.execute(
@@ -102,6 +112,7 @@ def write_message(c, job, state, text, tokens=0, *, outcome=None, runtime_failur
             terminal,
             tokens=tokens,
             code=runtime_failure or (terminal if terminal != "completed" else None),
+            reconciled=reconciled,
         ):
             return
     c.execute(
@@ -169,8 +180,9 @@ LEGACY_CONFIG = {
 def authorized(c, job, *, stopping=False):
     if job["owner_id"] != db.OWNER:
         raise HTTPException(403, "会话授权已变化")
-    db.authorize_project(c, job["project_id"], job["primary_bot"])
-    db.authorize_project(c, job["project_id"], job["bot_id"])
+    if job["project_id"] is not None:
+        db.authorize_project(c, job["project_id"], job["primary_bot"])
+        db.authorize_project(c, job["project_id"], job["bot_id"])
     bot = c.execute("SELECT * FROM bots WHERE id=%s", (job["bot_id"],)).fetchone()
     profile = profile_for(
         bot, bot_studio.lookup_version(c, bot, job["profile_version_id"])
@@ -218,6 +230,12 @@ def stop_job(c, job):
     if job["agent_invocation_id"]:
         item = agent_sessions.invocation(c, job["agent_invocation_id"])
         if item["dispatched_at"] and item["status"] == "running":
+            agent_sessions.reconcile(
+                c, agent_sessions.session(c, item["agent_session_id"])
+            )
+            item = agent_sessions.invocation(c, item["id"])
+            if item["status"] != "running":
+                return {"status": item["status"]}
             try:
                 desktop.interrupt(job["runtime_snapshot"])
             except dsh_agent.DSHErr:
@@ -318,7 +336,8 @@ def prior_history(c, job, user, profile):
 
 def project_context(c, job, profile):
     if (
-        not profile.context.include_tool_results
+        job["project_id"] is None
+        or not profile.context.include_tool_results
         or "project_context" not in profile.context.context_sections
     ):
         return None
@@ -366,6 +385,53 @@ def project_context(c, job, profile):
     return data
 
 
+def rebind_queued(c, job, user, item, row):
+    if item["status"] != "queued" or item["dispatched_at"]:
+        raise HTTPException(409, "原生请求已派发，需要核验")
+    chat = c.execute(
+        "SELECT * FROM conversations WHERE id=%s", (job["conversation_id"],)
+    ).fetchone()
+    topic = (
+        chat_delivery.thread(c, chat, job["thread_id"]) if job["thread_id"] else None
+    )
+    bot, version, profile, routes = chat_delivery.recipient(
+        c, chat, job["bot_id"], topic, existing_version=job["profile_version_id"]
+    )
+    if not routes:
+        raise dsh_agent.DSHErr("桌面 DSH 暂不可用，可在恢复后重试")
+    new_row = agent_sessions.for_message(
+        c, chat, user, bot, version, profile, routes[0], job["attempt"] + 1
+    )
+    agent_sessions.finish(c, item, "failed", code=row["status"])
+    settings = {
+        **agent_sessions.launch_config(new_row),
+        "agent_session_id": str(new_row["id"]),
+    }
+    invocation = c.execute(
+        """UPDATE chat_invocations SET runtime_snapshot=%s,attempt=attempt+1
+           WHERE id=%s RETURNING *""",
+        (Jsonb(settings), job["invocation_id"]),
+    ).fetchone()
+    new_item = agent_sessions.new_invocation(
+        c,
+        new_row,
+        user["content"]["text"],
+        chat=invocation,
+        attempt=invocation["attempt"],
+    )
+    c.execute(
+        "UPDATE text_jobs SET model=%s WHERE message_id=%s",
+        (settings["model"], job["message_id"]),
+    )
+    job.update(
+        attempt=invocation["attempt"],
+        runtime_snapshot=settings,
+        agent_invocation_id=new_item["id"],
+        model=settings["model"],
+    )
+    return new_item, new_row, settings
+
+
 def claim(*, compatible=False):
     with db.command() as c:
         job = c.execute(
@@ -392,10 +458,18 @@ def claim(*, compatible=False):
             row = None
             if job["agent_invocation_id"]:
                 item = agent_sessions.invocation(c, job["agent_invocation_id"])
-                row = agent_sessions.session(c, item["agent_session_id"])
+                row = agent_sessions.reconcile(
+                    c, agent_sessions.session(c, item["agent_session_id"])
+                )
+                if row["status"] in dsh_agent.SESSION_UNAVAILABLE:
+                    item, row, settings = rebind_queued(c, job, user, item, row)
                 agent_sessions.runnable(c, row)
                 if row["status"] in ("unknown_outcome", "closed"):
                     raise HTTPException(409, "当前 Agent 会话无法继续")
+                if row["status"] == "runtime_unavailable":
+                    raise dsh_agent.DSHErr(
+                        row["failure_summary"] or "桌面 DSH 暂不可用"
+                    )
                 if agent_sessions.chat_permission_pending(c, row):
                     error = row["runtime_config"].get("permission_sync_error")
                     if error:
@@ -430,7 +504,7 @@ def claim(*, compatible=False):
                     current,
                     project=job["project_id"],
                     project_context={"id": job["project_id"]}
-                    if explicit
+                    if explicit and job["project_id"] is not None
                     else project_context(c, job, profile),
                     history=prior_history(
                         c,
@@ -452,7 +526,15 @@ def claim(*, compatible=False):
                 if isinstance(exc.detail, str)
                 else "授权或输入已变化，请检查项目和上下文预算。"
             )
-            write_message(c, job, "failed", reason)
+            write_message(
+                c,
+                job,
+                "failed",
+                reason,
+                runtime_failure="runtime_unavailable"
+                if exc.status_code == 503
+                else None,
+            )
             return None
         write_message(
             c, job, "generating", "DSH 正在回复…" if native else "正在本机生成…"
@@ -474,7 +556,7 @@ def checkpoint(
         try:
             authorized(c, job)
         except HTTPException:
-            write_message(c, job, "failed", "会话范围已变化，生成已停止。")
+            fail_authorization(c, job)
             return False
         write_message(
             c,
@@ -486,6 +568,23 @@ def checkpoint(
             runtime_failure=runtime_failure,
         )
         return True
+
+
+def fail_authorization(c, job):
+    dispatched = (
+        job["agent_invocation_id"]
+        and c.execute(
+            "SELECT dispatched_at FROM agent_invocations WHERE id=%s",
+            (job["agent_invocation_id"],),
+        ).fetchone()["dispatched_at"]
+    )
+    write_message(
+        c,
+        job,
+        "failed",
+        "会话范围已变化，生成已停止。",
+        outcome="unknown_outcome" if dispatched else None,
+    )
 
 
 INFERENCE_ERRORS = (
@@ -596,7 +695,7 @@ def generate_dsh(job, prompt, config):
                     if not agent_sessions.heartbeat(c, item):
                         return False
             except HTTPException:
-                write_message(c, current, "failed", "会话范围或 DSHAgent 状态已变化。")
+                fail_authorization(c, current)
                 return False
             return True
 
@@ -616,28 +715,37 @@ def generate_dsh(job, prompt, config):
     except dsh_agent.DSHErr as error:
         outcome = None
         runtime_failure = None
-        if job["agent_invocation_id"] and error.code not in (
-            "turn-failed",
-            "bridge/model-unavailable",
-            "scope-changed",
-        ):
+        detail, tokens = error.detail, error.output_tokens
+        if job["agent_invocation_id"]:
             with db.command() as c:
                 item = c.execute(
-                    "SELECT dispatched_at FROM agent_invocations WHERE id=%s",
+                    "SELECT * FROM agent_invocations WHERE id=%s",
                     (job["agent_invocation_id"],),
                 ).fetchone()
-                if item["dispatched_at"]:
-                    outcome = "unknown_outcome"
-        if job["thread_id"] and outcome is None:
+                if item["status"] != "running":
+                    return
+                row = agent_sessions.session(c, item["agent_session_id"])
+                if error.code in dsh_agent.SESSION_UNAVAILABLE:
+                    row = reconcile_session_turn(c, row, lost=error.code)
+                    if row["status"] == "unknown_outcome":
+                        agent_sessions.remember_external(c, row, error.code)
+                    elif not row["closed_at"]:
+                        agent_sessions.retire_external(c, row, error.code)
+                    return
+                if item["dispatched_at"] and error.code != "turn-failed":
+                    outcome, detail, tokens = agent_sessions.recover(row, item)
+                if error.code == "bridge/session-scope":
+                    agent_sessions.reconcile(c, row)
+        if outcome is None:
             if error.code in ("scope-changed", "bridge/session-scope"):
                 runtime_failure = "scope-changed"
             elif error.status_code == 503 or error.code == "bridge/model-unavailable":
                 runtime_failure = "runtime_unavailable"
         checkpoint(
             message_id,
-            "failed",
-            error.detail,
-            error.output_tokens,
+            "completed" if outcome == "completed" else "failed",
+            detail,
+            tokens,
             attempt=job["attempt"],
             outcome=outcome,
             runtime_failure=runtime_failure,
@@ -651,6 +759,52 @@ def generate_dsh(job, prompt, config):
             attempt=job["attempt"],
             outcome="unknown_outcome",
         )
+
+
+def reconcile_session_turn(c, row, *, lost=None):
+    from_unknown = row["status"] == "unknown_outcome"
+    item = c.execute(
+        """SELECT * FROM agent_invocations WHERE agent_session_id=%s
+           AND (id=%s OR (%s AND status='unknown_outcome')) ORDER BY ended_at DESC LIMIT 1""",
+        (row["id"], row["lease_id"], from_unknown),
+    ).fetchone()
+    if not item:
+        return row
+    job = c.execute(
+        JOB_SELECT + " WHERE j.message_id=%s FOR UPDATE OF j",
+        (item["assistant_message_id"],),
+    ).fetchone()
+    if not job or job["agent_invocation_id"] != item["id"]:
+        return row
+    try:
+        authorized(c, job)
+    except HTTPException:
+        return row
+    if not item["dispatched_at"] and lost:
+        c.execute(
+            "UPDATE agent_invocations SET status='queued',started_at=NULL WHERE id=%s",
+            (item["id"],),
+        )
+        c.execute(
+            "UPDATE agent_sessions SET lease_id=NULL,lease_expires_at=NULL WHERE id=%s",
+            (row["id"],),
+        )
+        write_message(c, job, "queued", "正在恢复 DSH 会话…")
+        return agent_sessions.session(c, row["id"])
+    outcome, text, tokens = agent_sessions.recover(row, item)
+    if outcome == "unknown_outcome" and not lost:
+        return row
+    write_message(
+        c,
+        job,
+        "completed" if outcome == "completed" else "failed",
+        text,
+        tokens,
+        outcome=outcome,
+        runtime_failure=lost,
+        reconciled=from_unknown,
+    )
+    return agent_sessions.session(c, row["id"])
 
 
 def recover_native_jobs():

@@ -25,6 +25,7 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   await page
     .getByRole("combobox", { name: "成员", exact: true })
     .selectOption(bot.id);
+  await page.getByLabel("会话范围").selectOption("dolphin");
   await page.getByLabel("会话名称").fill("读书笔记 · 独立会话验收");
   await page.getByRole("button", { name: "创建会话", exact: true }).click();
   const draft = page.getByRole("textbox", { name: "消息", exact: true });
@@ -122,6 +123,7 @@ test("报表 Bot 的「你是谁」得到真实 DSH 回复，报表命令查询�
   await page
     .getByRole("combobox", { name: "成员" })
     .selectOption({ label: "Dolphin 错误报表 Bot" });
+  await page.getByLabel("会话范围").selectOption("dolphin");
   await page.getByLabel("会话名称").fill("报表成员 · 身份与报表查询");
   const creation = page.waitForResponse(
     (r) =>
@@ -210,7 +212,7 @@ test("桌面 Runtime 离线时仍保存主会话和 Thread", async ({ page }) =>
     page.getByText("DSH 暂不可用", { exact: true }).first(),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "连接 Agent 会话", exact: true }),
+    page.getByRole("button", { name: "重试连接", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("log", { name: "会话消息" }).getByText("会话已建立"),

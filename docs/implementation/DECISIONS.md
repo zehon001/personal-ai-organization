@@ -1,5 +1,9 @@
 # 实施决策
 
+**D33 · 组织会话与默认聊天** Bot 身份和工作区归组织所有。Conversation 的 `scope` 由 `project_id` 派生，组织范围以 `NULL` 存储。项目会话校验 Owner 授权、Bot Membership 和 Profile。全局聊天使用 Bot 私有目录，报表、排查、QA 查询及任务引用保留项目边界。Profile 首次发布并激活时按 Owner 与 Bot 唯一约束创建默认会话，提交后尝试建立原生 Session。运行器暂不可用时可在同一 Conversation 重试。
+
+**D34 · 原生会话对账与补建** 桌面原生投影核对 cwd、Agent 预设和权限，桌面归档登记提供归档证据。已确认归档或缺失时关闭旧映射并保存事件，下一条消息或显式重试创建独立原生 Session 及执行目录。自动补建继续使用本次调用的固定 Profile，采用当前发布的权限。已派发且无法确认终态的调用保持 `unknown_outcome`，按原 request ID 对账。未派发的排队调用可安全换绑。[阶段报告](../../reports/milestone-BWC-8.md)
+
 **D32 · DSH 的长期角色指令只来自 AGENTS.md** 参考 Blueprint Studio `2d1b4c8` 在实际执行工作目录写入指令文件的方式。PAO 在发布时按 Profile Version 生成不可变 Markdown，Session 按固定版本复制到自己的 cwd，现有 `runtime_config` 保存 SHA-256。兼容读取 V1/V2，不重写历史版本。旧 Session 缺文件时只补写自身固定版本；已有文件缺失、被改动或封存目录不可写则要求显式重置，不静默换角色。`pao-chat` 挂载 DSH 原生 `agent-instructions`，只发现实际 cwd 的 `AGENTS.md`，不依赖父目录搜索；原生组件维护并去重基线。原生 Session 管理连续历史，PAO 每轮只发送当前消息与必要的项目、授权引用和显式引用；Thread 仅首轮自动带根消息，此处替代 D31 的 DSH 历史补入方式。AGENTS.md 只提供工作指令，不授予权限；DSH 使用实际授权工具，Local Text 保持无工具限制，固定服务沿用业务逻辑。工具白名单与三种权限配置不变。桥接依赖、实际两轮与兼容边界见 [专项验收](../../reports/dsh-agents-md/acceptance.md)。
 
 **D31 · Chat Thread 对话分支** 保留迁移 080 的分支表和引用字段。`thread_id` 决定时间线，`reply_to_message_id` 表达显式消息引用。`scope=main` 与分支分页分别读取，组合视图继续兼容旧客户端。根消息摘要从已持久化的分支回复计算。DSH 按分支与接收 Bot 固定 Session、工作目录及 Profile，既有 Bot 工作区的单轮归档与复用偏好继续适用于主会话。Thread 延续原生轮次，按预算补入同分支尚未由该 Session 处理的历史。链接、面板开关和刷新只读，失败重试复用原消息，结果待核验时保留原 Session 并禁止重放。[专项验收](../../reports/phase-1-bot-chat/thread-acceptance.md)

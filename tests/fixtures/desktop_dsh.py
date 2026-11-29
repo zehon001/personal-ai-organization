@@ -19,7 +19,9 @@ def stub_desktop_dsh(monkeypatch):
 
     monkeypatch.setattr(dsh_agent, "status", status)
     monkeypatch.setattr(
-        dsh_agent, "ensure_session", lambda project, *args, **kwargs: "dsh-" + project
+        dsh_agent,
+        "ensure_session",
+        lambda project, *args, **kwargs: "dsh-" + (project or "organization"),
     )
     from apps.api.agent_adapter import desktop
 

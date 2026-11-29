@@ -1,8 +1,8 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID, uuid5
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 
 from . import db
@@ -12,6 +12,20 @@ from . import workspace_models as m
 from .dependencies import Conn, RequiredKey
 
 router = APIRouter(prefix="/bots/{bot_id}/workspace", tags=["工作区文件"])
+
+
+def query_project(
+    project_id: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+    scope: Literal["organization", "project"] | None = None,
+):
+    if (scope == "organization" and project_id) or (
+        scope == "project" and not project_id
+    ):
+        raise HTTPException(422, "工作区范围与项目参数不匹配")
+    return project_id
+
+
+WorkspaceProject = Annotated[str | None, Depends(query_project)]
 
 
 def command(conn, bot, key, body, op, execute, *, suffix=""):
@@ -46,9 +60,19 @@ def files(
     bot_id: UUID,
     conn: Conn,
     path: str = Query("", max_length=512),
-    project_id: str | None = None,
+    project_id: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
     session_id: UUID | None = None,
+    scope: Literal["organization", "project"] | None = None,
 ):
+    project_id = query_project(project_id, scope)
+    if project_id is None and scope is None and session_id is None:
+        default = conn.execute(
+            """SELECT p.project_id FROM current_owner_projects p JOIN current_bot_memberships m USING(project_id)
+                WHERE owner_id=%s AND bot_id=%s ORDER BY p.project_id LIMIT 1""",
+            (db.OWNER, bot_id),
+        ).fetchone()
+        if default:
+            project_id = default["project_id"]
     with gateway.guarded(bot_id, "list", project_id, session_id):
         return gateway.list_files(
             conn, gateway.authorize(conn, bot_id, project_id, session_id), path
@@ -57,7 +81,11 @@ def files(
 
 @router.get("/files/content", response_model=m.TextFile)
 def content(
-    bot_id: UUID, path: str, project_id: str, conn: Conn, session_id: UUID | None = None
+    bot_id: UUID,
+    path: str,
+    project_id: WorkspaceProject,
+    conn: Conn,
+    session_id: UUID | None = None,
 ):
     with gateway.guarded(bot_id, "read_text", project_id, session_id):
         _, info = gateway.read(
@@ -71,7 +99,11 @@ def content(
 
 @router.get("/files/stat", response_model=m.FileStat)
 def stat_file(
-    bot_id: UUID, path: str, project_id: str, conn: Conn, session_id: UUID | None = None
+    bot_id: UUID,
+    path: str,
+    project_id: WorkspaceProject,
+    conn: Conn,
+    session_id: UUID | None = None,
 ):
     with gateway.guarded(bot_id, "stat", project_id, session_id):
         return gateway.read(
@@ -95,7 +127,11 @@ def attachment(data, name):
 
 @router.get("/download", response_class=Response, responses=DOWNLOAD)
 def download(
-    bot_id: UUID, path: str, project_id: str, conn: Conn, session_id: UUID | None = None
+    bot_id: UUID,
+    path: str,
+    project_id: WorkspaceProject,
+    conn: Conn,
+    session_id: UUID | None = None,
 ):
     with gateway.guarded(bot_id, "download", project_id, session_id):
         data, info = gateway.read(
@@ -161,9 +197,9 @@ def upload(
     bot_id: UUID,
     conn: Conn,
     key: RequiredKey,
-    project_id: Annotated[str, Form()],
     generation: Annotated[int, Form()],
     file: Annotated[UploadFile, File()],
+    project_id: Annotated[str | None, Form(min_length=1, max_length=100)] = None,
 ):
     import hashlib
 
@@ -234,7 +270,10 @@ def trash(bot_id: UUID, body: gateway.PathInput, conn: Conn, key: RequiredKey):
 
 @router.get("/trash", response_model=list[m.TrashEntry])
 def trash_list(
-    bot_id: UUID, project_id: str, conn: Conn, session_id: UUID | None = None
+    bot_id: UUID,
+    project_id: WorkspaceProject,
+    conn: Conn,
+    session_id: UUID | None = None,
 ):
     return gateway.trash_rows(
         conn, gateway.authorize(conn, bot_id, project_id, session_id)
@@ -259,11 +298,16 @@ def restore(
 
 
 @router.get("/activity", response_model=list[m.Activity])
-def activity(bot_id: UUID, project_id: str, conn: Conn, session_id: UUID | None = None):
+def activity(
+    bot_id: UUID,
+    project_id: WorkspaceProject,
+    conn: Conn,
+    session_id: UUID | None = None,
+):
     scope = gateway.authorize(conn, bot_id, project_id, session_id)
     return conn.execute(
         """SELECT id,logical_path,operation,status,actor,sha256,byte_count,created_at FROM workspace_file_operations
-        WHERE binding_id=%s AND project_id=%s AND session_id IS NOT DISTINCT FROM %s AND operation!='list'
+        WHERE binding_id=%s AND project_id IS NOT DISTINCT FROM %s AND session_id IS NOT DISTINCT FROM %s AND operation!='list'
         UNION ALL SELECT event_id,'',event_type,'completed',actor,payload->>'manifest',NULL,occurred_at
         FROM event_outbox WHERE aggregate_type='bot' AND aggregate_id=%s AND %s::uuid IS NULL
         AND event_type IN ('workspace.migration_planned','workspace.migration_applied','workspace.migration_rolled_back')
@@ -289,7 +333,7 @@ def promote(bot_id: UUID, body: artifacts.Promote, conn: Conn, key: RequiredKey)
 @router.get("/artifacts", response_model=list[m.Artifact])
 def list_artifacts(
     bot_id: UUID,
-    project_id: str,
+    project_id: WorkspaceProject,
     conn: Conn,
     conversation_id: UUID | None = None,
     session_id: UUID | None = None,
@@ -303,7 +347,7 @@ def list_artifacts(
             raise HTTPException(403, "会话项目不匹配")
     return conn.execute(
         artifacts.COLUMNS
-        + """ WHERE s.binding_id=%s AND s.project_id=%s AND s.owner_id=%s AND
+        + """ WHERE s.binding_id=%s AND s.project_id IS NOT DISTINCT FROM %s AND s.owner_id=%s AND
         (%s::uuid IS NULL OR s.conversation_id=%s) AND (%s::uuid IS NULL OR s.session_id=%s) ORDER BY s.created_at DESC""",
         (
             scope.row["id"],
@@ -354,7 +398,9 @@ def save_message(
 
 
 @router.get("/artifacts/{ident}/download", response_class=Response, responses=DOWNLOAD)
-def download_artifact(bot_id: UUID, ident: UUID, project_id: str, conn: Conn):
+def download_artifact(
+    bot_id: UUID, ident: UUID, project_id: WorkspaceProject, conn: Conn
+):
     with gateway.guarded(bot_id, "artifact_download", project_id):
         data, meta = artifacts.download(
             conn, gateway.authorize(conn, bot_id, project_id), ident
@@ -363,7 +409,9 @@ def download_artifact(bot_id: UUID, ident: UUID, project_id: str, conn: Conn):
 
 
 @router.get("/artifacts/{ident}/preview", response_model=m.Preview)
-def preview_artifact(bot_id: UUID, ident: UUID, project_id: str, conn: Conn):
+def preview_artifact(
+    bot_id: UUID, ident: UUID, project_id: WorkspaceProject, conn: Conn
+):
     with gateway.guarded(bot_id, "artifact_preview", project_id):
         data, meta = artifacts.download(
             conn, gateway.authorize(conn, bot_id, project_id), ident
@@ -376,6 +424,8 @@ def share_artifact(
     bot_id: UUID, ident: UUID, body: gateway.ScopeInput, conn: Conn, key: RequiredKey
 ):
     def share(scope):
+        if scope.project is None:
+            raise HTTPException(422, "组织会话产物仅限 Bot 工作区")
         _, meta = artifacts.download(conn, scope, ident)
         conn.execute(
             "INSERT INTO workspace_artifact_shares(artifact_id,owner_id,project_id) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",

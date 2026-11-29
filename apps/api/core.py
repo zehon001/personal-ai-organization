@@ -20,14 +20,18 @@ def row(conn, table, ident, *, lock=False):
         raise HTTPException(404, "资源不存在")
     if "owner_id" in result and result["owner_id"] != OWNER:
         raise HTTPException(403, "无权访问该资源")
-    if "project_id" in result:
+    if "project_id" in result and (
+        result["project_id"] is not None
+        or table not in ("conversations", "image_attachments")
+    ):
         authorize_project(conn, result["project_id"])
     return result
 
 
 def active_bot(conn, bot_id, project):
     bot = row(conn, "bots", bot_id)
-    authorize_project(conn, project, bot_id)
+    if project is not None:
+        authorize_project(conn, project, bot_id)
     if bot["lifecycle"] != "active":
         raise HTTPException(409, "成员目前不接收新工作")
     return bot
@@ -35,12 +39,84 @@ def active_bot(conn, bot_id, project):
 
 def conversation(conn, ident, *, lock=False):
     chat = row(conn, "conversations", ident, lock=lock)
-    authorize_project(conn, chat["project_id"], chat["bot_id"])
+    if chat["project_id"] is not None:
+        authorize_project(conn, chat["project_id"], chat["bot_id"])
     return chat
+
+
+def new_conversation(
+    conn, bot, version, profile, *, ident, title, project, is_default=False
+):
+    chat = conn.execute(
+        """INSERT INTO conversations(id,bot_id,owner_id,title,project_id,profile_version_id,agent_state,is_default)
+           VALUES(%s,%s,%s,%s,%s,%s,'provisioning',%s) RETURNING *""",
+        (ident, bot["id"], OWNER, title, project, version["id"], is_default),
+    ).fetchone()
+    if not is_default:
+        provision_conversation(conn, chat, bot, version, profile)
+    emit(conn, "conversation.created", "conversation", ident, project=project)
+    return conversation(conn, ident)
+
+
+def provision_conversation(conn, chat, bot, version, profile):
+    from . import agent_sessions, chat_delivery, dsh_agent
+
+    project = chat["project_id"]
+    if chat_delivery.profile_allowed(profile, project):
+        try:
+            with conn.transaction():
+                agent_sessions.chat_anchor(conn, chat, bot, version, profile)
+            return
+        except HTTPException as exc:
+            if not isinstance(exc, dsh_agent.DSHErr) and exc.status_code not in (
+                409,
+                422,
+                503,
+            ):
+                raise
+    conn.execute(
+        "UPDATE conversations SET agent_state='runtime_unavailable' WHERE id=%s",
+        (chat["id"],),
+    )
+    emit(
+        conn,
+        "conversation.agent_unavailable",
+        "conversation",
+        chat["id"],
+        project=project,
+    )
+
+
+def organization_service_request(slug, text):
+    from apps.extensions.assistant import REPORT_ID
+
+    text = text.strip()
+    qa = text.casefold().startswith(("qa ", "qa:", "qa：", "客服 ", "客服:", "客服："))
+    if slug == "sdk-qa":
+        return qa or "sdk" in text.casefold()
+    if slug == "dolphin-investigator":
+        return bool(REPORT_ID.search(text)) or text.startswith(
+            ("排查：", "调查：", "排查:", "调查:")
+        )
+    if slug == "dolphin-reporter":
+        return text in ("最近报表", "最新报表")
+    if slug == "personal-assistant":
+        return qa or any(
+            word in text
+            for word in ("报表", "错误率", "任务", "进度", "阻塞", "交付", "待办")
+        )
+    return False
 
 
 def chat_reply(conn, bot, project, text, *, match_only=False):
     """In hybrid mode return None when the input does not select a business operation."""
+    if project is None:
+        if organization_service_request(bot["slug"], text):
+            return {
+                "text": "请先选择已授权项目，再在项目会话中查询报表、排查问题、使用 QA 或查看任务。",
+                "source": "system",
+            }
+        return None
     if bot["slug"] == "personal-assistant":
         from apps.extensions.assistant import assistant_help, assistant_reply
 
@@ -213,6 +289,8 @@ def new_task(conn, data, key):
 def quoted(conn, msg_id, body, key, with_task):
     msg = row(conn, "messages", msg_id)
     chat = conversation(conn, msg["conversation_id"])
+    if chat["project_id"] is None:
+        raise HTTPException(403, "引用创建请求或任务需要项目会话")
     objective = body.objective or msg["content"].get("text")
     if not objective:
         raise HTTPException(422, "图片消息创建请求时需要填写目的")

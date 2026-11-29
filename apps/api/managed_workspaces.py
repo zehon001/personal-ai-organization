@@ -189,12 +189,12 @@ def reconcile_due(conn):
 
 
 def execution_directory(conn, bot_id, project, kind, ident, epoch=None):
-    if project is not None or kind != "sandbox":
+    if kind not in ("chat", "task", "sandbox"):
+        raise HTTPException(422, "无效的执行目录类型")
+    if project is not None or kind == "task":
         db.authorize_project(conn, project, bot_id)
     row = reconcile(conn, bot_id)
     domain.writable(row)
-    if kind not in ("chat", "task", "sandbox"):
-        raise HTTPException(422, "无效的执行目录类型")
     parts = ("sessions", kind, str(UUID(str(ident))))
     if epoch is not None:
         parts += (str(UUID(str(epoch))),)

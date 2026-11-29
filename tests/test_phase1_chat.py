@@ -57,7 +57,9 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
         return {"records": []}
 
     monkeypatch.setattr(dsh_agent, "call", call)
-    monkeypatch.setattr(dsh_agent, "verify_scope", lambda *_: dsh_agent.PERMISSION)
+    monkeypatch.setattr(
+        dsh_agent, "verify_scope", lambda *_, **__: dsh_agent.PERMISSION
+    )
     monkeypatch.setattr(dsh_agent, "turn_result", lambda *_: ("验证通过", 2))
 
     def run_chat(chat):

@@ -2,7 +2,14 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import AliasPath, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AliasPath,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 Short = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
@@ -14,6 +21,7 @@ Project = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
 ]
 Life = Literal["draft", "configured", "active", "paused", "retired", "archived"]
+ConversationScope = Literal["organization", "project"]
 TaskStatus = Literal[
     "draft",
     "queued",
@@ -88,6 +96,7 @@ class Bot(BaseModel):
     avatar_asset_id: str | None = None
     lifecycle: Life
     current_profile_version_id: UUID | None
+    default_conversation_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -116,15 +125,28 @@ class Lifecycle(Input):
 class ConversationCreate(Input):
     bot_id: UUID
     title: Short
-    project_id: Project
+    project_id: Project | None = None
+    scope: ConversationScope | None = None
     runtime: Literal["dsh"] | None = None
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        if self.scope is not None and self.scope != conversation_scope(self.project_id):
+            raise ValueError("组织会话不带项目，项目会话须指定项目")
+        return self
+
+
+def conversation_scope(project_id) -> ConversationScope:
+    return "organization" if project_id is None else "project"
 
 
 class Conversation(BaseModel):
     id: UUID
     bot_id: UUID
     owner_id: UUID
-    project_id: str
+    project_id: str | None
+    scope: ConversationScope
+    is_default: bool = False
     profile_version_id: UUID | None = None
     latest_message: str | None = None
     agent_state: str | None = None
@@ -137,6 +159,13 @@ class Conversation(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def pre_scope_receipt(cls, value):
+        if isinstance(value, dict) and "scope" not in value and "project_id" in value:
+            return {**value, "scope": conversation_scope(value["project_id"])}
+        return value
 
 
 class TextBlock(Input):

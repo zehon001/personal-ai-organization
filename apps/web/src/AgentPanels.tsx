@@ -1,7 +1,14 @@
 import "./agent-panels.css";
 import { useState } from "react";
 import { Clock3, RotateCcw } from "lucide-react";
-import { api, dshPermissionNames, useData, type Conv } from "./core-client";
+import {
+  api,
+  dshPermissionNames,
+  organizationScopeName,
+  useData,
+  type AgentSession,
+  type Conv,
+} from "./core-client";
 import { href } from "./data";
 import { Info, State, Tag } from "./ui";
 
@@ -18,37 +25,19 @@ const labels: Record<string, string> = {
   closed: "已关闭",
   degraded: "需要修复",
   archived: "已归档",
+  missing: "原生会话缺失",
   suspended: "已暂停",
   runtime_unavailable: "DSH 暂不可用",
 };
 export function agentStatus(status: string) {
   return labels[status] ?? status;
 }
-type Session = {
-  id: string;
-  kind: string;
-  conversation_id: string | null;
-  task_run_id: string | null;
-  runtime_session_ref: string;
-  project_id: string;
-  status: string;
-  last_activity_at: string;
-  profile_version_id: string;
-  model_profile_id: string;
-  resume_supported: boolean;
-  failure_summary: string | null;
-  effective_permission?: string | null;
-  pending_permission?: string | null;
-  permission_sync_error?: string | null;
-  permission_snapshot: { permission: string };
-  context_snapshot: { skill_version_ids?: string[]; knowledge_refs?: string[] };
-};
 type Binding = {
   version_number: number;
   enabled: boolean;
   runtime_adapter: string;
   selection: { provider: string; model: string };
-  permission_snapshot: Session["permission_snapshot"];
+  permission_snapshot: AgentSession["permission_snapshot"];
   created_at: string;
 };
 type EventRow = { sequence: number; event_type: string; created_at: string };
@@ -83,7 +72,7 @@ const stamp = (value: string) =>
 const permissionLabel = (permission: string) =>
   dshPermissionNames[permission] ?? permission;
 
-function SessionPermissions({ session }: { session: Session }) {
+function SessionPermissions({ session }: { session: AgentSession }) {
   const saved = session.permission_snapshot.permission;
   const effective = session.effective_permission ?? saved;
   return (
@@ -113,7 +102,7 @@ export function SessionsPanel({
 }) {
   const [pending, setPending] = useState("");
   const [failure, setFailure] = useState("");
-  async function change(s: Session, action: "resume" | "interrupt" | "close") {
+  async function change(s: AgentSession, action: "resume" | "interrupt" | "close") {
     if (
       pending ||
       (action === "close" &&
@@ -123,7 +112,7 @@ export function SessionsPanel({
     setFailure("");
     setPending(s.id);
     try {
-      const row = await api<Session>(
+      const row = await api<AgentSession>(
         "agent-sessions/" + s.id + "/" + action,
         {},
       );
@@ -136,7 +125,7 @@ export function SessionsPanel({
     }
   }
   const [kind, setKind] = useState("");
-  const items = useData<Session[]>(
+  const items = useData<AgentSession[]>(
     "bots/" + botId + "/sessions" + (kind ? "?kind=" + kind : ""),
     2500,
   );
@@ -160,7 +149,8 @@ export function SessionsPanel({
       {items.data?.map((s) => (
         <details className="bwc-card" key={s.id}>
           <summary>
-            {s.kind === "chat" ? "聊天" : "任务"} · {s.project_id} ·{" "}
+            {s.kind === "chat" ? "聊天" : "任务"} ·{" "}
+            {s.project_id ?? organizationScopeName} ·{" "}
             {agentStatus(s.status)}
           </summary>
           <dl>
@@ -175,12 +165,12 @@ export function SessionsPanel({
             </Info>
             <Info label="恢复">
               {s.resume_supported &&
-              !["closed", "unknown_outcome"].includes(s.status)
+              !["closed", "archived", "missing", "unknown_outcome"].includes(s.status)
                 ? "可核验接续"
                 : "须新建上下文"}
             </Info>
           </dl>
-          {!readOnly && s.status !== "closed" && (
+          {!readOnly && !["closed", "archived", "missing"].includes(s.status) && (
             <div className="actions">
               {s.status === "running" ? (
                 <button
@@ -278,53 +268,74 @@ const eventNames: Record<string, string> = {
   "invocation.unknown_outcome": "等待核验",
   "session.closed": "会话已关闭",
   "session.unavailable": "DSH 暂不可用",
+  "session.archived": "Agent 会话已在 DSH 归档",
+  "session.missing": "DSH 中的 Agent 会话已缺失",
 };
-export function ChatAgentContext({
-  conv,
-  onChange,
-}: {
-  conv: Conv;
-  onChange: () => void;
-}) {
-  const path = "conversations/" + conv.id;
-  const data = useData<Session | null>(path + "/agent-session", 2000);
-  const s = data.data;
-  const needsReset = Boolean(
-    s || conv.dsh_session_id || conv.agent_state === null,
+
+export function useChatAgent(conv: Conv | undefined, onReset: () => void) {
+  const path = conv ? "conversations/" + conv.id : "";
+  const data = useData<AgentSession | null>(
+    path ? path + "/agent-session" : "",
+    conv?.status === "open" && (conv.agent_state || conv.dsh_session_id) ? 5000 : 0,
   );
-  const events = useData<EventRow[]>(
-    s ? "agent-sessions/" + s.id + "/events" : "",
-    2000,
-  );
-  const work = useData<LinkedTask[]>(path + "/linked-tasks", 4500);
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+  const [pending, setPending] = useState("");
+  const [failure, setFailure] = useState({ path: "", detail: "", reset: false });
+  const state = data.data?.status ?? conv?.agent_state;
+  const recoverable = ["archived", "missing", "runtime_unavailable", "provisioning"].includes(state ?? "");
+  const busy = Boolean(path && pending === path);
   async function change(reset: boolean) {
     if (
-      busy ||
+      !path || busy ||
       (reset &&
         !window.confirm(
-          "按 Bot 当前发布版本新建 Agent 上下文？已有聊天记录仍可查看。",
+          state === "unknown_outcome"
+            ? "上一轮执行结果待核验。重置后可以开始新的 Agent 会话，原执行记录仍会保留。继续重置？"
+            : "按 Bot 当前发布版本新建 Agent 上下文？已有聊天记录仍可查看。",
         ))
     )
       return;
-    setBusy(true);
-    setError("");
+    setPending(path);
+    setFailure({ path, detail: "", reset });
     try {
-      await api(path + (reset ? "/reset-agent-context" : "/agent-session"), {});
+      const result = await api<AgentSession>(
+        path + (reset ? "/reset-agent-context" : "/agent-session"),
+        {},
+      );
+      if (result.failure_summary) setFailure({ path, detail: result.failure_summary, reset });
       data.refresh();
-      onChange();
+      if (reset) onReset();
     } catch (e) {
-      setError((e as Error).message);
+      setFailure({ path, detail: (e as Error).message, reset });
+      data.refresh();
     } finally {
-      setBusy(false);
+      setPending((current) => current === path ? "" : current);
     }
   }
+  return {
+    ...data, state, recoverable, busy, change,
+    failure: failure.path === path && (failure.reset || recoverable) ? failure.detail : "",
+  };
+}
+
+export function ChatAgentContext({
+  conv,
+  agent,
+}: {
+  conv: Conv;
+  agent: ReturnType<typeof useChatAgent>;
+}) {
+  const s = agent.data;
+  const needsReset = Boolean(s || conv.dsh_session_id || conv.agent_state === null);
+  const events = useData<EventRow[]>(s ? "agent-sessions/" + s.id + "/events" : "", 2000);
+  const work = useData<LinkedTask[]>(
+    conv.project_id ? "conversations/" + conv.id + "/linked-tasks" : "",
+    4500,
+  );
   return (
     <section className="bwc-context" aria-label="Agent 执行详情">
       <header>
         <h3>Agent 会话</h3>
-        <Tag>{agentStatus(s?.status ?? conv.agent_state ?? "历史会话")}</Tag>
+        <Tag>{agentStatus(agent.state ?? "历史会话")}</Tag>
       </header>
       {s && (
         <dl>
@@ -341,17 +352,17 @@ export function ChatAgentContext({
           </Info>
         </dl>
       )}
-      {(error || data.error || s?.failure_summary) && (
-        <p role="alert">{error || data.error?.message || s?.failure_summary}</p>
+      {(agent.error || s?.failure_summary) && (
+        <p role="alert">{agent.error?.message || s?.failure_summary}</p>
       )}
-      {conv.status === "open" && (
+      {conv.status === "open" && !agent.recoverable && agent.state !== "needs_reset" && (
         <button
           className="text-action"
-          disabled={busy || s?.status === "running"}
-          onClick={() => void change(needsReset)}
+          disabled={agent.busy || agent.state === "running"}
+          onClick={() => void agent.change(needsReset)}
         >
           <RotateCcw size={14} />
-          {busy
+          {agent.busy
             ? "处理中…"
             : needsReset
               ? "重置 Agent 上下文"

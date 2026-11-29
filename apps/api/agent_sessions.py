@@ -26,7 +26,7 @@ LEASE_SECONDS = 45
 class SessionView(BaseModel):
     id: UUID
     bot_id: UUID
-    project_id: str
+    project_id: str | None
     kind: str
     conversation_id: UUID | None
     task_run_id: UUID | None
@@ -61,7 +61,10 @@ class SessionView(BaseModel):
             AliasPath("runtime_config", "permission_sync_error"),
         ),
     )
-    status: str
+    status: str = Field(
+        description="原生会话状态包含 ready、running、archived、missing、interrupted、"
+        "runtime_unavailable、unknown_outcome 和 provisioning。历史状态兼容读取。"
+    )
     last_sequence: int
     created_at: datetime
     last_activity_at: datetime
@@ -97,7 +100,8 @@ def session(conn, ident, *, lock=False):
     ).fetchone()
     if not row:
         raise HTTPException(404, "未找到 Agent 会话")
-    db.authorize_project(conn, row["project_id"], row["bot_id"])
+    if row["project_id"] is not None:
+        db.authorize_project(conn, row["project_id"], row["bot_id"])
     if row["conversation_id"]:
         core.conversation(conn, row["conversation_id"])
     return row
@@ -106,11 +110,13 @@ def session(conn, ident, *, lock=False):
 def list_sessions(conn, bot_id, kind=None, status=None):
     core.row(conn, "bots", bot_id)
     return conn.execute(
-        """SELECT s.* FROM agent_sessions s JOIN current_owner_projects o USING (owner_id,project_id)
-        JOIN current_bot_memberships b USING(bot_id,project_id) WHERE s.owner_id=%s AND s.bot_id=%s
+        """SELECT s.* FROM agent_sessions s LEFT JOIN current_owner_projects o USING (owner_id,project_id)
+        LEFT JOIN current_bot_memberships b USING(bot_id,project_id) WHERE s.owner_id=%s AND s.bot_id=%s
+        AND (s.project_id IS NULL OR (o.owner_id IS NOT NULL AND b.bot_id IS NOT NULL))
         AND (%s::text IS NULL OR s.kind=%s) AND (%s::text IS NULL OR s.status=%s)
-        AND (s.conversation_id IS NULL OR EXISTS(SELECT 1 FROM conversations c JOIN current_bot_memberships m
-             ON m.bot_id=c.bot_id AND m.project_id=c.project_id WHERE c.id=s.conversation_id))
+        AND (s.conversation_id IS NULL OR EXISTS(SELECT 1 FROM conversations c LEFT JOIN current_bot_memberships m
+             ON m.bot_id=c.bot_id AND m.project_id=c.project_id WHERE c.id=s.conversation_id
+             AND (c.project_id IS NULL OR m.bot_id IS NOT NULL)))
         ORDER BY s.last_activity_at DESC LIMIT 200""",
         (db.OWNER, bot_id, kind, kind, status, status),
     ).fetchall()
@@ -201,6 +207,15 @@ def current(conn, chat_id, bot_id, key="main"):
     ).fetchone()
 
 
+def latest_external(conn, chat_id, bot_id, key="main"):
+    row = conn.execute(
+        """SELECT * FROM agent_sessions WHERE conversation_id=%s AND bot_id=%s AND scope_key=%s
+           ORDER BY created_at DESC,id DESC LIMIT 1""",
+        (chat_id, bot_id, key),
+    ).fetchone()
+    return row if row and row["status"] in dsh_agent.SESSION_UNAVAILABLE else None
+
+
 def allocate(
     conn,
     *,
@@ -262,6 +277,10 @@ def allocate(
         "timeout": min(int(config.get("timeout", 120)), 120),
     }
     snapshot = context
+    if snapshot is None and project is None:
+        snapshot = {
+            key: [] for key in ("knowledge_refs", "skill_version_ids", "memory_refs")
+        }
     if snapshot is None:
         snapshot = pins(conn, bot["id"], project)
         policy = bot_studio.profile_for(bot, version).memory_policy
@@ -367,13 +386,14 @@ def sync_chat_permission(conn):
            FROM agent_sessions s JOIN conversations c ON c.id=s.conversation_id
            JOIN bots b ON b.id=s.bot_id
            JOIN bot_profile_versions v ON v.id=b.current_profile_version_id
-           JOIN current_owner_projects o ON o.owner_id=s.owner_id AND o.project_id=s.project_id
-           JOIN current_bot_memberships m ON m.bot_id=s.bot_id AND m.project_id=s.project_id
-           JOIN current_bot_memberships cm ON cm.bot_id=c.bot_id AND cm.project_id=s.project_id
+           LEFT JOIN current_owner_projects o ON o.owner_id=s.owner_id AND o.project_id=s.project_id
+           LEFT JOIN current_bot_memberships m ON m.bot_id=s.bot_id AND m.project_id=s.project_id
+           LEFT JOIN current_bot_memberships cm ON cm.bot_id=c.bot_id AND cm.project_id=s.project_id
            WHERE s.owner_id=%s AND s.kind='chat' AND s.closed_at IS NULL AND c.status='open'
            AND b.lifecycle='active' AND s.native_workspace_id IS NOT NULL AND s.lease_id IS NULL
            AND s.status IN ('ready','failed','interrupted')
-           AND (v.profile#>'{permissions,project_allowlist}') ? s.project_id
+           AND (s.project_id IS NULL OR (o.owner_id IS NOT NULL AND m.bot_id IS NOT NULL AND cm.bot_id IS NOT NULL
+             AND (v.profile#>'{permissions,project_allowlist}') ? s.project_id))
            AND NOT coalesce((v.profile#>'{permissions,action_denylist}') ? 'chat.respond', false)
            AND coalesce((s.runtime_config->>'permission_retry_at')::double precision, 0) <= extract(epoch FROM now())
            AND (s.runtime_config ? 'permission_target' OR (
@@ -482,6 +502,8 @@ def provision(conn, row):
             (
                 "needs_reset"
                 if error.code in ("scope-changed", "bridge/session-scope")
+                else "runtime_unavailable"
+                if row["kind"] == "chat"
                 else "failed",
                 error.code or "runtime_unavailable",
                 error.detail,
@@ -495,6 +517,112 @@ def provision(conn, row):
             (row["id"],),
         )
     return session(conn, row["id"])
+
+
+def reconcile(conn, row):
+    if (
+        not row
+        or row["closed_at"]
+        or row["kind"] != "chat"
+        or not row["native_workspace_id"]
+    ):
+        return row
+    # GET reconciliation uses the same write order as sends, claims, and checkpoints.
+    conn.execute("SELECT pg_advisory_xact_lock(71305)")
+    row = session(conn, row["id"], lock=True)
+    if row["closed_at"] or row["status"] == "needs_reset":
+        return row
+    if row["status"] == "unknown_outcome":
+        from apps.extensions import text_runtime
+
+        row = text_runtime.reconcile_session_turn(conn, row)
+        if row["closed_at"]:
+            return row
+    try:
+        desktop.resume(launch_config(row))
+    except dsh_agent.DSHErr as error:
+        if error.code in dsh_agent.SESSION_UNAVAILABLE:
+            if row["lease_id"]:
+                from apps.extensions import text_runtime
+
+                row = text_runtime.reconcile_session_turn(conn, row, lost=error.code)
+                if row["closed_at"]:
+                    return row
+            if row["status"] == "unknown_outcome":
+                return remember_external(conn, row, error.code)
+            return retire_external(conn, row, error.code)
+        if row["lease_id"] or row["status"] == "unknown_outcome":
+            return row
+        state = (
+            "needs_reset"
+            if error.code in ("scope-changed", "bridge/session-scope")
+            else "runtime_unavailable"
+        )
+        if row["status"] != state:
+            row = conn.execute(
+                """UPDATE agent_sessions SET status=%s,failure_code=%s,failure_summary=%s
+                   WHERE id=%s RETURNING *""",
+                (state, error.code or state, error.detail, row["id"]),
+            ).fetchone()
+            event(conn, row["id"], "session.unavailable", status=state)
+    else:
+        if row["status"] in ("runtime_unavailable", "failed", "provisioning"):
+            row = conn.execute(
+                """UPDATE agent_sessions SET status='ready',failure_code=NULL,failure_summary=NULL,
+                   last_resume_verified_at=now() WHERE id=%s RETURNING *""",
+                (row["id"],),
+            ).fetchone()
+            event(conn, row["id"], "session.reconciled", status="ready")
+    set_chat_state(conn, row)
+    return row
+
+
+def set_chat_state(conn, row):
+    if row["conversation_id"] and row["scope_key"] == "main":
+        conn.execute(
+            """UPDATE conversations SET agent_state=%s WHERE id=%s AND dsh_session_id=%s
+               AND agent_state IS DISTINCT FROM %s""",
+            (
+                row["status"],
+                row["conversation_id"],
+                row["runtime_session_ref"],
+                row["status"],
+            ),
+        )
+
+
+def retire_external(conn, row, state):
+    row = remember_external(conn, row, state)
+    row = conn.execute(
+        """UPDATE agent_sessions SET status=%s,closed_at=now(),lease_id=NULL,lease_expires_at=NULL,
+           failure_summary=%s WHERE id=%s AND closed_at IS NULL RETURNING *""",
+        (state, dsh_agent.SESSION_UNAVAILABLE[state], row["id"]),
+    ).fetchone()
+    set_chat_state(conn, row)
+    return row
+
+
+def remember_external(conn, row, state):
+    if (
+        row["failure_code"] == state
+        and conn.execute(
+            "SELECT 1 FROM agent_runtime_events WHERE agent_session_id=%s AND event_type=%s LIMIT 1",
+            (row["id"], "session." + state),
+        ).fetchone()
+    ):
+        return row
+    row = conn.execute(
+        "UPDATE agent_sessions SET failure_code=%s WHERE id=%s RETURNING *",
+        (state, row["id"]),
+    ).fetchone()
+    if state == "archived":
+        conn.execute(
+            """INSERT INTO agent_session_archives(agent_session_id,acknowledged_at) VALUES(%s,now())
+               ON CONFLICT(agent_session_id) DO UPDATE SET acknowledged_at=now()""",
+            (row["id"],),
+        )
+    event(conn, row["id"], "session." + state, status=state, external=True)
+    return row
 
 
 def new_invocation(conn, row, text, *, chat=None, attempt=1):
@@ -564,6 +692,7 @@ def acquire(conn, item):
         """UPDATE agent_sessions SET lease_id=%s,lease_expires_at=now()+make_interval(secs=>%s),status='running' WHERE id=%s""",
         (item["id"], LEASE_SECONDS, row["id"]),
     )
+    set_chat_state(conn, {**row, "status": "running"})
     event(conn, row["id"], "invocation.started", item["id"])
     return True
 
@@ -615,8 +744,10 @@ def finish(conn, item, status, *, tokens=0, code=None, reconciled=False):
                 if thread
                 else "运行结果待核验，请重置上下文以开启新会话"
             )
-        elif thread and status == "failed" and code == "scope-changed":
+        elif status == "failed" and code == "scope-changed":
             state, summary = "needs_reset", "原 Agent 会话需要恢复工作区或权限"
+        elif status == "failed" and code == "runtime_unavailable":
+            state, summary = "runtime_unavailable", "桌面 DSH 暂不可用"
         conn.execute(
             """UPDATE agent_sessions SET status=%s,lease_id=NULL,lease_expires_at=NULL,failure_code=%s,
                    failure_summary=%s WHERE id=%s AND closed_at IS NULL""",
@@ -627,9 +758,12 @@ def finish(conn, item, status, *, tokens=0, code=None, reconciled=False):
                 row["id"],
             ),
         )
+        if not row["closed_at"]:
+            set_chat_state(conn, {**row, "status": state})
     event(conn, row["id"], "invocation." + status, item["id"], output_tokens=tokens)
     if (
         status == "completed"
+        and code not in dsh_agent.SESSION_UNAVAILABLE
         and row["runtime_config"].get("archive_after_run")
         and not row["scope_key"].startswith("thread:")
     ):
@@ -648,6 +782,8 @@ def close(conn, row):
         ).fetchone()
     ):
         raise HTTPException(409, "该会话仍有排队或运行中的调用")
+    if row["failure_code"] in dsh_agent.SESSION_UNAVAILABLE:
+        return retire_external(conn, row, row["failure_code"])
     if row["native_workspace_id"]:
         conn.execute(
             "INSERT INTO agent_session_archives(agent_session_id) VALUES(%s) ON CONFLICT DO NOTHING",
@@ -671,7 +807,10 @@ def runnable(conn, row):
         raise HTTPException(409, "原会话目录或权限已变化，请显式重置上下文")
     bot = core.active_bot(conn, row["bot_id"], row["project_id"])
     profile = bot_studio.profile_for(bot, bot_studio.current(conn, bot))
-    if row["project_id"] not in profile.permissions.project_allowlist:
+    if (
+        row["project_id"] is not None
+        and row["project_id"] not in profile.permissions.project_allowlist
+    ):
         raise HTTPException(403, "项目授权已变更")
     binding = work.binding(conn, row["bot_id"])
     if not binding or binding["status"] != "ready":
@@ -745,10 +884,13 @@ def chat_anchor(conn, chat, bot, version, profile, *, reset=False):
     previous = current(conn, chat["id"], bot["id"])
     if previous:
         if not reset:
-            if previous["native_workspace_id"] and previous["status"] != "failed":
-                return previous
-            return sync_chat(conn, chat, provision(conn, previous))
-        close(conn, session(conn, previous["id"], lock=True))
+            previous = reconcile(conn, previous)
+            if not previous["closed_at"]:
+                if previous["native_workspace_id"]:
+                    return previous
+                return sync_chat(conn, chat, provision(conn, previous))
+        else:
+            close(conn, session(conn, previous["id"], lock=True))
     elif chat["agent_state"] is None and not reset:
         raise HTTPException(409, "历史会话保留在原工作区，请显式重置 Agent 上下文")
     published = bot_studio.profile_for(bot, bot_studio.current(conn, bot))
@@ -779,6 +921,16 @@ def chat_anchor(conn, chat, bot, version, profile, *, reset=False):
         archive=policy["archive_after_run"],
     )
     return sync_chat(conn, chat, provision(conn, row))
+
+
+def observe_chat(conn, chat):
+    conn.execute("SELECT pg_advisory_xact_lock(71305)")
+    row = current(conn, chat["id"], chat["bot_id"])
+    return (
+        reconcile(conn, row)
+        if row
+        else latest_external(conn, chat["id"], chat["bot_id"])
+    )
 
 
 def sync_chat(conn, chat, row):
@@ -818,7 +970,9 @@ def for_message(conn, chat, user, bot, version, profile, route, attempt):
             or not profile.context.max_history_messages
         )
         key = f"message:{user['id']}:{attempt}" if private else "main"
-    row = current(conn, chat["id"], bot["id"], key)
+    row = reconcile(conn, current(conn, chat["id"], bot["id"], key))
+    if row and row["closed_at"]:
+        row = None
     if row and not topic and row["status"] in ("unknown_outcome", "needs_reset"):
         raise HTTPException(409, "原生结果待核验，请重置 Agent 上下文")
     if row and row["status"] == "unknown_outcome":
@@ -827,6 +981,8 @@ def for_message(conn, chat, user, bot, version, profile, route, attempt):
         raise HTTPException(
             409, row["failure_summary"] or "原 Agent 会话需要恢复工作区或权限"
         )
+    if row and row["native_workspace_id"] and row["status"] == "runtime_unavailable":
+        raise HTTPException(503, row["failure_summary"] or "桌面 DSH 暂不可用")
     if not row and not topic and chat["agent_state"] is None:
         raise HTTPException(409, "旧会话须先重置 Agent 上下文")
     if (
@@ -871,8 +1027,12 @@ def for_message(conn, chat, user, bot, version, profile, route, attempt):
         )
     if not row["native_workspace_id"]:
         row = provision(conn, row)
-        if key == "main" and bot["id"] == chat["bot_id"]:
-            sync_chat(conn, chat, row)
+    if (
+        key == "main"
+        and bot["id"] == chat["bot_id"]
+        and chat["dsh_session_id"] != row["runtime_session_ref"]
+    ):
+        sync_chat(conn, chat, row)
     if not row["native_workspace_id"]:
         raise HTTPException(409, row["failure_summary"] or "桌面 DSH 暂不可用")
     return row
@@ -907,9 +1067,10 @@ def activity(c):
       s AS (SELECT s.bot_id,count(*) FILTER(WHERE s.kind='chat' AND s.lease_id IS NOT NULL) AS chats,
         count(*) FILTER(WHERE s.status IN ('failed','unknown_outcome')) AS uncertain,
         count(*) FILTER(WHERE s.status='interrupted') AS interrupted
-        FROM agent_sessions s JOIN visible v USING(bot_id,project_id) WHERE s.closed_at IS NULL AND s.owner_id=%s
-        AND (s.conversation_id IS NULL OR EXISTS(SELECT 1 FROM conversations x JOIN visible m USING(bot_id,project_id)
-        WHERE x.id=s.conversation_id)) GROUP BY s.bot_id),
+        FROM agent_sessions s LEFT JOIN visible v USING(bot_id,project_id) WHERE s.closed_at IS NULL AND s.owner_id=%s
+        AND (s.project_id IS NULL OR v.bot_id IS NOT NULL)
+        AND (s.conversation_id IS NULL OR EXISTS(SELECT 1 FROM conversations x LEFT JOIN visible m USING(bot_id,project_id)
+        WHERE x.id=s.conversation_id AND (x.project_id IS NULL OR m.bot_id IS NOT NULL))) GROUP BY s.bot_id),
       t AS (SELECT assignee_bot_id AS bot_id,count(*) FILTER(WHERE status IN ('running','assigned','queued','retrying')) AS tasks,
         count(*) FILTER(WHERE status IN ('waiting_for_input','waiting_approval')) AS waiting FROM tasks t JOIN visible v
         ON t.assignee_bot_id=v.bot_id AND t.project_id=v.project_id GROUP BY assignee_bot_id)

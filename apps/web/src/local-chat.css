@@ -142,6 +142,22 @@
   justify-content: space-between;
   gap: 8px;
 }
+.agent-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 4px 13px;
+}
+.agent-recovery [role="status"] {
+  display: grid;
+  gap: 3px;
+}
+.agent-recovery .button {
+  min-height: 44px;
+}
 .chat-no-session {
   display: grid;
   justify-items: stretch;

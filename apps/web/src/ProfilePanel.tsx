@@ -70,6 +70,9 @@ export default function ProfilePanel({ bot }: { bot: LocalBot }) {
           <Action to={"bots/" + bot.id + "/studio?section=history"}>
             版本历史
           </Action>
+          {bot.lifecycle === "active" && bot.default_conversation_id && (
+            <Action to={"chat/" + bot.default_conversation_id}>打开聊天</Action>
+          )}
           {bot.lifecycle === "active" && (
             <Action to={"chat?bot=" + bot.id}>新建成员会话</Action>
           )}

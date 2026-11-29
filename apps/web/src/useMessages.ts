@@ -40,6 +40,7 @@ export default function useMessages(conversationId: string, threadId?: string) {
         )
           changed.add(number);
       }
+      return changed.size > 0;
     }
     async function page(after: number, limit: number) {
       const range = "after=" + after + "&limit=" + limit;
@@ -184,11 +185,9 @@ export default function useMessages(conversationId: string, threadId?: string) {
       } else void connect();
     };
     void connect();
-    const statusPoll = thread
-      ? window.setInterval(() => {
-          if (!document.hidden) void read();
-        }, 5000)
-      : undefined;
+    const statusPoll = window.setInterval(() => {
+      if (!document.hidden && (markPending() || thread)) void read();
+    }, 5000);
     return () => {
       active = false;
       stream?.close();

@@ -119,6 +119,7 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
   await page
     .getByRole("combobox", { name: "成员", exact: true })
     .selectOption({ label: "Dolphin 错误报表 Bot" });
+  await page.getByLabel("会话范围").selectOption("dolphin");
   await page.getByLabel("会话名称").fill(title);
   await expect(page.getByLabel("会话运行时")).toHaveValue(
     "DSHAgent · 跟随 DSH 默认",

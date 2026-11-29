@@ -114,7 +114,7 @@ def runtimes(conn):
     ]
 
 
-def inspect_route(conn, profile):
+def inspect_route(conn, profile, *, defer_unavailable=False):
     """Resolve the Bot's selected model for responses and trials."""
     model = profile.model
     mode = profile.runtime.response_mode
@@ -126,6 +126,8 @@ def inspect_route(conn, profile):
     try:
         model_config = dsh_agent.session_configuration(dsh_agent.status(conn), model)
     except dsh_agent.DSHErr as error:
+        if defer_unavailable and error.status_code == 503:
+            return [], []
         field = {
             "reasoning-unavailable": "reasoning_effort",
             "bridge/permission-unavailable": "dsh_permission",

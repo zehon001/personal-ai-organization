@@ -866,6 +866,12 @@ function StudioEditor({
           request,
           receipt(route, request),
         );
+        if (!r.base_published_version_id && result.default_conversation_id) {
+          guard.current = null;
+          dialog.current?.close();
+          location.hash = href("chat/" + result.default_conversation_id);
+          return;
+        }
         const next = await api<Draft>(base + "/draft");
         setValue(next.profile);
         setSaved(next);
@@ -1783,7 +1789,9 @@ function StudioEditor({
               <p>
                 {restore
                   ? "旧版本会生成一条新发布记录。请确认当前草稿可被覆盖。"
-                  : "新会话将采用发布版本。"}
+                  : saved.base_published_version_id
+                    ? "新会话将采用发布版本。"
+                    : "发布后启用 Bot，并打开组织全局会话。"}
               </p>
               {(permissionChanging || usingDanger) && (
                 <p>文件权限会同步到仍开放的聊天，正在执行的轮次结束后同步。</p>
@@ -2007,8 +2015,7 @@ export function NewBot({ query }: { query: URLSearchParams }) {
               <h2>{name}</h2>
               <p>{slug}</p>
               <p>
-                默认无项目授权及工具 Grant。发布前可在 Studio 选择模型、Runtime
-                和项目范围。
+                发布后可直接聊天。模型和项目授权可在 Studio 配置。
               </p>
             </>
           )}

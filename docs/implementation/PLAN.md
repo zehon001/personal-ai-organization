@@ -37,6 +37,7 @@
 |BWC-4|BWC-3 验收通过|将独立 Session、目录和权限快照绑定现有 Task Run。验证 Chat/Task 并行与结果未知时的重放限制|
 |BWC-5|BWC-4 验收通过|扩展现有 Studio、Chat 与总览。通过真实 API 和浏览器验证桌面、窄屏、断线、不可用状态并截图|
 |BWC-6|BWC-5 验收通过|验证旧数据、来源、负例、备份恢复和联合回归，归档 OpenAPI、真实运行证据与阶段报告|
+|BWC-8|BWC-7 与 Chat Thread|Bot 可独立于项目发布并进入默认组织会话。验证项目数据隔离、桌面 DSH 归档后的恢复、未知结果对账、历史迁移和浏览器实操。见 [阶段报告](../../reports/milestone-BWC-8.md)|
 
 按依赖验收。同一阶段中可独立的子任务分别交付。各项证据见 TRACEABILITY 和 reports。
 

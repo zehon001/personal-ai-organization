@@ -43,7 +43,7 @@ MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_obj
    LEFT JOIN bots b ON b.id=r.sender_id AND r.sender_type='bot'
    WHERE t.id IS NOT NULL AND r.thread_id=t.id ORDER BY r.sequence DESC LIMIT 1
  ) recent ON true"""
-DENIAL = "当前会话项目内没有此可提及 Bot"
+DENIAL = "当前会话内没有此可提及 Bot"
 
 
 def message_view(row):
@@ -138,8 +138,9 @@ def start_thread(conn, chat, msg):
 
 def thread_state(conn, chat, topic):
     session = conn.execute(
-        """SELECT s.* FROM agent_sessions s JOIN current_bot_memberships b USING(bot_id,project_id)
-           WHERE s.conversation_id=%s AND s.owner_id=%s AND s.project_id=%s AND s.scope_key=%s
+        """SELECT s.* FROM agent_sessions s LEFT JOIN current_bot_memberships b USING(bot_id,project_id)
+           WHERE s.conversation_id=%s AND s.owner_id=%s AND s.project_id IS NOT DISTINCT FROM %s::text AND s.scope_key=%s
+           AND (s.project_id IS NULL OR b.bot_id IS NOT NULL)
            ORDER BY (s.closed_at IS NULL) DESC, (s.bot_id=%s) DESC, s.last_activity_at DESC LIMIT 1""",
         (
             chat["id"],
@@ -149,13 +150,22 @@ def thread_state(conn, chat, topic):
             chat["bot_id"],
         ),
     ).fetchone()
+    session = agent_sessions.reconcile(conn, session)
     unavailable = conn.execute(
         """SELECT i.runtime_snapshot->>'runtime_unavailable'='true' AS unavailable
            FROM messages m JOIN chat_invocations i ON i.reply_message_id=m.id
            WHERE m.thread_id=%s ORDER BY m.sequence DESC LIMIT 1""",
         (topic["id"],),
     ).fetchone()
-    if session and session["status"] in ("unknown_outcome", "needs_reset"):
+    if session and session["status"] in (
+        "unknown_outcome",
+        "needs_reset",
+        "archived",
+        "missing",
+        "running",
+        "interrupted",
+        "runtime_unavailable",
+    ):
         return session["status"], session
     if chat["status"] == "archived" or (session and session["closed_at"]):
         return "closed", session
@@ -168,9 +178,8 @@ def thread_state(conn, chat, topic):
 
 def profile_allowed(profile, project):
     return (
-        project in profile.permissions.project_allowlist
-        and "chat.respond" not in profile.permissions.action_denylist
-    )
+        project is None or project in profile.permissions.project_allowlist
+    ) and "chat.respond" not in profile.permissions.action_denylist
 
 
 def recipient(
@@ -179,7 +188,8 @@ def recipient(
     bot = conn.execute("SELECT * FROM bots WHERE id=%s", (bot_id,)).fetchone()
     if not bot:
         raise HTTPException(403 if mention else 404, DENIAL)
-    db.authorize_project(conn, chat["project_id"], bot_id)
+    if chat["project_id"] is not None:
+        db.authorize_project(conn, chat["project_id"], bot_id)
     if bot["lifecycle"] != "active":
         raise HTTPException(403 if mention else 409, "该 Bot 已暂停或不可接收新消息")
     latest = bot_studio.current(conn, bot)
@@ -232,11 +242,22 @@ def recipient(
             )
         }
     )
+    if (
+        chat["project_id"] is None
+        and profile.runtime.response_mode == "deterministic_service"
+    ):
+        runtime_profile = runtime_profile.model_copy(
+            update={
+                "runtime": profile.runtime.model_copy(
+                    update={"response_mode": "model_runtime"}
+                )
+            }
+        )
     routes, errors = chat_registry.inspect_route(conn, runtime_profile)
     if (
         not routes
         and (topic or not mention)
-        and profile.runtime.response_mode != "deterministic_service"
+        and runtime_profile.runtime.response_mode != "deterministic_service"
     ):
         bound = agent_sessions.current(
             conn, chat["id"], bot_id, f"thread:{topic['id']}" if topic else "main"
@@ -257,9 +278,10 @@ def recipient(
 def picker(conn, chat, topic=None):
     result = []
     for row in conn.execute(
-        """SELECT b.id FROM bots b JOIN current_bot_memberships m ON b.id=m.bot_id
-           WHERE m.project_id=%s AND b.lifecycle='active' ORDER BY b.display_name,b.id""",
-        (chat["project_id"],),
+        """SELECT b.id FROM bots b WHERE b.lifecycle='active' AND (%s::text IS NULL OR EXISTS(
+           SELECT 1 FROM current_bot_memberships m WHERE m.bot_id=b.id AND m.project_id=%s))
+           ORDER BY b.display_name,b.id""",
+        (chat["project_id"], chat["project_id"]),
     ):
         try:
             bot, _, profile, routes = recipient(
@@ -414,6 +436,13 @@ def response(conn, chat, user, target, *, attempt):
             "queued",
             None,
         )
+    key = f"thread:{user['thread_id']}" if user["thread_id"] else "main"
+    row = agent_sessions.reconcile(
+        conn, agent_sessions.current(conn, chat["id"], bot["id"], key)
+    )
+    if row and row["status"] in ("unknown_outcome", "needs_reset"):
+        detail = row["failure_summary"] or "当前 Agent 会话不可用"
+        return {"text": detail, "source": "system"}, {}, "failed", detail
     return (
         {"text": "模型连接当前不可用，可在恢复后重试。", "source": "system"},
         {"runtime_unavailable": True},

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 export interface LocalBot {
   id: string;
   slug: string;
@@ -8,20 +8,63 @@ export interface LocalBot {
   avatar_asset_id?: string | null;
   lifecycle: string;
   current_profile_version_id: string | null;
+  default_conversation_id: string | null;
 }
+export type ConversationScope = "organization" | "project";
+export type AgentSessionStatus =
+  | "ready"
+  | "provisioning"
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "archived"
+  | "missing"
+  | "interrupted"
+  | "runtime_unavailable"
+  | "unknown_outcome"
+  | "closed"
+  | "needs_reset";
 export interface Conv {
   id: string;
   title: string;
   status: string;
   bot_id: string;
-  project_id: string;
+  project_id: string | null;
+  scope: ConversationScope;
+  is_default: boolean;
   profile_version_id: string | null;
-  agent_state?: string | null;
+  agent_state?: AgentSessionStatus | null;
   latest_message?: string | null;
   dsh_workspace_id?: string | null;
   dsh_session_id?: string | null;
   dsh_model_id?: string | null;
 }
+export type AgentSession = {
+  id: string;
+  kind: string;
+  conversation_id: string | null;
+  task_run_id: string | null;
+  runtime_session_ref: string;
+  project_id: string | null;
+  status: AgentSessionStatus;
+  last_activity_at: string;
+  profile_version_id: string;
+  model_profile_id: string;
+  resume_supported: boolean;
+  failure_summary: string | null;
+  effective_permission?: string | null;
+  pending_permission?: string | null;
+  permission_sync_error?: string | null;
+  permission_snapshot: { permission: string };
+  context_snapshot: { skill_version_ids?: string[]; knowledge_refs?: string[] };
+};
+
+export const organizationScopeName = "组织全局";
+export const workspaceScopeQuery = (project: string | null) =>
+  project === null
+    ? "scope=organization"
+    : "project_id=" + encodeURIComponent(project);
 export type DshSelection = {
   provider: string;
   model: string;
@@ -130,13 +173,13 @@ export interface Topic {
   root: Msg;
   messages: Msg[];
   summary: ThreadSummary;
-  runtime_state: string;
+  runtime_state: AgentSessionStatus | "available" | "not_started";
   agent_session?: {
     id: string;
     bot_id: string;
     runtime_session_ref: string;
     profile_version_id: string;
-    status: string;
+    status: AgentSessionStatus;
     failure_summary: string | null;
   } | null;
 }
@@ -230,7 +273,7 @@ export function useData<T>(path: string, refreshMs = 0) {
   useEffect(() => {
     let active = true;
     let timer: number | undefined;
-    setState({ path });
+    setState((previous) => (previous.path === path ? previous : { path }));
     async function read() {
       if (!path) return;
       try {
@@ -260,9 +303,10 @@ export function useData<T>(path: string, refreshMs = 0) {
       window.clearTimeout(timer);
     };
   }, [path, tick, refreshMs]);
+  const refresh = useCallback(() => bump((n) => n + 1), []);
   return {
     data: state.path === path ? state.data : undefined,
     error: state.path === path ? state.error : undefined,
-    refresh: () => bump((n) => n + 1),
+    refresh,
   };
 }

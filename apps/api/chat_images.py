@@ -100,7 +100,8 @@ def bind(conn, chat, message_id, images):
     for item in images:
         updated = conn.execute(
             """UPDATE image_attachments SET message_id=%s WHERE id=%s AND owner_id=%s AND conversation_id=%s
-               AND project_id=%s AND message_id IS NULL AND created_at>=now()-interval '24 hours' RETURNING id""",
+               AND project_id IS NOT DISTINCT FROM %s AND message_id IS NULL
+               AND created_at>=now()-interval '24 hours' RETURNING id""",
             (
                 message_id,
                 item["attachment_id"],

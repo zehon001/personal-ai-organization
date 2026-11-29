@@ -8,6 +8,7 @@ export type Version = {
   change_reason: string;
   created_at: string;
   restored_from_id?: string;
+  default_conversation_id?: string | null;
 };
 export const lifeNames: Record<string, string> = {
   draft: "草稿",

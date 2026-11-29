@@ -60,6 +60,7 @@ test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, req
     await page
       .getByRole("combobox", { name: "成员", exact: true })
       .selectOption({ label: "Personal Assistant" });
+    await page.getByLabel("会话范围").selectOption("dolphin");
     await expect(page.getByLabel("会话运行时")).toHaveValue(
       "DSHAgent · 跟随 DSH 默认",
     );
@@ -337,12 +338,14 @@ test("Bot Studio 选择的 DSH 模型应用到沙盒和新会话", async ({
   await page.getByLabel("变更理由").fill("使用桌面 DSH 目录中的模型");
   await page.getByRole("checkbox", { name: /确认项目授权变更/ }).check();
   await page.getByRole("button", { name: "确认发布", exact: true }).click();
-  await expect(page.getByText("已发布 v1", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#\/chat\/[^/?]+$/);
+  await expect(page.locator(".chat-top")).toContainText("组织全局");
 
   await page.goto("/#/chat?bot=" + botId);
   await expect(page.getByLabel("会话运行时")).toHaveValue(
     "DSHAgent · " + chosen.label,
   );
+  await page.getByLabel("会话范围").selectOption("dolphin");
   await expect(page.getByText("在 DSH 项目工作区创建只读会话。")).toBeVisible();
   await page.getByLabel("会话名称").fill("从 Studio 直接使用 DSH 模型");
   const creation = page.waitForResponse(

@@ -66,7 +66,7 @@ class Artifact(BaseModel):
     artifact_type: str
     bot_id: UUID
     bot_name: str
-    project_id: str
+    project_id: str | None
     binding_id: UUID
     generation: int
     session_id: UUID | None
