@@ -1,5 +1,9 @@
 # 需求追踪
 
+**REQ-03/04 · Bot 成员折叠补充** `LocalChat.tsx` 的成员分组使用原生 details/summary，默认展开，标题支持鼠标、Enter 和 Space 切换，搜索自动展开；与最近会话共享折叠样式。3 项定向浏览器用例通过，覆盖桌面/手机折叠、搜索恢复、菜单和编辑弹窗回归。[截图与补充验收](../../reports/chat-layout/acceptance.md#bot-成员折叠补充验收)
+
+**REQ-03/04 · 聊天布局与 Bot 编辑弹窗** `LocalChat.tsx` 调整成员与最近会话顺序、默认折叠、搜索和「+」菜单，移除独立聊天页头并增加消息区高度。`BotStudioModal.tsx` 复用原生 dialog 与 Studio，聊天和成员详情不跳转；发布、关闭刷新、未保存拦截、失败保留、嵌套弹窗 Escape 和焦点恢复均有 Chrome 操作。真实本地 API 在隔离 PostgreSQL 中创建、发布 v1/v2，并核对聊天地址和草稿不变。[验收与截图](../../reports/chat-layout/acceptance.md)
+
 **REQ-03/04/14 · 聊天附件随消息发送与原生文件读取** 消息原子关联、Composer 操作和历史只读保留。仅将当前文件投影到所属 Session 临时 input，DSH 通过原生 receipt 附带；用户正文不含内部清单或文件内容。专用工具将原生文件句柄映射到当前消息授权文件，并核验路径、权限和 SHA-256。覆盖大文件、并发幂等、上传失败及原消息重试、撤权、未知结果、恢复清理和跨 Bot/Conversation/Thread 拒绝；真实工具读取和 Chrome 刷新下载通过。PAO 与桥接均已合入、推送至 `main` 并清理功能分支。[原生验收与合并](../../reports/chat-attachments/native-file-acceptance.md) · [初版交互与截图](../../reports/chat-attachments/acceptance.md)
 
 **BWC-8 · REQ-03/04/14/16** 验证无项目 Bot 与独立 Workspace、唯一默认会话、首发提交后启动 DSH、项目越权隔离、原生归档与缺失补建、离线重试、排队和运行中归档、Worker 中断后的结果核对及历史不变。实际 Chrome 和桌面 DSH 完成两轮回执，隔离数据库覆盖并发和异常情况。[用例与证据](../../reports/milestone-BWC-8.md)

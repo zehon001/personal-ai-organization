@@ -21,6 +21,7 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
     }[]
   ).find((b) => b.slug === "personal-assistant")!;
   await page.goto("/#/chat");
+  await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   await page
     .getByRole("combobox", { name: "成员", exact: true })
@@ -119,6 +120,7 @@ test("报表 Bot 的「你是谁」得到真实 DSH 回复，报表命令查询�
   test.setTimeout(90000);
   mkdirSync(reports, { recursive: true });
   await page.goto("/#/chat");
+  await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   await page
     .getByRole("combobox", { name: "成员" })
@@ -202,6 +204,7 @@ test("桌面 Runtime 离线时仍保存主会话和 Thread", async ({ page }) =>
   test.skip(!url, "需要指向缺失专用 socket 的隔离 API");
   mkdirSync(reports, { recursive: true });
   await page.goto(url + "/#/chat");
+  await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   await page
     .getByRole("combobox", { name: "成员", exact: true })

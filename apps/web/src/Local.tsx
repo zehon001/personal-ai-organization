@@ -379,7 +379,7 @@ export function LocalOrg({ detail }: { detail: string }) {
       ) : detail && !record ? (
         <State kind="empty" title="成员不存在" />
       ) : record ? (
-        <ProfilePanel key={record.id} bot={record} />
+        <ProfilePanel key={record.id} bot={record} refresh={reg.refresh} />
       ) : (
         <div className="org-grid">
           {reg.data.map((b) => (

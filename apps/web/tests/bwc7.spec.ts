@@ -74,6 +74,7 @@ test("真实 DSH 回复仅在 Owner 提交后出现文件卡片", async ({ page 
   test.skip(process.env.PAO_BWC7_LIVE !== "1", "需要真实桌面 DSH");
   test.setTimeout(95000);
   await page.goto("/#/chat");
+  await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   await page
     .getByRole("combobox", { name: "成员", exact: true })

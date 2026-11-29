@@ -20,6 +20,7 @@ import {
   ArrowRight,
   Bot as BotIcon,
   Cable,
+  ChevronRight,
   CirclePlus,
   Copy,
   Ellipsis,
@@ -46,16 +47,7 @@ import {
   type Msg,
   type Task,
 } from "./core-client";
-import {
-  Action,
-  Avatar,
-  Heading,
-  Info,
-  Panel,
-  Section,
-  State,
-  Tag,
-} from "./ui";
+import { Avatar, Info, Panel, Section, State, Tag } from "./ui";
 import {
   asValues,
   profileActiveRole,
@@ -72,6 +64,7 @@ import useMessages from "./useMessages";
 import RichText from "./RichText";
 import MessageAttachments from "./MessageAttachments";
 import ChatComposer from "./ChatComposer";
+import BotStudioModal from "./BotStudioModal";
 import "./local-chat.css";
 
 function chatLink(id: string, options: Record<string, string> = {}) {
@@ -125,6 +118,7 @@ export default function LocalChat({
   const [problem, setProblem] = useState(""),
     [saving, setSaving] = useState(false),
     [search, setSearch] = useState("");
+  const [membersOpen, setMembersOpen] = useState(true);
   const [ctx, setCtx] = useState(() => window.innerWidth > 1100);
   const [preview, setPreview] = useState<Record<string, string>>({});
   const member = query.get("member");
@@ -212,6 +206,23 @@ export default function LocalChat({
   };
   const term = search.trim().toLocaleLowerCase();
   const matches = (value: string) => value.toLocaleLowerCase().includes(term);
+  const matchingBots =
+    reg.data?.filter((b) => matches(b.display_name + " " + b.slug)) ?? [];
+  const matchingConversations = sortedConversations.filter((c) =>
+    matches(
+      [
+        c.title,
+        c.project_id ?? organizationScopeName,
+        preview[c.id] ?? c.latest_message,
+      ].join(" "),
+    ),
+  );
+  function refreshChat() {
+    reg.refresh();
+    conversations.refresh();
+    pinned.refresh();
+    agent.refresh();
+  }
   function newConversation(id?: string) {
     setBotId(id ?? "");
     setProject("");
@@ -249,22 +260,6 @@ export default function LocalChat({
   }
   return (
     <div className={"phase-chat-page" + (threadOpen ? " thread-page" : "")}>
-      <Heading title="聊天" sub="与 Bot 交流，按会话范围使用项目资料。">
-        <div className="actions">
-          <Action to={"bots/new/studio?return=chat"} icon={BotIcon}>
-            新建 Bot
-          </Action>
-          <button
-            className="button primary"
-            onClick={() =>
-              adding ? setAdding(false) : newConversation(bot?.id)
-            }
-          >
-            <Plus size={16} />
-            新建会话
-          </button>
-        </div>
-      </Heading>
       {!reg.data || !conversations.data ? (
         <Panel>
           <Pending
@@ -402,32 +397,70 @@ export default function LocalChat({
           }
         >
           <aside className="chat-rail">
-            <label className="chat-search">
-              <Search size={15} />
-              <input
-                aria-label="搜索 Bot 或会话"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="搜索 Bot 或会话"
+            <div className="chat-rail-toolbar">
+              <label className="chat-search">
+                <Search size={15} />
+                <input
+                  aria-label="搜索 Bot 或会话"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    if (e.target.value.trim()) setMembersOpen(true);
+                  }}
+                  placeholder="搜索 Bot 或会话"
+                />
+              </label>
+              <ChatCreateMenu
+                newConversation={() => newConversation(bot?.id)}
               />
-            </label>
+            </div>
             <div className="chat-rail-items">
-              <div className="chat-rail-group">
-                <div className="list-title">最近会话</div>
-                {!conversations.data.length && (
-                  <small className="chat-rail-empty">暂无会话</small>
-                )}
-                {sortedConversations
-                  .filter((c) =>
-                    matches(
-                      [
-                        c.title,
-                        c.project_id ?? organizationScopeName,
-                        preview[c.id] ?? c.latest_message,
-                      ].join(" "),
-                    ),
-                  )
-                  .map((c) => (
+              <details
+                className="chat-members chat-rail-section"
+                open={membersOpen}
+              >
+                <summary
+                  className="list-title"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    setMembersOpen((open) => !open);
+                  }}
+                >
+                  <ChevronRight size={15} />
+                  Bot 成员
+                  <small>{matchingBots.length}</small>
+                </summary>
+                <div className="chat-rail-group">
+                  {matchingBots.map((b) => (
+                    <a
+                      key={b.id}
+                      className={
+                        "chat-rail-item" + (member === b.id ? " selected" : "")
+                      }
+                      href={href("chat?member=" + b.id)}
+                    >
+                      <Avatar bot={botDisplay(b)} />
+                      <span>
+                        <strong>{b.display_name}</strong>
+                        <small>{statusName(b.lifecycle)}</small>
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              </details>
+              <details className="chat-recent chat-rail-section" open={!!term}>
+                <summary className="list-title">
+                  <ChevronRight size={15} />
+                  最近会话
+                  <small>{matchingConversations.length}</small>
+                </summary>
+                <div className="chat-rail-group">
+                  {!matchingConversations.length && (
+                    <small className="chat-rail-empty">
+                      {term ? "未找到会话" : "暂无会话"}
+                    </small>
+                  )}
+                  {matchingConversations.map((c) => (
                     <a
                       key={c.id}
                       className={
@@ -446,32 +479,16 @@ export default function LocalChat({
                         <strong>{c.title}</strong>
                         <small>
                           {c.status === "archived" && "已归档 · "}
-                          {preview[c.id] || c.latest_message || c.project_id || organizationScopeName}
+                          {preview[c.id] ||
+                            c.latest_message ||
+                            c.project_id ||
+                            organizationScopeName}
                         </small>
                       </span>
                     </a>
                   ))}
-              </div>
-              <div className="chat-rail-group">
-                <div className="list-title">Bot 成员</div>
-                {reg.data
-                  .filter((b) => matches(b.display_name + " " + b.slug))
-                  .map((b) => (
-                    <a
-                      key={b.id}
-                      className={
-                        "chat-rail-item" + (member === b.id ? " selected" : "")
-                      }
-                      href={href("chat?member=" + b.id)}
-                    >
-                      <Avatar bot={botDisplay(b)} />
-                      <span>
-                        <strong>{b.display_name}</strong>
-                        <small>{statusName(b.lifecycle)}</small>
-                      </span>
-                    </a>
-                  ))}
-              </div>
+                </div>
+              </details>
             </div>
           </aside>
           {selected && bot ? (
@@ -486,7 +503,7 @@ export default function LocalChat({
               setCtx={setCtx}
               query={query}
               reg={reg.data}
-              refresh={reg.refresh}
+              refresh={refreshChat}
               newConversation={() => newConversation(bot.id)}
               sent={(message) =>
                 setPreview((previous) => ({
@@ -507,7 +524,7 @@ export default function LocalChat({
                   <BotMenu
                     bot={bot}
                     back={"chat?member=" + bot.id}
-                    refresh={reg.refresh}
+                    refresh={refreshChat}
                     newConversation={() => newConversation(bot.id)}
                   />
                 </div>
@@ -562,6 +579,68 @@ export default function LocalChat({
   );
 }
 
+function ChatCreateMenu({ newConversation }: { newConversation: () => void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("click", close);
+    return () => document.removeEventListener("click", close);
+  }, [open]);
+  return (
+    <div
+      className="chat-more"
+      ref={root}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          setOpen(false);
+          root.current?.querySelector("button")?.focus();
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="icon-button chat-create-trigger"
+        aria-label="新建 Bot 或会话"
+        title="新建 Bot 或会话"
+        aria-expanded={open}
+        aria-controls="chat-create-actions"
+        onClick={() => setOpen(!open)}
+      >
+        <Plus size={19} />
+      </button>
+      {open && (
+        <div
+          id="chat-create-actions"
+          className="chat-dropdown"
+          aria-label="新建操作"
+        >
+          <a href={href("bots/new/studio?return=chat")}>
+            <BotIcon size={16} />
+            新建 Bot
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              newConversation();
+            }}
+          >
+            <MessageSquare size={16} />
+            新建会话
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function BotMenu({
   bot,
   back,
@@ -575,10 +654,12 @@ function BotMenu({
 }) {
   const [open, setOpen] = useState(false),
     [problem, setProblem] = useState("");
+  const [studio, setStudio] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
-  const base = "bots/" + bot.id + "/studio?";
-  const link = (extra: Record<string, string>) =>
-    href(base + new URLSearchParams({ return: back, ...extra }));
+  function edit(options: Record<string, string> = {}) {
+    setOpen(false);
+    setStudio(new URLSearchParams(options).toString());
+  }
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => {
@@ -624,9 +705,13 @@ function BotMenu({
       {open && (
         <div className="chat-dropdown" aria-label="Bot 操作">
           {!["retired", "archived"].includes(bot.lifecycle) && (
-            <a href={link({})}>编辑 Bot</a>
+            <button type="button" onClick={() => edit()}>
+              编辑 Bot
+            </button>
           )}
-          <a href={link({ view: "published" })}>查看 Bot Profile</a>
+          <button type="button" onClick={() => edit({ view: "published" })}>
+            查看 Bot Profile
+          </button>
           {bot.lifecycle === "active" && (
             <button
               type="button"
@@ -659,7 +744,9 @@ function BotMenu({
               {bot.lifecycle === "paused" ? "恢复 Bot" : "暂停 Bot"}
             </button>
           )}
-          <a href={link({ section: "history" })}>版本历史</a>
+          <button type="button" onClick={() => edit({ section: "history" })}>
+            版本历史
+          </button>
           {bot.lifecycle !== "archived" && (
             <button
               className="danger-menu"
@@ -675,6 +762,17 @@ function BotMenu({
             </p>
           )}
         </div>
+      )}
+      {studio !== null && (
+        <BotStudioModal
+          id={bot.id}
+          query={new URLSearchParams(studio)}
+          onClose={(published) => {
+            setStudio(null);
+            if (published) refresh();
+            root.current?.querySelector("button")?.focus();
+          }}
+        />
       )}
     </div>
   );

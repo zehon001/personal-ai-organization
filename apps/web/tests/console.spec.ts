@@ -115,6 +115,7 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
   await page.goto("/#/settings");
   await page.getByRole("button", { name: /本地服务/ }).click();
   await page.getByRole("link", { name: "聊天", exact: true }).click();
+  await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
   await page.getByRole("button", { name: "新建会话" }).click();
   await page
     .getByRole("combobox", { name: "成员", exact: true })

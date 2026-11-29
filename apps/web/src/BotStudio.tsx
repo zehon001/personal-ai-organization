@@ -449,10 +449,12 @@ export default function BotStudio({
   id,
   query,
   guard,
+  onPublished,
 }: {
   id: string;
   query: URLSearchParams;
   guard: RefObject<(() => boolean) | null>;
+  onPublished?: () => void;
 }) {
   const bot = useData<LocalBot>("bots/" + id);
   const base = "bots/" + id + "/profile";
@@ -475,6 +477,7 @@ export default function BotStudio({
       base={base}
       query={query}
       guard={guard}
+      onPublished={onPublished}
     />
   );
 }
@@ -485,12 +488,14 @@ function StudioEditor({
   base,
   query,
   guard,
+  onPublished,
 }: {
   bot: LocalBot;
   original: Draft;
   base: string;
   query: URLSearchParams;
   guard: RefObject<(() => boolean) | null>;
+  onPublished?: () => void;
 }) {
   const [saved, setSaved] = useState(original);
   const [value, setValue] = useState(original.profile);
@@ -643,8 +648,9 @@ function StudioEditor({
   }
 
   useEffect(() => {
-    if (!dirty) return;
-    guard.current = () => window.confirm("当前有未保存的修改，离开工作台？");
+    if (!dirty && !busy) return;
+    guard.current = () =>
+      !busy && (!dirty || window.confirm("当前有未保存的修改，离开工作台？"));
     const unload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
@@ -654,7 +660,7 @@ function StudioEditor({
       guard.current = null;
       window.removeEventListener("beforeunload", unload);
     };
-  }, [guard, dirty]);
+  }, [guard, dirty, busy]);
 
   useEffect(() => {
     subnav.current
@@ -866,7 +872,12 @@ function StudioEditor({
           request,
           receipt(route, request),
         );
-        if (!r.base_published_version_id && result.default_conversation_id) {
+        onPublished?.();
+        if (
+          !onPublished &&
+          !r.base_published_version_id &&
+          result.default_conversation_id
+        ) {
           guard.current = null;
           dialog.current?.close();
           location.hash = href("chat/" + result.default_conversation_id);
@@ -994,11 +1005,15 @@ function StudioEditor({
   return (
     <div className="studio">
       <header className="studio-header">
-        <a href={href(back)} className="button" aria-label="返回工作区">
-          <ArrowLeft size={17} />
-          <span>返回工作区</span>
-        </a>
-        <span className="studio-separator" />
+        {!onPublished && (
+          <>
+            <a href={href(back)} className="button" aria-label="返回工作区">
+              <ArrowLeft size={17} />
+              <span>返回工作区</span>
+            </a>
+            <span className="studio-separator" />
+          </>
+        )}
         {readOnly ? (
           <span className="studio-mark" aria-hidden="true">
             {avatarImage}
