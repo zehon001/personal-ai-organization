@@ -10,7 +10,9 @@ from . import (
     agent_sessions,
     bot_studio,
     bot_workspaces,
+    chat_attachments,
     chat_images,
+    chat_prompt,
     chat_registry,
     core,
     db,
@@ -18,6 +20,8 @@ from . import (
 from .profile_schema import SERVICE_ADAPTER, SERVICE_RUNTIME, profile_for
 
 MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_object('outcome_certainty',ai.outcome_certainty) AS invocation,
+ COALESCE((SELECT jsonb_agg(to_jsonb(a)-'content' ORDER BY a.scanned_at,a.id)
+           FROM message_attachments a WHERE a.message_id=m.id),'[]'::jsonb) AS attachments,
  t.id AS root_thread_id,
  CASE WHEN t.id IS NOT NULL THEN jsonb_build_object(
    'id', t.id, 'reply_count', stats.reply_count, 'latest_reply', recent.preview,
@@ -51,7 +55,7 @@ def message_view(row):
     blocks = value.get("blocks")
     if blocks is None:
         blocks = [{"type": "text", "text": value["text"]}] if value.get("text") else []
-    return {**row, "content_json": blocks}
+    return {**row, "content_json": blocks, "attachments": row.get("attachments", [])}
 
 
 def messages(conn, conversation_id, after=0, limit=500, *, thread_id=None, main=False):
@@ -370,7 +374,7 @@ def response(conn, chat, user, target, *, attempt):
     bot, version, profile, routes = target
     mode = profile.runtime.response_mode
     text = user["content"]["text"]
-    if mode != "model_runtime" and text:
+    if mode != "model_runtime" and text and not user.get("attachments"):
         # Fixed services may persist existing business evidence. A failed response rolls back only that service.
         try:
             with conn.transaction():
@@ -395,7 +399,7 @@ def response(conn, chat, user, target, *, attempt):
                 "completed",
                 None,
             )
-    if not text:
+    if not text and not user.get("attachments"):
         return (
             {
                 "text": "图片已保存。DSH 会话目前支持文字输入。",
@@ -420,6 +424,21 @@ def response(conn, chat, user, target, *, attempt):
                 {"runtime_unavailable": True},
                 "failed",
                 str(exc.detail),
+            )
+        if user.get("attachments"):
+            attachments = conn.execute(
+                """SELECT name,mime_type,content FROM message_attachments
+                   WHERE message_id=%s ORDER BY scanned_at,id""",
+                (user["id"],),
+            ).fetchall()
+            # Validate the actual pinned references before committing the message or queued reply.
+            chat_prompt.dsh_prompt(
+                profile,
+                text,
+                project=chat["project_id"],
+                authorized_refs=session["context_snapshot"],
+                include_project=True,
+                attachments=attachments,
             )
         return (
             {
@@ -539,13 +558,14 @@ def send(conn, chat, data):
     )
     text = "\n".join(b["text"] for b in blocks if b["type"] == "text")
     images = [b for b in blocks if b["type"] == "image"]
+    chat_attachments.validate(data.attachments, len(images))
     mentions = [b for b in blocks if b["type"] == "mention"]
     if len(text) > 12000 or len(images) > 10 or len(mentions) > 3:
         raise HTTPException(422, "每条消息支持 12000 字、10 张图片、3 个提及")
-    if (not text and not images) or len({b["attachment_id"] for b in images}) != len(
-        images
-    ):
-        raise HTTPException(422, "请输入文字或添加不同的图片")
+    if (not text and not images and not data.attachments) or len(
+        {b["attachment_id"] for b in images}
+    ) != len(images):
+        raise HTTPException(422, "请输入文字或添加附件，图片不能重复")
     if len({b["bot_id"] for b in mentions}) != len(mentions):
         raise HTTPException(422, "同一 Bot 只能提及一次")
     topic = thread(conn, chat, data.thread_id) if data.thread_id else None
@@ -564,7 +584,22 @@ def send(conn, chat, data):
         recipient(conn, chat, b, topic, mention=bool(mentions), pin=True)
         for b in recipients
     ]
-    for bot_id in sorted(target[0]["id"] for target in targets if target[3] and text):
+    if data.attachments:
+        for _, _, profile, routes in targets:
+            if not routes:
+                raise HTTPException(422, "当前接收 Bot 没有可读取文本附件的模型连接")
+            chat_prompt.dsh_prompt(
+                profile,
+                text,
+                project=chat["project_id"],
+                include_project=True,
+                attachments=[item.model_dump() for item in data.attachments],
+            )
+    for bot_id in sorted(
+        target[0]["id"]
+        for target in targets
+        if target[3] and (text or data.attachments)
+    ):
         bot_workspaces.lock(conn, bot_id)
     for mention, (bot, *_rest) in zip(mentions, targets):
         mention["display_name"] = bot["display_name"]
@@ -599,6 +634,7 @@ def send(conn, chat, data):
         status="sent",
     )
     chat_images.bind(conn, chat, user["id"], images)
+    user["attachments"] = chat_attachments.insert(conn, user["id"], data.attachments)
     event(conn, chat, user)
     replies = [
         invoke(conn, chat, user, target, sequence=seq + offset)

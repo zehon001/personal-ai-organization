@@ -6504,62 +6504,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/messages/{message_id}/attachments:
-    post:
-      summary: Add Attachment
-      operationId: add_attachment_api_v1_messages__message_id__attachments_post
-      parameters:
-      - name: message_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Message Id
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 160
-          title: Idempotency-Key
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AttachmentInput'
-      responses:
-        '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Attachment'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
     get:
       summary: Attachments
       operationId: attachments_api_v1_messages__message_id__attachments_get
@@ -10454,7 +10398,8 @@ components:
       properties:
         name:
           type: string
-          pattern: ^[^/\\\x00-\x1f]{1,120}\.(txt|md)$
+          maxLength: 120
+          pattern: ^[^/\\\x00-\x1f\x7f]{1,120}\.(txt|md)$
           title: Name
         mime_type:
           type: string
@@ -13476,6 +13421,11 @@ components:
       title: MentionBlock
     Message:
       properties:
+        attachments:
+          items:
+            $ref: '#/components/schemas/Attachment'
+          type: array
+          title: Attachments
         assistant_message_ids:
           items:
             type: string
@@ -13591,6 +13541,12 @@ components:
       title: Message
     MessageCreate:
       properties:
+        attachments:
+          items:
+            $ref: '#/components/schemas/AttachmentInput'
+          type: array
+          maxItems: 10
+          title: Attachments
         text:
           anyOf:
           - type: string

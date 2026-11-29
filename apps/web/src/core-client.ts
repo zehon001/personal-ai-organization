@@ -132,12 +132,27 @@ export interface ThreadSummary {
   } | null;
   last_activity_at: string;
 }
+export interface MessageAttachment {
+  id: string;
+  message_id: string;
+  name: string;
+  mime_type: "text/plain" | "text/markdown";
+  byte_size: number;
+  checksum: string;
+  scanned_at: string;
+}
+export type TextAttachmentInput = {
+  name: string;
+  mime_type: "text/plain" | "text/markdown";
+  content: string;
+};
 export interface Msg {
   id: string;
   sequence: number;
   sender_type: string;
   sender_id: string;
   content_json?: Block[];
+  attachments?: MessageAttachment[];
   reply_to_message_id?: string | null;
   thread_id?: string | null;
   root_thread_id?: string | null;

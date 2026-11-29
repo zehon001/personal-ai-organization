@@ -453,6 +453,15 @@ def claim(*, compatible=False):
             explicit = any(item["type"] == "mention" for item in blocks)
             current = user["content"].get("text", "")
             inspect_content(current)
+            attachments = c.execute(
+                """SELECT a.name,a.mime_type,a.content FROM message_attachments a
+                   JOIN messages m ON m.id=a.message_id
+                   WHERE a.message_id=%s AND m.conversation_id=%s
+                   ORDER BY a.scanned_at,a.id""",
+                (user["id"], job["conversation_id"]),
+            ).fetchall()
+            for attachment in attachments:
+                inspect_content(attachment["content"])
             settings = job["runtime_snapshot"] or LEGACY_CONFIG
             native = settings["runtime_adapter_id"] == "dsh"
             row = None
@@ -497,6 +506,7 @@ def claim(*, compatible=False):
                     quoted=quoted_text(c, job, user, include_thread_root=first_turn),
                     authorized_refs=row["context_snapshot"] if row else None,
                     include_project=True,
+                    attachments=attachments,
                 )
             else:
                 context = chat_prompt.prompt(
@@ -516,6 +526,7 @@ def claim(*, compatible=False):
                     else [],
                     quoted=quoted_text(c, job, user),
                     include_project=bool(job["thread_id"]),
+                    attachments=attachments,
                     images=chat_images.vision_input(c, blocks)
                     if settings["vision"]
                     else [],

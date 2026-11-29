@@ -359,28 +359,28 @@ def test_reopen_bounded_retry_and_operator_unknown(api, monkeypatch):
 
 
 def test_text_attachments_and_permission_audit(api):
-    chat = seeded_chat(api)
-    msg = post(
-        api, "/conversations/" + chat["id"] + "/messages", {"text": "只读附件"}
-    ).json()
-    path = "/messages/" + msg["id"] + "/attachments"
+    chat = seeded_chat(api, "personal-assistant")
     data = {"name": "说明.md", "mime_type": "text/markdown", "content": "# 工作记录"}
-    item = post(api, path, data)
-    assert item.status_code == 201, item.text
-    assert (
-        api.get("/api/v1/attachments/" + item.json()["id"]).json()["content"]
-        == data["content"]
+    response = post(
+        api,
+        "/conversations/" + chat["id"] + "/messages",
+        {"text": "只读附件", "attachments": [data]},
     )
-    assert post(api, path, {**data, "name": "../私有.md"}).status_code == 422
+    assert response.status_code == 201, response.text
+    msg = response.json()
+    item = msg["attachments"][0]
+    path = "/messages/" + msg["id"] + "/attachments"
+    assert post(api, path, data).status_code == 405
     assert (
-        post(api, path, {**data, "content": "<script>bad</script>"}).status_code == 422
+        api.get("/api/v1/attachments/" + item["id"]).json()["content"]
+        == data["content"]
     )
     with db.transaction() as c:
         c.execute(
             "UPDATE bot_memberships SET valid_until=now() WHERE bot_id=%s AND project_id=%s",
             (chat["bot_id"], chat["project_id"]),
         )
-    assert api.get("/api/v1/attachments/" + item.json()["id"]).status_code == 403
+    assert api.get("/api/v1/attachments/" + item["id"]).status_code == 403
     with db.transaction() as c:
         audit = c.execute(
             "SELECT * FROM core_access_audit ORDER BY occurred_at DESC LIMIT 1"

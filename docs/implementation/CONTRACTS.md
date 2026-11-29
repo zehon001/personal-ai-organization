@@ -73,6 +73,8 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 
 | 接口 | 契约 |
 | --- | --- |
+| POST /conversations/{id}/messages · 文本附件 | `attachments` 接受 `{name,mime_type,content}` 数组，仅 UTF-8 `.txt` / `.md`，扩展名与 `text/plain` / `text/markdown` 必须匹配。单文件 1–65536 字节、文本合计不超过 256 KiB，与图片合计最多 10 个；还须满足接收 Bot 的上下文预算。含文本附件须有 `client_message_id` 或 `Idempotency-Key`。附件校验、消息创建、附件关联和排队同事务提交，重放返回同一消息及附件 ID。 |
+| GET /messages/{id}/attachments、GET /attachments/{id} | 保留历史附件清单与内容，重新校验所属会话授权。消息返回 `attachments` 元数据。历史消息不再支持 POST 追加，UI 仅可预览和下载已有文件。 |
 | GET / POST /conversations | `scope` 为 `organization` 或 `project`，`project_id` 缺省或为 `null` 时创建组织会话。指定项目时校验 Owner 与 Bot。POST 须携带 `Idempotency-Key`，`runtime` 可省略或设为 `dsh`。响应含 `is_default`、`agent_state` 和可空的原生标识。 |
 | POST /bots/{id}/profile/publish、POST /bots/{id}/lifecycle | 发布或首次激活后返回 `default_conversation_id`。首次激活创建一条组织会话，DSH 暂不可用时可稍后重试。 |
 | GET / POST /conversations/{id}/agent-session | GET 对账当前原生会话并可返回最近的外部归档或缺失映射。POST 建立或重试连接，复用有效会话，在可确认的原生映射失效时补建。 |
@@ -84,6 +86,8 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 | POST /bots/{id}/workspace/directory、/build、/reset | 系统选择父目录、构建身份文件或重置工作区偏好。重置提升偏好代次，保留文件和既有会话快照。执行中暂停修改。 |
 
 PAO 通过现有 `dsh-agent-bridge` 的私有 Unix socket 访问桌面 DSH，模型列表和会话使用同一实例。应用服务先校验项目和 Bot 授权。桥接核对专用工作目录和会话权限，Agent 预设保持空工具白名单。Profile 的 `model.dsh_permission` 接受 `read-only`、`workspace-write`、`danger-full-access`，缺省或 `null` 使用只读。引入完全访问的新建、保存草稿、发布和回滚请求须由本机 Owner 提交 `confirm_danger_full_access: true`。完全访问的 DSH 草稿沙盒按次确认。OpenAPI 定义见 [本地 API 快照](openapi.yaml)。
+
+文本附件在发送前仅保留于 Composer 内存，发送失败保留原文字及文件。服务端只从当前调用的 `user_message_id` 读取附件，将名称、类型和实际正文作为不可信用户资料传给本轮 DSH；不会每轮重新扫描整个会话，也不会将附件内容写入 System Policy、角色卡或权限配置。附件留在消息事实源，不自动导入 Workspace 或登记为 Artifact；当前文本传输无需 DSH 文件工具。仅有固定业务服务、没有可读取附件的模型连接时明确拒绝发送。图片继续沿用既有暂存、绑定、能力提示与过期清理机制。
 
 DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-agent-v1`。采样与模型默认值在 DSH 管理。固定业务服务仍按原有回复策略执行。迁移 084 为变更的当前配置追加版本，保留原版本并更新草稿。迁移前的开放会话归档，消息与旧模型绑定继续可读。
 

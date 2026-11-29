@@ -1,5 +1,7 @@
 # 实施状态
 
+**聊天附件随消息发送已本地验收。** 删除已发送消息的「消息附件」追加入口和历史 POST API；历史附件保留查看与下载。Composer 支持多份 UTF-8 `.txt` / `.md` 的选择、预览、移除、失败保留和幂等重试。消息与附件同事务建立关联，当前正文实际传给本轮 DSH，不自动导入 Workspace 或登记为 Artifact。17 项后端、真实 DSH 与 API 契约定向检查、7 项定向浏览器用例通过；真实 Chrome 验证双文件发送、模型读取、刷新及下载，开发库原有 15 份附件指纹不变。[专项报告与前后截图](../../reports/chat-attachments/acceptance.md)
+
 **BWC-8 已本地验收。** 无项目 Bot 首次发布后进入默认组织会话。桌面 DSH 手动归档后，PAO 保留草稿和聊天历史，在下一次发送时补建原生 Session。结果待核验的调用仍按原请求 ID 核对。迁移 098–099 已应用于私有开发库。34 项后端定向用例、192 个 OpenAPI 子检查和 3 项定向浏览器用例通过。[阶段报告与截图](../../reports/milestone-BWC-8.md)
 
 **DSH Profile 指令文件** 发布时生成按版本保存的 Markdown `AGENTS.md`，创建 Chat、Thread 与 Task Session 时复制到实际 cwd，并保存 SHA-256。角色卡只取生效卡，V1/V2 兼容读取后统一渲染；旧会话保持原版本。每轮只发当前消息、当前项目及授权引用，连续历史交给 DSH。8 项定向测试及真实桌面 DSH 两轮通过，原生指令基线仅加载一次。PAO 实现与配套桌面桥接已合入并推送至各自 `main`。[样例、实际请求与验收](../../reports/dsh-agents-md/acceptance.md)

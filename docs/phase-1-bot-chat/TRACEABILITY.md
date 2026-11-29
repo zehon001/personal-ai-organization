@@ -1,5 +1,7 @@
 # Phase 1 需求追踪
 
+F/G 附件专项：文本附件改为随消息提交，历史追加关闭，保留历史预览和下载。覆盖实际 DSH 正文、多文件与纯附件、失败回滚、幂等、作用域、预算和 Composer 定向浏览器操作。[专项证据](../../reports/chat-attachments/acceptance.md)
+
 | ID | 规格 | 实现与证据 |
 |---|---|---|
 | A | 03 / 06 §1–2 | 073、profile_schema.py、test_seed_profile_projection_preserves_source_and_scope，通过 |
