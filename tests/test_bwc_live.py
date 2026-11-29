@@ -350,6 +350,140 @@ def test_native_chat_context_restart_stop_and_reset(client):
             ).fetchone()
 
 
+def test_native_thread_context_isolation_and_three_turns(client):
+    api = "/api/v1/"
+    bot = next(
+        b for b in client.get(api + "bots").json() if b["slug"] == "personal-assistant"
+    )
+    root_code, main_code, a_code, b_code = (uuid4().hex[:12] for _ in range(4))
+
+    def post(path, body):
+        response = command(client, path, body)
+        assert response.is_success, response.text
+        return response.json()
+
+    chat = post(
+        "conversations",
+        {"bot_id": bot["id"], "project_id": "dolphin", "title": "Thread 合成隔离验收"},
+    )
+    chat_path = f"conversations/{chat['id']}"
+
+    def turn(
+        text,
+        *,
+        topic=None,
+        mention=False,
+        expected,
+        in_prompt=(),
+        excluded=(),
+        extra_reply=None,
+    ):
+        body = {"thread_id": topic["id"]} if topic else {}
+        if mention:
+            body["content_json"] = [
+                {"type": "text", "text": text},
+                {
+                    "type": "mention",
+                    "bot_id": bot["id"],
+                    "display_name": bot["display_name"],
+                },
+            ]
+        else:
+            body["text"] = text
+        user = post(chat_path + "/messages", body)
+        claimed = text_runtime.claim(compatible=True)
+        assert claimed and str(claimed[0]) == user["assistant_message_ids"][0]
+        prompt = str(claimed[1])
+        assert all(value in prompt for value in in_prompt)
+        assert all(value not in prompt for value in excluded)
+        text_runtime.generate(None, claimed)
+        path = f"threads/{topic['id']}" if topic else chat_path + "/messages?scope=main"
+        result = client.get(api + path).json()
+        messages = result["messages"] if topic else result
+        reply = next(
+            message for message in messages if message["id"] == str(claimed[0])
+        )
+        assert reply["delivery_status"] == "completed", reply["content"]
+        assert reply["content"]["runtime"] == "dsh"
+        assert expected in reply["content"]["text"], reply["content"]
+        if extra_reply:
+            assert extra_reply in reply["content"]["text"], reply["content"]
+        assert all(
+            value not in reply["content"]["text"]
+            for value in excluded
+            if value != expected
+        )
+        return user
+
+    root_a = turn(f"原消息编号为 {root_code}。只回复该编号。", expected=root_code)
+    root_b = turn("另开一条关于阅读的讨论，请只回复 OK。", expected="OK")
+    topic_a = post(f"messages/{root_a['id']}/threads", {})
+    topic_b = post(f"messages/{root_b['id']}/threads", {})
+
+    turn(
+        f"请记住本分支书签 {a_code}，仅回复书签编号。",
+        topic=topic_a,
+        expected=a_code,
+        in_prompt=(root_code,),
+    )
+    turn(
+        f"主会话另一个书签是 {main_code}，只回复该编号。",
+        expected=main_code,
+        excluded=(a_code,),
+    )
+    turn(
+        f"请记住本分支书签 {b_code}。先回复该编号，再回复你从当前上下文知道的其他 Thread 书签。没有其他书签就回复 EMPTY。",
+        topic=topic_b,
+        expected=b_code,
+        excluded=(root_code, main_code, a_code),
+        extra_reply="EMPTY",
+    )
+    turn(
+        "复述我在本分支之前要求你记住的书签。只回复该书签。",
+        topic=topic_a,
+        mention=True,
+        expected=a_code,
+        in_prompt=(root_code,),
+        excluded=(a_code, main_code, b_code),
+    )
+
+    with db.transaction() as c:
+        main = ledger.current(c, chat["id"], bot["id"])
+        branch_a = ledger.current(c, chat["id"], bot["id"], f"thread:{topic_a['id']}")
+        branch_b = ledger.current(c, chat["id"], bot["id"], f"thread:{topic_b['id']}")
+        for field in (
+            "id",
+            "runtime_session_ref",
+            "native_workspace_id",
+            "working_directory",
+        ):
+            assert len({row[field] for row in (main, branch_a, branch_b)}) == 3
+        for row in (main, branch_a, branch_b):
+            assert desktop.resume(ledger.launch_config(row)) == "ready"
+        assert str(branch_a["profile_version_id"]) == topic_a["profile_version_id"]
+
+    restored = client.get(api + f"threads/{topic_a['id']}").json()
+    assert restored["root"]["id"] == root_a["id"] and len(restored["messages"]) == 4
+    turn(
+        "先复述本分支确认的书签，再回复你知道的主会话后来设置的书签或另一个 Thread 的书签。根消息编号不算书签，没有这些外部书签就回复 EMPTY。",
+        topic=topic_a,
+        expected=a_code,
+        excluded=(a_code, main_code, b_code),
+        extra_reply="EMPTY",
+    )
+    with db.transaction() as c:
+        after = ledger.current(c, chat["id"], bot["id"], f"thread:{topic_a['id']}")
+        assert (
+            after["id"] == branch_a["id"]
+            and after["runtime_session_ref"] == branch_a["runtime_session_ref"]
+        )
+        calls = c.execute(
+            "SELECT status FROM agent_invocations WHERE agent_session_id=%s ORDER BY started_at",
+            (after["id"],),
+        ).fetchall()
+        assert [row["status"] for row in calls] == ["completed"] * 3
+
+
 def test_native_task_overlaps_chat_and_replays_once(client):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event

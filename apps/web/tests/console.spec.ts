@@ -147,6 +147,10 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
   await expect(
     page.locator(".attachment-list strong", { hasText: "文本附件验收" }),
   ).toBeVisible();
+  await page
+    .locator(".message.owner")
+    .getByRole("button", { name: "消息操作", exact: true })
+    .click();
   await page.getByRole("button", { name: "引用为任务" }).click();
   await page.getByRole("link", { name: "查看关联任务" }).click();
   await expect(page.getByRole("heading", { name: "事件时间线" })).toBeVisible();
@@ -283,8 +287,12 @@ test("同序号生成事件替换占位，重连与停止保留单条回复", as
   await page.goto("/#/chat/c");
   await expect(page.getByText("等待生成", { exact: true })).toBeVisible();
   state = "generating";
-  await page.evaluate(() => window.dispatchEvent(new Event("test-update")));
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("test-update"));
+    window.dispatchEvent(new Event("test-update"));
+  });
   await expect(page.getByText("生成中", { exact: true })).toBeVisible();
+  await expect(page.locator(".message.bot")).toHaveCount(1);
   state = "completed";
   text = "恢复后读到了生成结果";
   await page.evaluate(() => window.dispatchEvent(new Event("test-reconnect")));

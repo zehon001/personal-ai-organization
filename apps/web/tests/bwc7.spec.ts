@@ -85,8 +85,12 @@ test("真实 DSH 回复仅在 Owner 提交后出现文件卡片", async ({ page 
     .fill("只回复这句话：茶叶清单包含绿茶。");
   await page.getByRole("button", { name: "发送消息", exact: true }).click();
   const save = page.getByRole("button", { name: "保存回复为文件" });
-  await expect(save).toBeVisible({ timeout: 45000 });
+  const reply = page.locator(".message.bot");
+  await expect(reply.getByText("已完成", { exact: true })).toBeVisible({
+    timeout: 45000,
+  });
   await expect(page.getByRole("region", { name: "已提交文件" })).toHaveCount(0);
+  await reply.getByRole("button", { name: "消息操作", exact: true }).click();
   await save.click();
   const card = page.getByRole("region", { name: "已提交文件" });
   await expect(card.getByText(/SHA-256 [a-f0-9]{64}/)).toBeVisible();

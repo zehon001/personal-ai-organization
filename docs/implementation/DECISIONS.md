@@ -1,5 +1,7 @@
 # 实施决策
 
+**D31 · Chat Thread 对话分支** 保留迁移 080 的分支表和引用字段。`thread_id` 决定时间线，`reply_to_message_id` 表达显式消息引用。`scope=main` 与分支分页分别读取，组合视图继续兼容旧客户端。根消息摘要从已持久化的分支回复计算。DSH 按分支与接收 Bot 固定 Session、工作目录及 Profile，既有 Bot 工作区的单轮归档与复用偏好继续适用于主会话。Thread 延续原生轮次，按预算补入同分支尚未由该 Session 处理的历史。链接、面板开关和刷新只读，失败重试复用原消息，结果待核验时保留原 Session 并禁止重放。[专项验收](../../reports/phase-1-bot-chat/thread-acceptance.md)
+
 **D30 · Bot Studio 资料入口** 显示名和头像从页头写入 Profile 草稿，发布后用于已发布 Bot。简介和标签以生效角色卡的开场与标签为源，兼容字段从卡片投影。稳定标识在创建或复制 Bot 时设置，各张角色卡自动显示同一个禁用值。头像引用随 Profile Version 固定，图片按 Bot 隔离存储于本地。[验收记录](../../reports/bot-profile/acceptance.md#bot-资料入口)
 
 **D29 · Bot Profile 的角色卡与行为规范** `role_card` 保存卡片列表与生效卡 ID，`behavior_norms` 保存共享规范。开场、前言与有序的小节正文使用自由文本，常用标题是添加模板。V1 和原 V2 内容在读取时投影到新结构，已有版本的存储原文保留。草稿保存卡片和生效标记，发布追加版本，新会话读取当版的生效卡和规范，已有会话继续使用固定版本。润色使用独立只读 DSH 会话生成候选，采用后才修改编辑器正文。[验收记录](../../reports/bot-profile/acceptance.md)

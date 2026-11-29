@@ -43,6 +43,10 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
     page.getByText("已收到最终回复", { exact: false }).first(),
   ).toBeVisible();
   await page.screenshot({ path: reports + "/chat-desktop.png" });
+  await log
+    .locator(".message.owner")
+    .getByRole("button", { name: "消息操作", exact: true })
+    .click();
   await page.getByRole("button", { name: "引用为任务", exact: true }).click();
   await page.getByRole("link", { name: "查看关联任务", exact: true }).click();
   await page
@@ -191,7 +195,7 @@ test("报表 Bot 的「你是谁」得到真实 DSH 回复，报表命令查询�
   await page.screenshot({ path: reports + "/reporter-dsh.png" });
 });
 
-test("桌面 Runtime 离线时仍保存 Conversation", async ({ page }) => {
+test("桌面 Runtime 离线时仍保存主会话和 Thread", async ({ page }) => {
   const url = process.env.PAO_E2E_OFFLINE_RUNTIME_URL;
   test.skip(!url, "需要指向缺失专用 socket 的隔离 API");
   mkdirSync(reports, { recursive: true });
@@ -212,4 +216,30 @@ test("桌面 Runtime 离线时仍保存 Conversation", async ({ page }) => {
     page.getByRole("log", { name: "会话消息" }).getByText("会话已建立"),
   ).toBeVisible();
   await page.screenshot({ path: reports + "/runtime-offline.png" });
+  const main = page.getByRole("log", { name: "会话消息" });
+  await page
+    .getByRole("textbox", { name: "消息", exact: true })
+    .fill("离线时保存讨论根消息");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  const root = main.locator(".message.owner");
+  await root.getByRole("button", { name: "消息操作", exact: true }).click();
+  await root
+    .getByRole("button", { name: "在 Thread 中讨论", exact: true })
+    .click();
+  const thread = page.getByRole("region", { name: "Thread", exact: true });
+  const branchText = "恢复后继续核对这条讨论";
+  await thread.getByRole("textbox", { name: "Thread 消息" }).fill(branchText);
+  await thread
+    .getByRole("button", { name: "发送 Thread 消息", exact: true })
+    .click();
+  const replies = thread.getByRole("log", { name: "Thread 回复" });
+  const branch = replies
+    .locator(".message.owner .rich-text")
+    .getByText(branchText, { exact: true });
+  await expect(branch).toBeVisible();
+  await expect(thread.getByText("DSH 暂不可用", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(branch).toBeVisible();
+  await expect(thread.getByText("DSH 暂不可用", { exact: true })).toBeVisible();
+  await expect(main.getByText(branchText, { exact: true })).toHaveCount(0);
 });

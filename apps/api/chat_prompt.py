@@ -18,7 +18,9 @@ def document_lines(document):
         )
 
 
-def system_message(profile, project=None, project_context=None):
+def system_message(
+    profile, project=None, project_context=None, *, include_project=False
+):
     values = {
         "bot_name": profile.identity.display_name,
         "language": profile.identity.language,
@@ -55,6 +57,8 @@ def system_message(profile, project=None, project_context=None):
             )
         elif legacy is not None and source in legacy:
             parts.append(json.dumps(legacy[source], ensure_ascii=False))
+    if include_project and "project_context" not in profile.context.context_sections:
+        parts.append(json.dumps(project_context or {"id": project}, ensure_ascii=False))
     parts.append(
         TEMPLATE.sub(lambda m: values[m[1]], profile.advanced.custom_prompt_appendix)
     )
@@ -76,8 +80,11 @@ def prompt(
     quoted=(),
     images=(),
     authorized_refs=None,
+    include_project=False,
 ):
-    system = system_message(profile, project, project_context)
+    system = system_message(
+        profile, project, project_context, include_project=include_project
+    )
     if authorized_refs and any(authorized_refs.values()):
         refs = {
             k: v[:8]

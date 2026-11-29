@@ -6,7 +6,7 @@ import json
 from contextlib import asynccontextmanager
 from ipaddress import ip_address
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID, uuid5
 
@@ -1093,11 +1093,22 @@ def messages(
     after: int = Query(default=0, ge=0),
     after_sequence: int | None = Query(default=None, ge=0),
     limit: int = Query(default=500, ge=1, le=500),
+    scope: Literal["all", "main"] = "all",
 ):
     core.conversation(conn, chat_id)
     return chat_delivery.messages(
-        conn, chat_id, after_sequence if after_sequence is not None else after, limit
+        conn,
+        chat_id,
+        after_sequence if after_sequence is not None else after,
+        limit,
+        main=scope == "main",
     )
+
+
+@router.get("/conversations/{chat_id}/messages/{message_id}", response_model=m.Message)
+def conversation_message(chat_id: UUID, message_id: UUID, conn: Conn):
+    chat = core.conversation(conn, chat_id)
+    return chat_delivery.readable_message(conn, chat, message_id)
 
 
 @router.post(
@@ -1137,8 +1148,17 @@ def retry_invocation(chat_id: UUID, invocation_id: UUID, conn: Conn, key: Requir
 def open_thread(message_id: UUID, conn: Conn):
     msg = core.row(conn, "messages", message_id)
     chat = core.conversation(conn, msg["conversation_id"], lock=True)
-    chat_delivery.require_open(chat)
     return chat_delivery.start_thread(conn, chat, msg)
+
+
+def thread_chat(conn, thread_id, conversation_id=None):
+    if conversation_id is None:
+        topic = core.row(conn, "chat_threads", thread_id)
+        chat = core.conversation(conn, topic["conversation_id"])
+    else:
+        chat = core.conversation(conn, conversation_id)
+        topic = chat_delivery.thread(conn, chat, thread_id)
+    return chat, topic
 
 
 @router.get("/threads/{thread_id}", response_model=m.ThreadDetail)
@@ -1147,15 +1167,20 @@ def read_thread(
     conn: Conn,
     after: int = Query(default=0, ge=0),
     limit: int = Query(default=500, ge=1, le=500),
+    conversation_id: UUID | None = None,
 ):
-    topic = core.row(conn, "chat_threads", thread_id)
-    chat = core.conversation(conn, topic["conversation_id"])
+    chat, topic = thread_chat(conn, thread_id, conversation_id)
+    root = chat_delivery.readable_message(conn, chat, topic["root_message_id"])
+    state, session = chat_delivery.thread_state(conn, chat, topic)
     return {
         **topic,
-        "root": chat_delivery.readable_message(conn, chat, topic["root_message_id"]),
+        "root": root,
         "messages": chat_delivery.messages(
             conn, chat["id"], after, limit, thread_id=thread_id
         ),
+        "summary": root["thread_summary"],
+        "runtime_state": state,
+        "agent_session": session,
     }
 
 
@@ -1353,21 +1378,33 @@ def recent_events(
     ).fetchall()
 
 
-def read_events(cursor, chat):
+def read_events(cursor, chat, topic=None):
     with db.transaction() as conn:
         if chat:
-            core.conversation(conn, chat)
+            conversation = core.conversation(conn, chat)
+        scope = ""
+        params = [db.OWNER, cursor, chat, chat]
+        if topic:
+            chat_delivery.thread(conn, conversation, topic)
+            # Events persisted before thread_id was added still resolve through their message.
+            scope = """ AND (e.payload->>'thread_id'=%s OR (
+                NOT (e.payload ? 'thread_id') AND EXISTS (
+                    SELECT 1 FROM messages m WHERE m.thread_id=%s AND m.id::text=e.payload->>'message_id'
+                )
+            ))"""
+            params.extend((str(topic), topic))
         rows = conn.execute(
             "SELECT * FROM event_outbox e WHERE "
             + EVENT_ACL
-            + """ AND e.cursor>%s AND (%s::uuid IS NULL OR (e.aggregate_type='conversation' AND e.aggregate_id=%s))
-                                ORDER BY e.cursor LIMIT 100""",
-            (db.OWNER, cursor, chat, chat),
+            + " AND e.cursor>%s AND (%s::uuid IS NULL OR (e.aggregate_type='conversation' AND e.aggregate_id=%s))"
+            + scope
+            + " ORDER BY e.cursor LIMIT 100",
+            params,
         ).fetchall()
         return [m.Event.model_validate(row).model_dump(mode="json") for row in rows]
 
 
-def stream(request, cursor, last, chat=None):
+def stream(request, cursor, last, chat=None, topic=None):
     if last is not None:
         try:
             cursor = max(cursor, int(last))
@@ -1381,7 +1418,7 @@ def stream(request, cursor, last, chat=None):
         idle = 0
         while not await request.is_disconnected():
             try:
-                batch = await run_in_threadpool(read_events, cursor, chat)
+                batch = await run_in_threadpool(read_events, cursor, chat, topic)
             except HTTPException:
                 return
             for event in batch:
@@ -1429,6 +1466,23 @@ def chat_events(
 ):
     core.conversation(conn, chat_id)
     return stream(request, cursor, last, chat_id)
+
+
+@router.get(
+    "/threads/{thread_id}/stream",
+    response_class=StreamingResponse,
+    responses=SSE_RESULT,
+)
+def thread_events(
+    thread_id: UUID,
+    request: Request,
+    conn: Conn,
+    cursor: Cursor = 0,
+    last: LastEvent = None,
+    conversation_id: UUID | None = None,
+):
+    chat, topic = thread_chat(conn, thread_id, conversation_id)
+    return stream(request, cursor, last, chat["id"], topic["id"])
 
 
 @router.post("/bots", status_code=201, response_model=m.Bot)

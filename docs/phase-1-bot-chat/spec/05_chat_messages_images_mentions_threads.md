@@ -48,15 +48,32 @@ Mention Token 是结构化实体，不能只在 text 中用正则解析。
 
 如果完整的多 Bot 单消息回复会显著扩大当前实现复杂度，可将 Phase 1 第一小步限定为“一个消息只允许 @ 一个 Bot”，但 API 和数据结构必须预留多个 Mention；必须在 PLAN 中说明，不得默默假装支持多 Mention。
 
-## 4. Reply / Thread
-- 消息可回复任意同 Conversation Message。
-- `reply_to_message_id` 必须指向同一 Conversation 可见消息。
-- Thread 具有 root_message_id、conversation_id、created_at。
-- Thread 消息保存 thread_id。
-- 默认 Thread Context = root message + 当前回复链，不自动加入主会话之后的消息。
-- 用户可在 Thread 中继续文字/图片消息。
-- 点击引用卡片跳转原消息并高亮。
-- Thread 右侧面板可关闭，窄屏进入独立子页面。
+## 4. 引用回复、Thread 与独立会话
+
+| 操作 | 聊天界面 | 数据与 Agent |
+|---|---|---|
+| 引用回复 | 消息菜单「引用回复」将原消息预览放到当前输入框上方。点击已发送消息的引用卡片定位并高亮来源。 | 保存同一 Conversation 内的 `reply_to_message_id`，沿用当前消息所属的主时间线或分支。引用本身沿用该范围的 Agent 策略。 |
+| 在 Thread 中讨论 | 根消息打开桌面右侧讨论面板，手机打开独立子页面。Thread 内的消息可用「在 Thread 中继续讨论」打开当前分支。 | 每个根消息有一条 `chat_threads` 记录，保存 `conversation_id`、`root_message_id`、`profile_version_id`、`created_at`。用户及 Bot 回复写入 `thread_id`。用户显式引用时才写入 `reply_to_message_id`。 |
+| 新建会话 | 通过现有会话导航新建独立话题。 | 写入新的 `conversations` 记录，使用该会话自己的主 Session。 |
+
+- 面板固定展示根消息，回复按 `sequence` 升序加载。独立输入框支持文字、图片、@Bot 和引用。收起保留主时间线位置及分支草稿，URL 保存当前 Thread，刷新后读回根消息和已发送历史。
+- 主时间线中的讨论卡片显示回复数、最近作者、摘要和最后活动时间。空分支显示「开始讨论」。回复数按持久化的用户与 Bot 分支消息计算，根消息在主时间线保留原位置。
+- 新建时固定主 Bot 的 Profile Version。`per_conversation` 继承主会话固定版本，`per_thread` 采用建分支时已发布的版本。其他被提及的 Bot 在首次接收时按分支固定各自版本。实时 ACL 和已发布权限仍在读取、排队和执行时生效。
+- DSH 按 Conversation、Thread 和接收 Bot 复用同一原生 Session 与执行工作区。原生历史延续已完成的轮次，根消息与当前显式引用按预算进入提示词，尚未进入该原生 Session 的分支历史按 Profile 预算补入。项目和引用使用已有授权检查。主时间线的后续文本、其他分支历史和其他 Bot 的私有记忆均排除在自动注入范围之外。
+- DSH 暂不可用时保留分支及已提交消息，生成失败可原位重试。已派发而结果待核验的请求保留 `unknown_outcome` 并阻止重放。面板开关和页面刷新只读取分支。
+
+### API
+
+| 接口 | 行为 |
+|---|---|
+| `POST /messages/{message_id}/threads` | 创建或获取根消息的分支。已属于分支的消息返回所在分支。 |
+| `GET /conversations/{chat_id}/messages?scope=main` | 仅加载主时间线，根消息附带计算得到的 `thread_summary`。省略 `scope` 的旧客户端继续获得组合视图。 |
+| `GET /conversations/{chat_id}/messages/{message_id}` | 按 Conversation 定位引用来源或刷新单条消息。 |
+| `GET /threads/{thread_id}?conversation_id=…&after=…&limit=…` | 返回根消息、分页分支消息、讨论摘要和当前 Agent Session 状态。校验可选的 Conversation 参数。 |
+| `POST /conversations/{chat_id}/messages` | 携带 `thread_id` 向分支发送，沿用 `client_message_id` 幂等及 `reply_to_message_id` 显式引用。 |
+| `GET /threads/{thread_id}/stream` | 拉取分支事件，接受 `cursor` 和 `Last-Event-ID`。Conversation SSE 保留原事件并携带分支及根消息定位信息。 |
+
+Thread 与消息读取均检查 Owner、Conversation 及项目授权。新字段由原表查询生成，旧消息和旧分支继续读取。
 
 ## 5. SSE 与持久化
 - 消息先持久化，再推事件。

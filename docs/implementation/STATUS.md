@@ -1,5 +1,7 @@
 # 实施状态
 
+**Chat Thread 对话分支** 主消息新增讨论卡片，桌面右侧面板和手机独立页从 URL 恢复历史。隔离库验证并发建分支、作用域拒绝和失败重试。真实桌面 DSH 验证三轮接续，主会话及两个分支各有自己的 Session 和工作目录。[专项验收与截图](../../reports/phase-1-bot-chat/thread-acceptance.md)
+
 **Bot Studio 资料入口** 点击页头头像选图，点名字旁的铅笔在原位改名。角色卡标签下方自动显示所属 Bot 的稳定标识，输入框禁用并屏蔽鼠标选取。简介和标签取自生效角色卡。[定向验收与实拍](../../reports/bot-profile/acceptance.md#bot-资料入口)
 
 **Bot Profile 角色卡与行为规范** Studio「资料」采用 Blueprint 的左侧角色卡列表、右侧分节编辑器和规范页。小节可自定义标题、排序、删除和比较润色候选。发布追加 Profile Version，新会话读取当版生效角色卡和行为规范。[定向验收与截图](../../reports/bot-profile/acceptance.md)

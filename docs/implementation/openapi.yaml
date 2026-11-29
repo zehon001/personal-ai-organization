@@ -4700,6 +4700,16 @@ paths:
           minimum: 1
           default: 500
           title: Limit
+      - name: scope
+        in: query
+        required: false
+        schema:
+          enum:
+          - all
+          - main
+          type: string
+          default: all
+          title: Scope
       responses:
         '200':
           description: Successful Response
@@ -4763,6 +4773,56 @@ paths:
               $ref: '#/components/schemas/MessageCreate'
       responses:
         '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/conversations/{chat_id}/messages/{message_id}:
+    get:
+      summary: Conversation Message
+      operationId: conversation_message_api_v1_conversations__chat_id__messages__message_id__get
+      parameters:
+      - name: chat_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Chat Id
+      - name: message_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Message Id
+      responses:
+        '200':
           description: Successful Response
           content:
             application/json:
@@ -4922,6 +4982,15 @@ paths:
           minimum: 1
           default: 500
           title: Limit
+      - name: conversation_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Conversation Id
       responses:
         '200':
           description: Successful Response
@@ -5904,6 +5973,75 @@ paths:
           minimum: 0
           default: 0
           title: Cursor
+      - name: Last-Event-ID
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last-Event-Id
+      responses:
+        '200':
+          description: 通过 id 游标续传已提交事件
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/threads/{thread_id}/stream:
+    get:
+      summary: Thread Events
+      operationId: thread_events_api_v1_threads__thread_id__stream_get
+      parameters:
+      - name: thread_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Thread Id
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          default: 0
+          title: Cursor
+      - name: conversation_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Conversation Id
       - name: Last-Event-ID
         in: header
         required: false
@@ -13268,6 +13406,10 @@ components:
             format: uuid
           - type: 'null'
           title: Root Thread Id
+        thread_summary:
+          anyOf:
+          - $ref: '#/components/schemas/ThreadSummary'
+          - type: 'null'
         created_at:
           type: string
           format: date-time
@@ -16482,6 +16624,40 @@ components:
       - title
       - text
       title: TextSection
+    ThreadAgentSession:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        runtime_session_ref:
+          type: string
+          title: Runtime Session Ref
+        profile_version_id:
+          type: string
+          format: uuid
+          title: Profile Version Id
+        status:
+          type: string
+          title: Status
+        failure_summary:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Failure Summary
+      type: object
+      required:
+      - id
+      - bot_id
+      - runtime_session_ref
+      - profile_version_id
+      - status
+      - failure_summary
+      title: ThreadAgentSession
     ThreadDetail:
       properties:
         id:
@@ -16511,6 +16687,22 @@ components:
             $ref: '#/components/schemas/Message'
           type: array
           title: Messages
+        summary:
+          $ref: '#/components/schemas/ThreadSummary'
+        runtime_state:
+          type: string
+          enum:
+          - not_started
+          - available
+          - runtime_unavailable
+          - unknown_outcome
+          - needs_reset
+          - closed
+          title: Runtime State
+        agent_session:
+          anyOf:
+          - $ref: '#/components/schemas/ThreadAgentSession'
+          - type: 'null'
       type: object
       required:
       - id
@@ -16520,7 +16712,65 @@ components:
       - created_at
       - root
       - messages
+      - summary
+      - runtime_state
+      - agent_session
       title: ThreadDetail
+    ThreadReplyPreview:
+      properties:
+        sender_type:
+          type: string
+          enum:
+          - owner
+          - bot
+          - system
+          title: Sender Type
+        sender_id:
+          type: string
+          format: uuid
+          title: Sender Id
+        sender_name:
+          type: string
+          title: Sender Name
+        summary:
+          type: string
+          title: Summary
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - sender_type
+      - sender_id
+      - sender_name
+      - summary
+      - created_at
+      title: ThreadReplyPreview
+    ThreadSummary:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        reply_count:
+          type: integer
+          title: Reply Count
+        latest_reply:
+          anyOf:
+          - $ref: '#/components/schemas/ThreadReplyPreview'
+          - type: 'null'
+        last_activity_at:
+          type: string
+          format: date-time
+          title: Last Activity At
+      type: object
+      required:
+      - id
+      - reply_count
+      - latest_reply
+      - last_activity_at
+      title: ThreadSummary
     ThreadView:
       properties:
         id:

@@ -182,6 +182,21 @@ class InvocationView(BaseModel):
     attempt: int
 
 
+class ThreadReplyPreview(BaseModel):
+    sender_type: Literal["owner", "bot", "system"]
+    sender_id: UUID
+    sender_name: str
+    summary: str
+    created_at: datetime
+
+
+class ThreadSummary(BaseModel):
+    id: UUID
+    reply_count: int
+    latest_reply: ThreadReplyPreview | None
+    last_activity_at: datetime
+
+
 class Message(BaseModel):
     assistant_message_ids: list[UUID] = Field(default_factory=list)
     invocation_ids: list[UUID] = Field(default_factory=list)
@@ -201,6 +216,7 @@ class Message(BaseModel):
     ] = "completed"
     invocation: InvocationView | None = None
     root_thread_id: UUID | None = None
+    thread_summary: ThreadSummary | None = None
     created_at: datetime
 
 
@@ -212,9 +228,28 @@ class ThreadView(BaseModel):
     created_at: datetime
 
 
+class ThreadAgentSession(BaseModel):
+    id: UUID
+    bot_id: UUID
+    runtime_session_ref: str
+    profile_version_id: UUID
+    status: str
+    failure_summary: str | None
+
+
 class ThreadDetail(ThreadView):
     root: Message
     messages: list[Message]
+    summary: ThreadSummary
+    runtime_state: Literal[
+        "not_started",
+        "available",
+        "runtime_unavailable",
+        "unknown_outcome",
+        "needs_reset",
+        "closed",
+    ]
+    agent_session: ThreadAgentSession | None
 
 
 class Recipient(BaseModel):

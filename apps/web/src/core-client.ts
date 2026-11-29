@@ -77,6 +77,18 @@ export type Recipient = {
   vision: boolean;
   model_available: boolean;
 };
+export interface ThreadSummary {
+  id: string;
+  reply_count: number;
+  latest_reply?: {
+    sender_type: string;
+    sender_id: string;
+    sender_name: string;
+    summary: string;
+    created_at: string;
+  } | null;
+  last_activity_at: string;
+}
 export interface Msg {
   id: string;
   sequence: number;
@@ -86,6 +98,7 @@ export interface Msg {
   reply_to_message_id?: string | null;
   thread_id?: string | null;
   root_thread_id?: string | null;
+  thread_summary?: ThreadSummary | null;
   delivery_status?:
     "sent" | "queued" | "running" | "completed" | "failed" | "cancelled";
   invocation?: {
@@ -115,6 +128,17 @@ export interface Topic {
   root_message_id: string;
   profile_version_id: string;
   root: Msg;
+  messages: Msg[];
+  summary: ThreadSummary;
+  runtime_state: string;
+  agent_session?: {
+    id: string;
+    bot_id: string;
+    runtime_session_ref: string;
+    profile_version_id: string;
+    status: string;
+    failure_summary: string | null;
+  } | null;
 }
 export interface Task {
   id: string;

@@ -134,6 +134,11 @@ def event(conn, ident, kind, invocation=None, **summary):
             (seq, invocation),
         )
     aggregate = "conversation" if row["conversation_id"] else "task_run"
+    thread_scope = (
+        row["scope_key"].removeprefix("thread:")
+        if row["scope_key"].startswith("thread:")
+        else None
+    )
     db.emit(
         conn,
         "agent." + kind,
@@ -145,6 +150,7 @@ def event(conn, ident, kind, invocation=None, **summary):
             "agent_session_id": ident,
             "invocation_id": invocation,
             "sequence": seq,
+            **({"thread_id": thread_scope} if thread_scope else {}),
             **summary,
         },
     )
@@ -572,23 +578,36 @@ def finish(conn, item, status, *, tokens=0, code=None, reconciled=False):
     if not terminal:
         return False
     if row["lease_id"] == item["id"] or (
-        row["lease_id"] is None and (row["status"] != "unknown_outcome" or reconciled)
+        row["lease_id"] is None
+        and (row["status"] not in ("unknown_outcome", "needs_reset") or reconciled)
     ):
+        thread = row["scope_key"].startswith("thread:")
         state = "ready" if status == "completed" else status
+        summary = None
+        if status == "unknown_outcome":
+            summary = (
+                "运行结果待核验，禁止重放"
+                if thread
+                else "运行结果待核验，请重置上下文以开启新会话"
+            )
+        elif thread and status == "failed" and code == "scope-changed":
+            state, summary = "needs_reset", "原 Agent 会话需要恢复工作区或权限"
         conn.execute(
             """UPDATE agent_sessions SET status=%s,lease_id=NULL,lease_expires_at=NULL,failure_code=%s,
                    failure_summary=%s WHERE id=%s AND closed_at IS NULL""",
             (
                 state,
                 code,
-                "运行结果待核验，请重置上下文以开启新会话"
-                if status == "unknown_outcome"
-                else None,
+                summary,
                 row["id"],
             ),
         )
     event(conn, row["id"], "invocation." + status, item["id"], output_tokens=tokens)
-    if status == "completed" and row["runtime_config"].get("archive_after_run"):
+    if (
+        status == "completed"
+        and row["runtime_config"].get("archive_after_run")
+        and not row["scope_key"].startswith("thread:")
+    ):
         close(conn, session(conn, row["id"], lock=True))
     return True
 
@@ -686,7 +705,12 @@ def recover(row, item):
             return "failed", error.detail, error.output_tokens
     except (ValueError, KeyError, TypeError):
         pass
-    return "unknown_outcome", "原生请求的最终结果待核验，可重置上下文开始新会话。", 0
+    detail = (
+        "原生请求的最终结果待核验，禁止重放。"
+        if row["scope_key"].startswith("thread:")
+        else "原生请求的最终结果待核验，可重置上下文开始新会话。"
+    )
+    return "unknown_outcome", detail, 0
 
 
 def chat_anchor(conn, chat, bot, version, profile, *, reset=False):
@@ -757,26 +781,36 @@ def for_message(conn, chat, user, bot, version, profile, route, attempt):
     from . import bot_workspaces
 
     policy = bot_workspaces.stored(conn, bot["id"])
-    private = any(
-        b["type"] == "mention" for b in user["content"].get("blocks", [])
-    ) or (
-        "recent_messages" not in profile.context.context_sections
-        or not profile.context.max_history_messages
-    )
-    key = (
-        f"message:{user['id']}:{attempt}"
-        if private
-        else (f"thread:{user['thread_id']}" if user["thread_id"] else "main")
-    )
+    topic = user["thread_id"]
+    if topic:
+        key = f"thread:{topic}"
+    else:
+        private = any(
+            b["type"] == "mention" for b in user["content"].get("blocks", [])
+        ) or (
+            "recent_messages" not in profile.context.context_sections
+            or not profile.context.max_history_messages
+        )
+        key = f"message:{user['id']}:{attempt}" if private else "main"
     row = current(conn, chat["id"], bot["id"], key)
-    if row and row["status"] in ("unknown_outcome", "needs_reset"):
+    if row and not topic and row["status"] in ("unknown_outcome", "needs_reset"):
         raise HTTPException(409, "原生结果待核验，请重置 Agent 上下文")
-    if not row and chat["agent_state"] is None:
+    if row and row["status"] == "unknown_outcome":
+        raise HTTPException(409, "原生结果待核验，禁止重放")
+    if row and row["status"] == "needs_reset":
+        raise HTTPException(
+            409, row["failure_summary"] or "原 Agent 会话需要恢复工作区或权限"
+        )
+    if not row and not topic and chat["agent_state"] is None:
         raise HTTPException(409, "旧会话须先重置 Agent 上下文")
-    if row and (
-        not policy["reuse_session"]
-        or policy["archive_after_run"]
-        or row["runtime_config"].get("workspace_generation") != policy["generation"]
+    if (
+        row
+        and not topic
+        and (
+            not policy["reuse_session"]
+            or policy["archive_after_run"]
+            or row["runtime_config"].get("workspace_generation") != policy["generation"]
+        )
     ):
         used = conn.execute(
             "SELECT 1 FROM agent_invocations WHERE agent_session_id=%s LIMIT 1",
@@ -807,7 +841,7 @@ def for_message(conn, chat, user, bot, version, profile, route, attempt):
             or dsh_agent.session_title(profile, chat["title"]),
             chat_id=chat["id"],
             key=key,
-            archive=policy["archive_after_run"],
+            archive=not topic and policy["archive_after_run"],
         )
     if not row["native_workspace_id"]:
         row = provision(conn, row)

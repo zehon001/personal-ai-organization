@@ -17,10 +17,32 @@ from . import (
 )
 from .profile_schema import SERVICE_ADAPTER, SERVICE_RUNTIME, profile_for
 
-MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_object('outcome_certainty',ai.outcome_certainty) AS invocation,t.id AS root_thread_id
+MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_object('outcome_certainty',ai.outcome_certainty) AS invocation,
+ t.id AS root_thread_id,
+ CASE WHEN t.id IS NOT NULL THEN jsonb_build_object(
+   'id', t.id, 'reply_count', stats.reply_count, 'latest_reply', recent.preview,
+   'last_activity_at', GREATEST(t.created_at, stats.last_activity_at)
+ ) END AS thread_summary
  FROM messages m LEFT JOIN chat_invocations i ON i.reply_message_id=m.id
  LEFT JOIN agent_invocations ai ON ai.id=i.agent_invocation_id
- LEFT JOIN chat_threads t ON t.root_message_id=m.id AND t.conversation_id=m.conversation_id"""
+ LEFT JOIN chat_threads t ON t.root_message_id=m.id AND t.conversation_id=m.conversation_id
+ LEFT JOIN LATERAL (
+   SELECT count(*) AS reply_count, max(GREATEST(r.created_at, ri.completed_at)) AS last_activity_at
+   FROM messages r LEFT JOIN chat_invocations ri ON ri.reply_message_id=r.id
+   WHERE t.id IS NOT NULL AND r.thread_id=t.id
+ ) stats ON t.id IS NOT NULL
+ LEFT JOIN LATERAL (
+   SELECT jsonb_build_object(
+     'sender_type', r.sender_type, 'sender_id', r.sender_id,
+     'sender_name', CASE r.sender_type WHEN 'owner' THEN '你' WHEN 'system' THEN '系统'
+                    ELSE COALESCE(ri.bot_name, b.display_name, 'Bot') END,
+     'summary', COALESCE(NULLIF(left(trim(regexp_replace(r.content->>'text', '[[:space:]]+', ' ', 'g')), 140), ''), '图片消息'),
+     'created_at', r.created_at
+   ) AS preview FROM messages r
+   LEFT JOIN chat_invocations ri ON ri.reply_message_id=r.id
+   LEFT JOIN bots b ON b.id=r.sender_id AND r.sender_type='bot'
+   WHERE t.id IS NOT NULL AND r.thread_id=t.id ORDER BY r.sequence DESC LIMIT 1
+ ) recent ON true"""
 DENIAL = "当前会话项目内没有此可提及 Bot"
 
 
@@ -32,14 +54,19 @@ def message_view(row):
     return {**row, "content_json": blocks}
 
 
-def messages(conn, conversation_id, after=0, limit=500, *, thread_id=None):
+def messages(conn, conversation_id, after=0, limit=500, *, thread_id=None, main=False):
+    filters = " WHERE m.conversation_id=%s AND m.sequence>%s"
+    values = [conversation_id, after]
+    if thread_id is not None:
+        filters += " AND m.thread_id=%s"
+        values.append(thread_id)
+    elif main:
+        filters += " AND m.thread_id IS NULL"
     return [
         message_view(row)
         for row in conn.execute(
-            MESSAGE_SQL
-            + """ WHERE m.conversation_id=%s AND m.sequence>%s
-               AND (%s::uuid IS NULL OR m.thread_id=%s) ORDER BY m.sequence LIMIT %s""",
-            (conversation_id, after, thread_id, thread_id, limit),
+            MESSAGE_SQL + filters + " ORDER BY m.sequence LIMIT %s",
+            (*values, limit),
         )
     ]
 
@@ -66,12 +93,22 @@ def thread(conn, chat, ident):
 def start_thread(conn, chat, msg):
     if msg["thread_id"]:
         return thread(conn, chat, msg["thread_id"])
+    existing = conn.execute(
+        "SELECT * FROM chat_threads WHERE conversation_id=%s AND root_message_id=%s",
+        (chat["id"], msg["id"]),
+    ).fetchone()
+    if existing:
+        return existing
+    require_open(chat)
     bot = core.row(conn, "bots", chat["bot_id"])
     if bot["lifecycle"] in ("retired", "archived"):
         raise HTTPException(409, "该会话已只读")
+    latest = bot_studio.current(conn, bot)
+    if not latest or not profile_allowed(profile_for(bot, latest), chat["project_id"]):
+        raise HTTPException(403, "项目或聊天动作已被 Bot Profile 禁止")
     pinned = bot_studio.lookup_version(conn, bot, chat["profile_version_id"])
     if profile_for(bot, pinned).runtime.session_policy == "per_thread":
-        pinned = bot_studio.current(conn, bot)
+        pinned = latest
     created = conn.execute(
         """INSERT INTO chat_threads(conversation_id,root_message_id,profile_version_id)
            VALUES(%s,%s,%s) ON CONFLICT(conversation_id,root_message_id) DO NOTHING RETURNING *""",
@@ -97,6 +134,36 @@ def start_thread(conn, chat, msg):
             (chat["id"], msg["id"]),
         ).fetchone()
     )
+
+
+def thread_state(conn, chat, topic):
+    session = conn.execute(
+        """SELECT s.* FROM agent_sessions s JOIN current_bot_memberships b USING(bot_id,project_id)
+           WHERE s.conversation_id=%s AND s.owner_id=%s AND s.project_id=%s AND s.scope_key=%s
+           ORDER BY (s.closed_at IS NULL) DESC, (s.bot_id=%s) DESC, s.last_activity_at DESC LIMIT 1""",
+        (
+            chat["id"],
+            db.OWNER,
+            chat["project_id"],
+            f"thread:{topic['id']}",
+            chat["bot_id"],
+        ),
+    ).fetchone()
+    unavailable = conn.execute(
+        """SELECT i.runtime_snapshot->>'runtime_unavailable'='true' AS unavailable
+           FROM messages m JOIN chat_invocations i ON i.reply_message_id=m.id
+           WHERE m.thread_id=%s ORDER BY m.sequence DESC LIMIT 1""",
+        (topic["id"],),
+    ).fetchone()
+    if session and session["status"] in ("unknown_outcome", "needs_reset"):
+        return session["status"], session
+    if chat["status"] == "archived" or (session and session["closed_at"]):
+        return "closed", session
+    if (unavailable and unavailable["unavailable"]) or (
+        session and not session["native_workspace_id"]
+    ):
+        return "runtime_unavailable", session
+    return ("available" if session else "not_started"), session
 
 
 def profile_allowed(profile, project):
@@ -126,22 +193,27 @@ def recipient(
     elif bot_id == chat["bot_id"]:
         pinned = (topic or chat)["profile_version_id"]
     else:
-        sessions = conn.execute(
-            """SELECT session_id,profile_version_id FROM chat_recipient_sessions
-               WHERE conversation_id=%s AND bot_id=%s AND session_id IN (%s,%s)""",
-            (chat["id"], bot_id, chat["id"], topic["id"] if topic else chat["id"]),
-        ).fetchall()
-        versions = {r["session_id"]: r["profile_version_id"] for r in sessions}
-        session_id = (
-            topic["id"]
-            if topic and policy.runtime.session_policy == "per_thread"
-            else chat["id"]
+        session_id = (topic or chat)["id"]
+        preserved = topic and agent_sessions.current(
+            conn, chat["id"], bot_id, f"thread:{session_id}"
         )
-        pinned = (
-            versions.get(topic["id"] if topic else chat["id"])
-            or versions.get(session_id)
-            or latest["id"]
+        scoped = (
+            preserved
+            or conn.execute(
+                """SELECT profile_version_id FROM chat_recipient_sessions
+               WHERE conversation_id=%s AND bot_id=%s AND session_id=%s""",
+                (chat["id"], bot_id, session_id),
+            ).fetchone()
         )
+        if topic and not scoped:
+            # Older branches sometimes used a Conversation-wide recipient pin.
+            scoped = conn.execute(
+                """SELECT i.profile_version_id FROM messages m JOIN chat_invocations i ON i.reply_message_id=m.id
+                   WHERE m.conversation_id=%s AND m.thread_id=%s AND i.bot_id=%s
+                   ORDER BY m.sequence LIMIT 1""",
+                (chat["id"], session_id, bot_id),
+            ).fetchone()
+        pinned = scoped["profile_version_id"] if scoped else latest["id"]
         if pin:
             conn.execute(
                 """INSERT INTO chat_recipient_sessions(conversation_id,bot_id,session_id,profile_version_id)
@@ -163,7 +235,7 @@ def recipient(
     routes, errors = chat_registry.inspect_route(conn, runtime_profile)
     if (
         not routes
-        and not mention
+        and (topic or not mention)
         and profile.runtime.response_mode != "deterministic_service"
     ):
         bound = agent_sessions.current(
@@ -241,6 +313,17 @@ def insert_message(
 
 
 def event(conn, chat, message, kind="message.created", invocation=None):
+    topic_id = message["thread_id"]
+    root = (
+        conn.execute(
+            """SELECT t.root_message_id, m.sequence AS root_sequence
+               FROM chat_threads t JOIN messages m ON m.id=t.root_message_id
+               WHERE t.id=%s AND t.conversation_id=%s""",
+            (topic_id, chat["id"]),
+        ).fetchone()
+        if topic_id
+        else None
+    )
     db.emit(
         conn,
         kind,
@@ -251,6 +334,8 @@ def event(conn, chat, message, kind="message.created", invocation=None):
         payload={
             "message_id": message["id"],
             "sequence": message["sequence"],
+            "thread_id": topic_id,
+            **(root or {}),
             "sender_type": message["sender_type"],
             "sender_id": message["sender_id"],
             "invocation_id": invocation,
@@ -310,7 +395,7 @@ def response(conn, chat, user, target, *, attempt):
         except HTTPException as exc:
             return (
                 {"text": str(exc.detail), "source": "system"},
-                {},
+                {"runtime_unavailable": True},
                 "failed",
                 str(exc.detail),
             )
@@ -331,7 +416,7 @@ def response(conn, chat, user, target, *, attempt):
         )
     return (
         {"text": "模型连接当前不可用，可在恢复后重试。", "source": "system"},
-        {},
+        {"runtime_unavailable": True},
         "failed",
         "模型连接不可用",
     )
@@ -436,12 +521,6 @@ def send(conn, chat, data):
         raise HTTPException(422, "同一 Bot 只能提及一次")
     topic = thread(conn, chat, data.thread_id) if data.thread_id else None
     reply_id = data.reply_to_message_id
-    if not reply_id and topic:
-        previous = conn.execute(
-            "SELECT id FROM messages WHERE thread_id=%s ORDER BY sequence DESC LIMIT 1",
-            (topic["id"],),
-        ).fetchone()
-        reply_id = previous["id"] if previous else topic["root_message_id"]
     if reply_id:
         readable_message(conn, chat, reply_id)
     for block in mentions:
@@ -496,7 +575,10 @@ def send(conn, chat, data):
         invoke(conn, chat, user, target, sequence=seq + offset)
         for offset, target in enumerate(targets, 1)
     ]
-    conn.execute("UPDATE conversations SET updated_at=now() WHERE id=%s", (chat["id"],))
+    if not topic:
+        conn.execute(
+            "UPDATE conversations SET updated_at=now() WHERE id=%s", (chat["id"],)
+        )
     return {
         **message_view(user),
         "assistant_message_ids": [r["id"] for r in replies],

@@ -1,12 +1,22 @@
 import { ArtifactCard, type WorkspaceArtifact } from "./WorkspaceArtifacts";
-import { ChatAgentContext, type LinkedTask } from "./AgentPanels";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { agentStatus, ChatAgentContext, type LinkedTask } from "./AgentPanels";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowLeft,
   ArrowRight,
   Bot as BotIcon,
   Cable,
   CirclePlus,
+  Copy,
   Ellipsis,
   MessageSquare,
   PanelRightClose,
@@ -28,7 +38,6 @@ import {
   type LocalBot,
   type Msg,
   type Task,
-  type Topic,
 } from "./core-client";
 import {
   Action,
@@ -96,6 +105,7 @@ export default function LocalChat({
         ? sortedConversations[0]
         : undefined);
   const bot = reg.data?.find((b) => b.id === (selected?.bot_id ?? member));
+  const threadOpen = Boolean(query.get("thread") && selected && bot);
   const formBot =
     reg.data?.find((b) => b.id === botId && b.lifecycle === "active") ??
     reg.data?.find(
@@ -188,7 +198,7 @@ export default function LocalChat({
     }
   }
   return (
-    <div className="phase-chat-page">
+    <div className={"phase-chat-page" + (threadOpen ? " thread-page" : "")}>
       <Heading title="聊天" sub="在所选项目中与 Bot 交流。">
         <div className="actions">
           <Action to={"bots/new/studio?return=chat"} icon={BotIcon}>
@@ -343,10 +353,10 @@ export default function LocalChat({
         <div
           className={
             "phase-chat" +
-            (ctx && selected && bot && !query.has("thread")
+            (ctx && selected && bot && !threadOpen
               ? " phase-chat-context"
               : "") +
-            (query.has("thread") ? " phase-chat-thread" : "")
+            (threadOpen ? " phase-chat-thread" : "")
           }
         >
           <aside className="chat-rail">
@@ -466,7 +476,7 @@ export default function LocalChat({
               />
             </section>
           )}
-          {ctx && selected && bot && !query.has("thread") && (
+          {ctx && selected && bot && !threadOpen && (
             <aside className="phase-context" aria-label="会话上下文">
               <div className="list-title">
                 会话上下文{" "}
@@ -627,6 +637,94 @@ function BotMenu({
   );
 }
 
+function MessageMenu({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <>
+      <button
+        type="button"
+        className="icon-button message-menu-trigger"
+        aria-label="消息操作"
+        popoverTarget={id}
+        onClick={(event) => {
+          const menu = document.getElementById(id);
+          const rect = event.currentTarget.getBoundingClientRect();
+          menu?.style.setProperty(
+            "--menu-left",
+            Math.max(8, Math.min(rect.left, window.innerWidth - 218)) + "px",
+          );
+          menu?.style.setProperty(
+            "--menu-top",
+            rect.top < window.innerHeight / 2 ? rect.bottom + 4 + "px" : "auto",
+          );
+          menu?.style.setProperty(
+            "--menu-bottom",
+            rect.top < window.innerHeight / 2
+              ? "auto"
+              : window.innerHeight - rect.top + 4 + "px",
+          );
+        }}
+      >
+        <Ellipsis size={17} />
+      </button>
+      <div
+        id={id}
+        popover="auto"
+        className="message-menu-options"
+        aria-label="消息操作"
+        onClick={(event) => {
+          if ((event.target as Element).closest("a, button"))
+            event.currentTarget.hidePopover();
+        }}
+      >
+        {children}
+      </div>
+    </>
+  );
+}
+
+function MessageQuote({
+  conversationId,
+  id,
+  target,
+  authorName,
+  go,
+}: {
+  conversationId: string;
+  id: string;
+  target?: Msg;
+  authorName: (message: Msg) => string;
+  go: (message: Msg) => void;
+}) {
+  const source = useData<Msg>(
+    target ? "" : "conversations/" + conversationId + "/messages/" + id,
+  );
+  const original = target ?? source.data;
+  const preview = original?.content.text || "图片消息";
+  return (
+    <button
+      type="button"
+      className="message-quote"
+      aria-label={original ? preview : undefined}
+      disabled={!original}
+      onClick={() => original && go(original)}
+    >
+      <Reply size={14} />
+      <span>
+        {original ? (
+          <>
+            <strong>引用 · {authorName(original)}</strong>
+            <span>{preview}</span>
+          </>
+        ) : source.error ? (
+          "引用消息不可用"
+        ) : (
+          "正在读取引用消息…"
+        )}
+      </span>
+    </button>
+  );
+}
+
 function MessagesWorkspace({
   conv,
   bot,
@@ -655,14 +753,54 @@ function MessagesWorkspace({
   const messages = useMessages(conv.id);
   const topicId = query.get("thread") ?? "";
   const messageId = query.get("message") ?? "";
-  const topic = useData<Topic>(topicId ? "threads/" + topicId : "");
-  const log = useRef<HTMLDivElement>(null),
-    replyLog = useRef<HTMLDivElement>(null);
+  const replies = useMessages(conv.id, topicId);
+  const topic = replies.topic;
+  const health = useData<{ connected: boolean }>(
+    topicId && (conv.agent_state || conv.dsh_session_id || topic?.agent_session)
+      ? "runtime/dsh/health"
+      : "",
+    8000,
+  );
+  const runtimeState = topic?.runtime_state;
+  const unavailable =
+    runtimeState === "runtime_unavailable" || health.data?.connected === false;
+  const sessionLabel =
+    runtimeState === "unknown_outcome" ||
+    runtimeState === "needs_reset" ||
+    runtimeState === "closed"
+      ? agentStatus(runtimeState)
+      : unavailable
+        ? "DSH 暂不可用"
+        : topic?.agent_session
+          ? "Agent · " + agentStatus(topic.agent_session.status)
+          : "Agent 未启动";
+  const log = useRef<HTMLDivElement>(null);
+  const replyLog = useRef<HTMLDivElement>(null);
+  const threadPanel = useRef<HTMLElement>(null);
+  const mainScroll = useRef({ top: 0, follow: true, loaded: false });
+  const replyScroll = useRef({ id: "", follow: true, loaded: false });
+  const previousTopic = useRef("");
+  const opening = useRef<{ thread: string; top: number; pageTop: number }>(
+    null,
+  );
+  const jump = useRef("");
   const lightbox = useRef<HTMLDialogElement>(null);
   const [image, setImage] = useState<{ src: string; label: string }>();
   const [problem, setProblem] = useState("");
   const [quote, setQuote] = useState<Msg>();
-  const [threadQuote, setThreadQuote] = useState<Msg>();
+  const [threadQuotes, setThreadQuotes] = useState<
+    Record<string, Msg | undefined>
+  >({});
+  const [retainedDrafts, setRetainedDrafts] = useState<string[]>([]);
+  const retainDraft = useCallback((id: string, dirty: boolean) => {
+    setRetainedDrafts((previous) =>
+      dirty === previous.includes(id)
+        ? previous
+        : dirty
+          ? [...previous, id]
+          : previous.filter((draft) => draft !== id),
+    );
+  }, []);
   const [created, setCreated] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [highlight, setHighlight] = useState("");
@@ -685,21 +823,73 @@ function MessagesWorkspace({
   const linkedIds = Object.fromEntries(
     (linked.data ?? []).map((t) => [t.source_message_id, t.id]),
   );
-  const map = new Map((messages.data ?? []).map((m) => [m.id, m]));
-  const main = messages.data?.filter((m) => !m.thread_id);
-  const discussion = messages.data?.filter((m) => m.thread_id === topicId);
+  const main = messages.data;
+  const discussion = replies.data;
+  const map = new Map(
+    [...(main ?? []), ...(discussion ?? [])].map((m) => [m.id, m]),
+  );
+  if (topic) map.set(topic.root_message_id, topic.root);
   const mainCount = main?.length,
     threadCount = discussion?.length;
-  useEffect(() => {
-    if (messageId) {
-      const element = document.getElementById("message-" + messageId);
-      element?.scrollIntoView({ block: "nearest" });
-    } else {
-      if (log.current) log.current.scrollTop = log.current.scrollHeight;
-      if (replyLog.current)
-        replyLog.current.scrollTop = replyLog.current.scrollHeight;
+  useLayoutEffect(() => {
+    const scroller = log.current;
+    const open = previousTopic.current;
+    previousTopic.current = topicId;
+    if (!open && topicId && !opening.current && mainScroll.current.loaded)
+      opening.current = {
+        thread: topicId,
+        top: mainScroll.current.top,
+        pageTop: 0,
+      };
+    if (open && !topicId && opening.current && scroller) {
+      const position = opening.current;
+      opening.current = null;
+      scroller.scrollTop = position.top;
+      window.scrollTo(0, position.pageTop);
+      document
+        .getElementById("thread-open-" + position.thread)
+        ?.focus({ preventScroll: true });
+      return;
     }
-  }, [mainCount, threadCount, topicId, messageId]);
+    if (!scroller?.clientHeight || mainCount === undefined) return;
+    if (!mainScroll.current.loaded || (mainScroll.current.follow && !topicId)) {
+      scroller.scrollTop = scroller.scrollHeight;
+      mainScroll.current.loaded = true;
+    }
+  }, [mainCount, topicId]);
+  useLayoutEffect(() => {
+    if (replyScroll.current.id !== topicId)
+      replyScroll.current = { id: topicId, follow: true, loaded: false };
+    if (
+      topicId &&
+      threadCount !== undefined &&
+      replyLog.current &&
+      (!replyScroll.current.loaded || replyScroll.current.follow)
+    ) {
+      replyLog.current.scrollTop = replyLog.current.scrollHeight;
+      replyScroll.current.loaded = true;
+    }
+  }, [threadCount, topicId]);
+  useLayoutEffect(() => {
+    if (!messageId) jump.current = "";
+    if (!messageId || jump.current === messageId) return;
+    const element = document.getElementById("message-" + messageId);
+    if (element?.getClientRects().length) {
+      jump.current = messageId;
+      element.scrollIntoView({ block: "nearest" });
+      element.focus({ preventScroll: true });
+      setHighlight(messageId);
+    }
+  }, [messageId, mainCount, threadCount, topicId]);
+  useLayoutEffect(() => {
+    if (!topicId) return;
+    const control = matchMedia("(max-width: 1100px)").matches
+      ? ".thread-back"
+      : ".thread-close";
+    threadPanel.current
+      ?.querySelector<HTMLAnchorElement>(control)
+      ?.focus({ preventScroll: true });
+  }, [topicId]);
   useEffect(() => {
     if (!highlight) return;
     const id = window.setTimeout(() => setHighlight(""), 2200);
@@ -717,45 +907,101 @@ function MessagesWorkspace({
       setBusy(false);
     }
   }
+  function authorName(m: Msg) {
+    return m.sender_type === "owner"
+      ? "我"
+      : m.invocation?.bot_name ||
+          (m.sender_id === bot.id
+            ? botName
+            : reg.find((b) => b.id === m.sender_id)?.display_name) ||
+          "Bot";
+  }
+  function refreshMessages() {
+    messages.refresh();
+    replies.refresh();
+  }
   function go(target: Msg) {
-    setHighlight(target.id);
-    const same = (target.thread_id ?? "") === topicId;
-    if (same || (!target.thread_id && topicId && window.innerWidth > 1100)) {
-      document
-        .getElementById("message-" + target.id)
-        ?.scrollIntoView({ block: "nearest" });
-    } else {
-      location.hash = href(
-        chatLink(conv.id, {
-          message: target.id,
-          ...(target.thread_id ? { thread: target.thread_id } : {}),
-        }),
-      );
+    const existing = document.getElementById("message-" + target.id);
+    if (existing?.getClientRects().length) {
+      existing.scrollIntoView({ block: "nearest" });
+      existing.focus({ preventScroll: true });
+      setHighlight(target.id);
+      return;
     }
+    const threadId =
+      target.thread_id ||
+      (topicId && !matchMedia("(max-width: 1100px)").matches ? topicId : "");
+    location.hash = href(
+      chatLink(conv.id, {
+        message: target.id,
+        ...(threadId ? { thread: threadId } : {}),
+      }),
+    );
+  }
+  function open(id: string) {
+    const next = href(chatLink(conv.id, { thread: id }));
+    if (next === location.hash || id === topicId) {
+      threadPanel.current
+        ?.querySelector<HTMLTextAreaElement>(
+          ".thread-compose:not([hidden]) textarea",
+        )
+        ?.focus({ preventScroll: true });
+      return;
+    }
+    if (!topicId)
+      opening.current = {
+        thread: id,
+        top: log.current?.scrollTop ?? 0,
+        pageTop: window.scrollY,
+      };
+    location.hash = next;
+    if (!topicId)
+      history.replaceState(
+        { ...history.state, chatThreadEntry: id },
+        "",
+        location.href,
+      );
+  }
+  function closeThread(event: ReactMouseEvent<HTMLAnchorElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
+    if (history.state?.chatThreadEntry !== topicId) return;
+    event.preventDefault();
+    history.back();
+  }
+  function quoteMessage(message: Msg, inThread: boolean) {
+    if (inThread)
+      setThreadQuotes((previous) => ({ ...previous, [topicId]: message }));
+    else setQuote(message);
+    const root = inThread ? threadPanel.current : log.current?.parentElement;
+    root
+      ?.querySelector<HTMLTextAreaElement>(
+        inThread ? ".thread-compose:not([hidden]) textarea" : "textarea",
+      )
+      ?.focus({ preventScroll: true });
   }
   function thread(msg: Msg) {
-    if (msg.root_thread_id || msg.thread_id) {
-      location.hash = href(
-        chatLink(conv.id, {
-          thread: msg.root_thread_id || msg.thread_id || "",
-        }),
-      );
+    const existing = msg.thread_id || msg.root_thread_id;
+    if (existing) {
+      open(existing);
       return;
     }
     void command(async () => {
+      const from = location.hash;
       const record = await api<{ id: string }>(
         "messages/" + msg.id + "/threads",
         {},
       );
-      location.hash = href(chatLink(conv.id, { thread: record.id }));
+      if (location.hash === from) open(record.id);
+      messages.refresh();
     });
   }
-  function tile(m: Msg, isThread = false) {
+  function tile(m: Msg, lane: "main" | "root" | "thread" = "main") {
+    const isThread = lane !== "main";
     const owner = m.sender_type === "owner";
     const author = reg.find((b) => b.id === m.sender_id) ?? bot;
-    const ref = m.reply_to_message_id
-      ? map.get(m.reply_to_message_id)
-      : undefined;
+    const summary = lane === "main" ? m.thread_summary : undefined;
+    const taskId = created[m.id] ?? linkedIds[m.id];
     const state = m.content.generation_state;
     const invocation = m.invocation;
     const blocks =
@@ -763,12 +1009,13 @@ function MessagesWorkspace({
       (m.content.text ? [{ type: "text" as const, text: m.content.text }] : []);
     return (
       <article
-        key={m.id}
-        id={"message-" + m.id}
+        key={lane + m.id}
+        id={(lane === "root" ? "thread-root-" : "message-") + m.id}
+        tabIndex={-1}
         className={
           "message " +
           (owner ? "owner" : "bot") +
-          (highlight === m.id || messageId === m.id ? " message-highlight" : "")
+          (highlight === m.id && lane !== "root" ? " message-highlight" : "")
         }
       >
         {!owner && (
@@ -777,23 +1024,20 @@ function MessagesWorkspace({
           </span>
         )}
         <div className="author">
-          <span>
-            {owner ? "我" : invocation?.bot_name || author.display_name}
-          </span>
-          <time>
+          <span>{authorName(m)}</span>
+          <time dateTime={m.created_at}>
             {m.delivery_status === "sent" && "已发送 · "}
             {time(m.created_at)}
           </time>
         </div>
-        {owner && ref && (
-          <button
-            type="button"
-            className="message-quote"
-            onClick={() => go(ref)}
-          >
-            <Reply size={14} />
-            <span>{ref.content.text || "图片消息"}</span>
-          </button>
+        {owner && m.reply_to_message_id && (
+          <MessageQuote
+            conversationId={conv.id}
+            id={m.reply_to_message_id}
+            target={map.get(m.reply_to_message_id)}
+            authorName={authorName}
+            go={go}
+          />
         )}
         {blocks.map((block, index) =>
           block.type === "text" ? (
@@ -869,7 +1113,7 @@ function MessagesWorkspace({
                         {},
                         "stop-" + m.id,
                       );
-                      messages.refresh();
+                      refreshMessages();
                     })
                   }
                 >
@@ -894,7 +1138,7 @@ function MessagesWorkspace({
                           "/retry",
                         {},
                       );
-                      messages.refresh();
+                      refreshMessages();
                     })
                   }
                 >
@@ -905,109 +1149,153 @@ function MessagesWorkspace({
         )}
         {m.content.source === "DEMO" && <small>DEMO Runtime 回执</small>}
         <div className="message-actions">
-          {!archive && (
-            <button
-              type="button"
-              className="text-action"
-              onClick={() => {
-                if (isThread) setThreadQuote(m);
-                else setQuote(m);
-              }}
-            >
-              <Reply size={14} />
-              引用回复
-            </button>
-          )}
-          {!isThread && (!archive || m.root_thread_id) && (
-            <button
-              type="button"
-              className="text-action"
-              disabled={busy}
-              onClick={() => thread(m)}
-            >
-              <MessageSquare size={14} />
-              {m.root_thread_id ? "打开 Thread" : "发起 Thread"}
-            </button>
-          )}
-          {owner &&
-            m.content.text &&
-            ((created[m.id] ?? linkedIds[m.id]) ? (
-              <a
-                className="more"
-                href={href("tasks/" + (created[m.id] ?? linkedIds[m.id]))}
-              >
-                查看关联任务 <ArrowRight size={14} />
-              </a>
-            ) : (
-              !archivedConversation && (
-                <button
-                  type="button"
-                  className="text-action"
-                  disabled={busy}
-                  onClick={() =>
-                    void command(async () => {
-                      const task = await api<Task>(
-                        "messages/" + m.id + "/create-task",
-                        {
-                          title: m.content.text?.slice(0, 80),
-                          objective: m.content.text,
-                          execution_mode: "dsh_agent",
-                        },
-                        "console-quote-" + m.id,
-                      );
-                      setCreated((old) => ({ ...old, [m.id]: task.id }));
-                    })
-                  }
-                >
-                  <CirclePlus size={13} />
-                  引用为任务
-                </button>
-              )
-            ))}
-          {!archive &&
-            !owner &&
-            m.content.runtime === "dsh" &&
-            state === "completed" && (
+          <MessageMenu id={"message-menu-" + lane + "-" + m.id}>
+            {!archive && (
+              <button type="button" onClick={() => quoteMessage(m, isThread)}>
+                <Reply size={15} />
+                引用回复
+              </button>
+            )}
+            {(!archive || isThread || m.root_thread_id) && (
               <button
                 type="button"
-                className="text-action"
                 disabled={busy}
+                onClick={() => (isThread ? open(topicId) : thread(m))}
+              >
+                <MessageSquare size={15} />
+                {isThread ? "在 Thread 中继续讨论" : "在 Thread 中讨论"}
+              </button>
+            )}
+            {!taskId && !archivedConversation && (
+              <button
+                type="button"
+                disabled={
+                  busy || !m.content.text || (!!state && state !== "completed")
+                }
                 onClick={() =>
                   void command(async () => {
-                    const ws = await api<{ binding: { generation: number } }>(
-                      fileBase,
-                    );
-                    await api(
-                      fileBase +
-                        "/conversations/" +
-                        conv.id +
-                        "/messages/" +
-                        m.id +
-                        "/artifact",
+                    const task = await api<Task>(
+                      "messages/" + m.id + "/create-task",
                       {
-                        project_id: conv.project_id,
-                        generation: ws.binding.generation,
+                        title: m.content.text?.slice(0, 80),
+                        objective: m.content.text,
+                        execution_mode: "dsh_agent",
                       },
+                      "console-quote-" + m.id,
                     );
-                    artifacts.refresh();
+                    setCreated((old) => ({ ...old, [m.id]: task.id }));
                   })
                 }
               >
-                保存回复为文件
+                <CirclePlus size={15} />
+                引用为任务
               </button>
             )}
-          {owner && (
+            <button
+              type="button"
+              disabled={busy || !blocks.length}
+              onClick={() =>
+                void command(() =>
+                  navigator.clipboard.writeText(
+                    blocks
+                      .map((block) =>
+                        block.type === "text"
+                          ? block.text
+                          : block.type === "mention"
+                            ? "@" + block.display_name
+                            : "[" + (block.alt_text || "图片") + "]",
+                      )
+                      .join("\n"),
+                  ),
+                )
+              }
+            >
+              <Copy size={15} />
+              复制消息
+            </button>
+            {!archive &&
+              !owner &&
+              m.content.runtime === "dsh" &&
+              state === "completed" && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void command(async () => {
+                      const ws = await api<{ binding: { generation: number } }>(
+                        fileBase,
+                      );
+                      await api(
+                        fileBase +
+                          "/conversations/" +
+                          conv.id +
+                          "/messages/" +
+                          m.id +
+                          "/artifact",
+                        {
+                          project_id: conv.project_id,
+                          generation: ws.binding.generation,
+                        },
+                      );
+                      artifacts.refresh();
+                    })
+                  }
+                >
+                  保存回复为文件
+                </button>
+              )}
+          </MessageMenu>
+          {taskId && (
+            <a className="more" href={href("tasks/" + taskId)}>
+              查看关联任务 <ArrowRight size={14} />
+            </a>
+          )}
+          {owner && lane !== "root" && (
             <MessageAttachments
               message={m.id}
               readOnly={archivedConversation}
             />
           )}
         </div>
-        {artifacts.data
-          ?.filter((item) => item.message_id === m.id)
-          .map((item) => (
-            <ArtifactCard key={item.id} item={item} />
-          ))}
+        {summary && (
+          <button
+            id={"thread-open-" + summary.id}
+            type="button"
+            className="thread-summary"
+            onClick={() => open(summary.id)}
+            aria-expanded={topicId === summary.id}
+          >
+            <MessageSquare size={16} />
+            <span className="thread-summary-body">
+              <strong>
+                {summary.reply_count
+                  ? "讨论 · " + summary.reply_count + " 条回复"
+                  : "开始讨论"}
+              </strong>
+              {summary.latest_reply && (
+                <span className="thread-summary-preview">
+                  <b>
+                    {summary.latest_reply.sender_type === "owner"
+                      ? "我"
+                      : summary.latest_reply.sender_name}
+                  </b>
+                  <span>{summary.latest_reply.summary}</span>
+                </span>
+              )}
+              <small>
+                最近活动 ·{" "}
+                <time dateTime={summary.last_activity_at}>
+                  {time(summary.last_activity_at)}
+                </time>
+              </small>
+            </span>
+            <ArrowRight size={15} aria-label="打开讨论" />
+          </button>
+        )}
+        {lane !== "root" &&
+          artifacts.data
+            ?.filter((item) => item.message_id === m.id)
+            .map((item) => <ArtifactCard key={item.id} item={item} />)}
       </article>
     );
   }
@@ -1052,7 +1340,22 @@ function MessagesWorkspace({
             newConversation={newConversation}
           />
         </div>
-        <div ref={log} className="messages" role="log" aria-label="会话消息">
+        <div
+          ref={log}
+          className="messages"
+          role="log"
+          aria-label="会话消息"
+          onScroll={(event) => {
+            const { scrollTop, scrollHeight, clientHeight } =
+              event.currentTarget;
+            if (clientHeight)
+              mainScroll.current = {
+                top: scrollTop,
+                follow: scrollHeight - clientHeight - scrollTop < 70,
+                loaded: true,
+              };
+          }}
+        >
           {main ? (
             main.length ? (
               main.map((m) => tile(m))
@@ -1071,7 +1374,7 @@ function MessagesWorkspace({
             <Pending error={messages.error} retry={messages.refresh} />
           )}
         </div>
-        {problem && (
+        {problem && !topicId && (
           <p className="notice" role="alert">
             {problem}
           </p>
@@ -1092,108 +1395,162 @@ function MessagesWorkspace({
             connected={messages.connected}
             blocked={!messages.data}
             sent={(m) => {
+              mainScroll.current.follow = true;
               messages.refresh();
               sent(m);
             }}
           />
         )}
       </div>
-      {topicId && (
-        <section className="chat-thread" aria-label="Thread">
-          <header className="chat-top">
-            <MessageSquare size={17} />
-            <div className="grow">
-              <strong>Thread</strong>
-              <small>{conv.title}</small>
-            </div>
-            <a
-              className="icon-button"
-              aria-label="关闭 Thread"
-              href={href(chatLink(conv.id))}
-            >
-              <ArrowLeft size={19} />
-            </a>
-          </header>
-          {topic.data?.conversation_id === conv.id ? (
-            <>
-              <div className="thread-root">
-                <small>根消息</small>
+      <section
+        ref={threadPanel}
+        className="chat-thread"
+        aria-label="Thread"
+        hidden={!topicId}
+      >
+        <header className="thread-header">
+          <a
+            className="icon-button thread-back"
+            aria-label="返回主会话"
+            href={href(chatLink(conv.id))}
+            onClick={closeThread}
+          >
+            <ArrowLeft size={20} />
+          </a>
+          <div className="thread-heading">
+            <h2>Thread</h2>
+            {topic && (
+              <small>
+                {authorName(topic.root)} ·{" "}
+                <time dateTime={topic.root.created_at}>
+                  {time(topic.root.created_at)}
+                </time>
+              </small>
+            )}
+          </div>
+          <a
+            className="icon-button thread-close"
+            aria-label="关闭 Thread"
+            href={href(chatLink(conv.id))}
+            onClick={closeThread}
+          >
+            <X size={20} />
+          </a>
+        </header>
+        {topic ? (
+          <>
+            <div className="thread-root">
+              <div className="thread-root-label">
+                <strong>根消息</strong>
                 <button
                   type="button"
-                  className="message-quote"
-                  onClick={() => go(topic.data!.root)}
+                  className="text-action"
+                  onClick={() => go(topic.root)}
                 >
-                  <Reply size={14} />
-                  <span>{topic.data.root.content.text || "图片消息"}</span>
+                  在主会话查看 <ArrowRight size={14} />
                 </button>
-                {(topic.data.root.content_json ?? [])
-                  .filter((block) => block.type === "image")
-                  .map((block) => (
-                    <button
-                      key={block.attachment_id}
-                      type="button"
-                      className="message-image"
-                      aria-label={"放大图片 " + block.alt_text}
-                      onClick={() => {
-                        setImage({
-                          src:
-                            "/api/v1/attachments/images/" + block.attachment_id,
-                          label: block.alt_text,
-                        });
-                        lightbox.current?.showModal();
-                      }}
-                    >
-                      <img
-                        src={
-                          "/api/v1/attachments/images/" + block.attachment_id
-                        }
-                        alt={block.alt_text}
-                      />
-                    </button>
-                  ))}
               </div>
-              <div
-                className="messages"
-                role="log"
-                aria-label="Thread 回复"
-                ref={replyLog}
-              >
-                {discussion?.length ? (
-                  discussion.map((m) => tile(m, true))
-                ) : (
-                  <State kind="empty" title="还没有 Thread 回复" />
+              {tile(topic.root, "root")}
+            </div>
+            <div className="thread-meta">
+              <strong>{topic.summary.reply_count} 条回复</strong>
+              <div role="status" className="thread-agent">
+                {bot.lifecycle === "paused" && (
+                  <Tag tone="amber">Bot 已暂停</Tag>
+                )}
+                <Tag
+                  tone={
+                    unavailable || runtimeState === "unknown_outcome"
+                      ? "amber"
+                      : undefined
+                  }
+                >
+                  {sessionLabel}
+                </Tag>
+                {topic.agent_session?.runtime_session_ref && (
+                  <code title={topic.agent_session.runtime_session_ref}>
+                    {topic.agent_session.runtime_session_ref.slice(-12)}
+                  </code>
                 )}
               </div>
-              {problem && (
-                <p className="notice" role="alert">
-                  {problem}
-                </p>
-              )}
-              {!archivedConversation && (
-                <ChatComposer
-                  key={topicId}
-                  conv={conv}
-                  bot={bot}
-                  topic={topicId}
-                  quote={threadQuote}
-                  clearQuote={() => setThreadQuote(undefined)}
-                  connected={messages.connected}
-                  blocked={!messages.data}
-                  sent={() => messages.refresh()}
+            </div>
+            <div
+              className="messages"
+              role="log"
+              aria-label="Thread 回复"
+              ref={replyLog}
+              onScroll={(event) => {
+                const { scrollTop, scrollHeight, clientHeight } =
+                  event.currentTarget;
+                if (clientHeight)
+                  replyScroll.current.follow =
+                    scrollHeight - clientHeight - scrollTop < 70;
+              }}
+            >
+              {discussion?.length ? (
+                discussion.map((m) => tile(m, "thread"))
+              ) : (
+                <State
+                  kind="empty"
+                  title="还没有 Thread 回复"
+                  body="在下方发送消息，开始讨论。"
                 />
               )}
-            </>
-          ) : (
-            <Pending
-              error={
-                topic.error ??
-                (topic.data ? new Error("Thread 不属于此会话") : undefined)
-              }
-              retry={topic.refresh}
-            />
+            </div>
+            {(problem ||
+              replies.error ||
+              topic.agent_session?.failure_summary) && (
+              <p className="notice thread-notice" role="alert">
+                {problem ||
+                  replies.error?.message ||
+                  topic.agent_session?.failure_summary}
+              </p>
+            )}
+            {archivedConversation && (
+              <p className="notice">此会话已归档，讨论仅供查看。</p>
+            )}
+          </>
+        ) : topicId ? (
+          <Pending error={replies.error} retry={replies.refresh} />
+        ) : null}
+        {/* A closed draft can still be uploading or waiting for its send receipt. */}
+        {!archivedConversation &&
+          [...new Set([...retainedDrafts, ...(topic ? [topic.id] : [])])].map(
+            (id) => (
+              <div
+                key={id}
+                className="thread-compose"
+                hidden={id !== topic?.id || id !== topicId}
+              >
+                <ChatComposer
+                  conv={conv}
+                  bot={bot}
+                  topic={id}
+                  quote={threadQuotes[id]}
+                  clearQuote={() =>
+                    setThreadQuotes((previous) => ({
+                      ...previous,
+                      [id]: undefined,
+                    }))
+                  }
+                  active={id === topicId}
+                  retainDraft={retainDraft}
+                  connected={replies.connected}
+                  blocked={
+                    id !== topicId ||
+                    !topic ||
+                    runtimeState === "unknown_outcome" ||
+                    runtimeState === "needs_reset"
+                  }
+                  sent={() => {
+                    replyScroll.current.follow = true;
+                    refreshMessages();
+                  }}
+                />
+              </div>
+            ),
           )}
-        </section>
-      )}
+      </section>
       <dialog
         ref={lightbox}
         className="chat-lightbox"

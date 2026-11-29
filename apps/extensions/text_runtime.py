@@ -89,7 +89,7 @@ def status():
         }
 
 
-def write_message(c, job, state, text, tokens=0, *, outcome=None):
+def write_message(c, job, state, text, tokens=0, *, outcome=None, runtime_failure=None):
     managed = job.get("agent_invocation_id")
     if managed and state in ("completed", "failed", "cancelled"):
         item = c.execute(
@@ -101,7 +101,7 @@ def write_message(c, job, state, text, tokens=0, *, outcome=None):
             item,
             terminal,
             tokens=tokens,
-            code=terminal if terminal != "completed" else None,
+            code=runtime_failure or (terminal if terminal != "completed" else None),
         ):
             return
     c.execute(
@@ -112,8 +112,20 @@ def write_message(c, job, state, text, tokens=0, *, outcome=None):
     delivery = "running" if state == "generating" else state
     c.execute(
         """UPDATE chat_invocations SET status=%s,failure_reason=CASE WHEN %s='failed' THEN %s ELSE NULL END,
+           runtime_snapshot=runtime_snapshot || %s,
            completed_at=CASE WHEN %s IN ('completed','failed','cancelled') THEN now() ELSE NULL END WHERE id=%s""",
-        (delivery, state, text, state, job["invocation_id"]),
+        (
+            delivery,
+            state,
+            text,
+            Jsonb(
+                {"runtime_unavailable": True}
+                if runtime_failure == "runtime_unavailable"
+                else {}
+            ),
+            state,
+            job["invocation_id"],
+        ),
     )
     content = {
         "text": text,
@@ -225,7 +237,8 @@ def quoted_text(c, job, user):
     ids = []
     if job["thread_id"]:
         root = c.execute(
-            "SELECT root_message_id FROM chat_threads WHERE id=%s", (job["thread_id"],)
+            "SELECT root_message_id FROM chat_threads WHERE id=%s AND conversation_id=%s",
+            (job["thread_id"], job["conversation_id"]),
         ).fetchone()
         ids.append(root["root_message_id"])
     if user["reply_to_message_id"] and user["reply_to_message_id"] not in ids:
@@ -236,32 +249,39 @@ def quoted_text(c, job, user):
             "SELECT content FROM messages WHERE id=%s AND conversation_id=%s",
             (ident, job["conversation_id"]),
         ).fetchone()
-        if item and (value := item["content"].get("text")):
+        if not item:
+            continue
+        value = item["content"].get("text")
+        if not value and any(
+            block["type"] == "image" for block in item["content"].get("blocks", [])
+        ):
+            value = "（图片消息）"
+        if value:
             inspect_content(value)
             result.append({"role": "user", "content": "显式引用：" + value})
     return result
 
 
-def prior_history(c, job, user, profile):
-    if "recent_messages" not in profile.context.context_sections:
-        return []
+def prior_history(c, job, user, profile, *, native_session_id=None):
     limit = profile.context.max_history_messages
+    if "recent_messages" not in profile.context.context_sections or not limit:
+        return []
     if job["thread_id"]:
+        # DSH already has the turns completed in this native session. Seed only unseen history.
         rows = c.execute(
-            """WITH RECURSIVE chain AS (
-              SELECT id,reply_to_message_id,sender_type,sender_id,content,sequence,1 AS depth
-                FROM messages WHERE id=%s AND thread_id=%s
-              UNION ALL
-              SELECT m.id,m.reply_to_message_id,m.sender_type,m.sender_id,m.content,m.sequence,chain.depth+1
-                FROM messages m JOIN chain ON m.id=chain.reply_to_message_id
-                WHERE m.thread_id=%s AND chain.depth<%s
-            ) SELECT * FROM chain ORDER BY sequence DESC LIMIT %s""",
+            """SELECT id,sender_type,sender_id,content,delivery_status FROM messages
+               WHERE conversation_id=%s AND thread_id=%s AND sequence<%s
+               AND sequence>COALESCE((SELECT max(seen.sequence) FROM agent_invocations ai
+                   JOIN messages seen ON seen.id=ai.assistant_message_id
+                   WHERE ai.agent_session_id=%s AND ai.status='completed' AND seen.sequence<%s),0)
+               ORDER BY sequence DESC LIMIT %s""",
             (
-                user["reply_to_message_id"],
+                job["conversation_id"],
                 job["thread_id"],
-                job["thread_id"],
-                limit,
-                limit,
+                user["sequence"],
+                native_session_id,
+                user["sequence"],
+                min(limit * 4, 400),
             ),
         ).fetchall()
     else:
@@ -285,9 +305,10 @@ def prior_history(c, job, user, profile):
                 not refs and job["bot_id"] != job["primary_bot"]
             ):
                 continue
-        elif (
-            item["sender_id"] != job["bot_id"]
-            or item["content"].get("generation_state") != "completed"
+        elif item["sender_id"] != job["bot_id"] or (
+            item["delivery_status"] != "completed"
+            if job["thread_id"]
+            else item["content"].get("generation_state") != "completed"
         ):
             continue
         if value := item["content"].get("text"):
@@ -322,11 +343,7 @@ def project_context(c, job, profile):
     )
     if not tool or tool.execution_mode != "live" or not tool.max_calls_per_session:
         return None
-    scope = (
-        job["conversation_id"]
-        if profile.runtime.session_policy == "per_conversation"
-        else job["thread_id"] or job["conversation_id"]
-    )
+    scope = job["thread_id"] or job["conversation_id"]
     c.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended(%s,23))",
         (f"{scope}:{job['bot_id']}",),
@@ -334,11 +351,10 @@ def project_context(c, job, profile):
     uses = c.execute(
         """SELECT count(*) AS used FROM chat_invocations i JOIN messages m ON m.id=i.reply_message_id
            WHERE i.conversation_id=%s AND i.bot_id=%s AND i.runtime_snapshot->>'project_context_used'='true'
-           AND (%s::boolean OR m.thread_id IS NOT DISTINCT FROM %s::uuid)""",
+           AND m.thread_id IS NOT DISTINCT FROM %s::uuid""",
         (
             job["conversation_id"],
             job["bot_id"],
-            profile.runtime.session_policy == "per_conversation",
             job["thread_id"],
         ),
     ).fetchone()["used"]
@@ -380,6 +396,7 @@ def claim(*, compatible=False):
             settings = job["runtime_snapshot"] or LEGACY_CONFIG
             native = settings["runtime_adapter_id"] == "dsh"
             pinned_context = None
+            row = None
             if job["agent_invocation_id"]:
                 item = agent_sessions.invocation(c, job["agent_invocation_id"])
                 row = agent_sessions.session(c, item["agent_session_id"])
@@ -409,13 +426,16 @@ def claim(*, compatible=False):
                 project_context=pinned_context
                 if explicit or native
                 else project_context(c, job, profile),
-                history=[]
-                if explicit or native
-                else prior_history(c, job, user, profile),
+                history=prior_history(
+                    c, job, user, profile, native_session_id=row["id"] if row else None
+                )
+                if job["thread_id"] or not (explicit or native)
+                else [],
                 quoted=quoted_text(c, job, user),
                 authorized_refs=row["context_snapshot"]
                 if job["agent_invocation_id"]
                 else None,
+                include_project=bool(job["thread_id"]),
                 images=chat_images.vision_input(c, blocks)
                 if settings["vision"]
                 else [],
@@ -434,7 +454,9 @@ def claim(*, compatible=False):
         return job["message_id"], context
 
 
-def checkpoint(message_id, state, text, tokens, *, attempt=None, outcome=None):
+def checkpoint(
+    message_id, state, text, tokens, *, attempt=None, outcome=None, runtime_failure=None
+):
     with db.command() as c:
         job = c.execute(
             JOB_SELECT + " WHERE j.message_id=%s FOR UPDATE OF j", (message_id,)
@@ -448,7 +470,15 @@ def checkpoint(message_id, state, text, tokens, *, attempt=None, outcome=None):
         except HTTPException:
             write_message(c, job, "failed", "会话范围已变化，生成已停止。")
             return False
-        write_message(c, job, state, text, tokens, outcome=outcome)
+        write_message(
+            c,
+            job,
+            state,
+            text,
+            tokens,
+            outcome=outcome,
+            runtime_failure=runtime_failure,
+        )
         return True
 
 
@@ -579,6 +609,7 @@ def generate_dsh(job, prompt, config):
                 bot_workspaces.record_run(job["bot_id"], config, "对话执行完成")
     except dsh_agent.DSHErr as error:
         outcome = None
+        runtime_failure = None
         if job["agent_invocation_id"] and error.code not in (
             "turn-failed",
             "bridge/model-unavailable",
@@ -591,6 +622,11 @@ def generate_dsh(job, prompt, config):
                 ).fetchone()
                 if item["dispatched_at"]:
                     outcome = "unknown_outcome"
+        if job["thread_id"] and outcome is None:
+            if error.code in ("scope-changed", "bridge/session-scope"):
+                runtime_failure = "scope-changed"
+            elif error.status_code == 503 or error.code == "bridge/model-unavailable":
+                runtime_failure = "runtime_unavailable"
         checkpoint(
             message_id,
             "failed",
@@ -598,6 +634,7 @@ def generate_dsh(job, prompt, config):
             error.output_tokens,
             attempt=job["attempt"],
             outcome=outcome,
+            runtime_failure=runtime_failure,
         )
     except INFERENCE_ERRORS:
         checkpoint(

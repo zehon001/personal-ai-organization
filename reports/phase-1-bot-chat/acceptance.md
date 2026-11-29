@@ -1,5 +1,7 @@
 # Phase 1 本地验收
 
+后续的 Thread 对话分支、真实 DSH 三轮隔离与桌面、手机交互见 [Chat Thread 专项验收](thread-acceptance.md)。
+
 ## 基线
 
 2026-11-28。记录旧 API 快照差异与正在运行的本机模型状态。详见 [基线审计](../../docs/phase-1-bot-chat/BASELINE_AUDIT.md)。

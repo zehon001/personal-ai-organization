@@ -1,5 +1,6 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
+import type { Conv, Msg } from "../src/core-client";
 
 const reports = process.env.PAO_E2E_SCREENSHOTS_DIR
   ? process.env.PAO_E2E_SCREENSHOTS_DIR + "/"
@@ -380,12 +381,18 @@ async function sampleImage(page: Page) {
   return Buffer.from(uri.split(",")[1], "base64");
 }
 
+async function messageAction(message: Locator, name: string) {
+  await message.getByRole("button", { name: "消息操作", exact: true }).click();
+  await message.getByRole("button", { name, exact: true }).click();
+}
+
 test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 Thread", async ({
   page,
   context,
+  request,
 }) => {
   test.skip(!process.env.PAO_E2E_LOCAL, "启动本地开发服务后运行");
-  test.setTimeout(90_000);
+  test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const nonce = Date.now().toString(36);
   await page.goto("/#/chat");
@@ -398,7 +405,14 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await expect(page.getByLabel("会话运行时")).toHaveValue(
     "DSHAgent · 跟随 DSH 默认",
   );
+  const creation = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/v1/conversations") &&
+      response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "创建会话" }).click();
+  const conversation = (await (await creation).json()) as Conv;
+  const messagePath = "/api/v1/conversations/" + conversation.id + "/messages";
   await expect(page.getByText("会话已建立", { exact: true })).toBeVisible();
   const main = page.getByRole("log", { name: "会话消息", exact: true });
   const box = page.getByRole("textbox", { name: "消息", exact: true });
@@ -410,7 +424,11 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await expect(main.locator(".message")).toHaveCount(0);
   await box.dispatchEvent("compositionend");
   await box.press("Enter");
-  await expect(main.getByText("本机聊天验收", { exact: true })).toBeVisible();
+  await expect(
+    main
+      .locator(".message.owner .rich-text")
+      .getByText("本机聊天验收", { exact: true }),
+  ).toBeVisible();
   await expect(
     main
       .locator(".message.bot")
@@ -480,9 +498,29 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await expect(chip).toHaveText("@Dolphin 问题排查 Bot");
   expect((await chip.boundingBox())?.width).toBeGreaterThan(80);
   const root = main.locator(".message.owner").first();
-  await root.getByRole("button", { name: "引用回复", exact: true }).click();
+  const rootId = (await root.getAttribute("id"))!.replace(/^message-/, "");
+  const panel = page.getByRole("region", { name: "Thread", exact: true });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: new URL(page.url()).origin,
+  });
+  await messageAction(root, "复制消息");
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe("本机聊天验收");
+  await messageAction(root, "引用回复");
+  await expect(page.locator(".composer-quote")).toContainText("本机聊天验收");
+  await expect(panel).toHaveCount(0);
   await box.fill("这是主会话引用");
+  const quoted = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(messagePath) &&
+      response.request().method() === "POST",
+  );
   await box.press("Enter");
+  expect(await (await quoted).json()).toMatchObject({
+    reply_to_message_id: rootId,
+    thread_id: null,
+  });
   const quote = main
     .locator(".message.owner")
     .filter({ hasText: "这是主会话引用" });
@@ -490,10 +528,24 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
     .getByRole("button", { name: "本机聊天验收", exact: true })
     .click();
   await expect(root).toHaveClass(/message-highlight/);
-  await root.getByRole("button", { name: /发起 Thread|打开 Thread/ }).click();
-  const panel = page.getByRole("region", { name: "Thread", exact: true });
+  const mainUrl = page.url();
+  const observer = await context.newPage();
+  await observer.goto(mainUrl);
+  const observerRoot = observer.locator("#message-" + rootId);
+  await expect(observerRoot).toBeVisible();
+  await messageAction(root, "在 Thread 中讨论");
   const threadBox = panel.getByRole("textbox", { name: "Thread 消息" });
-  await expect(panel.getByText("根消息", { exact: true })).toBeVisible();
+  await expect(panel.locator(".thread-root")).toContainText("本机聊天验收");
+  await expect(panel.locator(".composer-quote")).toHaveCount(0);
+  await expect(
+    observerRoot.getByText("开始讨论", { exact: true }),
+  ).toBeVisible();
+  const threadUrl = page.url();
+  const threadId = new URLSearchParams(threadUrl.split("?")[1]).get("thread");
+  expect(threadId).toBeTruthy();
+  const threadPath = "/api/v1/threads/" + threadId;
+  await messageAction(panel.locator(".thread-root"), "引用回复");
+  await expect(panel.locator(".composer-quote")).toContainText("本机聊天验收");
   function transfer(name: string) {
     return page.evaluateHandle(
       ({ bytes, name }) => {
@@ -526,10 +578,48 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
     .dispatchEvent("drop", { dataTransfer: dragged });
   await expect(panel.getByText("已上传", { exact: true })).toHaveCount(2);
   await panel.getByRole("checkbox", { name: /当前接收者无法理解图片/ }).check();
-  await panel
-    .getByRole("button", { name: "发送 Thread 消息", exact: true })
-    .click();
+  const sendThread = panel.getByRole("button", {
+    name: "发送 Thread 消息",
+    exact: true,
+  });
+  const deliveryKeys: string[] = [];
+  const messageUrl = "**" + messagePath;
+  await page.route(messageUrl, async (route) => {
+    const sent = route.request().postDataJSON() as {
+      client_message_id: string;
+      thread_id: string;
+      reply_to_message_id: string;
+    };
+    expect(sent.thread_id).toBe(threadId);
+    expect(sent.reply_to_message_id).toBe(rootId);
+    deliveryKeys.push(sent.client_message_id);
+    if (deliveryKeys.length === 1) {
+      const committed = await route.fetch();
+      expect(committed.status()).toBe(201);
+      await route.fulfill({
+        status: 503,
+        json: { detail: "测试发送回执丢失" },
+      });
+    } else {
+      await route.continue();
+    }
+  });
+  await sendThread.click();
+  await expect(
+    panel.getByText("测试发送回执丢失", { exact: true }),
+  ).toBeVisible();
+  await expect(threadBox).toHaveValue("Thread 文字与两张图片");
+  await sendThread.click();
+  await expect(threadBox).toHaveValue("");
+  expect(deliveryKeys).toHaveLength(2);
+  expect(deliveryKeys[0]).toBe(deliveryKeys[1]);
+  await page.unroute(messageUrl);
   const replies = panel.getByRole("log", { name: "Thread 回复" });
+  await expect(
+    replies
+      .locator(".message.owner .rich-text")
+      .getByText("Thread 文字与两张图片", { exact: true }),
+  ).toHaveCount(1);
   await expect(
     replies.getByRole("img", { name: "pasted.png", exact: true }),
   ).toBeVisible();
@@ -547,31 +637,183 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
     replies.locator(".message.bot").getByText("已完成", { exact: true }),
   ).toBeVisible({ timeout: 45000 });
   await expect(replies.getByText("DSH Agent", { exact: true })).toBeVisible();
+  await replies
+    .getByRole("button", { name: "本机聊天验收", exact: true })
+    .click();
+  await expect(root).toHaveClass(/message-highlight/);
+  await expect(panel).toBeVisible();
   await expect(
     main.getByText("Thread 文字与两张图片", { exact: true }),
   ).toHaveCount(0);
-  await page.screenshot({ path: reports + "chat-thread-desktop.png" });
+  const detail = async () => {
+    const response = await request.get(threadPath, {
+      params: { conversation_id: conversation.id },
+    });
+    expect(response.ok()).toBeTruthy();
+    return (await response.json()) as {
+      agent_session: { id: string; runtime_session_ref: string };
+      messages: Msg[];
+      summary: { latest_reply: { sender_name: string; summary: string } };
+    };
+  };
+  const firstTurn = await detail();
+  expect(firstTurn.messages).toHaveLength(2);
+  const nativeSession = firstTurn.agent_session;
+  expect(nativeSession.runtime_session_ref).toMatch(/^session-pao-/);
+  expect(nativeSession.runtime_session_ref).not.toBe(
+    conversation.dsh_session_id,
+  );
+  await expect(observerRoot.getByText(/讨论 · 2 条回复/)).toBeVisible();
+  await expect(observerRoot).toContainText(
+    firstTurn.summary.latest_reply.sender_name,
+  );
+  await expect(observerRoot).toContainText(
+    firstTurn.summary.latest_reply.summary,
+  );
+  await expect(observerRoot.getByText(/最近活动/)).toBeVisible();
+  await observer.close();
+
+  await page.reload();
+  await expect(threadBox).toBeVisible();
+  await expect(
+    replies.getByRole("img", { name: "pasted.png", exact: true }),
+  ).toBeVisible();
+  expect((await detail()).agent_session).toEqual(nativeSession);
+  const mainBounds = (await main.boundingBox())!;
+  const threadBounds = (await panel.boundingBox())!;
+  expect(mainBounds.width).toBeGreaterThan(480);
+  expect(threadBounds.x).toBeGreaterThanOrEqual(
+    mainBounds.x + mainBounds.width - 1,
+  );
+  const openDiscussion = root.getByText(/讨论 · 2 条回复/);
+  await openDiscussion.scrollIntoViewIfNeeded();
+  await replies.evaluate((log) => {
+    log.scrollTop = 0;
+  });
+  await page.screenshot({
+    path: reports + "thread-special-desktop.png",
+    animations: "disabled",
+  });
+
+  const closeDiscussion = panel.getByRole("link", {
+    name: "关闭 Thread",
+    exact: true,
+  });
+  await closeDiscussion.click();
+  await expect(panel).toHaveCount(0);
+  await openDiscussion.scrollIntoViewIfNeeded();
+  const desktopScroll = await main.evaluate((log) => log.scrollTop);
+  await openDiscussion.click();
+  await expect(threadBox).toBeVisible();
+  expect(page.url()).toBe(threadUrl);
+  await closeDiscussion.click();
+  await expect(panel).toHaveCount(0);
+  await expect
+    .poll(() => main.evaluate((log) => log.scrollTop))
+    .toBe(desktopScroll);
+
   const reopened = await context.newPage();
   await reopened.setViewportSize({ width: 390, height: 844 });
-  await reopened.goto(page.url());
+  await reopened.goto(threadUrl);
+  const mobile = reopened.getByRole("region", { name: "Thread", exact: true });
+  const mobileBox = mobile.getByRole("textbox", { name: "Thread 消息" });
+  const mobileReplies = mobile.getByRole("log", { name: "Thread 回复" });
+  const mobileMain = reopened.getByRole("log", {
+    name: "会话消息",
+    exact: true,
+  });
   await expect(
-    reopened
-      .getByRole("region", { name: "Thread" })
-      .getByRole("img", { name: "pasted.png", exact: true }),
+    mobileReplies.getByRole("img", { name: "pasted.png", exact: true }),
   ).toBeVisible();
-  await expect(
-    reopened.getByRole("log", { name: "会话消息", exact: true }),
-  ).toBeHidden();
+  await expect(mobileMain).toBeHidden();
   expect(
     await reopened.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
-  await reopened.screenshot({ path: reports + "chat-thread-mobile.png" });
-  await reopened
-    .getByRole("link", { name: "关闭 Thread", exact: true })
-    .click();
+  const mobileOwner = mobileReplies.locator(".message.owner").first();
+  await messageAction(mobileOwner, "在 Thread 中继续讨论");
+  expect(reopened.url()).toBe(threadUrl);
+  await messageAction(mobileOwner, "引用回复");
+  await mobileBox.fill("@");
+  await mobile.getByRole("option", { name: /Dolphin 问题排查 Bot/ }).click();
+  const mobileText = "请用一句话说明下一步该核对哪些指标。";
+  await mobileBox.fill(mobileText);
+  const goBack = mobile.getByRole("link", { name: "返回主会话", exact: true });
+  await goBack.click();
+  await expect(mobile).toHaveCount(0);
+  const mobileSummary = mobileMain
+    .locator("#message-" + rootId)
+    .getByText(/讨论 · 2 条回复/);
+  await mobileSummary.scrollIntoViewIfNeeded();
+  const mobileScroll = await mobileMain.evaluate((log) => log.scrollTop);
+  const mobilePageScroll = await reopened.evaluate(() => window.scrollY);
+  await mobileSummary.click();
+  await expect(mobileBox).toHaveValue(mobileText);
+  await expect(mobile.locator(".composer-quote")).toContainText(
+    "Thread 文字与两张图片",
+  );
   await expect(
-    reopened.getByRole("region", { name: "Thread", exact: true }),
-  ).toHaveCount(0);
+    mobile.getByRole("button", { name: /移除提及 Dolphin 问题排查 Bot/ }),
+  ).toBeVisible();
+  await mobile.getByLabel("选择 Thread 图片", { exact: true }).setInputFiles({
+    name: "mobile-trend.png",
+    mimeType: "image/png",
+    buffer: png,
+  });
+  await expect(mobile.getByText("已上传", { exact: true })).toBeVisible();
+  await mobile
+    .getByRole("checkbox", { name: /当前接收者无法理解图片/ })
+    .check();
+  await mobile
+    .getByRole("button", { name: "发送 Thread 消息", exact: true })
+    .click();
+  const followUp = mobileReplies
+    .locator(".message.owner")
+    .filter({ hasText: mobileText });
+  await expect(
+    followUp.getByRole("img", { name: "mobile-trend.png", exact: true }),
+  ).toBeVisible();
+  await followUp
+    .getByRole("button", { name: "Thread 文字与两张图片", exact: true })
+    .click();
+  await expect(mobileOwner).toHaveClass(/message-highlight/);
+  await expect(mobileReplies.locator(".message.bot")).toHaveCount(2);
+  await expect(mobileReplies.locator(".message.bot").last()).toContainText(
+    "Dolphin 问题排查 Bot",
+  );
+  await expect(
+    mobileReplies
+      .locator(".message.bot")
+      .last()
+      .getByText("已完成", { exact: true }),
+  ).toBeVisible({ timeout: 45_000 });
+  await followUp.evaluate((message) =>
+    message.scrollIntoView({ block: "start" }),
+  );
+  await reopened.screenshot({
+    path: reports + "thread-special-mobile.png",
+    animations: "disabled",
+  });
+  await goBack.click();
+  await expect(mobile).toHaveCount(0);
+  await expect
+    .poll(() => mobileMain.evaluate((log) => log.scrollTop))
+    .toBe(mobileScroll);
+  await expect
+    .poll(() => reopened.evaluate(() => window.scrollY))
+    .toBe(mobilePageScroll);
+  await expect(mobileMain.getByText(/讨论 · 4 条回复/)).toBeVisible();
+  const mainHistory = await request.get(messagePath, {
+    params: { scope: "main" },
+  });
+  expect(mainHistory.ok()).toBeTruthy();
+  expect(
+    ((await mainHistory.json()) as Msg[]).every(
+      (message) => !message.thread_id,
+    ),
+  ).toBeTruthy();
+  expect((await detail()).messages.map((message) => message.thread_id)).toEqual(
+    Array(4).fill(threadId),
+  );
   await reopened.setViewportSize({ width: 1024, height: 768 });
   await reopened.screenshot({ path: reports + "chat-tablet.png" });
   await reopened.close();

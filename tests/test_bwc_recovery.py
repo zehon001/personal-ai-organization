@@ -2,7 +2,15 @@ from uuid import uuid4
 
 import pytest
 
-from apps.api import agent_sessions, bot_studio, chat_delivery, db, task_agent, worker
+from apps.api import (
+    agent_sessions,
+    bot_studio,
+    chat_delivery,
+    db,
+    dsh_agent,
+    task_agent,
+    worker,
+)
 from apps.api.agent_adapter import desktop
 from apps.extensions import text_runtime
 
@@ -97,6 +105,106 @@ def test_chat_worker_loss_and_offline_provision(client, desktop_dsh, monkeypatch
         == 409
     )
     assert not text_runtime.claim(compatible=True)
+
+
+def test_thread_runtime_unavailable_and_unknown_preserve_branch(
+    client, desktop_dsh, monkeypatch
+):
+    api = "/api/v1/"
+    bot = next(
+        b for b in client.get(api + "bots").json() if b["slug"] == "personal-assistant"
+    )
+
+    def post(path, body=None, *, method="POST"):
+        return client.request(
+            method,
+            api + path,
+            json=body or {},
+            headers={"Idempotency-Key": uuid4().hex},
+        )
+
+    assert post(
+        f"bots/{bot['id']}/workspace",
+        {"reuse_session": False, "archive_after_run": True},
+        method="PATCH",
+    ).is_success
+    chat = post(
+        "conversations",
+        {"bot_id": bot["id"], "project_id": "dolphin", "title": "运行恢复"},
+    ).json()
+    main_path = f"conversations/{chat['id']}"
+    with db.command() as c:
+        root = chat_delivery.insert_message(
+            c, chat, 1, "owner", db.OWNER, {"text": "合成根消息"}
+        )
+    topic = post(f"messages/{root['id']}/threads").json()
+    topic_path = api + f"threads/{topic['id']}"
+
+    def send(text):
+        result = post(main_path + "/messages", {"text": text, "thread_id": topic["id"]})
+        assert result.status_code == 201, result.text
+        return result.json()
+
+    desktop_dsh["available"] = False
+    offline = send("暂时离线")
+    detail = client.get(topic_path).json()
+    assert detail["root"]["id"] == str(root["id"])
+    assert detail["runtime_state"] == "runtime_unavailable"
+    assert [m["delivery_status"] for m in detail["messages"]] == ["sent", "failed"]
+    assert "不可用" in detail["messages"][-1]["content"]["text"]
+    desktop_dsh["available"] = True
+    retry_path = main_path + f"/invocations/{offline['invocation_ids'][0]}/retry"
+    retry = post(retry_path).json()
+    assert retry["id"] == offline["assistant_message_ids"][0]
+    message_id, prompt = text_runtime.claim(compatible=True)
+    assert str(message_id) == retry["id"] and "合成根消息" in str(prompt)
+    assert text_runtime.checkpoint(message_id, "completed", "恢复完成", 1)
+    ready = client.get(topic_path).json()
+    assert ready["runtime_state"] == "available"
+
+    offline_queued = send("领取后连接中断")
+    claimed = text_runtime.claim(compatible=True)
+    assert claimed and str(claimed[0]) == offline_queued["assistant_message_ids"][0]
+
+    def disconnected(*_):
+        raise dsh_agent.DSHErr("无法连接桌面 DSH")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(desktop, "invoke", disconnected)
+        text_runtime.generate(None, claimed)
+    unavailable = client.get(topic_path).json()
+    assert unavailable["runtime_state"] == "runtime_unavailable"
+    assert unavailable["agent_session"]["id"] == ready["agent_session"]["id"]
+
+    user = send("核验原请求")
+    later = send("排队中的下一轮")
+    claimed = text_runtime.claim(compatible=True)
+    assert claimed and str(claimed[0]) == user["assistant_message_ids"][0]
+    assert text_runtime.claim(compatible=True) is None
+    with db.command() as c:
+        row = agent_sessions.current(c, chat["id"], bot["id"], f"thread:{topic['id']}")
+        assert row and not row["runtime_config"]["archive_after_run"]
+        item = agent_sessions.invocation(c, row["lease_id"])
+        agent_sessions.observe(c, item, "dispatching")
+    monkeypatch.setattr(desktop, "result", lambda *_: None)
+    text_runtime.recover_native_jobs()
+    assert text_runtime.claim(compatible=True) is None
+    assert (
+        post(main_path + f"/invocations/{user['invocation_ids'][0]}/retry").status_code
+        == 409
+    )
+    with db.command() as c:
+        current = agent_sessions.current(
+            c, chat["id"], bot["id"], f"thread:{topic['id']}"
+        )
+        assert current["id"] == row["id"] and current["status"] == "unknown_outcome"
+        assert agent_sessions.current(c, chat["id"], bot["id"])["status"] == "ready"
+    detail = client.get(topic_path).json()
+    assert detail["runtime_state"] == "unknown_outcome"
+    assert detail["agent_session"]["id"] == ready["agent_session"]["id"]
+    assert len(detail["messages"]) == 8
+    assert detail["messages"][-1]["id"] == later["assistant_message_ids"][0]
+    assert detail["messages"][-1]["delivery_status"] == "failed"
 
 
 def test_legacy_chat_requires_explicit_reset_and_keeps_demo_message(

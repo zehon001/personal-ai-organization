@@ -1,11 +1,13 @@
 import io
 import json
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
 from PIL import Image, PngImagePlugin
 
 from apps.api import chat_prompt, db, dsh_agent, profile_polish
+from apps.api.main import read_events
 from apps.api.profile_schema import profile_for
 from apps.extensions import text_runtime
 from tests.test_bot_profiles import command
@@ -447,13 +449,33 @@ def test_thread_context_response_and_image(client):
     path = f"messages/{root['id']}/threads"
     topic = command(client, path, {}).json()
     assert command(client, path, {}).json()["id"] == topic["id"]
+    thread_path = "/api/v1/threads/" + topic["id"]
+    empty = client.get(thread_path).json()
+    assert (
+        empty["summary"]["reply_count"] == 0
+        and empty["summary"]["latest_reply"] is None
+    )
+    assert empty["runtime_state"] == "not_started"
     send(client, chat, text="EXCLUDE_LATER_MAIN")
     drain_reply()
+    main_quote = send(
+        client, chat, text="MAIN_QUOTE", reply_to_message_id=root["id"]
+    ).json()
+    drain_reply()
+    assert (
+        main_quote["thread_id"] is None
+        and main_quote["reply_to_message_id"] == root["id"]
+    )
+    listed_before = next(
+        c for c in client.get("/api/v1/conversations").json() if c["id"] == chat["id"]
+    )
     att = upload(client, chat).json()
+    token = str(uuid4())
     r = send(
         client,
         chat,
         thread_id=topic["id"],
+        client_message_id=token,
         allow_unread_images=True,
         content_json=[
             {"type": "text", "text": "THREAD_INPUT"},
@@ -461,17 +483,250 @@ def test_thread_context_response_and_image(client):
         ],
     )
     assert r.status_code == 201, r.text
-    assert r.json()["reply_to_message_id"] == root["id"]
+    first = r.json()
+    assert first["thread_id"] == topic["id"] and first["reply_to_message_id"] is None
+    assert (
+        command(client, f"messages/{first['id']}/threads", {}).json()["id"]
+        == topic["id"]
+    )
+    assert (
+        r.json()
+        == send(
+            client,
+            chat,
+            thread_id=topic["id"],
+            client_message_id=token,
+            allow_unread_images=True,
+            content_json=[
+                {"type": "text", "text": "THREAD_INPUT"},
+                {"type": "image", "attachment_id": att["id"]},
+            ],
+        ).json()
+    )
     msg, prompt = text_runtime.claim(compatible=True)
     assert "ROOT_CONTEXT" in str(prompt) and "THREAD_INPUT" in str(prompt)
-    assert "EXCLUDE_LATER_MAIN" not in str(prompt) and "OTHER_CONVERSATION" not in str(
-        prompt
+    assert all(
+        excluded not in str(prompt)
+        for excluded in ("EXCLUDE_LATER_MAIN", "OTHER_CONVERSATION", "MAIN_QUOTE")
     )
-    assert text_runtime.checkpoint(msg, "completed", "Thread 已回答", 3)
-    result = client.get("/api/v1/threads/" + topic["id"]).json()
-    assert result["root"]["id"] == root["id"] and len(result["messages"]) == 2
+    assert text_runtime.checkpoint(msg, "completed", "Thread 已回答\n可以继续讨论", 3)
+    result = client.get(
+        thread_path, params={"conversation_id": chat["id"], "limit": 1}
+    ).json()
+    assert result["root"]["id"] == root["id"] and [
+        m["id"] for m in result["messages"]
+    ] == [first["id"]]
     assert result["messages"][0]["content_json"][-1]["attachment_id"] == att["id"]
-    assert result["messages"][1]["content"]["text"] == "Thread 已回答"
+    branch_reply = client.get(thread_path, params={"after": first["sequence"]}).json()[
+        "messages"
+    ]
+    assert len(branch_reply) == 1 and branch_reply[0]["id"] == str(msg)
+    assert branch_reply[0]["thread_id"] == topic["id"]
+    assert result["summary"] == result["root"]["thread_summary"]
+    assert result["summary"]["reply_count"] == 2
+    assert result["summary"]["latest_reply"]["summary"] == "Thread 已回答 可以继续讨论"
+    assert result["summary"]["latest_reply"]["sender_id"] == bot["id"]
+    assert result["summary"]["last_activity_at"] >= branch_reply[0]["created_at"]
+    assert result["runtime_state"] == "available" and result["agent_session"]
+    main_path = f"/api/v1/conversations/{chat['id']}/messages"
+    main = client.get(main_path, params={"scope": "main"}).json()
+    assert len(main) == 6 and all(m["thread_id"] is None for m in main)
+    assert main[0]["thread_summary"] == result["summary"]
+    assert len(client.get(main_path).json()) == 8
+    assert client.get(f"{main_path}/{first['id']}").json()["id"] == first["id"]
+    listed_after = next(
+        c for c in client.get("/api/v1/conversations").json() if c["id"] == chat["id"]
+    )
+    assert listed_after == listed_before
+
+    events = read_events(0, chat["id"], topic["id"])
+    assert all(e["payload"].get("thread_id") == topic["id"] for e in events)
+    user_event = next(
+        e for e in events if e["payload"].get("message_id") == first["id"]
+    )
+    assert user_event["payload"]["root_message_id"] == root["id"]
+    assert user_event["payload"]["root_sequence"] == root["sequence"]
+    assert read_events(user_event["cursor"], chat["id"], topic["id"]) == [
+        e for e in events if e["cursor"] > user_event["cursor"]
+    ]
+    with db.transaction() as conn:
+        db.emit(
+            conn,
+            "message.updated",
+            "conversation",
+            chat["id"],
+            project=chat["project_id"],
+            payload={"message_id": msg, "sequence": branch_reply[0]["sequence"]},
+        )
+    legacy = read_events(events[-1]["cursor"], chat["id"], topic["id"])
+    assert len(legacy) == 1 and legacy[0]["payload"]["message_id"] == str(msg)
+    linked = send(
+        client,
+        chat,
+        text="EXPLICIT_BRANCH_QUOTE",
+        reply_to_message_id=root["id"],
+        thread_id=topic["id"],
+    ).json()
+    assert (
+        linked["reply_to_message_id"] == root["id"]
+        and linked["thread_id"] == topic["id"]
+    )
+
+
+def test_concurrent_thread_creation_and_scope_checks(client):
+    bot = registry(client)["personal-assistant"]
+    chat = conversation(client, bot["id"])
+    other = conversation(client, bot["id"], project="documents")
+    root = send(client, chat, text="分支权限检查").json()
+    path = f"messages/{root['id']}/threads"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [pool.submit(command, client, path, {}) for _ in range(2)]
+        created, repeated = [request.result(timeout=10) for request in requests]
+    assert created.status_code == repeated.status_code == 201
+    assert created.json() == repeated.json()
+    topic = created.json()
+    thread_path = f"/api/v1/threads/{topic['id']}"
+    root_path = f"/api/v1/conversations/{chat['id']}/messages/{root['id']}"
+    assert (
+        client.get(thread_path, params={"conversation_id": other["id"]}).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            thread_path + "/stream", params={"conversation_id": other["id"]}
+        ).status_code
+        == 404
+    )
+    assert client.get(root_path.replace(chat["id"], other["id"])).status_code == 404
+    assert (
+        send(client, other, text="错误项目", thread_id=topic["id"]).status_code == 404
+    )
+    other_owner = uuid4()
+    with db.transaction() as conn:
+        assert (
+            conn.execute(
+                "SELECT count(*) AS n FROM chat_threads WHERE root_message_id=%s",
+                (root["id"],),
+            ).fetchone()["n"]
+            == 1
+        )
+        conn.execute(
+            "INSERT INTO owners(id,display_name) VALUES(%s,'其他所有者')",
+            (other_owner,),
+        )
+        conn.execute(
+            "UPDATE conversations SET owner_id=%s WHERE id=%s",
+            (other_owner, chat["id"]),
+        )
+    assert client.get(thread_path).status_code == 403
+    assert client.get(root_path).status_code == 403
+    assert command(client, path, {}).status_code == 403
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE conversations SET owner_id=%s WHERE id=%s", (db.OWNER, chat["id"])
+        )
+        conn.execute(
+            "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='dolphin'",
+            (db.OWNER,),
+        )
+    assert client.get(thread_path).status_code == 403
+    assert client.get(thread_path + "/stream").status_code == 403
+    assert client.get(root_path).status_code == 403
+    assert command(client, path, {}).status_code == 403
+
+
+def test_thread_survives_unavailable_runtime_and_retries(client, desktop_dsh):
+    bot = registry(client)["personal-assistant"]
+    chat = conversation(client, bot["id"])
+    root = send(client, chat, text="运行时恢复检查").json()
+    identity, _ = text_runtime.claim(compatible=True)
+    assert text_runtime.checkpoint(identity, "completed", "根消息回执", 2)
+    topic = command(client, f"messages/{root['id']}/threads", {}).json()
+    detail = f"/api/v1/threads/{topic['id']}"
+    desktop_dsh["available"] = False
+    sent = send(client, chat, text="运行时暂时离线", thread_id=topic["id"])
+    assert sent.status_code == 201, sent.text
+    unavailable = client.get(detail).json()
+    assert unavailable["runtime_state"] == "runtime_unavailable"
+    user, failed = unavailable["messages"]
+    assert user["id"] == sent.json()["id"] and failed["delivery_status"] == "failed"
+    desktop_dsh["available"] = True
+    retry = command(
+        client,
+        f"conversations/{chat['id']}/invocations/{failed['invocation']['id']}/retry",
+        {},
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["id"] == failed["id"]
+    identity, _ = text_runtime.claim(compatible=True)
+    assert text_runtime.checkpoint(identity, "completed", "运行时已恢复", 2)
+    recovered = client.get(detail).json()
+    assert recovered["runtime_state"] == "available"
+    assert [m["id"] for m in recovered["messages"]] == [user["id"], failed["id"]]
+    assert recovered["summary"]["latest_reply"]["summary"] == "运行时已恢复"
+    with db.transaction() as conn:
+        conn.execute("UPDATE bots SET lifecycle='paused' WHERE id=%s", (bot["id"],))
+    assert send(client, chat, text="休息中", thread_id=topic["id"]).status_code == 409
+    assert client.get(detail).json()["messages"] == recovered["messages"]
+
+
+def test_mentioned_bot_keeps_independent_main_and_thread_profile_pins(client):
+    bots = registry(client)
+    chat = conversation(client, bots["personal-assistant"]["id"])
+    reporter = bots["dolphin-reporter"]
+    root = send(client, chat, text="提及范围验证").json()
+    topic = command(client, f"messages/{root['id']}/threads", {}).json()
+    profile_path = f"bots/{reporter['id']}/profile"
+
+    def publish_profile(reason):
+        draft = client.get("/api/v1/" + profile_path + "/draft").json()
+        draft["profile"]["behavior_norms"]["lead"] = reason
+        save = command(
+            client,
+            profile_path + "/draft",
+            {"expected_revision": draft["revision"], "profile": draft["profile"]},
+            method="PUT",
+        )
+        assert save.status_code == 200, save.text
+        published = command(
+            client,
+            profile_path + "/publish",
+            {"expected_revision": save.json()["revision"], "change_reason": reason},
+        )
+        assert published.status_code == 200, published.text
+        return published.json()["id"]
+
+    def mention(**scope):
+        sent = send(
+            client,
+            chat,
+            content_json=[
+                {"type": "text", "text": "最近报表"},
+                {"type": "mention", "bot_id": reporter["id"]},
+            ],
+            **scope,
+        )
+        assert sent.status_code == 201, sent.text
+        reply_id = sent.json()["assistant_message_ids"][0]
+        reply = client.get(
+            f"/api/v1/conversations/{chat['id']}/messages/{reply_id}"
+        ).json()
+        assert reply["thread_id"] == scope.get("thread_id")
+        return reply["invocation"]["profile_version_id"]
+
+    assert mention() == reporter["current_profile_version_id"]
+    pinned = publish_profile("为新讨论固定新的报表规范")
+    assert mention(thread_id=topic["id"]) == pinned
+    assert publish_profile("更新当前版本，保留已有讨论版本") != pinned
+    assert mention(thread_id=topic["id"]) == pinned
+    with db.command() as conn:
+        # Mimic a pre-change Thread whose recipient pin was stored only under the main Conversation.
+        conn.execute(
+            "DELETE FROM chat_recipient_sessions WHERE conversation_id=%s AND session_id=%s",
+            (chat["id"], topic["id"]),
+        )
+    assert mention(thread_id=topic["id"]) == pinned
+    assert mention() == reporter["current_profile_version_id"]
 
 
 def test_independent_partial_failure_and_same_message_retry(client, desktop_dsh):

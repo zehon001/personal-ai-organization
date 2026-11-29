@@ -153,13 +153,15 @@ test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, req
       )
       .toBe(2);
 
-    await main
-      .locator(".message.owner")
-      .first()
-      .getByRole("button", { name: /发起 Thread|打开 Thread/ })
+    const root = main.locator(".message.owner").first();
+    await root.getByRole("button", { name: "消息操作", exact: true }).click();
+    await root
+      .getByRole("button", { name: "在 Thread 中讨论", exact: true })
       .click();
     const thread = page.getByRole("region", { name: "Thread" });
-    await expect(thread.getByText("根消息", { exact: true })).toBeVisible();
+    await expect(thread.locator(".thread-root")).toContainText(
+      "彩虹是怎样形成的",
+    );
     await thread
       .getByRole("textbox", { name: "Thread 消息" })
       .fill("请用一句话解释彩虹为什么出现在下雨后。");
@@ -167,15 +169,24 @@ test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, req
     await expect(thread.getByText("DSH Agent", { exact: true })).toBeVisible({
       timeout: 25_000,
     });
+    const threadId = new URLSearchParams(page.url().split("?")[1]).get(
+      "thread",
+    );
     await expect
       .poll(
-        async () =>
-          (await history()).filter(
+        async () => {
+          const detail = await request.get("/api/v1/threads/" + threadId, {
+            params: { conversation_id: chat.id },
+          });
+          expect(detail.ok()).toBeTruthy();
+          const replies = (await detail.json()).messages as Msg[];
+          return replies.filter(
             (item) =>
-              !!item.thread_id &&
+              item.thread_id === threadId &&
               item.content.runtime === "dsh" &&
               item.delivery_status === "completed",
-          ).length,
+          ).length;
+        },
         { timeout: 25_000 },
       )
       .toBe(1);

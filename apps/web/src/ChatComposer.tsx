@@ -28,6 +28,8 @@ export default function ChatComposer({
   clearQuote,
   connected,
   blocked,
+  active = true,
+  retainDraft,
   sent,
 }: {
   conv: Conv;
@@ -37,6 +39,8 @@ export default function ChatComposer({
   clearQuote: () => void;
   connected: boolean;
   blocked?: boolean;
+  active?: boolean;
+  retainDraft?: (threadId: string, dirty: boolean) => void;
   sent: (message: Msg) => void;
 }) {
   const pickerQuery = new URLSearchParams({
@@ -44,7 +48,7 @@ export default function ChatComposer({
     ...(topic ? { thread_id: topic } : {}),
   });
   const available = useData<Recipient[]>(
-    "bots/mention-picker?" + pickerQuery,
+    active ? "bots/mention-picker?" + pickerQuery : "",
     6000,
   );
   const [input, setInput] = useState("");
@@ -97,7 +101,13 @@ export default function ChatComposer({
     uploads.every((u) => u.attachment) &&
     (!imageNotice || consent) &&
     (bot.lifecycle === "active" || mentions.length > 0);
-  const prefix = topic ? "thread" : "chat";
+  const prefix = topic ? "thread-" + topic : "chat";
+  const dirty = Boolean(
+    input || mentions.length || uploads.length || quote || busy,
+  );
+  useEffect(() => {
+    if (topic) retainDraft?.(topic, dirty);
+  }, [dirty, retainDraft, topic]);
 
   useEffect(() => {
     const activeRequests = requests.current;
@@ -290,7 +300,7 @@ export default function ChatComposer({
     >
       {quote && (
         <div className="composer-quote">
-          <span>回复 · {quote.content.text || "图片消息"}</span>
+          <span>引用 · {quote.content.text || "图片消息"}</span>
           <button
             type="button"
             className="icon-button"

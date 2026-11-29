@@ -1,5 +1,7 @@
 # 需求追踪
 
+**REQ-04/14 · Chat Thread** 已验证显式引用和分支时间线、幂等创建、分支分页与 SSE、跨项目与 Owner 拒绝和固定 Profile。真实桌面 DSH 三轮接续及隔离通过。Chrome 验证桌面摘要、手机独立页、滚动与草稿、引用定位、图片和 @Bot、刷新后复用 Session。[专项证据](../../reports/phase-1-bot-chat/thread-acceptance.md)
+
 **REQ-03/04 · Bot Studio 资料入口** Chrome 核对页头改名、换头像，以及新增和切换角色卡时自动显示禁用的 Bot 稳定标识。稳定标识框屏蔽双击和拖选，Tab 跳过该框。Profile 读取与发布按生效卡提供简介和标签。[验收证据](../../reports/bot-profile/acceptance.md#bot-资料入口)
 
 **REQ-03/04/14 · Bot Profile 角色卡与行为规范** Chrome 核对选卡、生效标记、模板与自定义小节、排序删除、分节与整段往返、润色取舍和发布。兼容 V1 与原 V2 Profile。定向测试截取 DSH 原生请求，核对已发布的生效卡、共享规范及旧会话的固定上下文。[验收证据](../../reports/bot-profile/acceptance.md)
