@@ -125,6 +125,7 @@ function taskActivity(task: Task) {
 export function LocalOverview() {
   const reg = useData<LocalBot[]>("bots", 10000),
     jobs = useData<Task[]>("tasks", 5000);
+  const members = reg.data?.filter((bot) => bot.lifecycle !== "archived");
   const activity = useData<
     {
       bot_id: string;
@@ -176,7 +177,7 @@ export function LocalOverview() {
   const metrics = [
     {
       label: "组织成员",
-      value: reg.data?.length,
+      value: members?.length,
       to: "organization",
       note: "已登记成员",
     },
@@ -221,8 +222,8 @@ export function LocalOverview() {
       <div className="overview-mid">
         <Panel>
           <Section title="成员正在处理" to="organization" />
-          {reg.data && jobs.data ? (
-            reg.data.map((b) => {
+          {members && jobs.data ? (
+            members.map((b) => {
               const work = jobs.data!.filter(
                 (t) =>
                   t.assignee_bot_id === b.id &&
@@ -360,6 +361,7 @@ export function LocalOverview() {
 export function LocalOrg({ detail }: { detail: string }) {
   const reg = useData<LocalBot[]>("bots"),
     record = reg.data?.find((b) => b.id === detail);
+  const members = reg.data?.filter((bot) => bot.lifecycle !== "archived");
   return (
     <>
       <Heading
@@ -382,7 +384,7 @@ export function LocalOrg({ detail }: { detail: string }) {
         <ProfilePanel key={record.id} bot={record} refresh={reg.refresh} />
       ) : (
         <div className="org-grid">
-          {reg.data.map((b) => (
+          {members?.map((b) => (
             <a
               key={b.id}
               className="panel org-card"
@@ -677,11 +679,13 @@ export function LocalTasks({
                   onChange={(e) => setFilter("bot", e.target.value)}
                 >
                   <option value="">全部成员</option>
-                  {people.data?.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.display_name}
-                    </option>
-                  ))}
+                  {people.data
+                    ?.filter((b) => b.lifecycle !== "archived")
+                    .map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.display_name}
+                      </option>
+                    ))}
                 </select>
               </label>
               <label>

@@ -1,5 +1,7 @@
 # 实施路线
 
+**本地额外 Bot 清理已完成。** 按 Owner 名单保留四名成员，额外成员通过既有归档 API 移出日常目录，保留历史和工作区。备份、数据指纹、页面数量和浏览器回归已核对。[清理记录](../../reports/bot-cleanup/acceptance.md)
+
 **聊天界面改造已完成。** 成员优先，成员与最近会话均可折叠，成员默认展开、最近会话默认收起；搜索旁「+」统一新建入口。Bot Studio 编辑改为大弹窗，发布后关闭才刷新聊天数据。通过真实 API 隔离库操作及桌面、窄屏回归，成员折叠追加 3 项定向浏览器验收。[验收记录](../../reports/chat-layout/acceptance.md)
 
 **聊天附件交互与原生文件传递已完成。** 附件仅随新消息提交，历史只读；DSH 使用 Session 临时 input、原生文件 receipt 和受限按需读取，用户正文不含文件内容或内部 JSON。[原生验收](../../reports/chat-attachments/native-file-acceptance.md) · [初版交互验收](../../reports/chat-attachments/acceptance.md)

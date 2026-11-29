@@ -1,5 +1,7 @@
 # 实施状态
 
+**本地日常成员名单已精简为四名。** 保留 Dolphin 错误报表、Dolphin 问题排查、Personal Assistant 与 SDK 客服 QA。23 名额外成员全部归档，其中 10 名原已归档、本次新增 13 名；聊天、组织目录、总览计数及复制来源不再展示归档成员。四名保留成员及关联历史的数据指纹、全库 Profile/会话/消息/任务数量不变。清理前备份通过 90 张表恢复核对，6 项浏览器用例、Lint 与构建通过。[清理记录与实拍](../../reports/bot-cleanup/acceptance.md)
+
 **聊天界面改造已合入 main 并推送。** 功能提交 `abe1279`，合并提交 `fb64508`；临时分支 `codex/chat-layout-modal` 已删除。已读回远端 main 核对合并结果。[交付记录](../../reports/chat-layout/acceptance.md#git-交付)
 
 **Bot 成员列表支持折叠。** 默认展开，点击标题或按 Enter/Space 可收起、展开，搜索自动打开成员列表。桌面和 390 px 窄屏已操作并截图；3 项定向浏览器用例、Lint 与构建通过。本轮未重跑后端及真实发布用例。[补充验收](../../reports/chat-layout/acceptance.md#bot-成员折叠补充验收)

@@ -1,5 +1,7 @@
 # 需求追踪
 
+**REQ-03/04/13 · 四名成员与额外 Bot 清理** 使用既有 `POST /bots/{id}/lifecycle` 归档额外成员，日常 UI 排除 archived；API 完整注册表、历史聊天与 Profile 详情继续可读。真实开发库核对四名保留成员和关联历史指纹不变，68 个 Profile、65 个会话、286 条消息、19 个任务保留；备份恢复核对 90 张表，Chrome 实测聊天/组织目录/总览均为 4。[证据](../../reports/bot-cleanup/acceptance.md)
+
 **REQ-03/04 · 界面改造 Git 交付** 功能提交 `abe1279` 经 `fb64508` 合入 main，删除 `codex/chat-layout-modal` 后推送；远端 main 的提交已读回确认。沿用本轮已通过的前端与浏览器验收。[交付记录](../../reports/chat-layout/acceptance.md#git-交付)
 
 **REQ-03/04 · Bot 成员折叠补充** `LocalChat.tsx` 的成员分组使用原生 details/summary，默认展开，标题支持鼠标、Enter 和 Space 切换，搜索自动展开；与最近会话共享折叠样式。3 项定向浏览器用例通过，覆盖桌面/手机折叠、搜索恢复、菜单和编辑弹窗回归。[截图与补充验收](../../reports/chat-layout/acceptance.md#bot-成员折叠补充验收)

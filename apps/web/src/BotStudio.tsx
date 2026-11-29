@@ -1895,6 +1895,7 @@ function StudioEditor({
 export function NewBot({ query }: { query: URLSearchParams }) {
   const source = query.get("from");
   const registry = useData<LocalBot[]>("bots");
+  const sources = registry.data?.filter((bot) => bot.lifecycle !== "archived");
   const sourceBot = registry.data?.find((bot) => bot.id === source);
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
@@ -1958,10 +1959,10 @@ export function NewBot({ query }: { query: URLSearchParams }) {
         <div className="studio-kicker">BOT STUDIO</div>
         <h1>{source ? "复制 Bot" : "新建 Bot"}</h1>
         {source && <p>复制来源：{sourceBot?.display_name ?? "正在读取"}</p>}
-        {!source && step === 0 && registry.data?.length && (
+        {!source && step === 0 && !!sources?.length && (
           <details className="wizard-options">
             <summary>从已有 Bot 复制</summary>
-            {registry.data.map((bot) => (
+            {sources.map((bot) => (
               <a
                 className="button"
                 key={bot.id}

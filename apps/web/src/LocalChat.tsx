@@ -122,6 +122,7 @@ export default function LocalChat({
   const [ctx, setCtx] = useState(() => window.innerWidth > 1100);
   const [preview, setPreview] = useState<Record<string, string>>({});
   const member = query.get("member");
+  const members = reg.data?.filter((b) => b.lifecycle !== "archived") ?? [];
   const sortedConversations = [...(conversations.data ?? [])].sort(
     (a, b) =>
       Number(a.status === "archived") - Number(b.status === "archived") ||
@@ -135,7 +136,7 @@ export default function LocalChat({
     (!detail && member
       ? memberConversation ?? sortedConversations.find((c) => c.bot_id === member)
       : !detail
-        ? sortedConversations[0]
+        ? sortedConversations.find((c) => members.some((b) => b.id === c.bot_id))
         : undefined);
   const bot = reg.data?.find((b) => b.id === (selected?.bot_id ?? member));
   const agent = useChatAgent(adding ? undefined : selected, conversations.refresh);
@@ -206,16 +207,17 @@ export default function LocalChat({
   };
   const term = search.trim().toLocaleLowerCase();
   const matches = (value: string) => value.toLocaleLowerCase().includes(term);
-  const matchingBots =
-    reg.data?.filter((b) => matches(b.display_name + " " + b.slug)) ?? [];
-  const matchingConversations = sortedConversations.filter((c) =>
-    matches(
-      [
-        c.title,
-        c.project_id ?? organizationScopeName,
-        preview[c.id] ?? c.latest_message,
-      ].join(" "),
-    ),
+  const matchingBots = members.filter((b) => matches(b.display_name + " " + b.slug));
+  const matchingConversations = sortedConversations.filter(
+    (c) =>
+      members.some((b) => b.id === c.bot_id) &&
+      matches(
+        [
+          c.title,
+          c.project_id ?? organizationScopeName,
+          preview[c.id] ?? c.latest_message,
+        ].join(" "),
+      ),
   );
   function refreshChat() {
     reg.refresh();
