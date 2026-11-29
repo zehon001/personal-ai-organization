@@ -77,6 +77,7 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 - 新消息可带 `attachment_refs`：`history` 为 `{kind,attachment_id,checksum}`，`workspace` 为 `{kind,bot_id,project_id,generation,session_id?,path,sha256}`。历史引用限制同 Conversation/Thread 和原授权接收 Bot；Workspace 引用限制 Bot/项目/实际 Session 范围及固定代次/SHA。服务端解析为当前消息的附件并持久保存来源，发送和领取时复核；原消息保持不变。类型、64 KiB/256 KiB、10 个合计限制不变。
 - `POST /conversations/{id}/attachment-references/check` 接受 references、可选 bot_ids/thread_id，复用实际授权与版本校验，供输入框恢复/预览。`GET /attachments/images/{id}/availability?conversation_id=...` 核验未绑定图片；下载带 conversation_id 时可预览同会话 24 小时内未绑定图片，普通历史下载语义保留。
 - 文件写 API 继续复用既有 stage/commit 和 db.once；前端持久保存原操作身份、stage、状态和回执。网络失败标记待确认，不据此更换 stage 或请求键。冲突保留正文，工作区代次变化不自动重放。
+- `GET /bots/{id}/workspace/file-operations/{operation_id}` 按原 stage/upload 幂等键只读查回暂存或提交回执，带原 `generation`、项目/组织范围和可选 Session。当前 ACL、Binding、原代次及 Session 必须匹配；不要求原代次仍活跃，不修改旧文件或提交次数。不存在时返回 `null`，到期暂存返回 `expired`。客户端按代次隔离操作记录，兼容原单一 operation key；历史未知操作保留并可独立核验，新代次可以继续工作。
 
 ## Phase 1 DSH 会话与插件
 

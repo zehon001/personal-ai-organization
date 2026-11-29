@@ -81,7 +81,7 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 
 「能力 → 工作区」统一展示 Studio 和组织使用的 Binding、父目录、实际根、容量和迁移状态。默认父目录为 `.local/workspaces/bots`，可用 `PAO_WORKSPACE_ROOT` 配置私有存储。更换父目录先生成迁移计划，核对清单后应用。源目录原地只读保留，回滚恢复原指针和权限。重置偏好保留文件。新 Chat 使用 `sessions/chat/<conversation-id>/<session-id>`，新 Task 使用 `sessions/task/<run-id>`。历史原生会话继续使用登记时的 cwd，目录丢失时须显式重置上下文。
 
-文件未提交草稿按 Bot、范围、Session、工作区代次和路径保存，切页或关闭 Studio 后可从列表恢复；原 SHA 保留，冲突需显式重新读取并处理，支持丢弃。保存及上传沿原 stage 核验未知结果。历史附件卡片可引用到输入框；Workspace 的 UTF-8 `.txt` / `.md` 预览可选择目标聊天，将固定版本加入同一待发送流程，发送前可预览、移除并重查权限。
+文件未提交草稿按 Bot、范围、Session、工作区代次和路径保存，切页或关闭 Studio 后可从列表恢复；原 SHA 保留，冲突需显式重新读取并处理，支持丢弃。保存及上传沿原 stage 核验未知结果。迁移后的历史操作可只读查询原回执，独立保留，不阻塞新代次工作；不会跨代次重放写入。历史附件卡片可引用到输入框；Workspace 的 UTF-8 `.txt` / `.md` 预览可选择目标聊天，将固定版本加入同一待发送流程，发送前可预览、移除并重查权限。
 
 Owner 在工作区的「文件」上传至隔离区，显式导入后可预览、下载、提交新版本、移动或恢复。「会话文件」要求选择具体会话。「产物」显示来源和 SHA-256，历史任务产物保留原 Task 与 Run。聊天中点击「保存回复为文件」可将一条已确认的原生回复登记为产物。通用 Workspace File Gateway 的 Agent provider 仍为 `agent_file_tools=unsupported`；消息附件使用独立的局部受限读取工具，全局工具仍关闭。[工作区原有能力矩阵](docs/discovery/bwc7-dsh-tool-capability.md) · [消息附件原生验收](reports/chat-attachments/native-file-acceptance.md)
 
@@ -89,7 +89,7 @@ Owner 在工作区的「文件」上传至隔离区，显式导入后可预览�
 
 Profile 发布时生成版本专属 `AGENTS.md`，Session 使用自己实际工作目录中的固定版本副本。DSH 原生组件加载角色卡与行为规范，并管理连续对话历史；每轮不再重复发送 Profile 和历史消息。文件缺失或被改动时要求显式重置上下文。[真实两轮验证、生成样例与实际请求](reports/dsh-agents-md/acceptance.md)
 
-聊天 Worker 默认并发 4，可设置 `PAO_CHAT_CONCURRENCY` 为 1–12。同一 Agent Session 保持顺序，不同 Session 并行，正式聊天和草稿测试交替领取；Bot 4、Owner 12 的现有并发上限同时约束草稿测试，心跳独立于模型等待。
+聊天 Worker 默认并发 4，可设置 `PAO_CHAT_CONCURRENCY` 为 1–12。同一 Agent Session 保持顺序，不同 Session 并行，正式聊天和草稿测试交替领取；Bot 4、Owner 12 的现有并发上限同时约束草稿测试，心跳独立于模型等待。执行异常后按原调用和 attempt 对账，未知结果持续核验，数据库短暂不可用时保留恢复责任；等待权限同步的 Session 不阻塞其他已就绪 Session。
 
 桌面协议提供轮次状态、完成文本和输出 token 使用量。每轮最多接受 12,000 个字符及 12,000 个已报告输出 token。用量在原生轮次结束时结算，超限回执计入使用量。组织限制每个 Bot 同时 4 个原生调用、每位 Owner 同时 12 个，单次等待最多 120 秒。最近 24 小时达到 240 次派发或累计报告 240,000 个输出 token 后停止接收新派发。桌面账户未向桥接公开货币计价与单次费用限制。如环境设置了 `PAO_DSH_MAX_COST`，系统会阻止 DSH 派发。独立 CLI 的身份状态见 [BWC-0 实测](reports/milestone-BWC-0.md)。
 

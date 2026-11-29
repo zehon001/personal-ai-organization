@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
+import { mkdirSync } from "node:fs";
 import type { Conv, LocalBot } from "../src/core-client";
 import type { Version } from "../src/bot-profile";
 
@@ -142,6 +143,427 @@ async function edit(page: Page) {
   ).toBeVisible();
   return modal;
 }
+
+async function edgeWorkspace(page: Page) {
+  await fixture(page);
+  const state = {
+    generation: 2,
+    hold: false,
+    reads: 0,
+    commits: 0,
+    loseCommit: false,
+    writes: [] as Record<string, unknown>[],
+  };
+  const stages = new Map<
+    string,
+    {
+      id: string;
+      state: string;
+      path: string;
+      sha256: string;
+      version?: number;
+    }
+  >();
+  let finish = () => {};
+  const ready = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const base = "/api/v1/bots/reading-bot/workspace";
+  await page.route("**/api/v1/bots/reading-bot/workspace**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.slice(base.length);
+    if (!path)
+      return route.fulfill({
+        json: {
+          directory: null,
+          active_directory: "合成工作区",
+          default_directory: "合成工作区",
+          session_title: "",
+          archive_after_run: false,
+          reuse_session: true,
+          busy: false,
+          binding: {
+            id: "workspace",
+            generation: state.generation,
+            migration_state: "current",
+            status: "ready",
+            used_bytes: 10,
+            quota_bytes: 100000,
+            absolute_path: "合成工作区",
+            last_verified_at: null,
+          },
+          pending_migration_id: null,
+        },
+      });
+    if (path === "/files" && route.request().method() === "GET")
+      return route.fulfill({
+        json: [
+          {
+            name: "notes.txt",
+            directory: false,
+            mime: "text/plain",
+            bytes: 20,
+          },
+        ],
+      });
+    if (path === "/files/content") {
+      state.reads++;
+      if (state.hold) await ready;
+      return route.fulfill({
+        json: {
+          name: url.searchParams.get("path")?.split("/").at(-1) ?? "notes.txt",
+          text: "当前版本",
+          sha256: "b".repeat(64),
+          mime: "text/plain",
+          bytes: 20,
+        },
+      });
+    }
+    if (path === "/files" && route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      state.writes.push(body);
+      const row = {
+        id: "edge-stage-" + state.writes.length,
+        state: "staged",
+        path: body.path,
+        sha256: "c".repeat(64),
+      };
+      stages.set(route.request().headers()["idempotency-key"], row);
+      return route.fulfill({ json: row });
+    }
+    if (path.endsWith("/commit")) {
+      const row = [...stages.values()].find((item) => path.includes(item.id))!;
+      if (row.state !== "committed") {
+        row.state = "committed";
+        row.version = 1;
+        state.commits++;
+      }
+      if (state.loseCommit) {
+        state.loseCommit = false;
+        return route.abort("connectionfailed");
+      }
+      return route.fulfill({ json: row });
+    }
+    if (path.startsWith("/file-operations/"))
+      return route.fulfill({
+        json: stages.get(path.split("/").at(-1)!) ?? null,
+      });
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("/#/chat/reading-chat");
+  return { state, finish };
+}
+
+async function edgeFiles(page: Page) {
+  const modal = await edit(page);
+  await modal.getByRole("button", { name: "能力", exact: true }).click();
+  await modal.getByRole("button", { name: "工作区", exact: true }).click();
+  await modal.getByRole("button", { name: "文件", exact: true }).click();
+  return modal;
+}
+
+for (const exit of ["概览", "关闭", "存储失败", "采用新代次"])
+  test(`收尾：旧代次草稿重新读取期间${exit}仍保留完整草稿`, async ({
+    page,
+  }) => {
+    const { state, finish } = await edgeWorkspace(page);
+    const prefix =
+      "pao-workspace-draft:bots/reading-bot/workspace:organization:root:";
+    const key = prefix + "1:shared/inbox/notes.txt";
+    const draft = {
+      editId: "original-edit",
+      folder: "shared/inbox",
+      name: "notes.txt",
+      text: "完整保留的修改",
+      selected: {
+        name: "notes.txt",
+        sha256: "a".repeat(64),
+        text: "来源版本",
+        bytes: 20,
+        mime: "text/plain",
+        directory: false,
+      },
+      generation: 1,
+    };
+    await page.evaluate(
+      ({ key, draft }) => sessionStorage.setItem(key, JSON.stringify(draft)),
+      { key, draft },
+    );
+    let modal = await edgeFiles(page);
+    await modal
+      .getByRole("button", { name: /shared\/inbox\/notes.txt · 第 1 代/ })
+      .click();
+    await expect(modal.getByRole("alert")).toContainText("服务端版本已变化");
+    state.hold = true;
+    const reads = state.reads;
+    await modal
+      .getByRole("button", { name: "重新读取当前版本并保留修改", exact: true })
+      .click();
+    await expect.poll(() => state.reads).toBe(reads + 1);
+    if (exit === "存储失败") {
+      await page.evaluate((newKey) => {
+        const original = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+          if (key === newKey)
+            throw new DOMException(
+              "injected quota failure",
+              "QuotaExceededError",
+            );
+          original.call(this, key, value);
+        };
+      }, prefix + "2:shared/inbox/notes.txt");
+    } else if (exit === "关闭") {
+      page.once("dialog", (dialog) => dialog.accept());
+      await modal
+        .getByRole("button", { name: "关闭 Bot 编辑", exact: true })
+        .click();
+    } else if (exit === "概览")
+      await modal.getByRole("button", { name: "概览", exact: true }).click();
+    const response = page.waitForResponse((res) =>
+      res.url().includes("/files/content"),
+    );
+    finish();
+    await response;
+    state.hold = false;
+    if (exit === "采用新代次") {
+      await expect
+        .poll(() => page.evaluate((key) => sessionStorage.getItem(key), key))
+        .toBeNull();
+      expect(
+        await page.evaluate(
+          (key) => JSON.parse(sessionStorage.getItem(key)!),
+          prefix + "2:shared/inbox/notes.txt",
+        ),
+      ).toMatchObject({
+        ...draft,
+        generation: 2,
+        selected: {
+          name: draft.selected.name,
+          sha256: "b".repeat(64),
+          text: "当前版本",
+        },
+      });
+      await expect(modal.getByLabel("文件正文")).toHaveValue(draft.text);
+      return;
+    }
+    if (exit === "存储失败")
+      await expect(
+        modal.getByRole("alert").filter({ hasText: "原草稿仍保留" }),
+      ).toBeVisible();
+    else if (exit === "关闭") modal = await edgeFiles(page);
+    else await modal.getByRole("button", { name: "文件", exact: true }).click();
+    await expect
+      .poll(() =>
+        page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)!), key),
+      )
+      .toMatchObject(draft);
+    await modal
+      .getByRole("button", { name: /shared\/inbox\/notes.txt · 第 1 代/ })
+      .click();
+    await expect(modal.getByLabel("文件正文")).toHaveValue(draft.text);
+  });
+
+test("收尾：commit 回执丢失后换代可只读核验并继续保存", async ({ page }) => {
+  const { state } = await edgeWorkspace(page);
+  const prefix =
+    "pao-workspace-draft:bots/reading-bot/workspace:organization:root:";
+  const draft = {
+    editId: "before-migration",
+    folder: "shared/inbox",
+    name: "notes.txt",
+    text: "旧代次已提交内容",
+    generation: 2,
+    selected: {
+      name: "notes.txt",
+      text: "当前版本",
+      sha256: "b".repeat(64),
+      bytes: 20,
+      mime: "text/plain",
+      directory: false,
+    },
+  };
+  await page.evaluate(
+    ({ prefix, draft }) =>
+      sessionStorage.setItem(
+        prefix + "2:shared/inbox/notes.txt",
+        JSON.stringify(draft),
+      ),
+    { prefix, draft },
+  );
+  let modal = await edgeFiles(page);
+  await modal
+    .getByRole("button", { name: /shared\/inbox\/notes.txt · 第 2 代/ })
+    .click();
+  state.loseCommit = true;
+  await modal.getByRole("button", { name: "提交文件", exact: true }).click();
+  await expect(modal.getByRole("alert")).toContainText("结果尚未确认");
+  expect(state.commits).toBe(1);
+  state.generation = 3;
+  await page.evaluate(
+    ({ prefix }) => {
+      // Exercise the pre-review operation key as well as the new per-generation records.
+      sessionStorage.setItem(
+        prefix + "operation",
+        sessionStorage.getItem(prefix + "operation:2")!,
+      );
+      sessionStorage.removeItem(prefix + "operation:2");
+      sessionStorage.setItem(
+        prefix + "3:shared/inbox/next.txt",
+        JSON.stringify({
+          editId: "next-edit",
+          folder: "shared/inbox",
+          name: "next.txt",
+          text: "新代次继续工作",
+          generation: 3,
+        }),
+      );
+    },
+    { prefix },
+  );
+  await page.reload();
+  modal = await edgeFiles(page);
+  await modal
+    .getByRole("button", { name: /shared\/inbox\/next.txt · 第 3 代/ })
+    .click();
+  await expect(
+    modal.getByRole("button", { name: "提交文件", exact: true }),
+  ).toBeEnabled();
+  await modal
+    .getByRole("button", { name: "只读核验历史操作", exact: true })
+    .click();
+  await expect(modal.getByText(/第 2 代.*已确认版本 1/)).toBeVisible();
+  expect(state.commits).toBe(1);
+  expect(state.writes).toHaveLength(1);
+  mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+  await modal
+    .getByRole("button", { name: "提交文件", exact: true })
+    .scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: "../../reports/bot-chat-stability/edge-history-receipt.png",
+  });
+  await modal.getByRole("button", { name: "提交文件", exact: true }).click();
+  await expect.poll(() => state.commits).toBe(2);
+  await expect(
+    modal.getByRole("status").filter({ hasText: "已确认提交" }),
+  ).toBeVisible();
+  expect(state.commits).toBe(2);
+  expect(state.writes.map((item) => item.generation)).toEqual([2, 3]);
+  expect(state.writes.map((item) => item.path)).toEqual([
+    "shared/inbox/notes.txt",
+    "shared/inbox/next.txt",
+  ]);
+});
+
+test("收尾：新建零回复 Thread 的根消息按 sequence 刷新", async ({ page }) => {
+  await page.addInitScript(() => {
+    class TestStream extends EventTarget {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      created = () =>
+        this.dispatchEvent(
+          new MessageEvent("thread.created", {
+            data: JSON.stringify({
+              payload: {
+                thread_id: "empty-branch",
+                root_message_id: "reading-note",
+                sequence: 1,
+              },
+            }),
+          }),
+        );
+      constructor() {
+        super();
+        window.addEventListener("edge-thread-created", this.created);
+        queueMicrotask(() => this.onopen?.());
+      }
+      close() {
+        window.removeEventListener("edge-thread-created", this.created);
+      }
+    }
+    Object.defineProperty(window, "EventSource", { value: TestStream });
+  });
+  await fixture(page);
+  let created = false;
+  let exactReads = 0;
+  const root = () => ({
+    id: "reading-note",
+    sequence: 1,
+    sender_type: "owner",
+    sender_id: "owner",
+    content: { text: "第一次建立空讨论" },
+    created_at: "2026-11-29T00:00:00Z",
+    ...(created
+      ? {
+          root_thread_id: "empty-branch",
+          thread_summary: {
+            id: "empty-branch",
+            reply_count: 0,
+            last_activity_at: "2026-11-29T00:00:00Z",
+          },
+        }
+      : {}),
+  });
+  await page.route(
+    "**/api/v1/conversations/reading-chat/messages?*",
+    (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get("limit") === "1") exactReads++;
+      return route.fulfill({
+        json: Number(params.get("after")) < 1 ? [root()] : [],
+      });
+    },
+  );
+  await page.route("**/api/v1/messages/reading-note/threads", async (route) => {
+    created = true;
+    await route.fulfill({ json: { id: "empty-branch" } });
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("edge-thread-created")),
+    );
+  });
+  await page.route("**/api/v1/threads/empty-branch?*", (route) =>
+    route.fulfill({
+      json: {
+        id: "empty-branch",
+        conversation_id: "reading-chat",
+        root_message_id: "reading-note",
+        root: root(),
+        profile_version_id: "reading-v1",
+        messages: [],
+        summary: {
+          id: "empty-branch",
+          reply_count: 0,
+          last_activity_at: "2026-11-29T00:00:00Z",
+        },
+        runtime_state: "available",
+        agent_sessions: [],
+      },
+    }),
+  );
+  await page.goto("/#/chat/reading-chat");
+  const message = page.locator("#message-reading-note");
+  await expect(message).not.toContainText("开始讨论");
+  await message.getByRole("button", { name: "消息操作", exact: true }).click();
+  await page
+    .getByRole("button", { name: "在 Thread 中讨论", exact: true })
+    .click();
+  await expect(
+    page.getByRole("textbox", { name: "Thread 消息", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "关闭 Thread", exact: true }).click();
+  await expect(
+    message.getByRole("button", { name: /^开始讨论/ }),
+  ).toBeVisible();
+  expect(exactReads).toBeGreaterThan(0);
+  expect(await page.locator("#message-reading-note").count()).toBe(1);
+  mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+  await page.screenshot({
+    path: "../../reports/bot-chat-stability/edge-empty-thread.png",
+  });
+  await message.getByRole("button", { name: /^开始讨论/ }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Thread 消息", exact: true }),
+  ).toBeVisible();
+});
 
 test("成员优先、最近会话默认折叠，搜索和加号菜单可用", async ({ page }) => {
   await fixture(page);

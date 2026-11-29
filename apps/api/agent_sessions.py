@@ -431,7 +431,10 @@ def sync_chat_permission(conn):
                     OR EXISTS (SELECT 1 FROM event_outbox e WHERE e.event_type='bot.profile.updated'
                       AND e.aggregate_id=b.id AND e.actor='owner'
                       AND e.payload @> jsonb_build_object('profile_version_id',v.id,'confirm_danger_full_access',true)))
-           )) ORDER BY s.last_activity_at,s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED""",
+           )) ORDER BY (SELECT min(j.created_at) FROM agent_invocations a
+                 JOIN text_jobs j ON j.message_id=a.assistant_message_id
+                 WHERE a.agent_session_id=s.id AND a.status='queued' AND j.status='queued') NULLS LAST,
+               s.last_activity_at,s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED""",
         (db.OWNER,),
     ).fetchone()
     if not row:

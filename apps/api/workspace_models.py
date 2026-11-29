@@ -27,7 +27,7 @@ class TextFile(FileStat):
 
 class StageReceipt(BaseModel):
     id: UUID
-    state: Literal["staged", "committed", "cancelled"]
+    state: Literal["staged", "committed", "cancelled", "expired"]
     path: str | None = None
     sha256: str | None = None
     bytes: int | None = None

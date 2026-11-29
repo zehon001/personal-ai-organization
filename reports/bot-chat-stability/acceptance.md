@@ -1,5 +1,7 @@
 # Bot、聊天与 Workspace 稳定性验收
 
+本轮在 `12b7cd21fcd00dcf2030c621b10ab67aa64e2564` 上继续收尾，记录见[稳定性收尾](#稳定性收尾审查基线-12b7cd2)。下方原 12 项的验证数字和真实 DSH 证据属于前轮。
+
 2026-11-29，Asia/Shanghai。实施基础为干净的 PAO `main@0e939bb`；审阅基线为 `a2b5728`，后续两个提交只处理归档 Bot 的显示。工作分支为 `codex/bot-chat-workspace-stability`。以下 12 项已实施并完成所列定向验证；真实模型、真实本地 API 和受控数据分别记录。
 
 | 批次／项 | 实施结果 | 本轮证据 |
@@ -54,3 +56,57 @@ PAO_BWC_LIVE=1 .venv/bin/python -m pytest -q tests/test_bwc_live.py::test_stabil
 - Git：Owner 于 2026-11-29 授权提交并推送，本轮代码、测试、契约、验收记录与合成截图通过 `codex/bot-chat-workspace-stability` 分支交付。交付范围为本项目，外部仓库保持原版本。
 
 本地服务交接：重启前确认正式库聊天队列/运行轮次及运行中草稿测试均为 0，随后用 `scripts/dev.sh` 更新应用。Web 5173、API 8875、Task Worker 和默认并发 4 的 Chat Worker 就绪；心跳实时，pending_events/dead_letters 均为 0，实际 OpenAPI 为 167 条路径。18975/18976 临时验收服务已退出并清理。截图已逐张复核，窄屏关闭了遮挡输入框的上下文面板，来源、预览和发送控件均可见。
+
+## 稳定性收尾（审查基线 12b7cd2）
+
+分支 `codex/bot-chat-workspace-stability`，开始时 HEAD 与指定基线完全一致，工作区干净。静态审查确认 8 项缺陷均仍存在；先修三项 P1，再完成余下边界。沿用 Session 租约、原请求对账、sessionStorage/IndexedDB 及文件 stage/commit，没有新增数据库迁移、依赖或桥接协议。
+
+| 项目 | 修复 | 定向证据 |
+| --- | --- | --- |
+| P1／聊天重试身份 | 重试发出前把原记录持久改为待确认，保留原 UUID、完整 body 与修订。按钮和同步事件处理均检查执行状态，后续编辑独立保留。 | Chrome 两个分支：rejected 后同一事件轮次连续点击重试和解除；分别等待成功、已接受后断开响应并刷新。每次 body/幂等键/client_message_id 完全相同，只产生一条消息。 |
+| P1／Future 异常恢复 | Future 关联原 message/invocation/agent invocation/attempt；异常移入单项恢复队列。派发前失败可确认，已派发只查原结果；未知持久记录并持续核验，数据库失败时不移除恢复责任。生成和恢复均拒绝旧 attempt。sandbox 保存派发标记，未知时释放 running 配额并保留核验记录；重启可重新发现。 | 隔离 PostgreSQL + 原生接口桩：A 保存异常、B 正常完成；数据库一次异常；立即确认与先未知后确认两分支；派发前失败；旧 Future 不干预新 attempt；sandbox 非预期异常及原生超时都核验原请求。未自动再派发。 |
+| P1／草稿换代防丢 | 返回后检查组件存活和界面 token；直接保存包含正文、路径、来源 SHA、代次和 editId 的新记录，成功后才删除旧 key。已有不同修订不覆盖。 | Chrome 延迟读取期间切概览、关闭 Studio，返回后重开原草稿完整；注入新 key 存储失败，原记录仍在；正常采用新代次时新记录完整、旧记录才移除。 |
+| P2／跨代次未知文件操作 | 操作按代次隔离，兼容旧 operation key；历史记录始终可只读核验，新代次保存/上传不被旧记录阻塞。新增 GET `file-operations/{operation_id}`，按原 stage/upload 幂等键查数据库回执，当前 ACL、Binding、原代次、项目和 Session 均校验，不重放写入。 | Chrome：commit 已成功但丢响应，模拟迁移后查回版本 1，再保存新代次其他文件；旧文件写入次数不增加。隔离 API 真迁移后重复只读查询同一回执，越范围拒绝，并能提交新文件。 |
+| P2／回滚后的历史回执 | 用迁移 apply/rollback 时间线还原代次所属根，同时检查复制到后续根的祖先版本；保持数据库回执 SHA、intent、previous、Binding marker、源封存及清单指纹检查。 | 隔离目录 A→B，B 提交后回滚 A，核验通过；分别篡改 B 新回执、B 中复制的祖先回执，均拒绝。既有复制/冲突/重试/回滚、Studio-only 与活跃树合法变更回归通过。 |
+| P2／附件恢复删除竞态 | 图片只合并仍存在的 ID，移除记录阻止迟到上传；文本恢复在 Blob 读取前后检查是否仍在待发集合，不重新插回已删除附件。 | Chrome 暂停 availability，移除恢复中的图片和未解析文本附件，再释放响应；两者持续为空，刷新后仍为空，发送 body 只有文字。 |
+| P2／权限同步等待调度 | 一次 claim 跳过暂不可执行的 Session，继续找可运行候选；保持该 Session 的排队顺序与原配额/权限校验。权限同步优先有排队工作的 Session，调度先填充可运行空位。 | 隔离库 A1/A2 等权限、B 就绪，先领取并完成 B；有更老的空闲 Session 待同步时，仍优先同步 A；确认后依次执行 A1、A2。临时同步错误不把 A 误判成终态失败。 |
+| P3／空 Thread 根刷新 | thread.created 复用消息增量路径，使用事件根 sequence 精确标记已加载根消息，保留分页和 Map 去重。 | Chrome 创建 Thread 后不发回复，关闭分支立即出现“开始讨论”，点击可重开；断言触发根 sequence 的单条查询且主线只有一个根节点。 |
+
+### 收尾验证结果
+
+- **静态审查**：8 个报告问题均在基线上定位，代码修复与调用路径复核完成。Ruff、相关前端 ESLint、TypeScript、Vite 生产构建、`git diff --check` 通过。OpenAPI 新增一个只读路径，快照为 **168 条路径**。
+- **隔离测试**：`tests/test_chat_stability_edges.py` 10 项，加既有恢复、并发/公平性、迁移/文件、附件撤权和契约用例，最终集合 **22 项通过**。使用临时 schema/目录和受控 native 接口，不读取真实业务消息正文。旧目录/模型沙盒测试补齐了合成 Session 的 resume 桩，原生权限传输没有放宽。
+- **浏览器测试**：新增 9 项 + 相关草稿/原请求/文件回执 3 项，**12 项 Chrome 通过**。使用受控 HTTP、SSE、延迟和存储/网络故障；浏览器真实操作与截图，数据均为合成。
+- **真实 DSH 验证**：本轮未新增原生推理；前轮 3 个真实轮次仍单列，不作为本轮异常边界的实测证据。未运行完整后端、完整 Playwright、真实崩溃/断电或最大并发压力测试。
+
+后端最终集合：
+
+```sh
+.venv/bin/python -m pytest -q \
+  tests/test_chat_stability_edges.py \
+  tests/test_bwc8_recovery.py::test_worker_recovers_completed_result_before_pao_save \
+  tests/test_chat_workspace_stability.py::test_bounded_worker_overlaps_independent_sessions_and_keeps_session_order \
+  tests/test_chat_workspace_stability.py::test_sandbox_chat_fairness_and_bot_limits_share_the_existing_budget \
+  tests/test_chat_workspace_stability.py::test_migrated_active_tree_can_evolve_but_sealed_source_and_receipts_cannot \
+  tests/test_bwc7_migration.py::test_copy_conflict_retry_rollback_and_stale_source \
+  tests/test_bwc7_migration.py::test_studio_only_installation_keeps_original_and_can_roll_back \
+  tests/test_bwc7_files.py::test_owner_commit_inspect_replace_trash_restore \
+  tests/test_dsh_agent.py::test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox \
+  tests/test_chat_attachment_recovery.py \
+  tests/contracts/test_openapi.py::OpenAPIContractTests::test_current_api_matches_valid_openapi_snapshot --tb=short
+```
+
+浏览器最终集合（`apps/web` 目录）：
+
+```sh
+node_modules/.bin/playwright test tests/chat-attachments.spec.ts tests/chat-layout.spec.ts --workers=1 \
+  -g '收尾：|稳定性：文件草稿|稳定性：完整图文|稳定性：响应丢失'
+```
+
+本机当前 shell 没有 npm/npx，使用现有 `node_modules/.bin` 运行相同工具；没有安装依赖。验收截图：[重试原身份与后续草稿](edge-retry-tracked.png) · [历史回执与新代次编辑](edge-history-receipt.png) · [零回复 Thread 主线入口](edge-empty-thread.png)。
+
+恢复限制：无法确认的原生结果仍保持 unknown 并按原请求查询，不以新请求自动重发；数据库完全不可用时先保留进程内恢复责任，重启从持久 generating/unknown 或 sandbox 派发标记重新发现。历史文件查询未找到提交回执时不宣称成功，原记录继续保留；新代次工作独立进行。浏览器草稿仍限本标签页/本浏览器，实际存储不可写时继续保留旧记录并提示，不承诺跨设备恢复。
+
+Git 交付：Owner 于 2026-11-30 授权提交并推送本轮代码、定向测试、Schema、文档和合成截图，交付分支为 `codex/bot-chat-workspace-stability`。外部仓库及既有桥接保持原版本。
+
+收尾服务交接：在正式开发库确认 queued/generating、Session 活动租约和 sandbox running 均为 0 后，通过 `scripts/dev.sh` 重启本项目服务。Web 5173、API 8875 和两类 Worker 就绪，Chat Worker 并发 4、心跳实时；pending_events/dead_letters 为 0，4 名 Bot 可见，运行实例的 168 路径 OpenAPI 与快照一致。原有 1 条 failed/unknown 聊天记录仍保留待核验，没有以新请求重发。本轮三张新增截图均已逐张查看。

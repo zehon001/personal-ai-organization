@@ -522,39 +522,93 @@ def rollback(conn, bot, ident):
     return receipt(get(conn, bot, ident))
 
 
+def historical_roots(row, plans):
+    """Map binding generations to the roots selected by applied/rollback transitions."""
+    roots = {row["generation"]: row}
+    transitions = []
+    for p in plans:
+        previous = {**row, **p["previous"]}
+        parent = (
+            Path(p["target_parent"])
+            if p["target_parent"]
+            else domain.configured_root() / "bots"
+        )
+        target = {
+            **row,
+            "configured_parent": p["target_parent"],
+            "storage_name": p["target_name"],
+            "absolute_path": str(parent / p["target_name"]),
+            "schema_version": 2,
+        }
+        if p["applied_at"]:
+            roots[p["base_generation"]] = previous
+            transitions.append(
+                (p["applied_at"], "apply", p["base_generation"] + 1, target)
+            )
+        if p["rolled_back_at"]:
+            transitions.append((p["rolled_back_at"], "rollback", None, previous))
+    generation = 0
+    for _, kind, number, root in sorted(
+        transitions, key=lambda item: (item[0], item[1])
+    ):
+        generation = number if kind == "apply" else generation + 1
+        roots[generation] = root
+    if domain.location(roots[row["generation"]]) != domain.location(row):
+        raise HTTPException(409, "迁移代次与当前根不符")
+    return roots
+
+
 def verify(conn, bot):
     row = work.require_binding(conn, bot)
     plans = conn.execute(
-        "SELECT id FROM workspace_migrations WHERE binding_id=%s AND (state='applied' OR id=%s)",
+        """SELECT * FROM workspace_migrations WHERE binding_id=%s
+           AND (applied_at IS NOT NULL OR state IN ('applied','rolled_back') OR id=%s)""",
         (row["id"], row["migration_id"]),
     ).fetchall()
-    for plan in plans:
-        p = get(conn, bot, plan["id"])
+    roots = historical_roots(row, plans)
+    for p in plans:
         if fingerprint(p["manifest"]) != p["source_hash"] or (
             row["migration_id"] == p["id"] and row["manifest_hash"] != p["source_hash"]
         ):
             raise HTTPException(409, "迁移回执或清单指纹损坏")
-        if not sources_match(p, row["quota_bytes"], sealed=True):
-            raise HTTPException(409, "保留的旧工作区清单或只读权限发生变化")
-        with domain.bot_directory(row) as (fd, _):
-            # The copy manifest describes the sealed source, not the evolving active tree.
-            fs.scan(fd, row["quota_bytes"])
-            with fs.directory(fd, (".pao", "manifests")) as at:
-                if (
-                    fs.regular(at, str(p["id"]) + ".sha256")[0]
-                    != p["source_hash"].encode()
-                ):
-                    raise ValueError("迁移清单指纹不符")
-    with domain.bot_directory(row) as (fd, _):
-        for version in conn.execute(
-            """SELECT s.*,o.sha256 receipt_sha FROM workspace_file_stages s
-               LEFT JOIN workspace_file_operations o ON o.id=s.receipt_id
-               WHERE s.binding_id=%s AND s.state='committed'""",
-            (row["id"],),
+        if p["state"] == "applied" and not sources_match(
+            p, row["quota_bytes"], sealed=True
         ):
-            if version["receipt_sha"] != version["sha256"] or not version["version"]:
-                raise HTTPException(409, "文件版本回执不符")
-            with fs.directory(fd, (".pao", "versions", str(version["id"]))) as history:
+            raise HTTPException(409, "保留的旧工作区清单或只读权限发生变化")
+        with (
+            domain.bot_directory(roots[p["base_generation"] + 1]) as (fd, _),
+            fs.directory(fd, (".pao", "manifests")) as at,
+        ):
+            if fs.regular(at, str(p["id"]) + ".sha256")[0] != p["source_hash"].encode():
+                raise ValueError("迁移清单指纹不符")
+    # Active user files evolve independently; immutable versions are checked in their actual roots and copies.
+    with domain.bot_directory(row) as (fd, _):
+        fs.scan(fd, row["quota_bytes"])
+    for version in conn.execute(
+        """SELECT s.*,o.sha256 receipt_sha FROM workspace_file_stages s
+           LEFT JOIN workspace_file_operations o ON o.id=s.receipt_id
+           WHERE s.binding_id=%s AND s.state='committed'""",
+        (row["id"],),
+    ):
+        if version["receipt_sha"] != version["sha256"] or not version["version"]:
+            raise HTTPException(409, "文件版本回执不符")
+        origin = roots.get(version["generation"])
+        if not origin:
+            raise HTTPException(409, "文件版本所属代次无法定位")
+        path = f".pao/versions/{version['id']}"
+        locations = {(str(domain.location(origin)), path): origin}
+        for p in plans:
+            if path + "/intent" in (p["manifest"].get("organization") or {}):
+                target = roots[p["base_generation"] + 1]
+                copied = destination(
+                    "organization", path, p["previous"]["schema_version"] == 2
+                )
+                locations[str(domain.location(target)), copied] = target
+        for (_, stored_path), root in locations.items():
+            with (
+                domain.bot_directory(root) as (fd, _),
+                fs.directory(fd, fs.parts(stored_path)) as history,
+            ):
                 if fs.regular(history, "intent")[0] != version["sha256"].encode():
                     raise HTTPException(409, "文件版本提交指纹不符")
                 if (

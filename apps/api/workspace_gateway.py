@@ -462,6 +462,43 @@ def staged(conn, scope, ident):
     return row
 
 
+def operation_receipt(conn, scope, key, generation):
+    """Look up an Owner's original stage without requiring or writing its old generation."""
+    prior = conn.execute(
+        "SELECT response FROM command_receipts WHERE key=%s", (str(key),)
+    ).fetchone()
+    if (
+        not prior
+        or not isinstance(prior["response"], dict)
+        or not prior["response"].get("id")
+    ):
+        return None
+    try:
+        ident = UUID(str(prior["response"]["id"]))
+    except (ValueError, TypeError):
+        return None
+    row = conn.execute(
+        """SELECT *,created_at>now()-interval '15 minutes' fresh FROM workspace_file_stages
+           WHERE id=%s AND binding_id=%s AND generation=%s AND project_id IS NOT DISTINCT FROM %s
+           AND session_id IS NOT DISTINCT FROM %s AND actor='owner' AND invocation_id IS NULL
+           AND task_run_id IS NOT DISTINCT FROM %s""",
+        (ident, scope.row["id"], generation, scope.project, scope.sid, scope.task_run),
+    ).fetchone()
+    if not row:
+        raise HTTPException(403, "原操作不属于此工作区范围")
+    return {
+        "id": row["id"],
+        "state": "expired"
+        if row["state"] == "staged" and not row["fresh"]
+        else row["state"],
+        "path": row["logical_path"],
+        "sha256": row["sha256"],
+        "bytes": row["byte_count"],
+        "receipt_id": row["receipt_id"],
+        "version": row["version"],
+    }
+
+
 def commit(conn, scope, ident, *, cancel=False):
     row = staged(conn, scope, ident)
     path = row["logical_path"]

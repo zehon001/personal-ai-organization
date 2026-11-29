@@ -11,7 +11,7 @@ import psycopg
 
 from apps.api import agent_sessions, chat_images, db
 from apps.api.main import initialize
-from apps.extensions import sandbox
+from apps.extensions import sandbox, text_runtime
 from apps.extensions.text_runtime import claim, generate, recover_native_jobs
 
 LOG = logging.getLogger(__name__)
@@ -28,13 +28,56 @@ def heartbeat(stopped):
         stopped.wait(5)
 
 
-def dispatch(pool, prefer_trial):
+def dispatch(pool, prefer_trial, pending=None):
     # Alternate the first eligible lane at each vacancy; a backlog cannot monopolize future vacancies.
     for trial in (prefer_trial, not prefer_trial):
-        job = sandbox.claim(local=False) if trial else claim(compatible=True)
+        identity = {"kind": "sandbox" if trial else "chat"}
+        job = (
+            sandbox.claim(local=False)
+            if trial
+            else claim(compatible=True, identity=identity)
+        )
         if job:
-            return pool.submit(sandbox.run if trial else generate, None, job), not trial
+            if trial:
+                identity["id"] = job["id"]
+            future = (
+                pool.submit(sandbox.run, None, job)
+                if trial
+                else pool.submit(generate, None, job, identity=identity)
+            )
+            if pending is not None:
+                pending[future] = identity
+            return future, not trial
     return None, prefer_trial
+
+
+def collect_finished(pending, recovering):
+    for future, identity in list(pending.items()):
+        if future.done():
+            try:
+                future.result()
+            except Exception:
+                recovering.append(identity)
+                LOG.exception(
+                    "Execution failed; reconciling original request | identity=%s",
+                    identity,
+                )
+            del pending[future]
+
+
+def recover_failed(recovering):
+    for identity in list(recovering):
+        try:
+            recover = (
+                sandbox.recover_execution
+                if identity["kind"] == "sandbox"
+                else text_runtime.recover_execution
+            )
+            if recover(identity):
+                recovering.remove(identity)
+        except Exception:
+            # Keep responsibility across database outages; other futures continue independently.
+            LOG.exception("Original request recovery deferred | identity=%s", identity)
 
 
 def main():
@@ -47,14 +90,12 @@ def main():
     with psycopg.connect(db.dsn(), autocommit=True) as lock:
         if not lock.execute("SELECT pg_try_advisory_lock(71314)").fetchone()[0]:
             sys.exit("DSH 对话 Worker 已在运行")
-        recover_native_jobs()
-        lock.execute("""UPDATE profile_sandbox_tests SET status='failed',completed_at=now(),result='Worker 已退出，原生结果待核验'
-                     WHERE status='running' AND runtime_snapshot->>'runtime_adapter_id'='dsh'""")
+        recovering = recover_native_jobs() + sandbox.recover_native_jobs()
         stopped = threading.Event()
         pulse = threading.Thread(target=heartbeat, args=(stopped,), daemon=True)
         pulse.start()
-        cleaned, synchronized = 0, 0
-        pending = set()
+        cleaned, synchronized, recovered = 0, 0, 0
+        pending = {}
         prefer_trial = False
         print(f"DSH 对话 Worker 已就绪，并发 {concurrency}", flush=True)
         try:
@@ -62,28 +103,24 @@ def main():
                 max_workers=concurrency, thread_name_prefix="pao-chat"
             ) as pool:
                 while True:
-                    for future in list(pending):
-                        if future.done():
-                            pending.remove(future)
-                            try:
-                                future.result()
-                            except Exception:
-                                # A failed execution keeps its original invocation/lease for reconciliation.
-                                LOG.exception(
-                                    "Chat execution failed; original request retained"
-                                )
-                    if time.monotonic() - cleaned > 20:
-                        chat_images.cleanup()
-                        cleaned = time.monotonic()
-                    if time.monotonic() - synchronized > 2:
-                        with db.command() as conn:
-                            agent_sessions.sync_chat_permission(conn)
-                        synchronized = time.monotonic()
-                    while len(pending) < concurrency:
-                        future, prefer_trial = dispatch(pool, prefer_trial)
-                        if not future:
-                            break
-                        pending.add(future)
+                    collect_finished(pending, recovering)
+                    if time.monotonic() - recovered > 2:
+                        recover_failed(recovering)
+                        recovered = time.monotonic()
+                    try:
+                        if time.monotonic() - cleaned > 20:
+                            chat_images.cleanup()
+                            cleaned = time.monotonic()
+                        while len(pending) < concurrency:
+                            future, prefer_trial = dispatch(pool, prefer_trial, pending)
+                            if not future:
+                                break
+                        if time.monotonic() - synchronized > 2:
+                            with db.command() as conn:
+                                agent_sessions.sync_chat_permission(conn)
+                            synchronized = time.monotonic()
+                    except psycopg.Error:
+                        LOG.exception("Worker database access deferred")
                     time.sleep(0.1 if pending else 0.5)
         finally:
             stopped.set()

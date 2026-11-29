@@ -124,6 +124,8 @@ def test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox(
     run_native = Mock(return_value=("Draft preview", 5))
     monkeypatch.setattr(dsh_agent, "ensure_session", ensure)
     monkeypatch.setattr(dsh_agent, "native_turn", run_native)
+    # This catalog fixture allocates synthetic Sessions; scope transport is covered separately.
+    monkeypatch.setattr(desktop, "resume", lambda config: "ready")
 
     provider = next(
         p

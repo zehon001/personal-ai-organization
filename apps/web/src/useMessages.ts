@@ -187,7 +187,8 @@ export default function useMessages(conversationId: string, threadId?: string) {
           return;
         const number =
           !threadId && payload.thread_id
-            ? payload.root_sequence
+            ? (payload.root_sequence ??
+              (event.type === "thread.created" ? payload.sequence : undefined))
             : updated
               ? payload.sequence
               : undefined;
@@ -231,10 +232,9 @@ export default function useMessages(conversationId: string, threadId?: string) {
         stream.addEventListener("message.updated", (event) =>
           messageEvent(event, true),
         );
-        stream.addEventListener("thread.created", () => {
-          markPending(true);
-          void read();
-        });
+        stream.addEventListener("thread.created", (event) =>
+          messageEvent(event, true),
+        );
         for (const kind of [
           "agent.session.created",
           "agent.session.unavailable",

@@ -168,6 +168,7 @@ export default function ChatComposer({
     !!restored?.references?.length,
   );
   const pendingFiles = useRef(new Map<string, PendingFile>());
+  const removedAttachments = useRef(new Set<string>());
   const [picker, setPicker] = useState<{
     query: string;
     from: number;
@@ -409,13 +410,27 @@ export default function ChatComposer({
         });
         return;
       }
-      setUploads(images);
+      const recovered = new Map(images.map((item) => [item.id, item]));
+      for (const item of images)
+        if (removedAttachments.current.has(item.id)) {
+          if (item.preview.startsWith("blob:"))
+            URL.revokeObjectURL(item.preview);
+          urls.current.delete(item.id);
+        }
+      setUploads((items) =>
+        items.map((item) => recovered.get(item.id) ?? item),
+      );
       for (const item of documents)
         if (!item.input) {
           const blob = await draftBlob(draftKey + ":" + item.id).catch(
             () => undefined,
           );
           if (!active) return;
+          if (
+            removedAttachments.current.has(item.id) ||
+            !pendingFiles.current.has(item.id)
+          )
+            continue;
           if (blob)
             await readDocument({
               ...item,
@@ -430,7 +445,12 @@ export default function ChatComposer({
           }
         }
       for (const item of images)
-        if (!item.attachment && !item.missing) upload(item);
+        if (
+          !item.attachment &&
+          !item.missing &&
+          !removedAttachments.current.has(item.id)
+        )
+          upload(item);
       if (restored?.quote) {
         try {
           await api(
@@ -509,12 +529,18 @@ export default function ChatComposer({
   }
 
   async function readDocument(item: PendingFile) {
+    if (
+      !mounted.current ||
+      removedAttachments.current.has(item.id) ||
+      !pendingFiles.current.has(item.id)
+    )
+      return;
     pendingFiles.current.set(item.id, {
       ...item,
       error: undefined,
       input: undefined,
     });
-    setDocuments([...pendingFiles.current.values()]);
+    if (mounted.current) setDocuments([...pendingFiles.current.values()]);
     try {
       const bytes = await item.file.arrayBuffer();
       let content: string;
@@ -549,7 +575,7 @@ export default function ChatComposer({
           error: (reason as Error).message,
         });
     }
-    setDocuments([...pendingFiles.current.values()]);
+    if (mounted.current) setDocuments([...pendingFiles.current.values()]);
   }
 
   function addDocuments(selected: FileList | File[], report = true) {
@@ -603,6 +629,7 @@ export default function ChatComposer({
 
   function removeDocument(id: string) {
     touchDraft();
+    removedAttachments.current.add(id);
     void draftBlob(draftKey + ":" + id, null).catch(() => {});
     pendingFiles.current.delete(id);
     setDocuments([...pendingFiles.current.values()]);
@@ -664,6 +691,7 @@ export default function ChatComposer({
 
   function remove(id: string) {
     touchDraft();
+    removedAttachments.current.add(id);
     void draftBlob(draftKey + ":" + id, null).catch(() => {});
     requests.current.get(id)?.abort();
     requests.current.delete(id);
@@ -706,9 +734,6 @@ export default function ChatComposer({
   async function send(e: FormEvent) {
     e.preventDefault();
     if (!canSend || sending.current) return;
-    sending.current = true;
-    setBusy(true);
-    setProblem("");
     const blocks: Block[] = [
       ...(input.trim() ? [{ type: "text" as const, text: input.trim() }] : []),
       ...mentions.map((m) => ({
@@ -794,7 +819,16 @@ export default function ChatComposer({
   }, [draftKey, restoring]);
 
   async function submit(receipt: Submission) {
+    if (sending.current || submissionRef.current?.uuid !== receipt.uuid) return;
     sending.current = true;
+    // A retry may be accepted even if its response is lost; retire the old rejection first.
+    receipt = { ...receipt, status: "unknown" };
+    submissionRef.current = receipt;
+    setSubmission(receipt);
+    if (!saveLocal(draftKey + ":submitted", receipt))
+      setStorageProblem(
+        "浏览器无法保存待确认请求，请保留本页以免丢失原请求身份。",
+      );
     setBusy(true);
     setProblem("");
     try {
@@ -958,7 +992,14 @@ export default function ChatComposer({
           {submission.status === "rejected" && (
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
+                if (
+                  sending.current ||
+                  submissionRef.current?.status !== "rejected" ||
+                  submissionRef.current.uuid !== submission.uuid
+                )
+                  return;
                 saveLocal(draftKey + ":submitted", undefined);
                 submissionRef.current = undefined;
                 setSubmission(undefined);
@@ -1149,6 +1190,7 @@ export default function ChatComposer({
                         return;
                       }
                       touchDraft();
+                      removedAttachments.current.add(item.id);
                       const next = {
                         ...item,
                         id: crypto.randomUUID(),

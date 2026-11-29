@@ -460,151 +460,158 @@ def rebind_queued(c, job, user, item, row):
     return new_item, new_row, settings
 
 
-def claim(*, compatible=False):
+def claim(*, compatible=False, identity=None):
     with db.command() as c:
-        job = c.execute(
-            JOB_SELECT
-            + f""" WHERE j.status='queued' AND ({BUILTIN})=%s AND NOT EXISTS (
-                 SELECT 1 FROM agent_invocations ai JOIN agent_sessions s ON ai.agent_session_id=s.id
-                 WHERE ai.id=i.agent_invocation_id AND s.lease_id IS NOT NULL)
-                 AND ((SELECT count(*) FROM agent_sessions running WHERE running.bot_id=i.bot_id AND running.lease_id IS NOT NULL)
-                   + (SELECT count(*) FROM profile_sandbox_tests p WHERE p.bot_id=i.bot_id AND p.status='running'))<{agent_sessions.MAX_BOT_RUNNING}
-                 AND ((SELECT count(*) FROM agent_sessions running WHERE running.owner_id=v.owner_id AND running.lease_id IS NOT NULL)
-                   + (SELECT count(*) FROM profile_sandbox_tests p WHERE p.status='running'))<{agent_sessions.MAX_OWNER_RUNNING}
-                 ORDER BY j.created_at,m.sequence LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
-            (not compatible,),
-        ).fetchone()
-        if not job:
-            return None
-        try:
-            profile = authorized(c, job)
-            user = c.execute(
-                "SELECT * FROM messages WHERE id=%s", (job["user_message_id"],)
+        skipped = []
+        while True:
+            job = c.execute(
+                JOB_SELECT
+                + f""" WHERE j.status='queued' AND ({BUILTIN})=%s AND NOT EXISTS (
+                     SELECT 1 FROM agent_invocations ai JOIN agent_sessions s ON ai.agent_session_id=s.id
+                     WHERE ai.id=i.agent_invocation_id AND (s.lease_id IS NOT NULL OR s.id=ANY(%s::uuid[])))
+                     AND ((SELECT count(*) FROM agent_sessions running WHERE running.bot_id=i.bot_id AND running.lease_id IS NOT NULL)
+                       + (SELECT count(*) FROM profile_sandbox_tests p WHERE p.bot_id=i.bot_id AND p.status='running'))<{agent_sessions.MAX_BOT_RUNNING}
+                     AND ((SELECT count(*) FROM agent_sessions running WHERE running.owner_id=v.owner_id AND running.lease_id IS NOT NULL)
+                       + (SELECT count(*) FROM profile_sandbox_tests p WHERE p.status='running'))<{agent_sessions.MAX_OWNER_RUNNING}
+                     ORDER BY j.created_at,m.sequence LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
+                (not compatible, skipped),
             ).fetchone()
-            chat_attachments.recheck_sources(c, job, user)
-            blocks = user["content"].get("blocks", [])
-            explicit = any(item["type"] == "mention" for item in blocks)
-            current = user["content"].get("text", "")
-            inspect_content(current)
-            attachments = c.execute(
-                """SELECT a.id,a.name,a.mime_type,a.content,a.byte_size,a.checksum FROM message_attachments a
-                   JOIN messages m ON m.id=a.message_id
-                   WHERE a.message_id=%s AND m.conversation_id=%s
-                   ORDER BY a.scanned_at,a.id""",
-                (user["id"], job["conversation_id"]),
-            ).fetchall()
-            for attachment in attachments:
-                inspect_content(attachment["content"])
-            settings = job["runtime_snapshot"] or LEGACY_CONFIG
-            native = settings["runtime_adapter_id"] == "dsh"
-            row = None
-            if job["agent_invocation_id"]:
-                item = agent_sessions.invocation(c, job["agent_invocation_id"])
-                row = agent_sessions.reconcile(
-                    c, agent_sessions.session(c, item["agent_session_id"])
-                )
-                if row["status"] in dsh_agent.SESSION_UNAVAILABLE:
-                    item, row, settings = rebind_queued(c, job, user, item, row)
-                agent_sessions.runnable(c, row)
-                if row["status"] in ("unknown_outcome", "closed"):
-                    raise HTTPException(409, "当前 Agent 会话无法继续")
-                if row["status"] == "runtime_unavailable":
-                    raise dsh_agent.DSHErr(
-                        row["failure_summary"] or "桌面 DSH 暂不可用"
-                    )
-                if agent_sessions.chat_permission_pending(c, row):
-                    error = row["runtime_config"].get("permission_sync_error")
-                    if error:
-                        raise HTTPException(409, error)
-                    return None
-                if (
-                    job["runtime_snapshot"].get("permission")
-                    != agent_sessions.launch_config(row)["permission"]
-                ):
-                    raise HTTPException(409, "排队调用的权限与原生会话不同步，请重试")
-                if not agent_sessions.acquire(c, item):
-                    return None
-            if native:
-                first_turn = (
-                    not row
-                    or not c.execute(
-                        "SELECT 1 FROM agent_invocations WHERE agent_session_id=%s AND status='completed' LIMIT 1",
-                        (row["id"],),
-                    ).fetchone()
-                )
-                context = chat_prompt.dsh_prompt(
-                    profile,
-                    current,
-                    project=job["project_id"],
-                    quoted=quoted_text(c, job, user, include_thread_root=first_turn),
-                    authorized_refs=row["context_snapshot"] if row else None,
-                    include_project=True,
-                    attachments=attachments,
-                )
-                if attachments:
-                    if not row:
-                        raise HTTPException(
-                            409, "当前 Agent 会话没有隔离的附件输入目录"
-                        )
-                    prior = c.execute(
-                        """SELECT i.idempotency_key FROM agent_invocations i
-                           WHERE i.agent_session_id=%s AND i.id<>%s
-                           AND i.status IN ('completed','failed','interrupted')
-                           AND EXISTS (SELECT 1 FROM message_attachments a WHERE a.message_id=i.user_message_id)
-                           ORDER BY i.ended_at DESC LIMIT 1""",
-                        (row["id"], job["agent_invocation_id"]),
-                    ).fetchone()
-                    if prior:
-                        # Retry a previous confirmed turn's revocation before granting new inputs.
-                        dsh_agent.release_attachments(
-                            agent_sessions.launch_config(row), prior["idempotency_key"]
-                        )
-                    context[-1]["attachment_files"] = chat_attachments.stage_inputs(
-                        c, job, row
-                    )
-            else:
-                context = chat_prompt.prompt(
-                    profile,
-                    current,
-                    project=job["project_id"],
-                    project_context={"id": job["project_id"]}
-                    if explicit and job["project_id"] is not None
-                    else project_context(c, job, profile),
-                    history=prior_history(
-                        c,
-                        job,
-                        user,
-                        profile,
-                    )
-                    if job["thread_id"] or not explicit
-                    else [],
-                    quoted=quoted_text(c, job, user),
-                    include_project=bool(job["thread_id"]),
-                    attachments=attachments,
-                    images=chat_images.vision_input(c, blocks)
-                    if settings["vision"]
-                    else [],
-                )
-        except HTTPException as exc:
-            reason = (
-                exc.detail
-                if isinstance(exc.detail, str)
-                else "授权或输入已变化，请检查项目和上下文预算。"
+            if not job:
+                return None
+            result = claim_job(c, job, identity)
+            if result:
+                return result
+            if job.get("deferred_session"):
+                skipped.append(job["deferred_session"])
+
+
+def claim_job(c, job, identity):
+    try:
+        profile = authorized(c, job)
+        user = c.execute(
+            "SELECT * FROM messages WHERE id=%s", (job["user_message_id"],)
+        ).fetchone()
+        chat_attachments.recheck_sources(c, job, user)
+        blocks = user["content"].get("blocks", [])
+        explicit = any(item["type"] == "mention" for item in blocks)
+        current = user["content"].get("text", "")
+        inspect_content(current)
+        attachments = c.execute(
+            """SELECT a.id,a.name,a.mime_type,a.content,a.byte_size,a.checksum FROM message_attachments a
+               JOIN messages m ON m.id=a.message_id
+               WHERE a.message_id=%s AND m.conversation_id=%s
+               ORDER BY a.scanned_at,a.id""",
+            (user["id"], job["conversation_id"]),
+        ).fetchall()
+        for attachment in attachments:
+            inspect_content(attachment["content"])
+        settings = job["runtime_snapshot"] or LEGACY_CONFIG
+        native = settings["runtime_adapter_id"] == "dsh"
+        row = None
+        if job["agent_invocation_id"]:
+            item = agent_sessions.invocation(c, job["agent_invocation_id"])
+            row = agent_sessions.reconcile(
+                c, agent_sessions.session(c, item["agent_session_id"])
             )
-            write_message(
-                c,
-                job,
-                "failed",
-                reason,
-                runtime_failure="runtime_unavailable"
-                if exc.status_code == 503
-                else None,
+            if row["status"] in dsh_agent.SESSION_UNAVAILABLE:
+                item, row, settings = rebind_queued(c, job, user, item, row)
+            job["deferred_session"] = row["id"]
+            agent_sessions.runnable(c, row)
+            if row["status"] in ("unknown_outcome", "closed"):
+                raise HTTPException(409, "当前 Agent 会话无法继续")
+            if row["status"] == "runtime_unavailable":
+                raise dsh_agent.DSHErr(row["failure_summary"] or "桌面 DSH 暂不可用")
+            if agent_sessions.chat_permission_pending(c, row):
+                return None
+            if (
+                job["runtime_snapshot"].get("permission")
+                != agent_sessions.launch_config(row)["permission"]
+            ):
+                raise HTTPException(409, "排队调用的权限与原生会话不同步，请重试")
+            if not agent_sessions.acquire(c, item):
+                return None
+        if native:
+            first_turn = (
+                not row
+                or not c.execute(
+                    "SELECT 1 FROM agent_invocations WHERE agent_session_id=%s AND status='completed' LIMIT 1",
+                    (row["id"],),
+                ).fetchone()
             )
-            return None
-        write_message(
-            c, job, "generating", "DSH 正在回复…" if native else "正在本机生成…"
+            context = chat_prompt.dsh_prompt(
+                profile,
+                current,
+                project=job["project_id"],
+                quoted=quoted_text(c, job, user, include_thread_root=first_turn),
+                authorized_refs=row["context_snapshot"] if row else None,
+                include_project=True,
+                attachments=attachments,
+            )
+            if attachments:
+                if not row:
+                    raise HTTPException(409, "当前 Agent 会话没有隔离的附件输入目录")
+                prior = c.execute(
+                    """SELECT i.idempotency_key FROM agent_invocations i
+                       WHERE i.agent_session_id=%s AND i.id<>%s
+                       AND i.status IN ('completed','failed','interrupted')
+                       AND EXISTS (SELECT 1 FROM message_attachments a WHERE a.message_id=i.user_message_id)
+                       ORDER BY i.ended_at DESC LIMIT 1""",
+                    (row["id"], job["agent_invocation_id"]),
+                ).fetchone()
+                if prior:
+                    # Retry a previous confirmed turn's revocation before granting new inputs.
+                    dsh_agent.release_attachments(
+                        agent_sessions.launch_config(row), prior["idempotency_key"]
+                    )
+                context[-1]["attachment_files"] = chat_attachments.stage_inputs(
+                    c, job, row
+                )
+        else:
+            context = chat_prompt.prompt(
+                profile,
+                current,
+                project=job["project_id"],
+                project_context={"id": job["project_id"]}
+                if explicit and job["project_id"] is not None
+                else project_context(c, job, profile),
+                history=prior_history(
+                    c,
+                    job,
+                    user,
+                    profile,
+                )
+                if job["thread_id"] or not explicit
+                else [],
+                quoted=quoted_text(c, job, user),
+                include_project=bool(job["thread_id"]),
+                attachments=attachments,
+                images=chat_images.vision_input(c, blocks)
+                if settings["vision"]
+                else [],
+            )
+    except HTTPException as exc:
+        reason = (
+            exc.detail
+            if isinstance(exc.detail, str)
+            else "授权或输入已变化，请检查项目和上下文预算。"
         )
-        return job["message_id"], context
+        write_message(
+            c,
+            job,
+            "failed",
+            reason,
+            runtime_failure="runtime_unavailable" if exc.status_code == 503 else None,
+        )
+        return None
+    write_message(c, job, "generating", "DSH 正在回复…" if native else "正在本机生成…")
+    if identity is not None:
+        identity.update(
+            message_id=job["message_id"],
+            invocation_id=job["invocation_id"],
+            attempt=job["attempt"],
+            agent_invocation_id=job["agent_invocation_id"],
+        )
+    return job["message_id"], context
 
 
 def checkpoint(
@@ -713,10 +720,19 @@ def infer(client, prompt, config, update=None):
     return answer.strip(), parts
 
 
-def generate(client, job):
+def generate(client, job, *, identity=None):
     message_id, prompt = job
     with db.command() as c:
         job = c.execute(JOB_SELECT + " WHERE j.message_id=%s", (message_id,)).fetchone()
+    if identity is not None and (
+        not job
+        or job["status"] != "generating"
+        or any(
+            job[key] != identity[key]
+            for key in ("invocation_id", "attempt", "agent_invocation_id")
+        )
+    ):
+        return
     config = job["runtime_snapshot"] or LEGACY_CONFIG
     if config["runtime_adapter_id"] == "dsh":
         generate_dsh(job, prompt, config)
@@ -882,36 +898,74 @@ def reconcile_session_turn(c, row, *, lost=None):
     return agent_sessions.session(c, row["id"])
 
 
-def recover_native_jobs():
+def recover_execution(identity):
+    """Reconcile one stopped execution, never dispatching it again or touching a newer attempt."""
     with db.command() as c:
-        rows = c.execute(
-            JOB_SELECT
-            + " WHERE j.status='generating' AND i.runtime_snapshot->>'runtime_adapter_id'='dsh' FOR UPDATE OF j"
-        ).fetchall()
-        for job in rows:
-            item = c.execute(
+        job = c.execute(
+            JOB_SELECT + " WHERE j.message_id=%s FOR UPDATE OF j",
+            (identity["message_id"],),
+        ).fetchone()
+        if not job or any(
+            job[key] != identity[key]
+            for key in ("invocation_id", "attempt", "agent_invocation_id")
+        ):
+            return True
+        item = (
+            c.execute(
                 "SELECT * FROM agent_invocations WHERE id=%s",
                 (job["agent_invocation_id"],),
             ).fetchone()
-            if not item:
-                write_message(c, job, "failed", "旧 Worker 已退出，原生结果待核验。")
-                c.execute(
-                    "UPDATE chat_invocations SET runtime_snapshot=runtime_snapshot || %s WHERE id=%s",
-                    (Jsonb({"outcome_uncertain": True}), job["invocation_id"]),
-                )
-                continue
-            try:
-                authorized(c, job)
-                row = agent_sessions.session(c, item["agent_session_id"])
-                outcome, text, tokens = agent_sessions.recover(row, item)
-            except HTTPException:
-                clear_attachment_inputs(c, job, item, cleanup=False)
-                outcome, text, tokens = "unknown_outcome", "授权已变更，结果待核验。", 0
+            if job["agent_invocation_id"]
+            else None
+        )
+        uncertain = item and item["status"] == "unknown_outcome"
+        if job["status"] != "generating" and not uncertain:
+            return True
+        if not item:
             write_message(
-                c,
-                job,
-                "completed" if outcome == "completed" else "failed",
-                text,
-                tokens,
-                outcome=outcome,
+                c, job, "failed", "执行已退出，无法确认原生结果，请核验原请求。"
             )
+            c.execute(
+                "UPDATE chat_invocations SET runtime_snapshot=runtime_snapshot || %s WHERE id=%s",
+                (Jsonb({"outcome_uncertain": True}), job["invocation_id"]),
+            )
+            return True
+        try:
+            authorized(c, job)
+            row = agent_sessions.session(c, item["agent_session_id"])
+            outcome, text, tokens = agent_sessions.recover(row, item)
+        except HTTPException:
+            clear_attachment_inputs(c, job, item, cleanup=False)
+            outcome, text, tokens = "unknown_outcome", "授权已变更，结果待核验。", 0
+        if uncertain and outcome == "unknown_outcome":
+            return False
+        write_message(
+            c,
+            job,
+            "completed" if outcome == "completed" else "failed",
+            text,
+            tokens,
+            outcome=outcome,
+            reconciled=uncertain,
+        )
+        return outcome != "unknown_outcome"
+
+
+def recover_native_jobs():
+    with db.transaction() as c:
+        jobs = c.execute(
+            JOB_SELECT
+            + """ LEFT JOIN agent_invocations a ON a.id=i.agent_invocation_id
+                 WHERE i.runtime_snapshot->>'runtime_adapter_id'='dsh'
+                 AND (j.status='generating' OR a.status='unknown_outcome')"""
+        ).fetchall()
+    pending = []
+    for job in jobs:
+        identity = {
+            key: job[key]
+            for key in ("message_id", "invocation_id", "attempt", "agent_invocation_id")
+        }
+        identity["kind"] = "chat"
+        if not recover_execution(identity):
+            pending.append(identity)
+    return pending

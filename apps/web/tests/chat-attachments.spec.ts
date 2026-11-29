@@ -47,7 +47,11 @@ type SentBody = {
   client_message_id: string;
 };
 
-async function fixture(page: Page, failFirst = false, lostResponse = false) {
+async function fixture(
+  page: Page,
+  failFirst: boolean | number = false,
+  lostResponse: boolean | number = false,
+) {
   const messages: Msg[] = [
     {
       id: historical.message_id,
@@ -123,7 +127,7 @@ async function fixture(page: Page, failFirst = false, lostResponse = false) {
         sent.push({ body, key: request.headers()["idempotency-key"] });
         if (failFirst && sent.length === 1)
           return route.fulfill({
-            status: 503,
+            status: typeof failFirst === "number" ? failFirst : 503,
             json: { detail: "测试消息提交失败，资料尚未发送" },
           });
         if (hold) await hold;
@@ -152,7 +156,10 @@ async function fixture(page: Page, failFirst = false, lostResponse = false) {
           })),
         };
         if (!messages.some((m) => m.id === message.id)) messages.push(message);
-        if (lostResponse && sent.length === 1)
+        if (
+          lostResponse &&
+          sent.length === (typeof lostResponse === "number" ? lostResponse : 1)
+        )
           return route.abort("connectionfailed");
         return route.fulfill({ status: 201, json: message });
       }
@@ -735,4 +742,165 @@ test("稳定性：旧版只有请求摘要的回执先按原 ID 核验", async (
       sessionStorage.getItem("pao-chat-draft:attachment-chat:main:legacy"),
     ),
   ).toContain("old-client-id");
+});
+
+for (const lost of [false, true])
+  test(`收尾：rejected 重试期间不能解除原身份，${lost ? "响应丢失后可核验" : "成功回执保留后续草稿"}`, async ({
+    page,
+  }) => {
+    const state = await fixture(page, 409, lost ? 2 : false);
+    const box = page.getByRole("textbox", { name: "消息", exact: true });
+    await box.fill("原请求的正文");
+    await page
+      .getByLabel("选择聊天附件", { exact: true })
+      .setInputFiles(textFile());
+    await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "继续修改草稿", exact: true }),
+    ).toBeVisible();
+    const key = "pao-chat-draft:attachment-chat:main:submitted";
+    const original = await page.evaluate(
+      (key) => JSON.parse(sessionStorage.getItem(key)!),
+      key,
+    );
+    expect(original.status).toBe("rejected");
+    state.hold();
+    // Both clicks share one event turn, exercising the stale handler as well as the rendered UI.
+    await page.evaluate(() => {
+      const buttons = [...document.querySelectorAll("button")];
+      const retry = buttons.find((b) => b.textContent === "核验／重试原消息")!;
+      const release = buttons.find((b) => b.textContent === "继续修改草稿")!;
+      retry.click();
+      release.click();
+    });
+    await expect.poll(() => state.sent.length).toBe(2);
+    await expect(
+      page.getByRole("button", { name: "继续修改草稿", exact: true }),
+    ).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        (key) => JSON.parse(sessionStorage.getItem(key)!),
+        key,
+      ),
+    ).toEqual({ ...original, status: "unknown" });
+    await box.fill("用户后续草稿");
+    if (!lost) {
+      mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+      await page.screenshot({
+        path: "../../reports/bot-chat-stability/edge-retry-tracked.png",
+      });
+    }
+    state.finish();
+    if (lost) {
+      await expect(page.getByRole("alert")).toContainText("结果尚未确认");
+      await page.reload();
+      await expect(box).toHaveValue("用户后续草稿");
+      await page
+        .getByRole("button", { name: "核验／重试原消息", exact: true })
+        .click();
+    }
+    await expect(
+      page.getByRole("button", { name: "核验／重试原消息", exact: true }),
+    ).toHaveCount(0);
+    await expect(box).toHaveValue("用户后续草稿");
+    expect(state.sent).toHaveLength(lost ? 3 : 2);
+    expect(
+      state.sent.every(
+        (attempt) => JSON.stringify(attempt) === JSON.stringify(state.sent[0]),
+      ),
+    ).toBeTruthy();
+    expect(state.messages.filter((m) => m.id === "sent-message")).toHaveLength(
+      1,
+    );
+    expect(
+      await page.evaluate((key) => sessionStorage.getItem(key), key),
+    ).toBeNull();
+  });
+
+test("收尾：图片恢复延迟期间移除图片和文本附件不会被迟到恢复覆盖", async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  const key = "pao-chat-draft:attachment-chat:main";
+  await page.evaluate(async (key) => {
+    const open = indexedDB.open("pao-draft-blobs", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("blobs");
+    const database = await new Promise<IDBDatabase>((resolve) => {
+      open.onsuccess = () => resolve(open.result);
+    });
+    const tx = database.transaction("blobs", "readwrite");
+    tx.objectStore("blobs").put(
+      new Blob(["附件正文"], { type: "text/plain" }),
+      key + ":late-text",
+    );
+    await new Promise<void>((resolve) => {
+      tx.oncomplete = () => resolve();
+    });
+    database.close();
+    sessionStorage.setItem(
+      key,
+      JSON.stringify({
+        editId: "before-removal",
+        text: "仅发送恢复后的文字",
+        mentions: [],
+        consent: false,
+        images: [
+          {
+            id: "late-image",
+            attachment: "uploaded-image",
+            progress: 100,
+            name: "恢复图片.png",
+            mime: "image/png",
+            size: 128,
+          },
+        ],
+        documents: [{ id: "late-text", name: "恢复文本.txt", size: 12 }],
+      }),
+    );
+  }, key);
+  let release = () => {};
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let checking = false;
+  await page.route(
+    "**/api/v1/attachments/images/uploaded-image/availability?*",
+    async (route) => {
+      checking = true;
+      await delayed;
+      return route.fulfill({ json: { id: "uploaded-image" } });
+    },
+  );
+  await page.reload();
+  await expect.poll(() => checking).toBeTruthy();
+  await page
+    .getByRole("button", { name: "移除图片 恢复图片.png", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "移除附件 恢复文本.txt", exact: true })
+    .click();
+  release();
+  const send = page.getByRole("button", { name: "发送消息", exact: true });
+  await expect(send).toBeEnabled();
+  await expect(page.locator(".upload-item, .pending-attachment")).toHaveCount(
+    0,
+  );
+  const draft = await page.evaluate(
+    (key) => JSON.parse(sessionStorage.getItem(key)!),
+    key,
+  );
+  expect(draft.images).toEqual([]);
+  expect(draft.documents).toEqual([]);
+  expect(draft.editId).not.toBe("before-removal");
+  await page.reload();
+  await expect(send).toBeEnabled();
+  await expect(page.locator(".upload-item, .pending-attachment")).toHaveCount(
+    0,
+  );
+  await send.click();
+  await expect.poll(() => state.sent.length).toBe(1);
+  expect(state.sent[0].body.attachments).toEqual([]);
+  expect(state.sent[0].body.content_json).toEqual([
+    { type: "text", text: "仅发送恢复后的文字" },
+  ]);
 });

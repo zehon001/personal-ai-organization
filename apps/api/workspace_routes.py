@@ -2,7 +2,16 @@ from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID, uuid5
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Path,
+    Query,
+    UploadFile,
+)
 from fastapi.responses import Response
 
 from . import db
@@ -190,6 +199,20 @@ def cancel(
         lambda scope: gateway.commit(conn, scope, ident, cancel=True),
         suffix=str(ident),
     )
+
+
+@router.get("/file-operations/{operation_id}", response_model=m.StageReceipt | None)
+def operation_receipt(
+    bot_id: UUID,
+    operation_id: Annotated[str, Path(min_length=1, max_length=160)],
+    project_id: WorkspaceProject,
+    conn: Conn,
+    generation: int = Query(gt=0),
+    session_id: UUID | None = None,
+):
+    with gateway.guarded(bot_id, "receipt", project_id, session_id):
+        scope = gateway.authorize(conn, bot_id, project_id, session_id)
+        return gateway.operation_receipt(conn, scope, operation_id, generation)
 
 
 @router.post("/upload", response_model=m.StageReceipt)

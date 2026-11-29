@@ -1,5 +1,7 @@
 # 需求追踪
 
+**REQ-03/04/13/14 · 稳定性收尾 8 项** `12b7cd2` 边界复核后补齐原请求/attempt 保护、异常执行定向对账、草稿直接持久转移、历史代次只读回执、迁移回滚的版本归属、附件删除竞态、权限待同步 Session 跳过及 Thread 根 sequence 更新。22 项后端/契约与 12 项受控 Chrome 通过，截图使用合成数据；本轮没有新增真实 DSH 推理证据。[需求逐项对应与验证范围](../../reports/bot-chat-stability/acceptance.md#稳定性收尾审查基线-12b7cd2)
+
 **Bot／聊天／Workspace 三批稳定性修复已本地验收。** 12 项覆盖完整草稿、原请求与文件回执恢复、迁移核验、分支重置和持久分界、暂停策略、有界并发、附件复用、活动排序、滚动及历史分页。18 项后端定向集合、11 项受控 Chrome 和 1 项真实本地 API Chrome 通过；最小真实 DSH 3 轮验证双 Session 并行与附件重新授权。未运行全量回归，桥接仓库未改动，Git 交付分支为 `codex/bot-chat-workspace-stability`。详见 [实施清单、限制与截图](../../reports/bot-chat-stability/acceptance.md)。
 
 **REQ-03/04/08/11/12 · Bot 归档后选择器无残留** `bot_studio.registry` 与 `sharing.membership_options` 在服务端过滤日常候选，`include_archived=true` 和按 ID 查询保留历史身份。Assets/GrowthAutomation 复用 `useData` 的范围切换、修订刷新与窗口激活重读；成长、自动化与预算从当前成员推导有效选择。后端逐一归档四个试点验证两种候选来源即时移除且 Profile/授权历史保留；Chrome 验证选择后归档、切回窗口、跨页、空名单、禁用动作和真实开发库四名候选。[契约与证据](../../reports/bot-directory/acceptance.md)

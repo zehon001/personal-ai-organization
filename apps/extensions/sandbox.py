@@ -13,6 +13,7 @@ from apps.api import (
     dsh_agent,
     profile_instructions,
 )
+from apps.api.agent_adapter import desktop
 from apps.api.profile_schema import BotProfile
 
 from .text_runtime import INFERENCE_ERRORS, infer
@@ -38,9 +39,16 @@ def claim(*, local=True):
             ),
         ).fetchone()
         if job:
+            if not local:
+                job["runtime_snapshot"] = {
+                    **job["runtime_snapshot"],
+                    "session_id": f"session-pao-preview-{job['id']}",
+                    "request_id": f"preview-{job['id']}",
+                    "native_dispatched": False,
+                }
             c.execute(
-                "UPDATE profile_sandbox_tests SET status='running' WHERE id=%s",
-                (job["id"],),
+                "UPDATE profile_sandbox_tests SET status='running',runtime_snapshot=%s WHERE id=%s",
+                (Jsonb(job["runtime_snapshot"]), job["id"]),
             )
         return job
 
@@ -97,6 +105,8 @@ def run(client, job):
                 result, _ = infer(transport, messages, snapshot)
         status = "completed"
     except (*INFERENCE_ERRORS, HTTPException):
+        if job["runtime_snapshot"].get("runtime_adapter_id") == dsh_agent.ADAPTER:
+            raise  # The Worker reconciles this trial's dispatch marker and original request.
         status, result = "failed", "沙盒未能完成回复，请检查连接与上下文预算。"
     with db.transaction() as c:
         c.execute(
@@ -108,6 +118,16 @@ def run(client, job):
 
 
 def native_trial(job, messages, snapshot):
+    def observe(kind):
+        if kind == "dispatching":
+            with db.command() as conn:
+                if not conn.execute(
+                    """UPDATE profile_sandbox_tests SET runtime_snapshot=runtime_snapshot ||
+                         '{"native_dispatched":true}'::jsonb WHERE id=%s AND status='running' RETURNING id""",
+                    (job["id"],),
+                ).fetchone():
+                    raise HTTPException(409, "原草稿测试已停止，不再派发")
+
     def active():
         with db.transaction() as conn:
             if job["project_id"]:
@@ -122,7 +142,9 @@ def native_trial(job, messages, snapshot):
         "title": snapshot.get("title", "PAO Bot 草稿测试"),
     }
     try:
-        answer = dsh_agent.native_turn(config, f"preview-{job['id']}", messages, active)
+        answer = dsh_agent.native_turn(
+            {**config, "observe": observe}, f"preview-{job['id']}", messages, active
+        )
     except dsh_agent.DSHErr:
         bot_workspaces.record_run(job["bot_id"], config, "沙盒执行失败")
         raise
@@ -130,3 +152,64 @@ def native_trial(job, messages, snapshot):
         raise HTTPException(409, "DSH 沙盒已停止")
     bot_workspaces.record_run(job["bot_id"], config, "沙盒执行完成")
     return answer[0]
+
+
+def recover_execution(identity):
+    """Retain uncertain trial identity while releasing its abandoned running quota."""
+    with db.command() as conn:
+        job = conn.execute(
+            "SELECT * FROM profile_sandbox_tests WHERE id=%s FOR UPDATE",
+            (identity["id"],),
+        ).fetchone()
+        if not job or (
+            job["status"] != "running"
+            and not job["runtime_snapshot"].get("outcome_uncertain")
+        ):
+            return True
+        config = job["runtime_snapshot"]
+        uncertain = False
+        status, text = "failed", "执行在派发前退出，可以重新测试。"
+        if config.get("native_dispatched", config.get("runtime_adapter_id") == "dsh"):
+            try:
+                if job["project_id"]:
+                    db.authorize_project(conn, job["project_id"], job["bot_id"])
+                final = desktop.result(
+                    {**config, "session_id": f"session-pao-preview-{job['id']}"},
+                    f"preview-{job['id']}",
+                )
+                if final:
+                    status, text = "completed", final[0]
+                else:
+                    uncertain = True
+            except dsh_agent.DSHErr as error:
+                if error.code == "turn-failed":
+                    text = error.detail
+                else:
+                    uncertain = True
+            except INFERENCE_ERRORS:
+                uncertain = True
+            except HTTPException:
+                uncertain = True
+        if uncertain:
+            text = "原草稿测试结果待核验，原请求已保留，禁止自动重发。"
+        conn.execute(
+            """UPDATE profile_sandbox_tests SET status=%s,result=%s,completed_at=now(),
+                 runtime_snapshot=runtime_snapshot || %s WHERE id=%s""",
+            (status, text, Jsonb({"outcome_uncertain": uncertain}), job["id"]),
+        )
+        return not uncertain
+
+
+def recover_native_jobs():
+    with db.transaction() as conn:
+        jobs = conn.execute(
+            """SELECT id FROM profile_sandbox_tests
+               WHERE runtime_snapshot->>'runtime_adapter_id'='dsh'
+               AND (status='running' OR runtime_snapshot @> '{"outcome_uncertain":true}')"""
+        ).fetchall()
+    pending = []
+    for job in jobs:
+        identity = {"kind": "sandbox", "id": job["id"]}
+        if not recover_execution(identity):
+            pending.append(identity)
+    return pending

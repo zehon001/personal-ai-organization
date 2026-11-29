@@ -557,7 +557,7 @@ function StudioEditor({
       setFileDirty(
         savedKeys(`pao-workspace-draft:bots/${bot.id}/workspace:`).some(
           (key) =>
-            !key.endsWith(":operation") ||
+            !/:operation(?::\d+)?$/.test(key) ||
             readSaved<{ state: string }>(key)?.state !== "complete",
         ),
       );

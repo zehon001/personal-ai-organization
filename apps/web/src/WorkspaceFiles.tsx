@@ -80,19 +80,38 @@ export function WorkspaceFiles({
   initial?: string;
 }) {
   const prefix = `pao-workspace-draft:${base}:${scope.project_id ?? "organization"}:${scope.session_id ?? "root"}:`;
-  const operationKey = prefix + "operation";
+  const legacyOperationKey = prefix + "operation";
+  const operationKey = legacyOperationKey + ":" + scope.generation;
+  const isOperationKey = (key: string) =>
+    key === legacyOperationKey || key.startsWith(legacyOperationKey + ":");
+  function currentOperation() {
+    const saved =
+      readSaved<FileOperation>(operationKey) ??
+      readSaved<FileOperation>(legacyOperationKey);
+    return saved?.scope.generation === scope.generation ? saved : undefined;
+  }
+  function historicalOperations() {
+    const records = new Map<string, FileOperation>();
+    for (const key of savedKeys(legacyOperationKey)) {
+      const op = isOperationKey(key)
+        ? readSaved<FileOperation>(key)
+        : undefined;
+      if (op && op.scope.generation !== scope.generation)
+        records.set(op.id, op);
+    }
+    return [...records.values()];
+  }
   const [folder, setFolder] = useState(initial);
   const [draftKey, setDraftKey] = useState("");
   const editRevision = useRef<string>(crypto.randomUUID());
   const [editGeneration, setEditGeneration] = useState(scope.generation);
   const [drafts, setDrafts] = useState(() =>
-    savedKeys(prefix).filter((key) => key !== operationKey),
+    savedKeys(prefix).filter((key) => !isOperationKey(key)),
   );
   const [conflict, setConflict] = useState("");
   const [storageProblem, setStorageProblem] = useState("");
-  const [operation, setOperation] = useState(() =>
-    readSaved<FileOperation>(operationKey),
-  );
+  const [operation, setOperation] = useState(currentOperation);
+  const [history, setHistory] = useState(historicalOperations);
   const operationFile = useRef<File | undefined>(undefined);
   const view = useRef(0);
   const alive = useRef(true);
@@ -193,10 +212,15 @@ export function WorkspaceFiles({
       );
   }, [draftKey, editing, folder, name, prefix, editGeneration, selected, text]);
   useEffect(() => {
-    const update = () =>
-      setDrafts(savedKeys(prefix).filter((key) => key !== operationKey));
+    const update = () => {
+      setDrafts(savedKeys(prefix).filter((key) => !isOperationKey(key)));
+      setOperation(currentOperation());
+      setHistory(historicalOperations());
+    };
     window.addEventListener("pao-drafts-changed", update);
     return () => window.removeEventListener("pao-drafts-changed", update);
+    // WorkspaceFiles is keyed by scope and generation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [operationKey, prefix]);
   async function resume(key: string) {
     const draft = readSaved<FileDraft>(key);
@@ -253,10 +277,14 @@ export function WorkspaceFiles({
     setConflict("");
   }
   async function saveOperation(op: FileOperation, file?: File) {
+    if (op.scope.generation !== scope.generation)
+      throw new Error("历史代次仅支持只读核验，不会重放写入。");
     const token = view.current;
     const persist = () => {
       if (!saveLocal(operationKey, op))
         throw new Error("无法保存操作身份，已停止提交，请保留本页后重试。");
+      if (readSaved<FileOperation>(legacyOperationKey)?.id === op.id)
+        saveLocal(legacyOperationKey, undefined);
       if (alive.current) setOperation({ ...op });
     };
     persist();
@@ -265,7 +293,8 @@ export function WorkspaceFiles({
         const source =
           file ??
           operationFile.current ??
-          (await draftBlob(operationKey + ":" + op.id));
+          (await draftBlob(operationKey + ":" + op.id)) ??
+          (await draftBlob(legacyOperationKey + ":" + op.id));
         if (!source)
           throw new HttpError(
             409,
@@ -302,7 +331,10 @@ export function WorkspaceFiles({
       const unchanged =
         !op.draftKey || JSON.stringify(readSaved(op.draftKey)) === op.revision;
       if (op.draftKey && unchanged) saveLocal(op.draftKey, undefined);
-      if (op.file) void draftBlob(operationKey + ":" + op.id, null);
+      if (op.file) {
+        void draftBlob(operationKey + ":" + op.id, null).catch(() => {});
+        void draftBlob(legacyOperationKey + ":" + op.id, null).catch(() => {});
+      }
       if (alive.current && token === view.current) {
         const targetFolder = op.receipt.path.split("/").slice(0, -1).join("/");
         const meta = await api<Meta>(
@@ -345,6 +377,64 @@ export function WorkspaceFiles({
           : "操作被明确拒绝，内容已保留。") + (reason as Error).message,
       );
     }
+  }
+  async function checkOperation(op: FileOperation) {
+    const token = view.current;
+    const query = new URLSearchParams({
+      ...Object.fromEntries(
+        new URLSearchParams(workspaceScopeQuery(op.scope.project_id)),
+      ),
+      generation: String(op.scope.generation),
+      ...(op.scope.session_id ? { session_id: op.scope.session_id } : {}),
+    });
+    const receipt = await api<Receipt | null>(
+      base + "/file-operations/" + op.id + "?" + query,
+    );
+    if (!receipt) return "尚未找到原操作回执，历史待核验记录继续保留。";
+    const next: FileOperation = { ...op, stage: receipt };
+    if (receipt.state === "committed") {
+      next.state = "complete";
+      next.receipt = receipt;
+    } else if (["cancelled", "expired"].includes(receipt.state))
+      next.state = "failed";
+    const key = legacyOperationKey + ":" + op.scope.generation;
+    const stored = readSaved<FileOperation>(key);
+    if (
+      stored &&
+      (stored.id !== op.id ||
+        (stored.state === "complete" && next.state !== "complete"))
+    )
+      return "已读取原回执，当前操作记录已更新，保留更新后的状态。";
+    if (!saveLocal(key, next))
+      throw new Error("无法持久保存核验回执，原操作记录仍保留。");
+    if (readSaved<FileOperation>(legacyOperationKey)?.id === op.id)
+      saveLocal(legacyOperationKey, undefined);
+    if (next.state === "complete") {
+      const unchanged =
+        op.draftKey && JSON.stringify(readSaved(op.draftKey)) === op.revision;
+      if (op.draftKey && unchanged) saveLocal(op.draftKey, undefined);
+      if (
+        alive.current &&
+        token === view.current &&
+        op.scope.generation === scope.generation &&
+        op.draftKey === draftKey
+      ) {
+        if (unchanged) {
+          setEditing(false);
+          setSelected(undefined);
+          setConflict("");
+        } else
+          setConflict("原操作已提交；后续草稿保留，请重新读取当前版本后提交。");
+      }
+      if (op.file) {
+        void draftBlob(key + ":" + op.id, null).catch(() => {});
+        void draftBlob(legacyOperationKey + ":" + op.id, null).catch(() => {});
+      }
+      return "原操作已确认提交（版本 " + receipt.version + "）；未重放旧写入。";
+    }
+    return next.state === "failed"
+      ? "原暂存已结束，修改仍保留。"
+      : "原暂存仍在，尚无提交回执；历史记录继续保留。";
   }
   function go(path: string) {
     view.current++;
@@ -451,10 +541,21 @@ export function WorkspaceFiles({
           >
             核验／重试原操作
           </button>
+          <button
+            disabled={pending}
+            onClick={() => void run(() => checkOperation(operation))}
+          >
+            只读核验原操作
+          </button>
           {operation.state === "failed" && (
             <button
               onClick={() => {
                 saveLocal(operationKey, undefined);
+                if (
+                  readSaved<FileOperation>(legacyOperationKey)?.id ===
+                  operation.id
+                )
+                  saveLocal(legacyOperationKey, undefined);
                 setOperation(undefined);
               }}
             >
@@ -462,6 +563,30 @@ export function WorkspaceFiles({
             </button>
           )}
         </p>
+      )}
+      {history.length > 0 && (
+        <details open>
+          <summary>历史文件操作 · {history.length}</summary>
+          {history.map((op) => (
+            <p key={op.id}>
+              第 {op.scope.generation} 代 ·{" "}
+              {op.stage?.path ??
+                op.file?.name ??
+                String(op.body?.path ?? "原操作")}{" "}
+              ·{" "}
+              {op.state === "complete"
+                ? `已确认版本 ${op.receipt?.version}`
+                : "记录保留，独立核验"}
+              <button
+                disabled={pending}
+                onClick={() => void run(() => checkOperation(op))}
+              >
+                只读核验历史操作
+              </button>
+            </p>
+          ))}
+          <p>历史操作不阻塞当前代次的新文件；不会跨代次重放旧写入。</p>
+        </details>
       )}
       <nav aria-label="文件路径" className="workspace-crumbs">
         <button disabled={pending} onClick={() => go("")}>
@@ -774,6 +899,8 @@ export function WorkspaceFiles({
                     disabled={pending}
                     onClick={() =>
                       void run(async () => {
+                        const token = view.current;
+                        const sourceKey = draftKey;
                         const current = await api<Meta>(
                           base +
                             "/files/content?" +
@@ -781,12 +908,35 @@ export function WorkspaceFiles({
                             "&path=" +
                             encodeURIComponent(pathFor(name)),
                         );
-                        setSelected(current);
-                        setConflict("");
+                        if (!alive.current || token !== view.current) return "";
+                        const original = readSaved<FileDraft>(sourceKey);
+                        if (!original)
+                          throw new Error("原草稿已变化，请重新选择草稿。");
                         const nextKey =
                           prefix + scope.generation + ":" + pathFor(name);
-                        if (nextKey !== draftKey)
-                          saveLocal(draftKey, undefined);
+                        const next: FileDraft = {
+                          ...original,
+                          selected: current,
+                          generation: scope.generation,
+                        };
+                        const existing = readSaved<FileDraft>(nextKey);
+                        if (
+                          nextKey !== sourceKey &&
+                          existing &&
+                          (!original.editId ||
+                            existing.editId !== original.editId)
+                        )
+                          throw new Error(
+                            "当前代次已有同路径草稿，请先处理该草稿；原草稿仍保留。",
+                          );
+                        if (!saveLocal(nextKey, next))
+                          throw new Error(
+                            "新草稿无法持久保存，原草稿仍保留，请勿刷新。",
+                          );
+                        if (nextKey !== sourceKey)
+                          saveLocal(sourceKey, undefined);
+                        setSelected(current);
+                        setConflict("");
                         setDraftKey(nextKey);
                         setEditGeneration(scope.generation);
                         return "已采用当前 SHA 作为基准，请核对修改后提交";
