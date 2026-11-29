@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
 from apps.api import (
+    agent_sessions,
     bot_workspaces,
     chat_images,
     chat_prompt,
@@ -17,20 +18,41 @@ from apps.api.profile_schema import BotProfile
 from .text_runtime import INFERENCE_ERRORS, infer
 
 
-def run_one(client, *, local=True):
-    with db.transaction() as c:
+def claim(*, local=True):
+    with db.command() as c:
+        c.execute("SELECT pg_advisory_xact_lock(71387)")
         job = c.execute(
             """SELECT t.* FROM profile_sandbox_tests t JOIN bots b ON b.id=t.bot_id
                WHERE t.status='queued' AND (t.runtime_snapshot->>'runtime_adapter_id'='llama.cpp')=%s
+                 AND b.lifecycle NOT IN ('paused','retired','archived')
+                 AND ((SELECT count(*) FROM agent_sessions s WHERE s.bot_id=t.bot_id AND s.lease_id IS NOT NULL)
+                   + (SELECT count(*) FROM profile_sandbox_tests p WHERE p.bot_id=t.bot_id AND p.status='running'))<%s
+                 AND ((SELECT count(*) FROM agent_sessions s WHERE s.owner_id=%s AND s.lease_id IS NOT NULL)
+                   + (SELECT count(*) FROM profile_sandbox_tests p WHERE p.status='running'))<%s
                ORDER BY t.created_at LIMIT 1 FOR UPDATE OF t SKIP LOCKED""",
-            (local,),
+            (
+                local,
+                agent_sessions.MAX_BOT_RUNNING,
+                db.OWNER,
+                agent_sessions.MAX_OWNER_RUNNING,
+            ),
         ).fetchone()
-        if not job:
-            return False
-        c.execute(
-            "UPDATE profile_sandbox_tests SET status='running' WHERE id=%s",
-            (job["id"],),
-        )
+        if job:
+            c.execute(
+                "UPDATE profile_sandbox_tests SET status='running' WHERE id=%s",
+                (job["id"],),
+            )
+        return job
+
+
+def run_one(client, *, local=True):
+    job = claim(local=local)
+    if not job:
+        return False
+    return run(client, job)
+
+
+def run(client, job):
     preview = None
     try:
         snapshot = job["runtime_snapshot"]

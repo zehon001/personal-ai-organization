@@ -149,6 +149,7 @@ class Conversation(BaseModel):
     is_default: bool = False
     profile_version_id: UUID | None = None
     latest_message: str | None = None
+    last_activity_at: datetime | None = None
     agent_state: str | None = None
     dsh_workspace_id: str | None = None
     dsh_session_id: str | None = None
@@ -215,8 +216,36 @@ class AttachmentContent(Attachment):
     content: str
 
 
+class HistoricalAttachmentRef(Input):
+    kind: Literal["history"]
+    attachment_id: UUID
+    checksum: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+class WorkspaceAttachmentRef(Input):
+    kind: Literal["workspace"]
+    bot_id: UUID
+    project_id: str | None = Field(min_length=1, max_length=100)
+    generation: int = Field(gt=0)
+    session_id: UUID | None = None
+    path: str = Field(max_length=512)
+    sha256: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+AttachmentRef = Annotated[
+    HistoricalAttachmentRef | WorkspaceAttachmentRef, Field(discriminator="kind")
+]
+
+
+class AttachmentReferenceCheck(Input):
+    references: list[AttachmentRef] = Field(max_length=10)
+    bot_ids: list[UUID] = Field(default_factory=list, max_length=3)
+    thread_id: UUID | None = None
+
+
 class MessageCreate(Input):
     attachments: list[AttachmentInput] = Field(default_factory=list, max_length=10)
+    attachment_refs: list[AttachmentRef] = Field(default_factory=list, max_length=10)
     text: Text | None = None
     content_json: list[Block] | None = Field(default=None, max_length=14, min_length=1)
     reply_to_message_id: UUID | None = None
@@ -306,6 +335,23 @@ class ThreadDetail(ThreadView):
         "closed",
     ]
     agent_session: ThreadAgentSession | None
+    agent_sessions: list[ThreadAgentSession] = Field(default_factory=list)
+
+
+class ThreadReset(Input):
+    bot_id: UUID
+    session_id: UUID
+
+
+class ContextBoundary(BaseModel):
+    id: str
+    start_sequence: int
+    bot_id: UUID
+    bot_name: str
+    profile_version_id: UUID
+    profile_version_number: int
+    reason: str
+    created_at: datetime
 
 
 class Recipient(BaseModel):

@@ -524,17 +524,43 @@ def rollback(conn, bot, ident):
 
 def verify(conn, bot):
     row = work.require_binding(conn, bot)
-    if row["migration_id"]:
-        p = get(conn, bot, row["migration_id"])
+    plans = conn.execute(
+        "SELECT id FROM workspace_migrations WHERE binding_id=%s AND (state='applied' OR id=%s)",
+        (row["id"], row["migration_id"]),
+    ).fetchall()
+    for plan in plans:
+        p = get(conn, bot, plan["id"])
+        if fingerprint(p["manifest"]) != p["source_hash"] or (
+            row["migration_id"] == p["id"] and row["manifest_hash"] != p["source_hash"]
+        ):
+            raise HTTPException(409, "迁移回执或清单指纹损坏")
         if not sources_match(p, row["quota_bytes"], sealed=True):
             raise HTTPException(409, "保留的旧工作区清单或只读权限发生变化")
-        targets = mapped(p["manifest"], p["previous"]["schema_version"] == 2)
         with domain.bot_directory(row) as (fd, _):
-            verify_copy(fd, targets, row["quota_bytes"], strict=False)
+            # The copy manifest describes the sealed source, not the evolving active tree.
+            fs.scan(fd, row["quota_bytes"])
             with fs.directory(fd, (".pao", "manifests")) as at:
                 if (
                     fs.regular(at, str(p["id"]) + ".sha256")[0]
                     != p["source_hash"].encode()
                 ):
                     raise ValueError("迁移清单指纹不符")
+    with domain.bot_directory(row) as (fd, _):
+        for version in conn.execute(
+            """SELECT s.*,o.sha256 receipt_sha FROM workspace_file_stages s
+               LEFT JOIN workspace_file_operations o ON o.id=s.receipt_id
+               WHERE s.binding_id=%s AND s.state='committed'""",
+            (row["id"],),
+        ):
+            if version["receipt_sha"] != version["sha256"] or not version["version"]:
+                raise HTTPException(409, "文件版本回执不符")
+            with fs.directory(fd, (".pao", "versions", str(version["id"]))) as history:
+                if fs.regular(history, "intent")[0] != version["sha256"].encode():
+                    raise HTTPException(409, "文件版本提交指纹不符")
+                if (
+                    version["expected_sha256"]
+                    and hashlib.sha256(fs.regular(history, "previous")[0]).hexdigest()
+                    != version["expected_sha256"]
+                ):
+                    raise HTTPException(409, "文件历史版本完整性异常")
     return work.reconcile(conn, bot)

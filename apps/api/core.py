@@ -28,10 +28,15 @@ def row(conn, table, ident, *, lock=False):
     return result
 
 
-def active_bot(conn, bot_id, project):
+def authorized_bot(conn, bot_id, project):
     bot = row(conn, "bots", bot_id)
     if project is not None:
         authorize_project(conn, project, bot_id)
+    return bot
+
+
+def active_bot(conn, bot_id, project):
+    bot = authorized_bot(conn, bot_id, project)
     if bot["lifecycle"] != "active":
         raise HTTPException(409, "成员目前不接收新工作")
     return bot

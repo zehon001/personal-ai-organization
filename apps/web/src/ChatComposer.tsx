@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ArrowUp,
   AtSign,
@@ -9,6 +16,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  HttpError,
   useData,
   type Block,
   type Conv,
@@ -16,7 +24,10 @@ import {
   type Msg,
   type Recipient,
   type TextAttachmentInput,
+  type ComposerReference,
 } from "./core-client";
+import { draftBlob, readSaved, saveLocal } from "./draft-storage";
+import { chatDraftKey } from "./chat-drafts";
 
 type Upload = {
   id: string;
@@ -25,35 +36,71 @@ type Upload = {
   progress: number;
   attachment?: string;
   error?: string;
+  missing?: boolean;
+  used?: boolean;
+  size?: number;
 };
 type PendingFile = {
+  size?: number;
   id: string;
   file: File;
   input?: TextAttachmentInput;
   error?: string;
 };
 const imageMime = ["image/png", "image/jpeg", "image/webp"];
-type SendReceipt = { request: string; uuid: string };
-type Draft = { text: string; editId: string; receipt?: SendReceipt | null };
-
-function readDraft(key: string): Draft | undefined {
-  try {
-    const saved = sessionStorage.getItem(key);
-    return saved ? JSON.parse(saved) : undefined;
-  } catch {
-    return undefined;
-  }
+type SavedImage = Omit<Upload, "file" | "preview"> & {
+  name: string;
+  mime: string;
+  size: number;
+};
+type Draft = {
+  editId?: string;
+  receipt?: { uuid: string };
+  text: string;
+  mentions: Recipient[];
+  quote?: Msg;
+  images: SavedImage[];
+  documents: {
+    id: string;
+    name: string;
+    size: number;
+    input?: TextAttachmentInput;
+    error?: string;
+  }[];
+  references?: ComposerReference[];
+  consent: boolean;
+};
+function revision(draft: Draft) {
+  if (draft.editId) return draft.editId;
+  return JSON.stringify({
+    text: draft.text,
+    mentions: (draft.mentions ?? []).map((item) => [
+      item.id,
+      item.display_name,
+    ]),
+    quote: draft.quote?.id,
+    consent: draft.consent,
+    images: (draft.images ?? []).map((item) => [
+      item.id,
+      item.attachment,
+      item.name,
+    ]),
+    documents: (draft.documents ?? []).map((item) => [item.id, item.input]),
+    references: (draft.references ?? []).map((item) => [item.id, item.ref]),
+  });
 }
 
-function storeDraft(key: string, draft: Draft) {
-  try {
-    if (draft.text || draft.receipt)
-      sessionStorage.setItem(key, JSON.stringify(draft));
-    else sessionStorage.removeItem(key);
-  } catch {
-    // The mounted editor remains usable when browser storage is unavailable.
-  }
-}
+type Submission = {
+  uuid: string;
+  body: unknown;
+  revision: string;
+  status: "unknown" | "rejected";
+};
+type Confirmation = {
+  key: string;
+  receipt: Pick<Submission, "uuid" | "revision"> & { images: string[] };
+  message: Msg;
+};
 
 export default function ChatComposer({
   conv,
@@ -86,16 +133,40 @@ export default function ChatComposer({
     active ? "bots/mention-picker?" + pickerQuery : "",
     6000,
   );
-  const draftKey = `pao-chat-draft:${conv.id}:${topic ?? "main"}`;
-  const [restored] = useState(() => readDraft(draftKey));
+  const draftKey = chatDraftKey(conv.id, topic);
+  const [restored] = useState(() => readSaved<Draft>(draftKey));
   const [input, setInput] = useState(restored?.text ?? "");
-  const edit = useRef({
-    text: restored?.text ?? "",
-    editId: restored?.editId ?? "",
-  });
-  const [mentions, setMentions] = useState<Recipient[]>([]);
-  const [uploads, setUploads] = useState<Upload[]>([]);
-  const [documents, setDocuments] = useState<PendingFile[]>([]);
+  const draftRevision = useRef(restored?.editId ?? crypto.randomUUID());
+  function touchDraft() {
+    draftRevision.current = crypto.randomUUID();
+  }
+  const [quoted, setQuoted] = useState(restored?.quote ?? quote);
+  const [mentions, setMentions] = useState<Recipient[]>(
+    restored?.mentions ?? [],
+  );
+  const [uploads, setUploads] = useState<Upload[]>(() =>
+    (restored?.images ?? []).map((item) => ({
+      ...item,
+      file: new File([], item.name, { type: item.mime }),
+      preview: "",
+      missing: true,
+    })),
+  );
+  const [documents, setDocuments] = useState<PendingFile[]>(() =>
+    (restored?.documents ?? []).map((item) => ({
+      ...item,
+      file: new File([item.input?.content ?? ""], item.name, {
+        type: item.input?.mime_type,
+      }),
+    })),
+  );
+  const [references, setReferences] = useState<ComposerReference[]>(
+    restored?.references ?? [],
+  );
+  const [referenceProblem, setReferenceProblem] = useState("");
+  const [checkingReferences, setCheckingReferences] = useState(
+    !!restored?.references?.length,
+  );
   const pendingFiles = useRef(new Map<string, PendingFile>());
   const [picker, setPicker] = useState<{
     query: string;
@@ -105,7 +176,25 @@ export default function ChatComposer({
   const [activeOption, setActiveOption] = useState(0);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
-  const [consent, setConsent] = useState(false);
+  const [consent, setConsent] = useState(restored?.consent ?? false);
+  const [quoteInvalid, setQuoteInvalid] = useState(false);
+  const [storageProblem, setStorageProblem] = useState("");
+  const [restoring, setRestoring] = useState(true);
+  const [submission, setSubmission] = useState(() =>
+    readSaved<Submission>(draftKey + ":submitted"),
+  );
+  const [legacy, setLegacy] = useState(
+    () =>
+      readSaved<{ uuid: string; confirmed?: boolean }>(draftKey + ":legacy") ??
+      (restored?.receipt ? { uuid: restored.receipt.uuid } : undefined),
+  );
+  useLayoutEffect(() => {
+    if (legacy) saveLocal(draftKey + ":legacy", legacy);
+  }, [draftKey, legacy]);
+  const submissionRef = useRef(submission);
+  const currentRevision = useRef("");
+  const confirmation = useRef<(ack: Confirmation) => void>(() => {});
+  const mounted = useRef(true);
   const [dragging, setDragging] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
@@ -113,7 +202,6 @@ export default function ChatComposer({
   const requests = useRef(new Map<string, XMLHttpRequest>());
   const urls = useRef(new Map<string, string>());
   const composing = useRef(false);
-  const key = useRef<SendReceipt | null>(restored?.receipt ?? null);
   const sending = useRef(false);
   const options = (available.data ?? []).filter(
     (member) =>
@@ -127,6 +215,9 @@ export default function ChatComposer({
     : [available.data?.find((m) => m.id === bot.id)];
   const imageNotice = uploads.length > 0 && chosen.some((m) => !m?.vision);
   const archive = ["archived", "retired"].includes(bot.lifecycle);
+  const invalidRecipients = mentions.filter(
+    (member) => !available.data?.some((m) => m.id === member.id),
+  );
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -142,9 +233,17 @@ export default function ChatComposer({
     !blocked &&
     !archive &&
     !busy &&
-    (input.trim() || uploads.length || documents.length) &&
+    !restoring &&
+    !quoteInvalid &&
+    !checkingReferences &&
+    !referenceProblem &&
+    !submission &&
+    !legacy &&
+    !!available.data &&
+    !invalidRecipients.length &&
+    (input.trim() || uploads.length || documents.length || references.length) &&
     documents.every((item) => item.input) &&
-    uploads.every((u) => u.attachment) &&
+    uploads.every((u) => u.attachment && !u.error && !u.missing) &&
     (!imageNotice || consent) &&
     (bot.lifecycle === "active" || mentions.length > 0);
   const prefix = topic ? "thread-" + topic : "chat";
@@ -153,12 +252,206 @@ export default function ChatComposer({
     mentions.length ||
     uploads.length ||
     documents.length ||
-    quote ||
+    references.length ||
+    quoted ||
+    submission ||
+    legacy ||
     busy,
   );
   useEffect(() => {
     if (topic) retainDraft?.(topic, dirty);
   }, [dirty, retainDraft, topic]);
+
+  useEffect(() => {
+    if (quote) {
+      draftRevision.current = crypto.randomUUID();
+      setQuoted(quote);
+      setQuoteInvalid(false);
+    }
+  }, [quote]);
+  const snapshot = useMemo<Draft>(
+    () => ({
+      editId: draftRevision.current,
+      text: input,
+      mentions,
+      quote: quoted,
+      consent,
+      references,
+      images: uploads.map((item) => ({
+        id: item.id,
+        progress: item.progress,
+        attachment: item.attachment,
+        error: item.error,
+        missing: item.missing,
+        used: item.used,
+        name: item.file.name,
+        mime: item.file.type,
+        size: item.file.size || item.size || 0,
+      })),
+      documents: documents.map(({ file, ...item }) => ({
+        ...item,
+        name: file.name,
+        size: file.size || item.size || 0,
+      })),
+    }),
+    [input, mentions, quoted, consent, uploads, documents, references],
+  );
+  // Revision excludes transport progress; the submitted body is stored separately and never rebuilt on retry.
+  currentRevision.current = revision(snapshot);
+  useLayoutEffect(() => {
+    if (!saveLocal(draftKey, dirty ? snapshot : undefined))
+      setStorageProblem(
+        "浏览器无法保存完整草稿；当前内容仍在本页，请勿刷新。附件不会被静默移除。",
+      );
+  }, [draftKey, dirty, snapshot]);
+
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ key: string; reference: ComposerReference }>
+      ).detail;
+      if (detail.key === draftKey) {
+        draftRevision.current =
+          readSaved<Draft>(draftKey)?.editId ?? crypto.randomUUID();
+        setReferences((items) =>
+          items.some((item) => item.id === detail.reference.id)
+            ? items
+            : [...items, detail.reference],
+        );
+      }
+    };
+    window.addEventListener("pao-compose-reference", receive);
+    return () => window.removeEventListener("pao-compose-reference", receive);
+  }, [draftKey]);
+  useEffect(() => {
+    let active = true;
+    setReferenceProblem("");
+    if (!references.length) {
+      setCheckingReferences(false);
+      return;
+    }
+    setCheckingReferences(true);
+    void api<TextAttachmentInput[]>(
+      `conversations/${conv.id}/attachment-references/check`,
+      {
+        references: references.map((item) => item.ref),
+        bot_ids: mentions.map((item) => item.id),
+        thread_id: topic,
+      },
+    )
+      .then(() => {
+        if (active) setCheckingReferences(false);
+      })
+      .catch((reason) => {
+        if (active) {
+          setReferenceProblem(
+            "引用附件当前不可用：" + (reason as Error).message,
+          );
+          setCheckingReferences(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [references, mentions, conv.id, topic, available.data]);
+
+  useEffect(() => {
+    let active = true;
+    pendingFiles.current = new Map(documents.map((item) => [item.id, item]));
+    void (async () => {
+      const images = await Promise.all(
+        (restored?.images ?? []).map(async (item) => {
+          const blob = await draftBlob(draftKey + ":" + item.id).catch(
+            () => undefined,
+          );
+          const file = new File(blob ? [blob] : [], item.name, {
+            type: item.mime,
+          });
+          const preview = blob
+            ? URL.createObjectURL(blob)
+            : item.attachment
+              ? `/api/v1/attachments/images/${item.attachment}?conversation_id=${conv.id}`
+              : "";
+          if (preview) urls.current.set(item.id, preview);
+          let error: string | undefined;
+          let used = item.used;
+          if (item.attachment) {
+            try {
+              await api(
+                "attachments/images/" +
+                  item.attachment +
+                  "/availability?conversation_id=" +
+                  conv.id,
+              );
+            } catch (reason) {
+              error = (reason as Error).message;
+              used = reason instanceof HttpError && reason.status === 409;
+            }
+          }
+          return {
+            ...item,
+            file,
+            preview,
+            used,
+            missing: !blob && !item.attachment,
+            error:
+              error ??
+              (!blob && !item.attachment
+                ? "本地图片无法恢复，请重新选择或明确移除。"
+                : undefined),
+          };
+        }),
+      );
+      if (!active) {
+        images.forEach((item) => {
+          if (item.preview.startsWith("blob:"))
+            URL.revokeObjectURL(item.preview);
+        });
+        return;
+      }
+      setUploads(images);
+      for (const item of documents)
+        if (!item.input) {
+          const blob = await draftBlob(draftKey + ":" + item.id).catch(
+            () => undefined,
+          );
+          if (!active) return;
+          if (blob)
+            await readDocument({
+              ...item,
+              file: new File([blob], item.file.name, { type: item.file.type }),
+            });
+          else {
+            pendingFiles.current.set(item.id, {
+              ...item,
+              error: "原附件无法恢复，请重新选择或明确移除。",
+            });
+            setDocuments([...pendingFiles.current.values()]);
+          }
+        }
+      for (const item of images)
+        if (!item.attachment && !item.missing) upload(item);
+      if (restored?.quote) {
+        try {
+          await api(
+            "conversations/" + conv.id + "/messages/" + restored.quote.id,
+          );
+        } catch {
+          if (active) {
+            setQuoteInvalid(true);
+            setProblem("引用消息当前不可用；请检查权限或明确取消引用后发送。");
+          }
+        }
+      }
+      if (active) setRestoring(false);
+    })();
+    return () => {
+      active = false;
+      mounted.current = false;
+    };
+    // The composer is keyed by Conversation and Thread.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const activeRequests = requests.current;
@@ -277,20 +570,29 @@ export default function ChatComposer({
         );
         continue;
       }
-      if (urls.current.size + pendingFiles.current.size >= 10) {
+      if (
+        urls.current.size + pendingFiles.current.size + references.length >=
+        10
+      ) {
         errors.push("每条消息最多 10 个文件（含图片）。");
         break;
       }
-      const total = [...pendingFiles.current.values()].reduce(
-        (size, item) => size + item.file.size,
-        0,
-      );
+      const total =
+        references.reduce((n, item) => n + item.bytes, 0) +
+        [...pendingFiles.current.values()].reduce(
+          (size, item) => size + item.file.size,
+          0,
+        );
       if (total + file.size > 256 * 1024) {
         errors.push("每条消息的文本附件合计不能超过 256 KiB。");
         continue;
       }
       const item = { id: crypto.randomUUID(), file };
+      touchDraft();
       pendingFiles.current.set(item.id, item);
+      void draftBlob(draftKey + ":" + item.id, file).catch(() =>
+        setStorageProblem("文本附件草稿无法存入浏览器，请保留本页。"),
+      );
       void readDocument(item);
     }
     setDocuments([...pendingFiles.current.values()]);
@@ -300,6 +602,8 @@ export default function ChatComposer({
   }
 
   function removeDocument(id: string) {
+    touchDraft();
+    void draftBlob(draftKey + ":" + id, null).catch(() => {});
     pendingFiles.current.delete(id);
     setDocuments([...pendingFiles.current.values()]);
   }
@@ -322,7 +626,16 @@ export default function ChatComposer({
         file.size <= 10 * 1024 * 1024,
     );
     const added = valid
-      .slice(0, Math.max(0, 10 - urls.current.size - pendingFiles.current.size))
+      .slice(
+        0,
+        Math.max(
+          0,
+          10 -
+            urls.current.size -
+            pendingFiles.current.size -
+            references.length,
+        ),
+      )
       .map((file) => {
         const id = crypto.randomUUID(),
           preview = URL.createObjectURL(file);
@@ -334,13 +647,24 @@ export default function ChatComposer({
         ? "每条最多 10 个文件（含图片）；PNG、JPEG 或 WebP 图片单张不超过 10 MiB。"
         : "";
     if (report) setProblem(message);
+    if (added.length) touchDraft();
     setUploads((old) => [...old, ...added]);
+    added.forEach(
+      (item) =>
+        void draftBlob(draftKey + ":" + item.id, item.file).catch(() =>
+          setStorageProblem(
+            "图片草稿无法写入浏览器存储，刷新后可能缺失。请保留本页或先完成发送。",
+          ),
+        ),
+    );
     setConsent(false);
     added.forEach(upload);
     return message;
   }
 
   function remove(id: string) {
+    touchDraft();
+    void draftBlob(draftKey + ":" + id, null).catch(() => {});
     requests.current.get(id)?.abort();
     requests.current.delete(id);
     const preview = urls.current.get(id);
@@ -350,9 +674,8 @@ export default function ChatComposer({
   }
 
   function updateDraft(text: string) {
-    edit.current = { text, editId: crypto.randomUUID() };
+    touchDraft();
     setInput(text);
-    storeDraft(draftKey, { ...edit.current, receipt: key.current });
   }
 
   function inputChanged(text: string, cursor: number) {
@@ -367,6 +690,7 @@ export default function ChatComposer({
 
   function choose(member: Recipient) {
     if (mentions.length === 3) return;
+    touchDraft();
     setMentions((prior) => [...prior, member]);
     if (picker) {
       updateDraft(input.slice(0, picker.from) + input.slice(picker.end));
@@ -385,11 +709,8 @@ export default function ChatComposer({
     sending.current = true;
     setBusy(true);
     setProblem("");
-    const draft = edit.current;
     const blocks: Block[] = [
-      ...(draft.text.trim()
-        ? [{ type: "text" as const, text: draft.text.trim() }]
-        : []),
+      ...(input.trim() ? [{ type: "text" as const, text: input.trim() }] : []),
       ...mentions.map((m) => ({
         type: "mention" as const,
         bot_id: m.id,
@@ -403,50 +724,137 @@ export default function ChatComposer({
     ];
     const body = {
       content_json: blocks.length ? blocks : undefined,
-      reply_to_message_id: quote?.id,
+      reply_to_message_id: quoted?.id,
       thread_id: topic,
       allow_unread_images: consent,
       attachments: documents.map((item) => item.input!),
+      ...(references.length
+        ? { attachment_refs: references.map((item) => item.ref) }
+        : {}),
     };
-    try {
-      const digest = await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(JSON.stringify(body)),
+    const uuid = crypto.randomUUID();
+    const receipt: Submission = {
+      uuid,
+      body: { ...body, client_message_id: uuid },
+      revision: currentRevision.current,
+      status: "unknown",
+    };
+    submissionRef.current = receipt;
+    setSubmission(receipt);
+    if (!saveLocal(draftKey + ":submitted", receipt))
+      setStorageProblem(
+        "浏览器无法保存待确认请求，请保留本页以免丢失原请求身份。",
       );
-      const request = Array.from(new Uint8Array(digest), (byte) =>
-        byte.toString(16).padStart(2, "0"),
-      ).join("");
-      if (key.current?.request !== request)
-        key.current = { request, uuid: crypto.randomUUID() };
-      const receipt = key.current;
-      storeDraft(draftKey, { ...draft, receipt });
-      const message = await api<Msg>(
-        "conversations/" + conv.id + "/messages",
-        { ...body, client_message_id: receipt.uuid },
-        receipt.uuid,
-      );
-      key.current = null;
-      const stored = readDraft(draftKey);
-      if (stored?.receipt?.uuid === receipt.uuid)
-        storeDraft(draftKey, {
-          ...stored,
-          text: stored.editId === draft.editId ? "" : stored.text,
-          receipt: null,
-        });
-      if (edit.current.editId === draft.editId) {
-        edit.current = { text: "", editId: "" };
-        setInput("");
-      }
+    await submit(receipt);
+  }
+
+  confirmation.current = ({ receipt, message }) => {
+    if (restoring) return;
+    if (submissionRef.current?.uuid !== receipt.uuid) return;
+    submissionRef.current = undefined;
+    if (!mounted.current) return;
+    setSubmission(undefined);
+    setBusy(false);
+    if (currentRevision.current === receipt.revision) {
+      setInput("");
       setMentions([]);
       setPicker(undefined);
       setConsent(false);
       uploads.forEach((u) => remove(u.id));
       pendingFiles.current.clear();
       setDocuments([]);
+      setReferences([]);
+      setQuoted(undefined);
       clearQuote();
-      sent(message);
+    } else {
+      const images = receipt.images;
+      setUploads((items) =>
+        items.map((item) =>
+          images.includes(item.attachment ?? "")
+            ? {
+                ...item,
+                used: true,
+                error: "图片已随原消息发送。再次用于新消息前请明确重传。",
+              }
+            : item,
+        ),
+      );
+    }
+    sent(message);
+  };
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const ack = (event as CustomEvent<Confirmation>).detail;
+      if (ack.key === draftKey) confirmation.current(ack);
+    };
+    window.addEventListener("pao-chat-confirmed", receive);
+    const ack = readSaved<Confirmation>(draftKey + ":confirmed");
+    if (ack) confirmation.current(ack);
+    return () => window.removeEventListener("pao-chat-confirmed", receive);
+  }, [draftKey, restoring]);
+
+  async function submit(receipt: Submission) {
+    sending.current = true;
+    setBusy(true);
+    setProblem("");
+    try {
+      const message = await api<Msg>(
+        "conversations/" + conv.id + "/messages",
+        receipt.body,
+        receipt.uuid,
+      );
+      if (readSaved<Submission>(draftKey + ":submitted")?.uuid !== receipt.uuid)
+        return;
+      const ack: Confirmation = {
+        key: draftKey,
+        receipt: {
+          uuid: receipt.uuid,
+          revision: receipt.revision,
+          images:
+            (receipt.body as { content_json?: Block[] }).content_json
+              ?.filter((block) => block.type === "image")
+              .map((block) => block.attachment_id) ?? [],
+        },
+        message,
+      };
+      saveLocal(draftKey + ":confirmed", ack);
+      if (readSaved<Submission>(draftKey + ":submitted")?.uuid === receipt.uuid)
+        saveLocal(draftKey + ":submitted", undefined);
+      const stored = readSaved<Draft>(draftKey);
+      if (stored && revision(stored) === receipt.revision) {
+        for (const item of [
+          ...(stored.images ?? []),
+          ...(stored.documents ?? []),
+        ])
+          void draftBlob(draftKey + ":" + item.id, null).catch(() => {});
+        saveLocal(draftKey, undefined);
+      }
+      window.dispatchEvent(
+        new CustomEvent("pao-chat-confirmed", { detail: ack }),
+      );
     } catch (reason) {
-      setProblem((reason as Error).message);
+      if (
+        readSaved<Confirmation>(draftKey + ":confirmed")?.receipt.uuid ===
+          receipt.uuid ||
+        readSaved<Submission>(draftKey + ":submitted")?.uuid !== receipt.uuid
+      )
+        return;
+      const rejected = reason instanceof HttpError && reason.status < 500;
+      const next: Submission = {
+        ...receipt,
+        status: rejected ? "rejected" : "unknown",
+      };
+      submissionRef.current = next;
+      saveLocal(draftKey + ":submitted", next);
+      if (mounted.current) {
+        setSubmission(next);
+        setProblem(
+          (rejected
+            ? "请求被明确拒绝："
+            : "发送结果尚未确认，将沿原请求身份核验：") +
+            (reason as Error).message,
+        );
+      }
     } finally {
       sending.current = false;
       setBusy(false);
@@ -478,22 +886,152 @@ export default function ChatComposer({
         if (e.dataTransfer.files.length) {
           e.preventDefault();
           setDragging(false);
-          if (!busy && !blocked && active) addFiles(e.dataTransfer.files);
+          if (!restoring && !busy && !blocked && active)
+            addFiles(e.dataTransfer.files);
         }
       }}
     >
-      {quote && (
+      {legacy && (
+        <div className="composer-quote" role="status">
+          <span>
+            旧版待确认请求只保存了文字与请求
+            ID，提及及附件未保留，不能安全重发。
+            {legacy.confirmed
+              ? "原消息已确认入库，请核对后重新选择接收者与附件。"
+              : "请先核验原请求。"}
+          </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void api<Msg[]>(
+                `conversations/${conv.id}/messages?client_message_id=${encodeURIComponent(legacy.uuid)}`,
+              )
+                .then((rows) => {
+                  if (
+                    rows.some(
+                      (message) => (message.thread_id ?? undefined) === topic,
+                    )
+                  ) {
+                    setLegacy({ ...legacy, confirmed: true });
+                    sent(rows[0]);
+                  } else
+                    setProblem(
+                      "尚未找到原请求的已提交消息；原 ID 继续保留，请稍后核验。",
+                    );
+                })
+                .catch((reason) => setProblem((reason as Error).message))
+                .finally(() => setBusy(false));
+            }}
+          >
+            核验旧版请求
+          </button>
+          {legacy.confirmed && (
+            <button
+              type="button"
+              onClick={() => {
+                saveLocal(draftKey + ":legacy", undefined);
+                touchDraft();
+                setLegacy(undefined);
+              }}
+            >
+              保留文字并重新编辑
+            </button>
+          )}
+        </div>
+      )}
+      {submission && (
+        <div className="composer-quote" role="status">
+          <span>
+            {submission.status === "unknown"
+              ? "有一条完整消息等待确认。编辑不会改变原请求。"
+              : "原请求被拒绝，完整草稿已保留。"}
+          </span>
+          <button
+            type="button"
+            disabled={busy || !online}
+            onClick={() => void submit(submission)}
+          >
+            核验／重试原消息
+          </button>
+          {submission.status === "rejected" && (
+            <button
+              type="button"
+              onClick={() => {
+                saveLocal(draftKey + ":submitted", undefined);
+                submissionRef.current = undefined;
+                setSubmission(undefined);
+              }}
+            >
+              继续修改草稿
+            </button>
+          )}
+        </div>
+      )}
+      {storageProblem && <p role="alert">{storageProblem}</p>}
+      {referenceProblem && (
+        <p role="alert">{referenceProblem}。请重新选择或明确移除该引用。</p>
+      )}
+      {references.length > 0 && (
+        <div className="pending-attachments" aria-label="待发送引用附件">
+          {references.map((item) => (
+            <div key={item.id} className="pending-attachment">
+              <FileText size={18} />
+              <span className="pending-file-info">
+                <strong>{item.name}</strong>
+                <small>
+                  {item.source} · {item.bytes} 字节 ·{" "}
+                  {checkingReferences ? "核验中…" : "待发送"}
+                </small>
+                {item.preview && (
+                  <details>
+                    <summary>预览</summary>
+                    <pre>{item.preview}</pre>
+                  </details>
+                )}
+              </span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={"移除引用附件 " + item.name}
+                onClick={() => {
+                  touchDraft();
+                  setReferences((items) =>
+                    items.filter((ref) => ref.id !== item.id),
+                  );
+                }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {!!invalidRecipients.length && available.data && (
+        <p role="alert">
+          原接收 Bot 已不可用：
+          {invalidRecipients.map((m) => m.display_name).join("、")}
+          。请明确移除或重新选择，不会改发默认 Bot。
+        </p>
+      )}
+      {quoted && (
         <div className="composer-quote">
           <span>
             引用 ·{" "}
-            {quote.content.text || quote.attachments?.[0]?.name || "图片消息"}
+            {quoted.content.text || quoted.attachments?.[0]?.name || "图片消息"}
           </span>
           <button
             type="button"
             className="icon-button"
             aria-label="取消引用"
             disabled={busy}
-            onClick={clearQuote}
+            onClick={() => {
+              touchDraft();
+              setQuoted(undefined);
+              setQuoteInvalid(false);
+              clearQuote();
+            }}
           >
             <X size={15} />
           </button>
@@ -508,6 +1046,7 @@ export default function ChatComposer({
               className="mention-chip"
               disabled={busy}
               onClick={() => {
+                touchDraft();
                 setMentions(mentions.filter((v) => v.id !== m.id));
                 setConsent(false);
               }}
@@ -528,9 +1067,10 @@ export default function ChatComposer({
                 <strong title={item.file.name}>{item.file.name}</strong>
                 <small>
                   {item.file.name.endsWith(".md") ? "Markdown" : "TXT"} ·{" "}
-                  {item.file.size < 1024
-                    ? item.file.size + " 字节"
-                    : (item.file.size / 1024).toFixed(1) + " KiB"}{" "}
+                  {(item.file.size || item.size || 0) < 1024
+                    ? (item.file.size || item.size || 0) + " 字节"
+                    : ((item.file.size || item.size || 0) / 1024).toFixed(1) +
+                      " KiB"}{" "}
                   ·{" "}
                   {item.error
                     ? "读取失败"
@@ -570,7 +1110,11 @@ export default function ChatComposer({
           {uploads.map((item) => (
             <div className="upload-item" key={item.id}>
               <div className="upload-preview">
-                <img src={item.preview} alt={item.file.name} />
+                {item.preview ? (
+                  <img src={item.preview} alt={item.file.name} />
+                ) : (
+                  <span>{item.missing ? "图片缺失" : "已上传图片"}</span>
+                )}
                 <button
                   type="button"
                   className="icon-button"
@@ -586,7 +1130,7 @@ export default function ChatComposer({
               </small>
               <small>
                 {item.file.type.replace("image/", "").toUpperCase()} ·{" "}
-                {(item.file.size / 1024).toFixed(1)} KiB
+                {((item.file.size || item.size || 0) / 1024).toFixed(1)} KiB
               </small>
               {item.error ? (
                 <small role="alert">
@@ -595,9 +1139,37 @@ export default function ChatComposer({
                     type="button"
                     className="text-action"
                     disabled={busy}
-                    onClick={() => upload(item)}
+                    onClick={() => {
+                      if (!item.file.size) {
+                        setProblem("本地图片已缺失，请重新选择或明确移除。");
+                        return;
+                      }
+                      if (!item.used) {
+                        upload(item);
+                        return;
+                      }
+                      touchDraft();
+                      const next = {
+                        ...item,
+                        id: crypto.randomUUID(),
+                        used: false,
+                        attachment: undefined,
+                        error: undefined,
+                      };
+                      const preview = urls.current.get(item.id);
+                      urls.current.delete(item.id);
+                      if (preview) urls.current.set(next.id, preview);
+                      setUploads((items) =>
+                        items.map((old) => (old.id === item.id ? next : old)),
+                      );
+                      void draftBlob(draftKey + ":" + next.id, item.file).catch(
+                        () =>
+                          setStorageProblem("图片草稿未持久保存，请保留本页。"),
+                      );
+                      upload(next);
+                    }}
                   >
-                    重试上传
+                    {item.used ? "再次用于新消息" : "重试上传"}
                   </button>
                 </small>
               ) : item.attachment ? (
@@ -618,7 +1190,10 @@ export default function ChatComposer({
           <input
             type="checkbox"
             checked={consent}
-            onChange={(e) => setConsent(e.target.checked)}
+            onChange={(e) => {
+              touchDraft();
+              setConsent(e.target.checked);
+            }}
           />
           当前接收者无法理解图片。仅保存图片，有文字时按文字回复。
         </label>
@@ -677,10 +1252,11 @@ export default function ChatComposer({
           aria-label="添加附件"
           title="添加 UTF-8 .txt / .md 附件，单个 64 KiB，合计 256 KiB"
           disabled={
+            restoring ||
             busy ||
             blocked ||
             !active ||
-            uploads.length + documents.length >= 10
+            uploads.length + documents.length + references.length >= 10
           }
           onClick={() => documentFiles.current?.click()}
         >
@@ -720,7 +1296,7 @@ export default function ChatComposer({
             const images = files.filter((file) =>
               file.type.startsWith("image/"),
             );
-            if (images.length && !busy && !blocked) {
+            if (images.length && !restoring && !busy && !blocked) {
               e.preventDefault();
               addImages(images);
             }
@@ -773,10 +1349,11 @@ export default function ChatComposer({
             className="icon-button composer-image"
             aria-label="添加图片"
             disabled={
+              restoring ||
               busy ||
               blocked ||
               !active ||
-              uploads.length + documents.length >= 10
+              uploads.length + documents.length + references.length >= 10
             }
             onClick={() => files.current?.click()}
           >
@@ -815,13 +1392,15 @@ export default function ChatComposer({
       <div className="composer-hint">
         <small>Enter 发送 · Shift+Enter 换行</small>
         <small>
-          {busy
-            ? "正在提交"
-            : !online
-              ? "离线 · 草稿已保留"
-              : connected
-                ? "已连接"
-                : "正在重连事件流"}{" "}
+          {restoring
+            ? "正在恢复附件草稿…"
+            : busy
+              ? "正在提交"
+              : !online
+                ? "离线 · 草稿已保留"
+                : connected
+                  ? "已连接"
+                  : "正在重连事件流"}{" "}
           · 发给{" "}
           {mentions.length
             ? mentions.map((m) => m.display_name).join("、")

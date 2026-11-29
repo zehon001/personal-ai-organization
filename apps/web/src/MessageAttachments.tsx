@@ -1,16 +1,24 @@
 import { useState } from "react";
-import { Download, Paperclip } from "lucide-react";
-import { api, useData, type MessageAttachment } from "./core-client";
+import { Download, Paperclip, CornerDownLeft } from "lucide-react";
+import {
+  api,
+  useData,
+  type MessageAttachment,
+  type ComposerReference,
+} from "./core-client";
 import RichText from "./RichText";
 
 export default function MessageAttachments({
   attachments,
+  onUse,
 }: {
   attachments: MessageAttachment[];
+  onUse?: (reference: ComposerReference) => void;
 }) {
   const [selected, setSelected] = useState("");
   const [problem, setProblem] = useState("");
   const [downloading, setDownloading] = useState("");
+  const [feedback, setFeedback] = useState("");
   const view = useData<MessageAttachment & { content: string }>(
     selected ? "attachments/" + selected : "",
   );
@@ -54,6 +62,38 @@ export default function MessageAttachments({
               {item.byte_size} 字节
             </small>
           </button>
+          {onUse && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={"引用附件到输入框 " + item.name}
+              disabled={!!downloading}
+              onClick={() => {
+                setProblem("");
+                void api<MessageAttachment & { content: string }>(
+                  "attachments/" + item.id,
+                )
+                  .then((content) => {
+                    onUse({
+                      id: "history:" + item.id,
+                      ref: {
+                        kind: "history",
+                        attachment_id: item.id,
+                        checksum: item.checksum,
+                      },
+                      name: item.name,
+                      bytes: item.byte_size,
+                      source: "历史消息附件",
+                      preview: content.content,
+                    });
+                    setFeedback("已加入所属会话的输入框，可预览或移除后发送。");
+                  })
+                  .catch((reason) => setProblem((reason as Error).message));
+              }}
+            >
+              <CornerDownLeft size={15} />
+            </button>
+          )}
           <button
             type="button"
             className="icon-button"
@@ -66,6 +106,7 @@ export default function MessageAttachments({
         </div>
       ))}
       {problem && <span role="alert">{problem}</span>}
+      {feedback && <small role="status">{feedback}</small>}
       {selected && (
         <div className="attachment-list">
           {view.error ? (

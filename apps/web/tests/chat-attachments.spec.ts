@@ -38,7 +38,7 @@ const historical: MessageAttachment = {
   name: "历史说明.md",
   mime_type: "text/markdown",
   byte_size: 18,
-  checksum: "historical-checksum",
+  checksum: "a".repeat(64),
   scanned_at: stamp,
 };
 type SentBody = {
@@ -47,7 +47,7 @@ type SentBody = {
   client_message_id: string;
 };
 
-async function fixture(page: Page, failFirst = false) {
+async function fixture(page: Page, failFirst = false, lostResponse = false) {
   const messages: Msg[] = [
     {
       id: historical.message_id,
@@ -78,7 +78,12 @@ async function fixture(page: Page, failFirst = false) {
     const path = url.pathname;
     if (path === "/api/v1/bots") return route.fulfill({ json: [bot] });
     if (path === "/api/v1/conversations")
-      return route.fulfill({ json: [conv] });
+      return route.fulfill({
+        json: [
+          conv,
+          { ...conv, id: "other-chat", title: "另一个会话", is_default: false },
+        ],
+      });
     if (path.endsWith("/profile"))
       return route.fulfill({
         json: {
@@ -146,7 +151,9 @@ async function fixture(page: Page, failFirst = false) {
             scanned_at: stamp,
           })),
         };
-        messages.push(message);
+        if (!messages.some((m) => m.id === message.id)) messages.push(message);
+        if (lostResponse && sent.length === 1)
+          return route.abort("connectionfailed");
         return route.fulfill({ status: 201, json: message });
       }
       return route.fulfill({
@@ -234,7 +241,9 @@ test("输入框多文件选择、预览、移除后随消息提交，历史附�
   await expect(
     page.locator("#message-sent-message .message-attachment"),
   ).toHaveCount(2);
-  await expect(page.locator("#message-sent-message .author time")).toContainText("已提交");
+  await expect(
+    page.locator("#message-sent-message .author time"),
+  ).toContainText("已提交");
   await page.getByRole("button", { name: /^历史说明\.md/ }).click();
   await expect(page.locator(".attachment-list strong")).toHaveText(
     "历史资料仍可读",
@@ -279,11 +288,13 @@ test("消息提交失败保留文字附件，同一请求重试且提交期间�
   await expect(box).toHaveValue("失败后继续保留。");
   await expect(page.getByLabel("待发送附件")).toContainText("本轮资料.txt");
   await expect(page.locator("#message-sent-message")).toHaveCount(0);
-  expect(
-    await page.evaluate(() => JSON.stringify(sessionStorage)),
-  ).not.toContain("附件里的核验词");
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).toContain(
+    "附件里的核验词",
+  );
   state.hold();
-  await send.click();
+  await page
+    .getByRole("button", { name: "核验／重试原消息", exact: true })
+    .click();
   await expect(send).toBeDisabled();
   await box.press("Enter");
   await expect.poll(() => state.sent.length).toBe(2);
@@ -442,9 +453,7 @@ test("窄屏附件预览紧凑且无横向溢出", async ({ page }) => {
   await page.screenshot({ path: screenshots + "mobile.png" });
 });
 
-test("仅附件消息不发送空 content_json，移除失败消息的附件不残留原文缓存", async ({
-  page,
-}) => {
+test("仅附件消息响应未知时，后续草稿移除不会改变原请求", async ({ page }) => {
   const state = await fixture(page, true);
   await page
     .getByLabel("选择聊天附件", { exact: true })
@@ -457,16 +466,273 @@ test("仅附件消息不发送空 content_json，移除失败消息的附件不�
   await page
     .getByRole("button", { name: "移除附件 本轮资料.txt", exact: true })
     .click();
-  expect(
-    await page.evaluate(() => JSON.stringify(sessionStorage)),
-  ).not.toContain("附件里的核验词");
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).toContain(
+    "附件里的核验词",
+  );
   await page
-    .getByLabel("选择聊天附件", { exact: true })
-    .setInputFiles(textFile());
-  await expect(send).toBeEnabled();
-  await send.click();
+    .getByRole("button", { name: "核验／重试原消息", exact: true })
+    .click();
+  await expect.poll(() => state.sent.length).toBe(2);
+  expect(state.sent[1]).toEqual(state.sent[0]);
   await expect(
     page.locator("#message-sent-message .message-attachment"),
   ).toHaveCount(1);
   await expect(page.getByLabel("待发送附件")).toHaveCount(0);
+});
+
+test("稳定性：完整图文提及引用草稿跨会话和刷新恢复", async ({ page }) => {
+  await fixture(page);
+  await page
+    .locator("#message-historical-message")
+    .getByRole("button", { name: "消息操作" })
+    .click();
+  await page.getByRole("button", { name: "引用回复", exact: true }).click();
+  await page.getByRole("button", { name: "提及 Bot", exact: true }).click();
+  await page.getByRole("option").first().click();
+  await page
+    .getByRole("textbox", { name: "消息", exact: true })
+    .fill("保留这份完整草稿");
+  await page
+    .getByLabel("选择聊天附件", { exact: true })
+    .setInputFiles(textFile());
+  await page.getByLabel("选择聊天图片", { exact: true }).setInputFiles({
+    name: "草稿.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jD2kAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await page.getByRole("button", { name: "重试上传" }).click();
+  await expect(page.getByText("已上传", { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    location.hash = "/chat/other-chat";
+  });
+  await expect(
+    page.getByRole("textbox", { name: "消息", exact: true }),
+  ).toHaveValue("");
+  await page.evaluate(() => {
+    location.hash = "/chat/attachment-chat";
+  });
+  await expect(
+    page.getByRole("textbox", { name: "消息", exact: true }),
+  ).toHaveValue("保留这份完整草稿");
+  await page.reload();
+  await expect(
+    page.getByRole("textbox", { name: "消息", exact: true }),
+  ).toHaveValue("保留这份完整草稿");
+  await expect(page.locator(".mention-chip")).toHaveText("@附件验收 Bot");
+  await expect(page.locator(".composer-quote")).toContainText("请整理这份资料");
+  await expect(page.getByLabel("待发送附件")).toContainText("本轮资料.txt");
+  await expect(page.locator(".upload-preview img")).toBeVisible();
+  expect(
+    await page
+      .locator(".upload-preview img")
+      .evaluate((img: HTMLImageElement) => img.src.startsWith("blob:")),
+  ).toBeTruthy();
+  expect(
+    await page.evaluate(() => JSON.stringify(sessionStorage)),
+  ).not.toContain("data:image");
+  mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+  await page.screenshot({
+    path: "../../reports/bot-chat-stability/draft-desktop.png",
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const closeContext = page.getByRole("button", {
+    name: "关闭上下文",
+    exact: true,
+  });
+  if (await closeContext.isVisible()) await closeContext.click();
+  await page.locator(".phase-composer").scrollIntoViewIfNeeded();
+  await expect(
+    page.getByRole("textbox", { name: "消息", exact: true }),
+  ).toBeInViewport();
+  await page.screenshot({
+    path: "../../reports/bot-chat-stability/draft-mobile.png",
+  });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBeTruthy();
+});
+
+test("稳定性：响应丢失后刷新沿不可变完整请求核验且保留后续草稿", async ({
+  page,
+}) => {
+  const state = await fixture(page, false, true);
+  const box = page.getByRole("textbox", { name: "消息", exact: true });
+  await box.fill("原请求");
+  await page
+    .getByLabel("选择聊天附件", { exact: true })
+    .setInputFiles(textFile());
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("结果尚未确认");
+  await box.fill("用户后续编辑");
+  await page.reload();
+  await expect(box).toHaveValue("用户后续编辑");
+  await page
+    .getByRole("button", { name: "核验／重试原消息", exact: true })
+    .click();
+  await expect.poll(() => state.sent.length).toBe(2);
+  expect(state.sent[1]).toEqual(state.sent[0]);
+  expect(state.messages.filter((m) => m.id === "sent-message")).toHaveLength(1);
+  await expect(box).toHaveValue("用户后续编辑");
+});
+
+test("稳定性：历史附件进入输入框预览并随新消息引用", async ({ page }) => {
+  const state = await fixture(page);
+  await page.route(
+    "**/api/v1/conversations/*/attachment-references/check",
+    (route) =>
+      route.fulfill({
+        json: [
+          {
+            name: historical.name,
+            mime_type: historical.mime_type,
+            content: "历史资料仍可读",
+          },
+        ],
+      }),
+  );
+  await page
+    .getByRole("button", {
+      name: "引用附件到输入框 " + historical.name,
+      exact: true,
+    })
+    .click();
+  const tray = page.getByLabel("待发送引用附件", { exact: true });
+  await expect(tray).toContainText("历史消息附件");
+  await tray.getByText("预览", { exact: true }).click();
+  await expect(tray.locator("pre")).toContainText("历史资料仍可读");
+  await page
+    .getByRole("textbox", { name: "消息", exact: true })
+    .fill("继续核对");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect.poll(() => state.sent.length).toBe(1);
+  expect(
+    (state.sent[0].body as unknown as { attachment_refs: unknown[] })
+      .attachment_refs,
+  ).toEqual([
+    {
+      kind: "history",
+      attachment_id: historical.id,
+      checksum: historical.checksum,
+    },
+  ]);
+  await expect(tray).toHaveCount(0);
+  expect(state.messages[0].attachments).toHaveLength(1);
+});
+
+test("稳定性：跨会话卸载再挂载后，迟到回执保留后续修订且不复活待确认请求", async ({
+  page,
+}) => {
+  const state = await fixture(page);
+  state.hold();
+  const box = page.getByRole("textbox", { name: "消息", exact: true });
+  await box.fill("正在提交的原内容");
+  await page
+    .getByLabel("选择聊天附件", { exact: true })
+    .setInputFiles(textFile());
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect.poll(() => state.sent.length).toBe(1);
+  await page.evaluate(() => {
+    location.hash = "/chat/other-chat";
+  });
+  await expect(box).toHaveValue("");
+  await page.evaluate(() => {
+    location.hash = "/chat/attachment-chat";
+  });
+  await expect(box).toHaveValue("正在提交的原内容");
+  await box.fill("稍后写的新修订");
+  await box.fill("正在提交的原内容");
+  state.finish();
+  await expect(
+    page.getByRole("button", { name: "核验／重试原消息", exact: true }),
+  ).toHaveCount(0);
+  await expect(box).toHaveValue("正在提交的原内容");
+  await page.reload();
+  await expect(box).toHaveValue("正在提交的原内容");
+  await expect(
+    page.getByRole("button", { name: "核验／重试原消息", exact: true }),
+  ).toHaveCount(0);
+  expect(
+    state.messages.filter((message) => message.id === "sent-message"),
+  ).toHaveLength(1);
+  expect(state.sent).toHaveLength(1);
+});
+
+test("稳定性：恢复时接收者撤权和图片缺失明确阻止发送", async ({ page }) => {
+  await fixture(page);
+  await page.getByRole("button", { name: "提及 Bot", exact: true }).click();
+  await page.getByRole("option").first().click();
+  const box = page.getByRole("textbox", { name: "消息", exact: true });
+  await box.fill("可恢复的文字");
+  await page
+    .getByLabel("选择聊天附件", { exact: true })
+    .setInputFiles(textFile());
+  await page.getByLabel("选择聊天图片", { exact: true }).setInputFiles({
+    name: "待恢复.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jD2kAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await expect(
+    page.getByRole("button", { name: "重试上传", exact: true }),
+  ).toBeVisible();
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve) => {
+      const request = indexedDB.open("pao-draft-blobs", 1);
+      request.onsuccess = () => {
+        const tx = request.result.transaction("blobs", "readwrite");
+        tx.objectStore("blobs").clear();
+        tx.oncomplete = () => {
+          request.result.close();
+          resolve();
+        };
+      };
+    });
+  });
+  await page.route("**/api/v1/bots/mention-picker*", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.reload();
+  await expect(box).toHaveValue("可恢复的文字");
+  await expect(page.getByLabel("待发送附件")).toContainText("本轮资料.txt");
+  await expect(page.getByText(/原接收 Bot 已不可用/)).toBeVisible();
+  await expect(page.getByText(/本地图片无法恢复/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "发送消息", exact: true }),
+  ).toBeDisabled();
+  await expect(page.locator(".mention-chip")).toHaveText("@附件验收 Bot");
+});
+
+test("稳定性：旧版只有请求摘要的回执先按原 ID 核验", async ({ page }) => {
+  await fixture(page);
+  await page.evaluate(() =>
+    sessionStorage.setItem(
+      "pao-chat-draft:attachment-chat:main",
+      JSON.stringify({
+        text: "旧版文字",
+        editId: "old-revision",
+        receipt: { uuid: "old-client-id", request: "old-digest" },
+      }),
+    ),
+  );
+  await page.reload();
+  await expect(
+    page.getByText(/旧版待确认请求只保存了文字与请求 ID/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "发送消息", exact: true }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "核验旧版请求", exact: true }).click();
+  await expect(page.getByText(/原消息已确认入库/)).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      sessionStorage.getItem("pao-chat-draft:attachment-chat:main:legacy"),
+    ),
+  ).toContain("old-client-id");
 });

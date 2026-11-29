@@ -807,3 +807,188 @@ def test_text_preset_cannot_read_or_write_another_bot(client):
         )
     finally:
         desktop.close_session(config)
+
+
+def test_stability_native_workspace_regrant_and_two_sessions_overlap(
+    client, monkeypatch
+):
+    """Three real turns: two parallel Sessions, then reread a previously unread attachment line."""
+    import json
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tests.test_bwc8_recovery import post
+
+    bots = client.get("/api/v1/bots").json()
+    a = next(bot for bot in bots if bot["slug"] == "personal-assistant")
+    b = next(bot for bot in bots if bot["slug"] == "dolphin-investigator")
+    chats = [
+        post(
+            client,
+            "conversations",
+            {"bot_id": bot["id"], "title": "本轮稳定性隔离验收"},
+        )
+        for bot in (a, b)
+    ]
+    first_code, second_code, parallel_code = [
+        "CODE" + uuid4().hex[:12].upper() for _ in range(3)
+    ]
+    base = f"bots/{a['id']}/workspace"
+    binding = client.get("/api/v1/" + base).json()["binding"]
+    scope = {"project_id": None, "generation": binding["generation"]}
+    stage = post(
+        client,
+        base + "/files",
+        {
+            **scope,
+            "path": "shared/inbox/verification.txt",
+            "text": f"第一行编号={first_code}\n第二行编号={second_code}\n",
+        },
+    )
+    receipt = post(client, base + "/files/" + stage["id"] + "/commit", scope)
+    ref = {
+        "kind": "workspace",
+        "bot_id": a["id"],
+        **scope,
+        "path": receipt["path"],
+        "sha256": receipt["sha256"],
+    }
+    first = post(
+        client,
+        f"conversations/{chats[0]['id']}/messages",
+        {
+            "text": "调用 read_message_attachment，只读取所附文件第一行（offset=1, limit=1）。仅回答第一行编号，不读取第二行。",
+            "attachment_refs": [ref],
+            "client_message_id": str(uuid4()),
+        },
+    )
+    post(
+        client,
+        f"conversations/{chats[1]['id']}/messages",
+        {"text": "逐字回答：" + parallel_code},
+    )
+    jobs = [text_runtime.claim(compatible=True), text_runtime.claim(compatible=True)]
+    assert all(jobs)
+    entered = threading.Barrier(2)
+    times, calls = [], []
+    invoke, call = desktop.invoke, dsh_agent.call
+
+    def native(config, request_id, prompt, active):
+        entered.wait(timeout=15)
+        start = time.monotonic()
+        try:
+            return invoke(config, request_id, prompt, active)
+        finally:
+            times.append((start, time.monotonic(), config["session_id"]))
+
+    def observed(method, request):
+        if method in ("session/prepareAttachments", "session/prompt"):
+            calls.append((method, request.get("requestId"), request.get("sessionId")))
+        return call(method, request)
+
+    monkeypatch.setattr(desktop, "invoke", native)
+    monkeypatch.setattr(dsh_agent, "call", observed)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(text_runtime.generate, None, job) for job in jobs]
+        for future in futures:
+            future.result(timeout=150)
+    assert len(times) == 2 and len({row[2] for row in times}) == 2
+    assert max(row[0] for row in times) < min(row[1] for row in times)
+    history = [
+        client.get(f"/api/v1/conversations/{chat['id']}/messages?scope=main").json()
+        for chat in chats
+    ]
+    assert first_code in history[0][-1]["content"]["text"], history[0][-1]["content"][
+        "text"
+    ]
+    assert parallel_code in history[1][-1]["content"]["text"], history[1][-1][
+        "content"
+    ]["text"]
+    assert (
+        history[0][-1]["content"]["generation_state"]
+        == history[1][-1]["content"]["generation_state"]
+        == "completed"
+    )
+    with db.transaction() as conn:
+        first_session = ledger.current(conn, chats[0]["id"], a["id"])
+        initial_events = dsh_agent.call(
+            "session/events",
+            {
+                "address": {
+                    "kind": "session",
+                    "sessionId": first_session["runtime_session_ref"],
+                },
+                "maxMessages": 64,
+            },
+        )
+    raw_first = json.dumps(initial_events, ensure_ascii=False)
+    assert "read_message_attachment" in raw_first and first_code in raw_first
+    # The second code was only in the source file; the first bounded tool read must not expose it.
+    assert second_code not in raw_first
+    assert not (
+        Path(first_session["working_directory"]) / "input" / first["id"]
+    ).exists()
+    monkeypatch.setattr(desktop, "invoke", invoke)
+    source = first["attachments"][0]
+    second = post(
+        client,
+        f"conversations/{chats[0]['id']}/messages",
+        {
+            "text": "现在调用 read_message_attachment 读取本轮附件第二行（offset=2, limit=1），只回答第二行编号。",
+            "attachment_refs": [
+                {
+                    "kind": "history",
+                    "attachment_id": source["id"],
+                    "checksum": source["checksum"],
+                }
+            ],
+            "client_message_id": str(uuid4()),
+        },
+    )
+    job = text_runtime.claim(compatible=True)
+    assert job
+    text_runtime.generate(None, job)
+    reply = client.get(
+        f"/api/v1/conversations/{chats[0]['id']}/messages?scope=main"
+    ).json()[-1]
+    assert (
+        reply["content"]["generation_state"] == "completed"
+        and second_code in reply["content"]["text"]
+    ), reply["content"]["text"]
+    with db.transaction() as conn:
+        same = ledger.current(conn, chats[0]["id"], a["id"])
+        assert same["id"] == first_session["id"]
+        events = dsh_agent.call(
+            "session/events",
+            {
+                "address": {
+                    "kind": "session",
+                    "sessionId": same["runtime_session_ref"],
+                },
+                "maxMessages": 64,
+            },
+        )
+    assert json.dumps(events).count("read_message_attachment") >= 2
+    prepares = [row for row in calls if row[0] == "session/prepareAttachments"]
+    assert len(prepares) == 2 and prepares[0][1] != prepares[1][1]
+    assert not (Path(same["working_directory"]) / "input" / second["id"]).exists()
+    out = Path(".local/verification/chat-stability-native.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        json.dumps(
+            {
+                "real_native_turns": 3,
+                "parallel_sessions": 2,
+                "overlap_seconds": min(row[1] for row in times)
+                - max(row[0] for row in times),
+                "independent_roots": True,
+                "workspace_version_pinned": True,
+                "new_grant_for_history": True,
+                "first_read_did_not_include_second_line": True,
+                "second_read_verified": True,
+                "terminal_projections_cleaned": True,
+            },
+            indent=2,
+        )
+    )

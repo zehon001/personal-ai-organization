@@ -2,6 +2,8 @@ import { ArtifactCard, type WorkspaceArtifact } from "./WorkspaceArtifacts";
 import {
   agentStatus,
   ChatAgentContext,
+  ContextDivider,
+  ThreadContextControls,
   useChatAgent,
   type LinkedTask,
 } from "./AgentPanels";
@@ -61,9 +63,11 @@ import {
 import { href } from "./data";
 import { Pending, botDisplay, statusName, time } from "./Local";
 import useMessages from "./useMessages";
+import useMessageScroll from "./useMessageScroll";
 import RichText from "./RichText";
 import MessageAttachments from "./MessageAttachments";
 import ChatComposer from "./ChatComposer";
+import { referenceToComposer } from "./chat-drafts";
 import BotStudioModal from "./BotStudioModal";
 import "./local-chat.css";
 
@@ -73,8 +77,14 @@ function chatLink(id: string, options: Record<string, string> = {}) {
 }
 
 const agentNotices: Record<string, [string, string]> = {
-  archived: ["Agent 会话已在 DSH 归档", "发送消息可建立新的 Agent 会话，聊天记录仍可查看。"],
-  missing: ["DSH 中找不到 Agent 会话", "发送消息可建立新的 Agent 会话，聊天记录仍可查看。"],
+  archived: [
+    "Agent 会话已在 DSH 归档",
+    "发送消息可建立新的 Agent 会话，聊天记录仍可查看。",
+  ],
+  missing: [
+    "DSH 中找不到 Agent 会话",
+    "发送消息可建立新的 Agent 会话，聊天记录仍可查看。",
+  ],
   runtime_unavailable: ["DSH 暂不可用", "连接恢复后可继续聊天。"],
   provisioning: ["正在建立 Agent 会话", "你可以先编辑消息。"],
   unknown_outcome: ["Agent 执行结果待核验", "请先核对上一轮执行结果。"],
@@ -108,7 +118,7 @@ export default function LocalChat({
   detail: string;
   query: URLSearchParams;
 }) {
-  const conversations = useData<Conv[]>("conversations"),
+  const conversations = useData<Conv[]>("conversations", 4000),
     reg = useData<LocalBot[]>("bots?include_archived=true");
   const [adding, setAdding] = useState(query.has("bot")),
     [botId, setBotId] = useState(query.get("bot") ?? ""),
@@ -120,13 +130,17 @@ export default function LocalChat({
     [search, setSearch] = useState("");
   const [membersOpen, setMembersOpen] = useState(true);
   const [ctx, setCtx] = useState(() => window.innerWidth > 1100);
-  const [preview, setPreview] = useState<Record<string, string>>({});
   const member = query.get("member");
   const members = reg.data?.filter((b) => b.lifecycle !== "archived") ?? [];
   const sortedConversations = [...(conversations.data ?? [])].sort(
     (a, b) =>
       Number(a.status === "archived") - Number(b.status === "archived") ||
-      Number(!!preview[b.id]) - Number(!!preview[a.id]),
+      Date.parse(
+        b.last_activity_at ?? b.updated_at ?? b.created_at ?? "1970-01-01",
+      ) -
+        Date.parse(
+          a.last_activity_at ?? a.updated_at ?? a.created_at ?? "1970-01-01",
+        ),
   );
   const memberConversation = sortedConversations.find(
     (c) => c.bot_id === member && c.is_default && c.status === "open",
@@ -134,14 +148,33 @@ export default function LocalChat({
   const selected =
     conversations.data?.find((c) => c.id === detail) ??
     (!detail && member
-      ? memberConversation ?? sortedConversations.find((c) => c.bot_id === member)
+      ? (memberConversation ??
+        sortedConversations.find((c) => c.bot_id === member))
       : !detail
-        ? sortedConversations.find((c) => members.some((b) => b.id === c.bot_id))
+        ? sortedConversations.find((c) =>
+            members.some((b) => b.id === c.bot_id),
+          )
         : undefined);
   const bot = reg.data?.find((b) => b.id === (selected?.bot_id ?? member));
-  const agent = useChatAgent(adding ? undefined : selected, conversations.refresh);
-  const awaitingProvision = selected?.agent_state === "provisioning" && agent.data === null;
+  const agent = useChatAgent(
+    adding ? undefined : selected,
+    conversations.refresh,
+  );
+  const awaitingProvision =
+    selected?.agent_state === "provisioning" && agent.data === null;
   const refreshConversations = conversations.refresh;
+  useEffect(() => {
+    let timer: number | undefined;
+    const update = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refreshConversations, 100);
+    };
+    window.addEventListener("pao-chat-activity", update);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pao-chat-activity", update);
+    };
+  }, [refreshConversations]);
   useEffect(() => {
     if (!awaitingProvision) return;
     const timer = window.setInterval(() => {
@@ -207,16 +240,16 @@ export default function LocalChat({
   };
   const term = search.trim().toLocaleLowerCase();
   const matches = (value: string) => value.toLocaleLowerCase().includes(term);
-  const matchingBots = members.filter((b) => matches(b.display_name + " " + b.slug));
+  const matchingBots = members.filter((b) =>
+    matches(b.display_name + " " + b.slug),
+  );
   const matchingConversations = sortedConversations.filter(
     (c) =>
       members.some((b) => b.id === c.bot_id) &&
       matches(
-        [
-          c.title,
-          c.project_id ?? organizationScopeName,
-          preview[c.id] ?? c.latest_message,
-        ].join(" "),
+        [c.title, c.project_id ?? organizationScopeName, c.latest_message].join(
+          " ",
+        ),
       ),
   );
   function refreshChat() {
@@ -233,7 +266,13 @@ export default function LocalChat({
   }
   async function create(e: FormEvent) {
     e.preventDefault();
-    if (!formBot || !formProfile.data || (project && !selectedProject) || !title.trim() || saving)
+    if (
+      !formBot ||
+      !formProfile.data ||
+      (project && !selectedProject) ||
+      !title.trim() ||
+      saving
+    )
       return;
     setSaving(true);
     setProblem("");
@@ -481,8 +520,7 @@ export default function LocalChat({
                         <strong>{c.title}</strong>
                         <small>
                           {c.status === "archived" && "已归档 · "}
-                          {preview[c.id] ||
-                            c.latest_message ||
+                          {c.latest_message ||
                             c.project_id ||
                             organizationScopeName}
                         </small>
@@ -507,12 +545,7 @@ export default function LocalChat({
               reg={reg.data}
               refresh={refreshChat}
               newConversation={() => newConversation(bot.id)}
-              sent={(message) =>
-                setPreview((previous) => ({
-                  ...previous,
-                  [selected.id]: message.content.text || message.attachments?.[0]?.name || "图片消息",
-                }))
-              }
+              sent={() => conversations.refresh()}
             />
           ) : (
             <section className="chat-no-session">
@@ -555,7 +588,9 @@ export default function LocalChat({
               <h3>{botName}</h3>
               <RichText text={profileRoleDescription(part, bot.description)} />
               <dl>
-                <Info label="会话范围">{selected.project_id ?? organizationScopeName}</Info>
+                <Info label="会话范围">
+                  {selected.project_id ?? organizationScopeName}
+                </Info>
                 <Info label="Profile 版本">
                   {pinned.data ? "v" + pinned.data.version_number : "—"}
                 </Info>
@@ -842,7 +877,8 @@ function MessageQuote({
     target ? "" : "conversations/" + conversationId + "/messages/" + id,
   );
   const original = target ?? source.data;
-  const preview = original?.content.text || original?.attachments?.[0]?.name || "图片消息";
+  const preview =
+    original?.content.text || original?.attachments?.[0]?.name || "图片消息";
   return (
     <button
       type="button"
@@ -900,6 +936,16 @@ function MessagesWorkspace({
   const messageId = query.get("message") ?? "";
   const replies = useMessages(conv.id, topicId);
   const topic = replies.topic;
+  const boundaries = useData<import("./core-client").ContextBoundary[]>(
+    `conversations/${conv.id}/context-boundaries`,
+    4000,
+  );
+  const threadBoundaries = useData<import("./core-client").ContextBoundary[]>(
+    topicId
+      ? `conversations/${conv.id}/context-boundaries?thread_id=${topicId}`
+      : "",
+    4000,
+  );
   const health = useData<{ connected: boolean }>(
     topicId && (conv.agent_state || conv.dsh_session_id || topic?.agent_session)
       ? "runtime/dsh/health"
@@ -956,7 +1002,9 @@ function MessagesWorkspace({
     archivedConversation || ["retired", "archived"].includes(bot.lifecycle);
   const fileBase = "bots/" + bot.id + "/workspace";
   const artifacts = useData<WorkspaceArtifact[]>(
-    fileBase + "/artifacts?" + workspaceScopeQuery(conv.project_id) +
+    fileBase +
+      "/artifacts?" +
+      workspaceScopeQuery(conv.project_id) +
       "&conversation_id=" +
       conv.id,
     4000,
@@ -974,6 +1022,59 @@ function MessagesWorkspace({
     [...(main ?? []), ...(discussion ?? [])].map((m) => [m.id, m]),
   );
   if (topic) map.set(topic.root_message_id, topic.root);
+  const mainReading = useMessageScroll(
+    log,
+    main,
+    mainScroll,
+    conv.id,
+    !topicId,
+    messages.loadEarlier,
+    messages.hasEarlier,
+  );
+  const threadReading = useMessageScroll(
+    replyLog,
+    discussion,
+    replyScroll,
+    topicId,
+    !!topicId,
+    replies.loadEarlier,
+    replies.hasEarlier,
+  );
+  const ensureMain = messages.ensure,
+    ensureThread = replies.ensure;
+  const mainReady = !!main,
+    branchReady = !!discussion;
+  const captureMain = mainReading.capture;
+  useEffect(() => {
+    if (!messageId || !mainReady || (topicId && !branchReady)) return;
+    void (async () => {
+      try {
+        const target = await api<Msg>(
+          `conversations/${conv.id}/messages/${messageId}`,
+        );
+        if (target.thread_id) {
+          if (target.thread_id === topicId) await ensureThread(messageId);
+          else
+            location.hash = href(
+              chatLink(conv.id, {
+                thread: target.thread_id,
+                message: messageId,
+              }),
+            );
+        } else await ensureMain(messageId);
+      } catch (reason) {
+        setProblem((reason as Error).message);
+      }
+    })();
+  }, [
+    conv.id,
+    ensureMain,
+    ensureThread,
+    messageId,
+    topicId,
+    mainReady,
+    branchReady,
+  ]);
   const mainCount = main?.length,
     threadCount = discussion?.length;
   useLayoutEffect(() => {
@@ -990,6 +1091,9 @@ function MessagesWorkspace({
       const position = opening.current;
       opening.current = null;
       scroller.scrollTop = position.top;
+      mainScroll.current.follow =
+        scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 70;
+      captureMain();
       window.scrollTo(0, position.pageTop);
       document
         .getElementById("thread-open-" + position.thread)
@@ -1001,7 +1105,7 @@ function MessagesWorkspace({
       scroller.scrollTop = scroller.scrollHeight;
       mainScroll.current.loaded = true;
     }
-  }, [mainCount, topicId]);
+  }, [mainCount, topicId, captureMain]);
   useLayoutEffect(() => {
     if (replyScroll.current.id !== topicId)
       replyScroll.current = { id: topicId, follow: true, loaded: false };
@@ -1065,6 +1169,8 @@ function MessagesWorkspace({
     messages.refresh();
     replies.refresh();
     agent.refresh();
+    boundaries.refresh();
+    threadBoundaries.refresh();
   }
   function go(target: Msg) {
     const existing = document.getElementById("message-" + target.id);
@@ -1172,7 +1278,8 @@ function MessagesWorkspace({
         <div className="author">
           <span>{authorName(m)}</span>
           <time dateTime={m.created_at}>
-            {m.delivery_status === "sent" && (m.attachments?.length ? "已提交 · " : "已发送 · ")}
+            {m.delivery_status === "sent" &&
+              (m.attachments?.length ? "已提交 · " : "已发送 · ")}
             {time(m.created_at)}
           </time>
         </div>
@@ -1215,7 +1322,19 @@ function MessagesWorkspace({
           ),
         )}
         {!!m.attachments?.length && (
-          <MessageAttachments attachments={m.attachments} />
+          <MessageAttachments
+            attachments={m.attachments}
+            onUse={
+              archive
+                ? undefined
+                : (reference) =>
+                    referenceToComposer(
+                      conv.id,
+                      m.thread_id ?? undefined,
+                      reference,
+                    )
+            }
+          />
         )}
         {(invocation || state) && (
           <div className="model-state">
@@ -1461,7 +1580,8 @@ function MessagesWorkspace({
               {archivedConversation && <Tag>已归档</Tag>}
             </div>
             <small title={bot.description}>
-              {conv.title} · {conv.project_id ?? organizationScopeName} · {statusName(bot.lifecycle)}
+              {conv.title} · {conv.project_id ?? organizationScopeName} ·{" "}
+              {statusName(bot.lifecycle)}
               {bot.description && " · " + bot.description}
             </small>
           </div>
@@ -1489,34 +1609,62 @@ function MessagesWorkspace({
           role="log"
           aria-label="会话消息"
           onScroll={(event) => {
-            const { scrollTop, scrollHeight, clientHeight } =
-              event.currentTarget;
-            if (clientHeight)
-              mainScroll.current = {
-                top: scrollTop,
-                follow: scrollHeight - clientHeight - scrollTop < 70,
-                loaded: true,
-              };
+            mainReading.onScroll();
+            mainScroll.current.top = event.currentTarget.scrollTop;
           }}
         >
-          {main ? (
-            main.length ? (
-              main.map((m) => tile(m))
+          <div className="message-flow">
+            {messages.hasEarlier && (
+              <button
+                className="load-earlier"
+                disabled={messages.loadingEarlier}
+                onClick={() => void messages.loadEarlier()}
+              >
+                {messages.loadingEarlier ? "正在加载历史…" : "加载更早消息"}
+              </button>
+            )}
+            {main ? (
+              main.length ? (
+                main.map((m, i) => (
+                  <div className="message-chunk" key={m.id}>
+                    {boundaries.data
+                      ?.filter(
+                        (b) =>
+                          b.start_sequence > (main[i - 1]?.sequence ?? 0) &&
+                          b.start_sequence <= m.sequence,
+                      )
+                      .map((b) => (
+                        <ContextDivider key={b.id} boundary={b} />
+                      ))}
+                    {tile(m)}
+                  </div>
+                ))
+              ) : (
+                <State
+                  kind="empty"
+                  title="会话已建立"
+                  body={
+                    archivedConversation
+                      ? "此会话没有消息。"
+                      : "发送第一条消息开始交流。"
+                  }
+                />
+              )
             ) : (
-              <State
-                kind="empty"
-                title="会话已建立"
-                body={
-                  archivedConversation
-                    ? "此会话没有消息。"
-                    : "发送第一条消息开始交流。"
-                }
-              />
-            )
-          ) : (
-            <Pending error={messages.error} retry={messages.refresh} />
-          )}
+              <Pending error={messages.error} retry={messages.refresh} />
+            )}
+            {boundaries.data
+              ?.filter((b) => b.start_sequence > (main?.at(-1)?.sequence ?? 0))
+              .map((b) => (
+                <ContextDivider key={b.id} boundary={b} />
+              ))}
+          </div>
         </div>
+        {mainReading.away && !topicId && (
+          <button className="chat-jump-bottom" onClick={mainReading.bottom}>
+            {mainReading.hasNew ? "有新回复 · 回到底部" : "回到底部"}
+          </button>
+        )}
         {(problem || agent.failure) && !topicId && (
           <p className="notice" role="alert">
             {problem || agent.failure}
@@ -1534,7 +1682,9 @@ function MessagesWorkspace({
             <AgentNotice
               state={agent.state}
               action={
-                (agent.recoverable || agent.state === "needs_reset" || agent.state === "unknown_outcome") && (
+                (agent.recoverable ||
+                  agent.state === "needs_reset" ||
+                  agent.state === "unknown_outcome") && (
                   <button
                     className="button"
                     type="button"
@@ -1561,7 +1711,11 @@ function MessagesWorkspace({
               quote={quote}
               clearQuote={() => setQuote(undefined)}
               connected={messages.connected}
-              blocked={!messages.data || agent.state === "unknown_outcome" || agent.state === "needs_reset"}
+              blocked={
+                !messages.data ||
+                agent.state === "unknown_outcome" ||
+                agent.state === "needs_reset"
+              }
               sent={(m) => {
                 mainScroll.current.follow = true;
                 messages.refresh();
@@ -1628,11 +1782,8 @@ function MessagesWorkspace({
                 {bot.lifecycle === "paused" && (
                   <Tag tone="amber">Bot 已暂停</Tag>
                 )}
-                {(!threadState || !agentNotices[threadState]) && <Tag>{sessionLabel}</Tag>}
-                {topic.agent_session?.runtime_session_ref && (
-                  <code title={topic.agent_session.runtime_session_ref}>
-                    {topic.agent_session.runtime_session_ref.slice(-12)}
-                  </code>
+                {(!threadState || !agentNotices[threadState]) && (
+                  <Tag>{sessionLabel}</Tag>
                 )}
               </div>
             </div>
@@ -1641,24 +1792,66 @@ function MessagesWorkspace({
               role="log"
               aria-label="Thread 回复"
               ref={replyLog}
-              onScroll={(event) => {
-                const { scrollTop, scrollHeight, clientHeight } =
-                  event.currentTarget;
-                if (clientHeight)
-                  replyScroll.current.follow =
-                    scrollHeight - clientHeight - scrollTop < 70;
-              }}
+              onScroll={threadReading.onScroll}
             >
-              {discussion?.length ? (
-                discussion.map((m) => tile(m, "thread"))
-              ) : (
-                <State
-                  kind="empty"
-                  title="还没有 Thread 回复"
-                  body="在下方发送消息，开始讨论。"
-                />
-              )}
+              <div className="message-flow">
+                {replies.hasEarlier && (
+                  <button
+                    className="load-earlier"
+                    disabled={replies.loadingEarlier}
+                    onClick={() => void replies.loadEarlier()}
+                  >
+                    {replies.loadingEarlier ? "正在加载历史…" : "加载更早消息"}
+                  </button>
+                )}
+                {discussion?.length ? (
+                  discussion.map((m, i) => (
+                    <div className="message-chunk" key={m.id}>
+                      {threadBoundaries.data
+                        ?.filter(
+                          (b) =>
+                            b.start_sequence >
+                              (discussion[i - 1]?.sequence ?? 0) &&
+                            b.start_sequence <= m.sequence,
+                        )
+                        .map((b) => (
+                          <ContextDivider key={b.id} boundary={b} />
+                        ))}
+                      {tile(m, "thread")}
+                    </div>
+                  ))
+                ) : (
+                  <State
+                    kind="empty"
+                    title="还没有 Thread 回复"
+                    body="在下方发送消息，开始讨论。"
+                  />
+                )}
+                {threadBoundaries.data
+                  ?.filter(
+                    (b) =>
+                      b.start_sequence > (discussion?.at(-1)?.sequence ?? 0),
+                  )
+                  .map((b) => (
+                    <ContextDivider key={b.id} boundary={b} />
+                  ))}
+              </div>
             </div>
+            {threadReading.away && (
+              <button
+                className="chat-jump-bottom"
+                onClick={threadReading.bottom}
+              >
+                {threadReading.hasNew ? "有新回复 · 回到底部" : "回到底部"}
+              </button>
+            )}
+            {!archivedConversation && (
+              <ThreadContextControls
+                topic={topic}
+                members={reg}
+                changed={refreshMessages}
+              />
+            )}
             {(problem ||
               replies.error ||
               topic.agent_session?.failure_summary) && (
@@ -1674,11 +1867,17 @@ function MessagesWorkspace({
             {!archivedConversation && (
               <AgentNotice
                 state={threadState}
-                action={threadState === "unknown_outcome" && (
-                  <button className="button" type="button" onClick={refreshMessages}>
-                    核对结果
-                  </button>
-                )}
+                action={
+                  threadState === "unknown_outcome" && (
+                    <button
+                      className="button"
+                      type="button"
+                      onClick={refreshMessages}
+                    >
+                      核对结果
+                    </button>
+                  )
+                }
               />
             )}
           </>

@@ -1,5 +1,7 @@
 # 实施决策
 
+**D38 · 聊天与文件草稿、原请求恢复及连续使用** 本浏览器草稿元数据按会话/分支或 Bot/范围/Session/代次/路径隔离，Blob 使用 IndexedDB，不把图片 Base64 写入 sessionStorage。已提交请求与后续草稿分离，原 UUID、完整 body、文件操作键和 stage 保留到确认；异步回执只清理匹配修订。Thread 重置只针对指定 Bot/原 Session，采用当前发布版本；unknown_outcome 先核验原请求，不能重置绕过。上下文分界取持久创建事件的 sequence 和 Profile 版本。暂停的 finish_running 仅允许持当前运行租约的固定策略轮次完成，当前 ACL 继续有效。Worker 使用可配置小执行池与交替领取，原 Session 独占、配额和 Task Worker 保留。历史/Workspace 附件通过新消息的来源引用重新校验、投影和授予局部读取；Workspace 固定代次/SHA，不改原消息，不追加长期资产。日常迁移核验分别检查封存源/回执与活跃树/版本历史。主线与 Thread 首次读取最近页，旧引用按需补页，滚动按可见消息锚点保位。[本轮验收](../../reports/bot-chat-stability/acceptance.md)
+
 **D37 · 日常成员候选由服务端过滤** `GET /bots` 默认排除 archived，历史身份解析显式使用 `include_archived=true` 或按 ID 查询；项目候选 `sharing/membership-options` 同样排除 archived，同时保持 Owner/Project ACL。此决策更新 D36 中完整名单的默认读取约定，不删除旧数据或授权历史。Assets、成长和自动化复用公共读取 Hook，在路径/修订变化及窗口恢复焦点或可见时重读；失效的已选成员不能作为新操作目标。自动化目标和成员预算从实际可选 Bot 推导，不继续显示已归档角色的固定标签。[回归与实测](../../reports/bot-directory/acceptance.md)
 
 **D36 · 归档成员退出日常目录** Owner 清理额外 Bot 时使用既有生命周期归档，不绕过不可变历史约束做物理清空。聊天成员、最近会话、组织目录、总览和复制来源过滤 archived，默认聊天优先选择未归档成员；完整注册表用于解析历史作者和直达详情，既有 API 契约保持不变。本次开发库保留四名指定成员，其余 23 名归档，备份与核对见 [清理记录](../../reports/bot-cleanup/acceptance.md)。

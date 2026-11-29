@@ -60,6 +60,7 @@ import { ProfileCardsEditor } from "./ProfileCardsEditor";
 import { formatTextCards, parseTextCards } from "./studio-text";
 import { StudioSelect, type StudioOption } from "./StudioSelect";
 import { BindingsPanel, SessionsPanel } from "./AgentPanels";
+import { readSaved, savedKeys } from "./draft-storage";
 import { WorkspacePanel } from "./WorkspacePanel";
 import "./bot-studio.css";
 
@@ -550,6 +551,20 @@ function StudioEditor({
   }
   const readOnly =
     life === "archived" || life === "retired" || query.has("view") || !!view;
+  const [fileDirty, setFileDirty] = useState(false);
+  useEffect(() => {
+    const check = () =>
+      setFileDirty(
+        savedKeys(`pao-workspace-draft:bots/${bot.id}/workspace:`).some(
+          (key) =>
+            !key.endsWith(":operation") ||
+            readSaved<{ state: string }>(key)?.state !== "complete",
+        ),
+      );
+    check();
+    window.addEventListener("pao-drafts-changed", check);
+    return () => window.removeEventListener("pao-drafts-changed", check);
+  }, [bot.id]);
   const dirty = !!cardError || !equals(value, saved.profile);
   const selected = sections[index];
   const profileCardsSection =
@@ -648,9 +663,15 @@ function StudioEditor({
   }
 
   useEffect(() => {
-    if (!dirty && !busy) return;
+    if (!dirty && !fileDirty && !busy) return;
     guard.current = () =>
-      !busy && (!dirty || window.confirm("当前有未保存的修改，离开工作台？"));
+      !busy &&
+      ((!dirty && !fileDirty) ||
+        window.confirm(
+          fileDirty
+            ? "有未提交的文件草稿或待确认操作，已在本浏览器保留。关闭工作台？"
+            : "当前有未保存的修改，离开工作台？",
+        ));
     const unload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
@@ -660,7 +681,7 @@ function StudioEditor({
       guard.current = null;
       window.removeEventListener("beforeunload", unload);
     };
-  }, [guard, dirty, busy]);
+  }, [guard, dirty, fileDirty, busy]);
 
   useEffect(() => {
     subnav.current
@@ -2030,9 +2051,7 @@ export function NewBot({ query }: { query: URLSearchParams }) {
             <>
               <h2>{name}</h2>
               <p>{slug}</p>
-              <p>
-                发布后可直接聊天。模型和项目授权可在 Studio 配置。
-              </p>
+              <p>发布后可直接聊天。模型和项目授权可在 Studio 配置。</p>
             </>
           )}
           {problem && (

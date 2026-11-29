@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID, uuid4, uuid5
 
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import AliasChoices, AliasPath, BaseModel, Field
 
@@ -28,6 +29,7 @@ class SessionView(BaseModel):
     bot_id: UUID
     project_id: str | None
     kind: str
+    scope_key: str = "main"
     conversation_id: UUID | None
     task_run_id: UUID | None
     runtime_adapter: str
@@ -132,7 +134,7 @@ def event(conn, ident, kind, invocation=None, **summary):
     conn.execute(
         """INSERT INTO agent_runtime_events(agent_session_id,sequence,invocation_id,event_type,summary)
                     VALUES(%s,%s,%s,%s,%s)""",
-        (ident, seq, invocation, kind, Jsonb(summary)),
+        (ident, seq, invocation, kind, Jsonb(jsonable_encoder(summary))),
     )
     if invocation:
         conn.execute(
@@ -231,6 +233,7 @@ def allocate(
     context_id=None,
     runtime_binding_id=None,
     archive=False,
+    context_start_sequence=None,
 ):
     kind, parent = ("chat", chat_id) if chat_id else ("task", run_id)
     if bool(chat_id) == bool(run_id):
@@ -321,7 +324,32 @@ def allocate(
             Jsonb(config),
         ),
     ).fetchone()
-    event(conn, ident, "session.created")
+    previous = (
+        conn.execute(
+            """SELECT id,status,failure_code FROM agent_sessions WHERE conversation_id=%s
+        AND bot_id=%s AND scope_key=%s AND id<>%s ORDER BY created_at DESC LIMIT 1""",
+            (chat_id, bot["id"], key, ident),
+        ).fetchone()
+        if chat_id
+        else None
+    )
+    if chat_id and context_start_sequence is None:
+        context_start_sequence = conn.execute(
+            "SELECT coalesce(max(sequence),0)+1 n FROM messages WHERE conversation_id=%s",
+            (chat_id,),
+        ).fetchone()["n"]
+    event(
+        conn,
+        ident,
+        "session.created",
+        context_start_sequence=context_start_sequence,
+        profile_version_id=version["id"],
+        profile_version_number=version["version_number"],
+        previous_session_id=previous["id"] if previous else None,
+        reason=(previous["failure_code"] or previous["status"])
+        if previous
+        else "initial",
+    )
     return result
 
 
@@ -681,7 +709,15 @@ def acquire(conn, item):
         "SELECT count(*) AS total,count(*) FILTER(WHERE bot_id=%s) AS bot FROM agent_sessions WHERE owner_id=%s AND lease_id IS NOT NULL",
         (row["bot_id"], db.OWNER),
     ).fetchone()
-    if active["bot"] >= MAX_BOT_RUNNING or active["total"] >= MAX_OWNER_RUNNING:
+    previews = conn.execute(
+        """SELECT count(*) total,count(*) FILTER(WHERE p.bot_id=%s) bot
+          FROM profile_sandbox_tests p WHERE p.status='running'""",
+        (row["bot_id"],),
+    ).fetchone()
+    if (
+        active["bot"] + previews["bot"] >= MAX_BOT_RUNNING
+        or active["total"] + previews["total"] >= MAX_OWNER_RUNNING
+    ):
         return False
     if not conn.execute(
         "UPDATE agent_invocations SET status='running',started_at=now() WHERE id=%s AND status='queued' RETURNING id",
@@ -742,7 +778,7 @@ def finish(conn, item, status, *, tokens=0, code=None, reconciled=False):
             summary = (
                 "运行结果待核验，禁止重放"
                 if thread
-                else "运行结果待核验，请重置上下文以开启新会话"
+                else "运行结果待核验，禁止重放，请核验原请求"
             )
         elif status == "failed" and code == "scope-changed":
             state, summary = "needs_reset", "原 Agent 会话需要恢复工作区或权限"
@@ -776,12 +812,15 @@ def close(conn, row):
         return row
     if (
         row["lease_id"]
+        or row["status"] == "unknown_outcome"
         or conn.execute(
-            "SELECT 1 FROM agent_invocations WHERE agent_session_id=%s AND status='queued' LIMIT 1",
+            "SELECT 1 FROM agent_invocations WHERE agent_session_id=%s AND status IN ('queued','running','unknown_outcome') LIMIT 1",
             (row["id"],),
         ).fetchone()
     ):
-        raise HTTPException(409, "该会话仍有排队或运行中的调用")
+        raise HTTPException(
+            409, "该会话仍有排队、运行或结果待核验的调用，请先核验原请求"
+        )
     if row["failure_code"] in dsh_agent.SESSION_UNAVAILABLE:
         return retire_external(conn, row, row["failure_code"])
     if row["native_workspace_id"]:
@@ -802,10 +841,26 @@ def close(conn, row):
     return session(conn, row["id"])
 
 
-def runnable(conn, row):
+def runnable(conn, row, *, invocation=None):
     if row["status"] == "needs_reset":
         raise HTTPException(409, "原会话目录或权限已变化，请显式重置上下文")
-    bot = core.active_bot(conn, row["bot_id"], row["project_id"])
+    bot = core.authorized_bot(conn, row["bot_id"], row["project_id"])
+    pinned = bot_studio.profile_for(
+        bot, bot_studio.lookup_version(conn, bot, row["profile_version_id"])
+    )
+    continuing = (
+        invocation
+        and invocation["agent_session_id"] == row["id"]
+        and invocation["status"] == "running"
+        and row["lease_id"] == invocation["id"]
+    )
+    finishing_paused = (
+        bot["lifecycle"] == "paused"
+        and continuing
+        and pinned.behavior.interruption_policy == "finish_running"
+    )
+    if bot["lifecycle"] != "active" and not (finishing_paused):
+        raise HTTPException(409, "成员目前不接收新工作或已要求中断")
     profile = bot_studio.profile_for(bot, bot_studio.current(conn, bot))
     if (
         row["project_id"] is not None
@@ -813,7 +868,10 @@ def runnable(conn, row):
     ):
         raise HTTPException(403, "项目授权已变更")
     binding = work.binding(conn, row["bot_id"])
-    if not binding or binding["status"] != "ready":
+    if not binding or not (
+        binding["status"] == "ready"
+        or (finishing_paused and binding["status"] == "suspended")
+    ):
         raise HTTPException(409, "工作区不可用")
     launch_config(row)
     snap = row["context_snapshot"]
@@ -870,28 +928,27 @@ def recover(row, item):
             return "failed", error.detail, error.output_tokens
     except (ValueError, KeyError, TypeError):
         pass
-    detail = (
-        "原生请求的最终结果待核验，禁止重放。"
-        if row["scope_key"].startswith("thread:")
-        else "原生请求的最终结果待核验，可重置上下文开始新会话。"
-    )
+    detail = "原生请求的最终结果待核验，禁止重放。"
     return "unknown_outcome", detail, 0
 
 
-def chat_anchor(conn, chat, bot, version, profile, *, reset=False):
+def chat_anchor(conn, chat, bot, version, profile, *, reset=False, key="main"):
     from . import bot_workspaces
 
-    previous = current(conn, chat["id"], bot["id"])
+    previous = current(conn, chat["id"], bot["id"], key)
     if previous:
         if not reset:
             previous = reconcile(conn, previous)
             if not previous["closed_at"]:
                 if previous["native_workspace_id"]:
                     return previous
-                return sync_chat(conn, chat, provision(conn, previous))
+                provisioned = provision(conn, previous)
+                return (
+                    sync_chat(conn, chat, provisioned) if key == "main" else provisioned
+                )
         else:
             close(conn, session(conn, previous["id"], lock=True))
-    elif chat["agent_state"] is None and not reset:
+    elif key == "main" and chat["agent_state"] is None and not reset:
         raise HTTPException(409, "历史会话保留在原工作区，请显式重置 Agent 上下文")
     published = bot_studio.profile_for(bot, bot_studio.current(conn, bot))
     config = dsh_agent.session_configuration(
@@ -918,9 +975,15 @@ def chat_anchor(conn, chat, bot, version, profile, *, reset=False):
         title=policy["session_title"]
         or dsh_agent.session_title(profile, chat["title"]),
         chat_id=chat["id"],
-        archive=policy["archive_after_run"],
+        key=key,
+        archive=key == "main" and policy["archive_after_run"],
     )
-    return sync_chat(conn, chat, provision(conn, row))
+    row = provision(conn, row)
+    if reset and (not row["native_workspace_id"] or row["status"] != "ready"):
+        raise HTTPException(
+            503, row["failure_summary"] or "新上下文未建立，原会话映射已保留"
+        )
+    return sync_chat(conn, chat, row) if key == "main" else row
 
 
 def observe_chat(conn, chat):
@@ -974,7 +1037,7 @@ def for_message(conn, chat, user, bot, version, profile, route, attempt):
     if row and row["closed_at"]:
         row = None
     if row and not topic and row["status"] in ("unknown_outcome", "needs_reset"):
-        raise HTTPException(409, "原生结果待核验，请重置 Agent 上下文")
+        raise HTTPException(409, "原生结果待核验，请先核验原请求，禁止重放")
     if row and row["status"] == "unknown_outcome":
         raise HTTPException(409, "原生结果待核验，禁止重放")
     if row and row["status"] == "needs_reset":
@@ -1024,6 +1087,7 @@ def for_message(conn, chat, user, bot, version, profile, route, attempt):
             chat_id=chat["id"],
             key=key,
             archive=not topic and policy["archive_after_run"],
+            context_start_sequence=user["sequence"],
         )
     if not row["native_workspace_id"]:
         row = provision(conn, row)

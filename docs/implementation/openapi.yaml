@@ -4857,6 +4857,31 @@ paths:
           type: string
           default: all
           title: Scope
+      - name: before
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            exclusiveMinimum: 0
+          - type: 'null'
+          title: Before
+      - name: latest
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Latest
+      - name: client_message_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Client Message Id
       responses:
         '200':
           description: Successful Response
@@ -4975,6 +5000,59 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Message'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/conversations/{chat_id}/attachment-references/check:
+    post:
+      summary: Check Attachment References
+      operationId: check_attachment_references_api_v1_conversations__chat_id__attachment_references_check_post
+      parameters:
+      - name: chat_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Chat Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttachmentReferenceCheck'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttachmentInput'
+                title: Response Check Attachment References Api V1 Conversations  Chat Id  Attachment References
+                  Check Post
         '403':
           description: 本机或项目访问限制
           content:
@@ -5138,6 +5216,22 @@ paths:
             format: uuid
           - type: 'null'
           title: Conversation Id
+      - name: before
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            exclusiveMinimum: 0
+          - type: 'null'
+          title: Before
+      - name: latest
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Latest
       responses:
         '200':
           description: Successful Response
@@ -5145,6 +5239,118 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ThreadDetail'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/threads/{thread_id}/reset-agent-context:
+    post:
+      summary: Reset Thread Session
+      operationId: reset_thread_session_api_v1_threads__thread_id__reset_agent_context_post
+      parameters:
+      - name: thread_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Thread Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ThreadReset'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/conversations/{chat_id}/context-boundaries:
+    get:
+      summary: Context Boundaries
+      operationId: context_boundaries_api_v1_conversations__chat_id__context_boundaries_get
+      parameters:
+      - name: chat_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Chat Id
+      - name: thread_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Thread Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ContextBoundary'
+                title: Response Context Boundaries Api V1 Conversations  Chat Id  Context Boundaries Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -5233,6 +5439,15 @@ paths:
           type: string
           format: uuid
           title: Attachment Id
+      - name: conversation_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Conversation Id
       responses:
         '200':
           description: 已授权的图片字节
@@ -5249,6 +5464,56 @@ paths:
               schema:
                 type: string
                 format: binary
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/attachments/images/{attachment_id}/availability:
+    get:
+      summary: Draft Image
+      operationId: draft_image_api_v1_attachments_images__attachment_id__availability_get
+      parameters:
+      - name: attachment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Attachment Id
+      - name: conversation_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Conversation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageUpload'
         '403':
           description: 本机或项目访问限制
           content:
@@ -10433,6 +10698,39 @@ components:
       - mime_type
       - content
       title: AttachmentInput
+    AttachmentReferenceCheck:
+      properties:
+        references:
+          items:
+            oneOf:
+            - $ref: '#/components/schemas/HistoricalAttachmentRef'
+            - $ref: '#/components/schemas/WorkspaceAttachmentRef'
+            discriminator:
+              propertyName: kind
+              mapping:
+                history: '#/components/schemas/HistoricalAttachmentRef'
+                workspace: '#/components/schemas/WorkspaceAttachmentRef'
+          type: array
+          maxItems: 10
+          title: References
+        bot_ids:
+          items:
+            type: string
+            format: uuid
+          type: array
+          maxItems: 3
+          title: Bot Ids
+        thread_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Thread Id
+      additionalProperties: false
+      type: object
+      required:
+      - references
+      title: AttachmentReferenceCheck
     AudienceInput:
       properties:
         name:
@@ -11389,6 +11687,46 @@ components:
       additionalProperties: false
       type: object
       title: Context
+    ContextBoundary:
+      properties:
+        id:
+          type: string
+          title: Id
+        start_sequence:
+          type: integer
+          title: Start Sequence
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        bot_name:
+          type: string
+          title: Bot Name
+        profile_version_id:
+          type: string
+          format: uuid
+          title: Profile Version Id
+        profile_version_number:
+          type: integer
+          title: Profile Version Number
+        reason:
+          type: string
+          title: Reason
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - start_sequence
+      - bot_id
+      - bot_name
+      - profile_version_id
+      - profile_version_number
+      - reason
+      - created_at
+      title: ContextBoundary
     Conversation:
       properties:
         id:
@@ -11429,6 +11767,12 @@ components:
           - type: string
           - type: 'null'
           title: Latest Message
+        last_activity_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Last Activity At
         agent_state:
           anyOf:
           - type: string
@@ -12800,6 +13144,27 @@ components:
       - verified
       - created_at
       title: HistoricalArtifact
+    HistoricalAttachmentRef:
+      properties:
+        kind:
+          type: string
+          const: history
+          title: Kind
+        attachment_id:
+          type: string
+          format: uuid
+          title: Attachment Id
+        checksum:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          title: Checksum
+      additionalProperties: false
+      type: object
+      required:
+      - kind
+      - attachment_id
+      - checksum
+      title: HistoricalAttachmentRef
     ImageBlock:
       properties:
         type:
@@ -13561,6 +13926,19 @@ components:
           type: array
           maxItems: 10
           title: Attachments
+        attachment_refs:
+          items:
+            oneOf:
+            - $ref: '#/components/schemas/HistoricalAttachmentRef'
+            - $ref: '#/components/schemas/WorkspaceAttachmentRef'
+            discriminator:
+              propertyName: kind
+              mapping:
+                history: '#/components/schemas/HistoricalAttachmentRef'
+                workspace: '#/components/schemas/WorkspaceAttachmentRef'
+          type: array
+          maxItems: 10
+          title: Attachment Refs
         text:
           anyOf:
           - type: string
@@ -15748,6 +16126,10 @@ components:
         kind:
           type: string
           title: Kind
+        scope_key:
+          type: string
+          title: Scope Key
+          default: main
         conversation_id:
           anyOf:
           - type: string
@@ -16849,6 +17231,11 @@ components:
           anyOf:
           - $ref: '#/components/schemas/ThreadAgentSession'
           - type: 'null'
+        agent_sessions:
+          items:
+            $ref: '#/components/schemas/ThreadAgentSession'
+          type: array
+          title: Agent Sessions
       type: object
       required:
       - id
@@ -16893,6 +17280,22 @@ components:
       - summary
       - created_at
       title: ThreadReplyPreview
+    ThreadReset:
+      properties:
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        session_id:
+          type: string
+          format: uuid
+          title: Session Id
+      additionalProperties: false
+      type: object
+      required:
+      - bot_id
+      - session_id
+      title: ThreadReset
     ThreadSummary:
       properties:
         id:
@@ -17224,6 +17627,51 @@ components:
       - summary
       - body
       title: VersionInput
+    WorkspaceAttachmentRef:
+      properties:
+        kind:
+          type: string
+          const: workspace
+          title: Kind
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        project_id:
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
+          title: Project Id
+        generation:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Generation
+        session_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+        path:
+          type: string
+          maxLength: 512
+          title: Path
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+          title: Sha256
+      additionalProperties: false
+      type: object
+      required:
+      - kind
+      - bot_id
+      - project_id
+      - generation
+      - path
+      - sha256
+      title: WorkspaceAttachmentRef
     WorkspaceSettings:
       properties:
         directory:

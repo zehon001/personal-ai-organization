@@ -5,12 +5,108 @@ import stat
 from uuid import UUID
 
 from fastapi import HTTPException
+from pydantic import TypeAdapter, ValidationError
 
 from .runtime import digest
 
 MAX_FILE_BYTES = 65536
 MAX_MESSAGE_BYTES = 262144
 MAX_FILES = 10
+
+
+def resolve_refs(conn, chat, thread_id, recipients, references):
+    from . import core, models
+    from . import workspace_gateway as gateway
+
+    def text_input(name, mime, content):
+        try:
+            return models.AttachmentInput(name=name, mime_type=mime, content=content)
+        except ValidationError:
+            raise HTTPException(
+                422, "所选文件不符合聊天附件的名称、UTF-8 文本或 64 KiB 限制"
+            ) from None
+
+    resolved = []
+    for ref in references:
+        if ref.kind == "history":
+            attachment = core.row(conn, "message_attachments", ref.attachment_id)
+            source = core.row(conn, "messages", attachment["message_id"])
+            core.conversation(conn, source["conversation_id"])
+            if (
+                source["conversation_id"] != chat["id"]
+                or source["thread_id"] != thread_id
+            ):
+                raise HTTPException(403, "历史附件不属于当前 Conversation／Thread")
+            bots = {
+                r["bot_id"]
+                for r in conn.execute(
+                    "SELECT bot_id FROM chat_invocations WHERE user_message_id=%s",
+                    (source["id"],),
+                )
+            }
+            if not set(recipients) <= bots:
+                raise HTTPException(403, "当前接收 Bot 没有原附件的会话授权")
+            if (
+                attachment["checksum"] != ref.checksum
+                or digest(attachment["content"]) != ref.checksum
+            ):
+                raise HTTPException(409, "历史附件校验值已变化")
+            resolved.append(
+                text_input(
+                    attachment["name"], attachment["mime_type"], attachment["content"]
+                )
+            )
+        else:
+            if set(recipients) != {ref.bot_id} or ref.project_id != chat["project_id"]:
+                raise HTTPException(403, "Workspace 文件与接收 Bot 或项目范围不一致")
+            scope = gateway.authorize(
+                conn, ref.bot_id, ref.project_id, ref.session_id, ref.generation
+            )
+            if scope.session and scope.session["kind"] == "chat":
+                source_thread = (
+                    scope.session["scope_key"].removeprefix("thread:")
+                    if scope.session["scope_key"].startswith("thread:")
+                    else None
+                )
+                if scope.session["conversation_id"] != chat["id"] or source_thread != (
+                    str(thread_id) if thread_id else None
+                ):
+                    raise HTTPException(403, "会话文件不属于目标 Conversation／Thread")
+            data, meta = gateway.read(conn, scope, ref.path, "read_text")
+            if meta["sha256"] != ref.sha256:
+                raise HTTPException(409, "选中的 Workspace 文件版本已变化，请重新选择")
+            if not meta["name"].endswith((".txt", ".md")):
+                raise HTTPException(422, "聊天仅支持 .txt / .md 文件")
+            if not 1 <= len(data) <= MAX_FILE_BYTES:
+                raise HTTPException(422, "聊天附件须在 1 字节至 64 KiB 之间")
+            resolved.append(
+                text_input(
+                    meta["name"],
+                    "text/markdown" if meta["name"].endswith(".md") else "text/plain",
+                    gateway.safe_text(data),
+                )
+            )
+    validate(resolved)
+    return resolved
+
+
+def recheck_sources(conn, job, user):
+    from . import core, models
+
+    refs = user["content"].get("attachment_sources", [])
+    if refs:
+        adapter = TypeAdapter(list[models.AttachmentRef])
+        try:
+            parsed = adapter.validate_python(refs)
+        except ValidationError:
+            raise HTTPException(409, "附件来源记录损坏，请核验原消息") from None
+        resolve_refs(
+            conn,
+            core.conversation(conn, job["conversation_id"]),
+            user["thread_id"],
+            [job["bot_id"]],
+            parsed,
+        )
 
 
 def validate(attachments, image_count=0):

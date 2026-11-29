@@ -8,7 +8,11 @@ import {
   useData,
   type AgentSession,
   type Conv,
+  type Topic,
+  type LocalBot,
+  type ContextBoundary,
 } from "./core-client";
+import { readSaved, saveLocal } from "./draft-storage";
 import { href } from "./data";
 import { Info, State, Tag } from "./ui";
 
@@ -102,7 +106,10 @@ export function SessionsPanel({
 }) {
   const [pending, setPending] = useState("");
   const [failure, setFailure] = useState("");
-  async function change(s: AgentSession, action: "resume" | "interrupt" | "close") {
+  async function change(
+    s: AgentSession,
+    action: "resume" | "interrupt" | "close",
+  ) {
     if (
       pending ||
       (action === "close" &&
@@ -150,8 +157,7 @@ export function SessionsPanel({
         <details className="bwc-card" key={s.id}>
           <summary>
             {s.kind === "chat" ? "聊天" : "任务"} ·{" "}
-            {s.project_id ?? organizationScopeName} ·{" "}
-            {agentStatus(s.status)}
+            {s.project_id ?? organizationScopeName} · {agentStatus(s.status)}
           </summary>
           <dl>
             <Info label="运行时">DSH Agent · {s.model_profile_id}</Info>
@@ -165,44 +171,47 @@ export function SessionsPanel({
             </Info>
             <Info label="恢复">
               {s.resume_supported &&
-              !["closed", "archived", "missing", "unknown_outcome"].includes(s.status)
+              !["closed", "archived", "missing", "unknown_outcome"].includes(
+                s.status,
+              )
                 ? "可核验接续"
                 : "须新建上下文"}
             </Info>
           </dl>
-          {!readOnly && !["closed", "archived", "missing"].includes(s.status) && (
-            <div className="actions">
-              {s.status === "running" ? (
-                <button
-                  className="text-action"
-                  disabled={!!pending}
-                  onClick={() => void change(s, "interrupt")}
-                >
-                  停止执行
-                </button>
-              ) : (
-                <>
+          {!readOnly &&
+            !["closed", "archived", "missing"].includes(s.status) && (
+              <div className="actions">
+                {s.status === "running" ? (
                   <button
                     className="text-action"
                     disabled={!!pending}
-                    onClick={() => void change(s, "close")}
+                    onClick={() => void change(s, "interrupt")}
                   >
-                    关闭会话
+                    停止执行
                   </button>
-                  {s.kind === "chat" &&
-                    ["failed", "interrupted"].includes(s.status) && (
-                      <button
-                        className="text-action"
-                        disabled={!!pending}
-                        onClick={() => void change(s, "resume")}
-                      >
-                        恢复会话
-                      </button>
-                    )}
-                </>
-              )}
-            </div>
-          )}
+                ) : (
+                  <>
+                    <button
+                      className="text-action"
+                      disabled={!!pending}
+                      onClick={() => void change(s, "close")}
+                    >
+                      关闭会话
+                    </button>
+                    {s.kind === "chat" &&
+                      ["failed", "interrupted"].includes(s.status) && (
+                        <button
+                          className="text-action"
+                          disabled={!!pending}
+                          onClick={() => void change(s, "resume")}
+                        >
+                          恢复会话
+                        </button>
+                      )}
+                  </>
+                )}
+              </div>
+            )}
           {s.conversation_id && (
             <a className="text-action" href={href("chat/" + s.conversation_id)}>
               打开聊天
@@ -276,21 +285,32 @@ export function useChatAgent(conv: Conv | undefined, onReset: () => void) {
   const path = conv ? "conversations/" + conv.id : "";
   const data = useData<AgentSession | null>(
     path ? path + "/agent-session" : "",
-    conv?.status === "open" && (conv.agent_state || conv.dsh_session_id) ? 5000 : 0,
+    conv?.status === "open" && (conv.agent_state || conv.dsh_session_id)
+      ? 5000
+      : 0,
   );
   const [pending, setPending] = useState("");
-  const [failure, setFailure] = useState({ path: "", detail: "", reset: false });
+  const [failure, setFailure] = useState({
+    path: "",
+    detail: "",
+    reset: false,
+  });
   const state = data.data?.status ?? conv?.agent_state;
-  const recoverable = ["archived", "missing", "runtime_unavailable", "provisioning"].includes(state ?? "");
+  const recoverable = [
+    "archived",
+    "missing",
+    "runtime_unavailable",
+    "provisioning",
+  ].includes(state ?? "");
   const busy = Boolean(path && pending === path);
   async function change(reset: boolean) {
     if (
-      !path || busy ||
+      !path ||
+      busy ||
+      (reset && state === "unknown_outcome") ||
       (reset &&
         !window.confirm(
-          state === "unknown_outcome"
-            ? "上一轮执行结果待核验。重置后可以开始新的 Agent 会话，原执行记录仍会保留。继续重置？"
-            : "按 Bot 当前发布版本新建 Agent 上下文？已有聊天记录仍可查看。",
+          "按 Bot 当前发布版本新建 Agent 上下文？已有聊天记录仍可查看。",
         ))
     )
       return;
@@ -301,19 +321,27 @@ export function useChatAgent(conv: Conv | undefined, onReset: () => void) {
         path + (reset ? "/reset-agent-context" : "/agent-session"),
         {},
       );
-      if (result.failure_summary) setFailure({ path, detail: result.failure_summary, reset });
+      if (result.failure_summary)
+        setFailure({ path, detail: result.failure_summary, reset });
       data.refresh();
       if (reset) onReset();
     } catch (e) {
       setFailure({ path, detail: (e as Error).message, reset });
       data.refresh();
     } finally {
-      setPending((current) => current === path ? "" : current);
+      setPending((current) => (current === path ? "" : current));
     }
   }
   return {
-    ...data, state, recoverable, busy, change,
-    failure: failure.path === path && (failure.reset || recoverable) ? failure.detail : "",
+    ...data,
+    state,
+    recoverable,
+    busy,
+    change,
+    failure:
+      failure.path === path && (failure.reset || recoverable)
+        ? failure.detail
+        : "",
   };
 }
 
@@ -325,8 +353,13 @@ export function ChatAgentContext({
   agent: ReturnType<typeof useChatAgent>;
 }) {
   const s = agent.data;
-  const needsReset = Boolean(s || conv.dsh_session_id || conv.agent_state === null);
-  const events = useData<EventRow[]>(s ? "agent-sessions/" + s.id + "/events" : "", 2000);
+  const needsReset = Boolean(
+    s || conv.dsh_session_id || conv.agent_state === null,
+  );
+  const events = useData<EventRow[]>(
+    s ? "agent-sessions/" + s.id + "/events" : "",
+    2000,
+  );
   const work = useData<LinkedTask[]>(
     conv.project_id ? "conversations/" + conv.id + "/linked-tasks" : "",
     4500,
@@ -355,20 +388,26 @@ export function ChatAgentContext({
       {(agent.error || s?.failure_summary) && (
         <p role="alert">{agent.error?.message || s?.failure_summary}</p>
       )}
-      {conv.status === "open" && !agent.recoverable && agent.state !== "needs_reset" && (
-        <button
-          className="text-action"
-          disabled={agent.busy || agent.state === "running"}
-          onClick={() => void agent.change(needsReset)}
-        >
-          <RotateCcw size={14} />
-          {agent.busy
-            ? "处理中…"
-            : needsReset
-              ? "重置 Agent 上下文"
-              : "连接 Agent 会话"}
-        </button>
-      )}
+      {conv.status === "open" &&
+        !agent.recoverable &&
+        agent.state !== "needs_reset" && (
+          <button
+            className="text-action"
+            disabled={
+              agent.busy ||
+              agent.state === "running" ||
+              agent.state === "unknown_outcome"
+            }
+            onClick={() => void agent.change(needsReset)}
+          >
+            <RotateCcw size={14} />
+            {agent.busy
+              ? "处理中…"
+              : needsReset
+                ? "重置 Agent 上下文"
+                : "连接 Agent 会话"}
+          </button>
+        )}
       {events.data && events.data.length > 0 && (
         <details>
           <summary>
@@ -392,5 +431,104 @@ export function ChatAgentContext({
         </a>
       ))}
     </section>
+  );
+}
+
+export function ContextDivider({ boundary }: { boundary: ContextBoundary }) {
+  const automatic = ["archived", "missing"].includes(boundary.reason);
+  return (
+    <div className="context-divider" role="group" aria-label="Agent 上下文分界">
+      <span>
+        {boundary.bot_name} ·{" "}
+        {automatic ? "原生会话失效后已重建上下文" : "已建立新的 Agent 上下文"} ·
+        从此处接续
+      </span>
+      <details>
+        <summary>Profile v{boundary.profile_version_number}</summary>
+        <a
+          href={href(
+            `bots/${boundary.bot_id}/studio?section=history&view=published`,
+          )}
+        >
+          查看版本记录
+        </a>
+        <small>{boundary.profile_version_id}</small>
+      </details>
+    </div>
+  );
+}
+
+export function ThreadContextControls({
+  topic,
+  members,
+  changed,
+}: {
+  topic: Topic;
+  members: LocalBot[];
+  changed: () => void;
+}) {
+  const [pending, setPending] = useState("");
+  const [error, setError] = useState("");
+  const sessions =
+    topic.agent_sessions ?? (topic.agent_session ? [topic.agent_session] : []);
+  async function reset(session: NonNullable<Topic["agent_session"]>) {
+    if (
+      pending ||
+      !window.confirm(
+        "为所选 Bot 的当前 Thread 建立新上下文，并采用该 Bot 当前发布的 Profile？分支历史和其他会话保留。",
+      )
+    )
+      return;
+    setPending(session.id);
+    setError("");
+    const receiptKey = "pao-thread-reset:" + session.id;
+    const key = readSaved<string>(receiptKey) ?? crypto.randomUUID();
+    saveLocal(receiptKey, key);
+    try {
+      await api(
+        `threads/${topic.id}/reset-agent-context`,
+        { bot_id: session.bot_id, session_id: session.id },
+        key,
+      );
+      changed();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setPending("");
+    }
+  }
+  return (
+    <div className="thread-context-controls">
+      {sessions.map((session) => (
+        <div key={session.id}>
+          <span>
+            {members.find((bot) => bot.id === session.bot_id)?.display_name ??
+              "分支 Bot"}{" "}
+            · {agentStatus(session.status)}
+          </span>
+          <details>
+            <summary>固定 Profile</summary>
+            <code>{session.profile_version_id}</code>
+            <code>{session.runtime_session_ref}</code>
+            <p>重置将采用此 Bot 当前发布版本。</p>
+          </details>
+          <button
+            type="button"
+            disabled={
+              !!pending ||
+              ["running", "queued", "unknown_outcome", "provisioning"].includes(
+                session.status,
+              ) ||
+              members.find((bot) => bot.id === session.bot_id)?.lifecycle !==
+                "active"
+            }
+            onClick={() => void reset(session)}
+          >
+            {pending === session.id ? "正在重置…" : "重置分支上下文"}
+          </button>
+        </div>
+      ))}
+      {error && <p role="alert">{error}</p>}
+    </div>
   );
 }

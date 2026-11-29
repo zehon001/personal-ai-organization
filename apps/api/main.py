@@ -32,6 +32,7 @@ from apps.extensions import router as extensions
 from . import (
     agent_sessions,
     bot_workspaces,
+    chat_attachments,
     chat_delivery,
     chat_images,
     chat_registry,
@@ -1008,15 +1009,20 @@ def lifecycle(
 @router.get("/conversations", response_model=list[m.Conversation])
 def conversations(conn: Conn):
     return conn.execute(
-        """SELECT c.*, left(latest.content->>'text',120) AS latest_message
+        """SELECT c.*, CASE WHEN latest.activity_at IS NULL THEN NULL ELSE COALESCE(NULLIF(left(latest.content->>'text',120),''),latest.attachment_name,'图片消息') END AS latest_message,
+                  GREATEST(c.created_at,latest.activity_at) AS last_activity_at
            FROM conversations c
            LEFT JOIN LATERAL (
-               SELECT content FROM messages WHERE conversation_id=c.id AND thread_id IS NULL ORDER BY sequence DESC LIMIT 1
+               SELECT m.content,GREATEST(m.created_at,i.completed_at) activity_at,
+                   (SELECT a.name FROM message_attachments a WHERE a.message_id=m.id ORDER BY a.scanned_at,a.id LIMIT 1) attachment_name
+               FROM messages m LEFT JOIN chat_invocations i ON i.reply_message_id=m.id
+               WHERE m.conversation_id=c.id AND m.delivery_status NOT IN ('queued','running')
+               ORDER BY GREATEST(m.created_at,i.completed_at) DESC,m.sequence DESC LIMIT 1
            ) latest ON true
            WHERE c.owner_id=%s AND (c.project_id IS NULL OR EXISTS (
                SELECT 1 FROM current_owner_projects p JOIN current_bot_memberships m USING(project_id)
                WHERE p.owner_id=c.owner_id AND m.bot_id=c.bot_id AND p.project_id=c.project_id
-           )) ORDER BY c.updated_at DESC,c.id""",
+           )) ORDER BY last_activity_at DESC,c.id""",
         (db.OWNER,),
     ).fetchall()
 
@@ -1137,14 +1143,27 @@ def messages(
     after_sequence: int | None = Query(default=None, ge=0),
     limit: int = Query(default=500, ge=1, le=500),
     scope: Literal["all", "main"] = "all",
+    before: int | None = Query(default=None, gt=0),
+    latest: bool = False,
+    client_message_id: UUID | None = None,
 ):
-    core.conversation(conn, chat_id)
+    chat = core.conversation(conn, chat_id, lock=client_message_id is not None)
+    if client_message_id:
+        known = conn.execute(
+            "SELECT id FROM messages WHERE conversation_id=%s AND client_message_id=%s",
+            (chat_id, client_message_id),
+        ).fetchone()
+        return (
+            [chat_delivery.readable_message(conn, chat, known["id"])] if known else []
+        )
     return chat_delivery.messages(
         conn,
         chat_id,
         after_sequence if after_sequence is not None else after,
         limit,
         main=scope == "main",
+        before=before,
+        latest=latest,
     )
 
 
@@ -1161,7 +1180,7 @@ def new_message(chat_id: UUID, body: m.MessageCreate, conn: Conn, key: Key = Non
     chat = core.conversation(conn, chat_id, lock=True)
     if body.client_message_id:
         key = f"chat:{chat_id}:{body.client_message_id}"
-    if body.attachments and not key:
+    if (body.attachments or body.attachment_refs) and not key:
         raise HTTPException(
             422, "含附件的消息需要 client_message_id 或 Idempotency-Key"
         )
@@ -1171,6 +1190,23 @@ def new_message(chat_id: UUID, body: m.MessageCreate, conn: Conn, key: Key = Non
         f"message/{chat_id}",
         body.model_dump(mode="json", exclude_none=True),
         lambda: chat_delivery.send(conn, chat, body),
+    )
+
+
+@router.post(
+    "/conversations/{chat_id}/attachment-references/check",
+    response_model=list[m.AttachmentInput],
+)
+def check_attachment_references(
+    chat_id: UUID, body: m.AttachmentReferenceCheck, conn: Conn
+):
+    chat = core.conversation(conn, chat_id)
+    topic = chat_delivery.thread(conn, chat, body.thread_id) if body.thread_id else None
+    recipients = body.bot_ids or [chat["bot_id"]]
+    for bot_id in recipients:
+        chat_delivery.recipient(conn, chat, bot_id, topic, mention=bool(body.bot_ids))
+    return chat_attachments.resolve_refs(
+        conn, chat, body.thread_id, recipients, body.references
     )
 
 
@@ -1215,6 +1251,8 @@ def read_thread(
     after: int = Query(default=0, ge=0),
     limit: int = Query(default=500, ge=1, le=500),
     conversation_id: UUID | None = None,
+    before: int | None = Query(default=None, gt=0),
+    latest: bool = False,
 ):
     chat, topic = thread_chat(conn, thread_id, conversation_id)
     root = chat_delivery.readable_message(conn, chat, topic["root_message_id"])
@@ -1223,12 +1261,114 @@ def read_thread(
         **topic,
         "root": root,
         "messages": chat_delivery.messages(
-            conn, chat["id"], after, limit, thread_id=thread_id
+            conn,
+            chat["id"],
+            after,
+            limit,
+            thread_id=thread_id,
+            before=before,
+            latest=latest,
         ),
         "summary": root["thread_summary"],
         "runtime_state": state,
         "agent_session": session,
+        "agent_sessions": [
+            s
+            for s in chat_delivery.thread_sessions(conn, chat, topic)
+            if not s["closed_at"]
+        ],
     }
+
+
+@router.post(
+    "/threads/{thread_id}/reset-agent-context",
+    response_model=agent_sessions.SessionView,
+)
+def reset_thread_session(
+    thread_id: UUID, body: m.ThreadReset, conn: Conn, key: RequiredKey
+):
+    chat, _topic = thread_chat(conn, thread_id)
+    chat = core.conversation(conn, chat["id"], lock=True)
+    chat_delivery.require_open(chat)
+
+    def reset():
+        bot = core.active_bot(conn, body.bot_id, chat["project_id"])
+        previous = agent_sessions.current(
+            conn, chat["id"], bot["id"], f"thread:{thread_id}"
+        )
+        if not previous or previous["id"] != body.session_id:
+            raise HTTPException(409, "分支 Session 已变化，请重新读取后选择目标")
+        version = studio.current(conn, bot)
+        pinned = studio.lookup_version(conn, bot, previous["profile_version_id"])
+        if not all(
+            chat_delivery.profile_allowed(
+                studio.profile_for(bot, v), chat["project_id"]
+            )
+            for v in (version, pinned)
+        ):
+            raise HTTPException(403, "分支 Bot 的聊天授权已变化")
+        row = agent_sessions.chat_anchor(
+            conn,
+            chat,
+            bot,
+            version,
+            studio.profile_for(bot, version),
+            reset=True,
+            key=f"thread:{thread_id}",
+        )
+        if bot["id"] == chat["bot_id"]:
+            conn.execute(
+                "UPDATE chat_threads SET profile_version_id=%s WHERE id=%s",
+                (version["id"], thread_id),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO chat_recipient_sessions(conversation_id,bot_id,session_id,profile_version_id)
+                VALUES(%s,%s,%s,%s) ON CONFLICT(conversation_id,bot_id,session_id)
+                DO UPDATE SET profile_version_id=excluded.profile_version_id""",
+                (chat["id"], bot["id"], thread_id, version["id"]),
+            )
+        return agent_sessions.SessionView.model_validate(row)
+
+    return db.once(conn, key, f"reset-thread/{thread_id}", body, reset, required=True)
+
+
+@router.get(
+    "/conversations/{chat_id}/context-boundaries",
+    response_model=list[m.ContextBoundary],
+)
+def context_boundaries(chat_id: UUID, conn: Conn, thread_id: UUID | None = None):
+    chat = core.conversation(conn, chat_id)
+    if thread_id:
+        chat_delivery.thread(conn, chat, thread_id)
+    rows = conn.execute(
+        """SELECT s.id,s.bot_id,b.display_name,s.profile_version_id,e.summary,e.created_at,e.sequence
+           FROM agent_runtime_events e JOIN agent_sessions s ON s.id=e.agent_session_id
+           JOIN bots b ON b.id=s.bot_id LEFT JOIN current_bot_memberships m ON m.bot_id=s.bot_id AND m.project_id=s.project_id
+           WHERE s.owner_id=%s AND s.conversation_id=%s AND e.event_type='session.created'
+             AND ((%s::text IS NULL AND s.scope_key NOT LIKE 'thread:%%') OR s.scope_key=%s)
+             AND (s.project_id IS NULL OR m.bot_id IS NOT NULL)
+             AND e.summary->>'previous_session_id' IS NOT NULL ORDER BY e.created_at,e.sequence""",
+        (
+            db.OWNER,
+            chat_id,
+            str(thread_id) if thread_id else None,
+            f"thread:{thread_id}",
+        ),
+    ).fetchall()
+    return [
+        {
+            "id": f"{r['id']}:{r['sequence']}",
+            "start_sequence": r["summary"]["context_start_sequence"],
+            "bot_id": r["bot_id"],
+            "bot_name": r["display_name"],
+            "profile_version_id": r["profile_version_id"],
+            "profile_version_number": r["summary"]["profile_version_number"],
+            "reason": r["summary"]["reason"],
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
 
 
 @router.post(
@@ -1277,8 +1417,18 @@ def add_image(
         }
     },
 )
-def download_image(attachment_id: UUID, conn: Conn):
-    return chat_images.download(conn, attachment_id)
+def download_image(
+    attachment_id: UUID, conn: Conn, conversation_id: UUID | None = None
+):
+    return chat_images.download(conn, attachment_id, conversation_id)
+
+
+@router.get(
+    "/attachments/images/{attachment_id}/availability",
+    response_model=chat_images.ImageUpload,
+)
+def draft_image(attachment_id: UUID, conversation_id: UUID, conn: Conn):
+    return chat_images.pending(conn, attachment_id, conversation_id)
 
 
 def quote(message_id, body, conn, key, with_task):

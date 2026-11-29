@@ -390,3 +390,476 @@ test("真实本地 API：从加号新建 Bot，聊天中弹窗发布并保留输
   expect(published.version_number).toBe(2);
   await page.screenshot({ path: screenshots + "/live-chat.png" });
 });
+
+test("稳定性：文件草稿跨标签及关闭恢复，丢失 commit 回执沿原 stage 核验", async ({
+  page,
+}) => {
+  await fixture(page);
+  let text = "服务端第一版",
+    sha = "a".repeat(64),
+    versions = 0;
+  const stages: { body: unknown; key: string }[] = [];
+  const commits: string[] = [];
+  let holdPreview = false,
+    releasePreview = () => {};
+  const previewReady = new Promise<void>((resolve) => {
+    releasePreview = resolve;
+  });
+  const workspacePath = "/api/v1/bots/reading-bot/workspace";
+  await page.route("**/api/v1/bots/reading-bot/workspace**", async (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    const path = url.pathname.slice(workspacePath.length);
+    if (!path)
+      return route.fulfill({
+        json: {
+          directory: null,
+          active_directory: "验收工作区",
+          default_directory: "验收工作区",
+          session_title: "",
+          archive_after_run: false,
+          reuse_session: true,
+          busy: false,
+          binding: {
+            id: "workspace",
+            generation: 2,
+            migration_state: "current",
+            status: "ready",
+            used_bytes: 10,
+            quota_bytes: 100000,
+            absolute_path: "验收工作区",
+            last_verified_at: null,
+          },
+          pending_migration_id: null,
+        },
+      });
+    if (path === "/files" && req.method() === "GET")
+      return route.fulfill({
+        json:
+          url.searchParams.get("path") === ""
+            ? [{ name: "shared", directory: true }]
+            : url.searchParams.get("path") === "shared"
+              ? [{ name: "inbox", directory: true }]
+              : [
+                  {
+                    name: "notes.txt",
+                    directory: false,
+                    mime: "text/plain",
+                    bytes: 20,
+                  },
+                ],
+      });
+    if (path === "/files/content") {
+      if (holdPreview) await previewReady;
+      return route.fulfill({
+        json: {
+          name: "notes.txt",
+          text,
+          sha256: sha,
+          mime: "text/plain",
+          bytes: 20,
+        },
+      });
+    }
+    if (path === "/files" && req.method() === "POST") {
+      stages.push({
+        body: req.postDataJSON(),
+        key: req.headers()["idempotency-key"],
+      });
+      if (stages.length === 1) return route.abort("connectionfailed");
+      return route.fulfill({
+        json: { id: "same-stage", state: "staged", sha256: "b".repeat(64) },
+      });
+    }
+    if (path.endsWith("/commit")) {
+      commits.push(req.headers()["idempotency-key"]);
+      if (!versions) {
+        versions++;
+        text = (stages[0].body as { text: string }).text;
+        sha = "b".repeat(64);
+        return route.abort("connectionfailed");
+      }
+      return route.fulfill({
+        json: {
+          id: "same-stage",
+          state: "committed",
+          sha256: sha,
+          path: "shared/inbox/notes.txt",
+          version: versions,
+        },
+      });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("/#/chat/reading-chat");
+  let modal = await edit(page);
+  const files = async () => {
+    await modal.getByRole("button", { name: "能力", exact: true }).click();
+    await modal.getByRole("button", { name: "工作区", exact: true }).click();
+    await modal.getByRole("button", { name: "文件", exact: true }).click();
+  };
+  await files();
+  await modal.getByRole("button", { name: /^shared/ }).click();
+  await modal.getByRole("button", { name: /^inbox/ }).click();
+  await modal.getByRole("button", { name: /^notes.txt/ }).click();
+  await modal.getByRole("button", { name: "编辑新版本" }).click();
+  await modal.getByLabel("文件正文").fill("保留这份修改");
+  await modal.getByRole("button", { name: "概览", exact: true }).click();
+  await modal.getByRole("button", { name: "文件", exact: true }).click();
+  await modal
+    .getByRole("button", { name: /shared\/inbox\/notes.txt · 第 2 代/ })
+    .click();
+  await expect(modal.getByLabel("文件正文")).toHaveValue("保留这份修改");
+  page.once("dialog", (dialog) => dialog.accept());
+  await modal.getByRole("button", { name: "关闭 Bot 编辑" }).click();
+  sha = "c".repeat(64);
+  text = "服务端已更新的版本";
+  modal = await edit(page);
+  await files();
+  await modal
+    .getByRole("button", { name: /shared\/inbox\/notes.txt · 第 2 代/ })
+    .click();
+  await expect(modal.getByRole("alert")).toContainText("服务端版本已变化");
+  await expect(
+    modal.getByRole("button", { name: "提交文件", exact: true }),
+  ).toBeDisabled();
+  await modal
+    .getByRole("button", { name: "重新读取当前版本并保留修改", exact: true })
+    .click();
+  await expect(modal.getByLabel("文件正文")).toHaveValue("保留这份修改");
+  await modal.getByRole("button", { name: "提交文件", exact: true }).click();
+  await expect(modal.getByRole("alert")).toContainText("结果尚未确认");
+  await modal
+    .getByRole("button", { name: "核验／重试原操作", exact: true })
+    .click();
+  await expect.poll(() => commits.length).toBe(1);
+  await expect(
+    modal.getByRole("button", { name: "核验／重试原操作", exact: true }),
+  ).toBeEnabled();
+  holdPreview = true;
+  await modal
+    .getByRole("button", { name: "核验／重试原操作", exact: true })
+    .click();
+  await expect.poll(() => commits.length).toBe(2);
+  await modal.getByLabel("文件正文").fill("预览回执前继续编辑的下一份修改");
+  await modal.getByLabel("文件正文").fill("保留这份修改");
+  releasePreview();
+  holdPreview = false;
+  await expect(
+    modal.getByRole("status").filter({ hasText: "已确认提交" }),
+  ).toBeVisible();
+  expect(stages).toHaveLength(2);
+  expect(stages[1]).toEqual(stages[0]);
+  expect(commits).toHaveLength(2);
+  expect(commits[1]).toBe(commits[0]);
+  expect(versions).toBe(1);
+  await expect(modal.getByLabel("文件正文")).toHaveValue("保留这份修改");
+  await modal.getByRole("button", { name: "丢弃草稿", exact: true }).click();
+  await modal.getByRole("button", { name: /^notes.txt/ }).click();
+  await expect(modal.locator("pre")).toHaveText("保留这份修改");
+  await modal
+    .getByRole("button", { name: "用于当前聊天", exact: true })
+    .click();
+  await modal
+    .getByLabel("附件目标", { exact: true })
+    .selectOption("reading-chat:main");
+  await modal.getByRole("button", { name: "加入输入框", exact: true }).click();
+  await modal
+    .getByRole("button", { name: "关闭 Bot 编辑", exact: true })
+    .click();
+  await expect(
+    page.getByLabel("待发送引用附件", { exact: true }),
+  ).toContainText("Workspace · shared/inbox/notes.txt");
+});
+
+test("稳定性：Thread 独立重置、草稿和持久 Profile 分界", async ({ page }) => {
+  await fixture(page);
+  let reset = false;
+  const root = {
+    id: "reading-note",
+    sequence: 1,
+    sender_type: "owner",
+    sender_id: "owner",
+    content: { text: "独立讨论的根消息" },
+    created_at: "2026-11-29T00:00:00Z",
+  };
+  const session = () => ({
+    id: reset ? "new-branch-session" : "old-branch-session",
+    bot_id: bot.id,
+    runtime_session_ref: "native-branch",
+    profile_version_id: "reading-v1",
+    status: reset ? "ready" : "needs_reset",
+    failure_summary: null,
+  });
+  await page.route("**/api/v1/threads/**", async (route) => {
+    if (route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toEqual({
+        bot_id: bot.id,
+        session_id: "old-branch-session",
+      });
+      reset = true;
+      return route.fulfill({ json: session() });
+    }
+    if (route.request().url().includes("/stream"))
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: ": ready\n\n",
+      });
+    return route.fulfill({
+      json: {
+        id: "branch",
+        conversation_id: conversation.id,
+        root_message_id: root.id,
+        root,
+        profile_version_id: "reading-v1",
+        messages: [],
+        summary: {
+          id: "branch",
+          reply_count: 0,
+          last_activity_at: root.created_at,
+        },
+        runtime_state: reset ? "available" : "needs_reset",
+        agent_session: session(),
+        agent_sessions: [session()],
+      },
+    });
+  });
+  await page.route("**/api/v1/conversations/*/context-boundaries*", (route) =>
+    route.fulfill({
+      json: reset
+        ? [
+            {
+              id: "boundary",
+              start_sequence: 2,
+              bot_id: bot.id,
+              bot_name: bot.display_name,
+              profile_version_id: "reading-v1",
+              profile_version_number: 1,
+              reason: "closed",
+              created_at: root.created_at,
+            },
+          ]
+        : [],
+    }),
+  );
+  await page.goto("/#/chat/reading-chat?thread=branch");
+  const box = page.getByRole("textbox", { name: "Thread 消息", exact: true });
+  await box.fill("重置也保留的分支草稿");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("button", { name: "重置分支上下文", exact: true })
+    .click();
+  await expect(page.locator(".chat-thread .context-divider")).toContainText(
+    "Profile v1",
+  );
+  await expect(box).toHaveValue("重置也保留的分支草稿");
+  await page.reload();
+  await expect(page.locator(".chat-thread .context-divider")).toContainText(
+    "从此处接续",
+  );
+  await expect(box).toHaveValue("重置也保留的分支草稿");
+  await page.screenshot({
+    path: "../../reports/bot-chat-stability/thread-context.png",
+  });
+});
+
+test("稳定性：最近一页、向上加载锚点、原位长文与图片高度变化", async ({
+  page,
+}) => {
+  test.setTimeout(30000);
+  await fixture(page);
+  const rows: import("../src/core-client").Msg[] = Array.from(
+    { length: 120 },
+    (_, index) => ({
+      id: "history-" + (index + 1),
+      sequence: index + 1,
+      sender_type: index === 119 ? "bot" : "owner",
+      sender_id: index === 119 ? bot.id : "owner",
+      content: {
+        text: "历史消息 " + (index + 1),
+        ...(index === 119 ? { generation_state: "generating" } : {}),
+      },
+      created_at: "2026-11-29T00:00:00Z",
+    }),
+  );
+  rows[109].content_json = [
+    { type: "text", text: "等待加载的图片" },
+    { type: "image", attachment_id: "late-image", alt_text: "延迟图片" },
+  ];
+  let releaseImage = () => {};
+  const imageReady = new Promise<void>((resolve) => {
+    releaseImage = resolve;
+  });
+  let imageStarted = false;
+  await page.route("**/api/v1/attachments/images/late-image", async (route) => {
+    imageStarted = true;
+    await imageReady;
+    await route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#24567a"/></svg>',
+    });
+  });
+  const reads: URL[] = [];
+  await page.route(
+    "**/api/v1/conversations/reading-chat/messages**",
+    async (route) => {
+      const url = new URL(route.request().url());
+      const exact = /\/messages\/(history-\d+)$/.exec(url.pathname)?.[1];
+      if (exact)
+        return route.fulfill({ json: rows.find((row) => row.id === exact) });
+      reads.push(url);
+      const after = Number(url.searchParams.get("after") ?? 0),
+        before = Number(url.searchParams.get("before") ?? Infinity),
+        limit = Number(url.searchParams.get("limit") ?? 500);
+      const eligible = rows.filter(
+        (row) => row.sequence > after && row.sequence < before,
+      );
+      return route.fulfill({
+        json:
+          url.searchParams.has("latest") || url.searchParams.has("before")
+            ? eligible.slice(-limit)
+            : eligible.slice(0, limit),
+      });
+    },
+  );
+  await page.goto("/#/chat/reading-chat");
+  const log = page.getByRole("log", { name: "会话消息", exact: true });
+  await expect(log.locator(".message")).toHaveCount(50);
+  expect(reads[0].searchParams.get("latest")).toBe("true");
+  const distance = () =>
+    log.evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop);
+  await expect.poll(distance).toBeLessThan(5);
+  rows[119].content.text =
+    "原位长回复\n\n" + "逐行核对当前资料，不重复派发。\n\n".repeat(75);
+  await expect(log.locator("#message-history-120")).toContainText(
+    "原位长回复",
+    { timeout: 8000 },
+  );
+  await expect.poll(distance).toBeLessThan(5);
+  await log.evaluate((box) => {
+    const target = box.querySelector("#message-history-114")!;
+    box.scrollTop +=
+      target.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  });
+  const anchorTop = () =>
+    log
+      .locator("#message-history-114")
+      .evaluate((item) => item.getBoundingClientRect().top);
+  const beforeImage = await anchorTop();
+  await log
+    .locator('img[alt="延迟图片"]')
+    .evaluate((image: HTMLImageElement) => {
+      image.loading = "eager";
+    });
+  await expect.poll(() => imageStarted).toBeTruthy();
+  releaseImage();
+  await expect
+    .poll(async () => Math.abs((await anchorTop()) - beforeImage))
+    .toBeLessThan(4);
+  rows[119].content.text += "\n\n后续原位更新\n\n".repeat(30);
+  rows[119].content.generation_state = "completed";
+  await expect(
+    page.getByRole("button", { name: "有新回复 · 回到底部", exact: true }),
+  ).toBeVisible({ timeout: 8000 });
+  await expect
+    .poll(async () => Math.abs((await anchorTop()) - beforeImage))
+    .toBeLessThan(4);
+  await page
+    .getByRole("button", { name: "有新回复 · 回到底部", exact: true })
+    .click();
+  await expect.poll(distance).toBeLessThan(5);
+  await log.evaluate((box) => {
+    box.scrollTop = 0;
+  });
+  await expect(log.locator("#message-history-70")).toHaveCount(1);
+  // Explicit quote location retrieves old pages; initial entry never fetched all history.
+  await page.evaluate(() => {
+    location.hash = "/chat/reading-chat?message=history-5";
+  });
+  await expect(log.locator("#message-history-5")).toBeVisible();
+  await expect(log.locator("#message-history-5")).toHaveClass(
+    /message-highlight/,
+  );
+  expect(await log.locator(".message").count()).toBe(120);
+  await page.reload();
+  await expect(log.locator("#message-history-5")).toBeVisible();
+  await expect(log.locator("#message-history-5")).toHaveClass(
+    /message-highlight/,
+  );
+});
+
+test("稳定性：A、B、A 活动排序与服务端最终摘要", async ({ page }) => {
+  await fixture(page);
+  await page.route("**/api/v1/bots/mention-picker*", (route) =>
+    route.fulfill({ json: [{ ...bot, vision: false, model_available: true }] }),
+  );
+  const chats: Conv[] = [
+    {
+      ...conversation,
+      title: "会话 A",
+      last_activity_at: "2026-11-29T01:00:00Z",
+    },
+    {
+      ...conversation,
+      id: "chat-b",
+      title: "会话 B",
+      is_default: false,
+      last_activity_at: "2026-11-29T02:00:00Z",
+    },
+  ];
+  let tick = 3;
+  const messages: Record<string, import("../src/core-client").Msg[]> = {};
+  await page.route("**/api/v1/conversations", (route) =>
+    route.fulfill({ json: chats }),
+  );
+  await page.route("**/api/v1/conversations/*/messages?*", (route) =>
+    route.fulfill({
+      json:
+        messages[new URL(route.request().url()).pathname.split("/")[4]] ?? [],
+    }),
+  );
+  await page.route("**/api/v1/conversations/*/messages", (route) => {
+    const id = new URL(route.request().url()).pathname.split("/")[4],
+      chat = chats.find((item) => item.id === id)!;
+    const body = route.request().postDataJSON();
+    const message: import("../src/core-client").Msg = {
+      id: "send-" + tick,
+      sequence: (messages[id]?.length ?? 0) + 1,
+      sender_type: "owner",
+      sender_id: "owner",
+      content: { text: body.content_json[0].text },
+      created_at: `2026-11-29T0${tick++}:00:00Z`,
+    };
+    messages[id] = [...(messages[id] ?? []), message];
+    chat.latest_message = message.content.text;
+    chat.last_activity_at = message.created_at;
+    return route.fulfill({ status: 201, json: message });
+  });
+  await page.goto("/#/chat/reading-chat");
+  await page.locator(".chat-recent summary").click();
+  const recent = page.locator(".chat-recent");
+  for (const [id, label] of [
+    ["reading-chat", "A1"],
+    ["chat-b", "B1"],
+    ["reading-chat", "A2"],
+  ]) {
+    await page.evaluate((chat) => {
+      location.hash = "/chat/" + chat;
+    }, id);
+    await page.getByRole("textbox", { name: "消息", exact: true }).fill(label);
+    await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    await expect(recent.getByRole("link").first()).toContainText(label);
+  }
+  chats[0].latest_message = "Bot 完成后的真实摘要";
+  chats[0].last_activity_at = "2026-11-29T10:00:00Z";
+  await expect(recent.getByRole("link").first()).toContainText(
+    "Bot 完成后的真实摘要",
+    { timeout: 6000 },
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBeTruthy();
+});

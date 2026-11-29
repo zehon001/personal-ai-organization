@@ -128,8 +128,29 @@ def data_for(conn, image_id):
     return item
 
 
-def download(conn, image_id):
-    item = data_for(conn, image_id)
+def pending(conn, image_id, conversation_id):
+    chat = core.conversation(conn, conversation_id)
+    item = conn.execute(
+        """SELECT * FROM image_attachments WHERE id=%s AND owner_id=%s
+          AND conversation_id=%s AND project_id IS NOT DISTINCT FROM %s
+          AND message_id IS NULL AND created_at>=now()-interval '24 hours'""",
+        (image_id, db.OWNER, chat["id"], chat["project_id"]),
+    ).fetchone()
+    if not item:
+        raise HTTPException(
+            409, "原图片已使用、过期或不在当前会话授权范围，请重新选择或明确移除"
+        )
+    if hashlib.sha256(item["bytes"]).hexdigest() != item["checksum"]:
+        raise HTTPException(409, "图片校验失败")
+    return item
+
+
+def download(conn, image_id, conversation_id=None):
+    item = (
+        pending(conn, image_id, conversation_id)
+        if conversation_id
+        else data_for(conn, image_id)
+    )
     return image_response(item["bytes"], item["mime_type"])
 
 

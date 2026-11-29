@@ -467,6 +467,10 @@ def claim(*, compatible=False):
             + f""" WHERE j.status='queued' AND ({BUILTIN})=%s AND NOT EXISTS (
                  SELECT 1 FROM agent_invocations ai JOIN agent_sessions s ON ai.agent_session_id=s.id
                  WHERE ai.id=i.agent_invocation_id AND s.lease_id IS NOT NULL)
+                 AND ((SELECT count(*) FROM agent_sessions running WHERE running.bot_id=i.bot_id AND running.lease_id IS NOT NULL)
+                   + (SELECT count(*) FROM profile_sandbox_tests p WHERE p.bot_id=i.bot_id AND p.status='running'))<{agent_sessions.MAX_BOT_RUNNING}
+                 AND ((SELECT count(*) FROM agent_sessions running WHERE running.owner_id=v.owner_id AND running.lease_id IS NOT NULL)
+                   + (SELECT count(*) FROM profile_sandbox_tests p WHERE p.status='running'))<{agent_sessions.MAX_OWNER_RUNNING}
                  ORDER BY j.created_at,m.sequence LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",
             (not compatible,),
         ).fetchone()
@@ -477,6 +481,7 @@ def claim(*, compatible=False):
             user = c.execute(
                 "SELECT * FROM messages WHERE id=%s", (job["user_message_id"],)
             ).fetchone()
+            chat_attachments.recheck_sources(c, job, user)
             blocks = user["content"].get("blocks", [])
             explicit = any(item["type"] == "mention" for item in blocks)
             current = user["content"].get("text", "")
@@ -756,7 +761,7 @@ def generate_dsh(job, prompt, config):
                 if current["agent_invocation_id"]:
                     item = agent_sessions.invocation(c, current["agent_invocation_id"])
                     row = agent_sessions.session(c, item["agent_session_id"])
-                    agent_sessions.runnable(c, row)
+                    agent_sessions.runnable(c, row, invocation=item)
                     if not agent_sessions.heartbeat(c, item):
                         return False
             except HTTPException:

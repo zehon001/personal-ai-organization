@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   FileText,
   Folder,
@@ -6,7 +6,15 @@ import {
   ChevronRight,
   Download,
 } from "lucide-react";
-import { api, useData, workspaceScopeQuery } from "./core-client";
+import {
+  api,
+  HttpError,
+  useData,
+  workspaceScopeQuery,
+  type Conv,
+  type AgentSession,
+} from "./core-client";
+import { referenceToComposer } from "./chat-drafts";
 
 type Entry = {
   name: string;
@@ -16,7 +24,33 @@ type Entry = {
   mime: string | null;
 };
 type Meta = Entry & { sha256: string; text?: string; stage_id?: string };
-type Receipt = { id: string; sha256: string };
+type Receipt = {
+  id: string;
+  sha256: string;
+  state: string;
+  path: string;
+  version: number;
+};
+type FileDraft = {
+  editId?: string;
+  folder: string;
+  name: string;
+  text: string;
+  selected?: Meta;
+  generation: number;
+};
+type FileOperation = {
+  id: string;
+  scope: FileScope;
+  body?: Record<string, unknown>;
+  file?: { name: string };
+  stage?: Receipt;
+  receipt?: Receipt;
+  state: "pending" | "unknown" | "failed" | "complete";
+  draftKey?: string;
+  revision?: string;
+};
+import { draftBlob, readSaved, savedKeys, saveLocal } from "./draft-storage";
 type Trash = { id: string; logical_path: string };
 type Activity = {
   id: string;
@@ -45,7 +79,30 @@ export function WorkspaceFiles({
   readOnly: boolean;
   initial?: string;
 }) {
+  const prefix = `pao-workspace-draft:${base}:${scope.project_id ?? "organization"}:${scope.session_id ?? "root"}:`;
+  const operationKey = prefix + "operation";
   const [folder, setFolder] = useState(initial);
+  const [draftKey, setDraftKey] = useState("");
+  const editRevision = useRef<string>(crypto.randomUUID());
+  const [editGeneration, setEditGeneration] = useState(scope.generation);
+  const [drafts, setDrafts] = useState(() =>
+    savedKeys(prefix).filter((key) => key !== operationKey),
+  );
+  const [conflict, setConflict] = useState("");
+  const [storageProblem, setStorageProblem] = useState("");
+  const [operation, setOperation] = useState(() =>
+    readSaved<FileOperation>(operationKey),
+  );
+  const operationFile = useRef<File | undefined>(undefined);
+  const view = useRef(0);
+  const alive = useRef(true);
+  useEffect(
+    () => () => {
+      alive.current = false;
+      view.current++;
+    },
+    [],
+  );
   const [selected, setSelected] = useState<Meta>();
   const [name, setName] = useState("");
   const [text, setText] = useState("");
@@ -53,16 +110,247 @@ export function WorkspaceFiles({
   const [destination, setDestination] = useState("");
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [choosingChat, setChoosingChat] = useState(false);
+  const [target, setTarget] = useState("");
   const [error, setError] = useState("");
-  const query = workspaceScopeQuery(scope.project_id) +
-    (scope.session_id ? "&session_id=" + encodeURIComponent(scope.session_id) : "");
+  const query =
+    workspaceScopeQuery(scope.project_id) +
+    (scope.session_id
+      ? "&session_id=" + encodeURIComponent(scope.session_id)
+      : "");
   const files = useData<Entry[]>(
     base + "/files?" + query + "&path=" + encodeURIComponent(folder),
   );
   const trash = useData<Trash[]>(base + "/trash?" + query);
+  const conversations = useData<Conv[]>(choosingChat ? "conversations" : "");
+  const sourceSession = useData<AgentSession>(
+    choosingChat && scope.session_id
+      ? "agent-sessions/" + scope.session_id
+      : "",
+  );
+  const currentChat = /^#\/?chat\/([^?]+)/.exec(location.hash)?.[1];
+  const currentThread = new URLSearchParams(
+    location.hash.split("?")[1] ?? "",
+  ).get("thread");
+  const chatTargets = (conversations.data ?? [])
+    .filter(
+      (chat) =>
+        chat.bot_id === base.split("/")[1] &&
+        chat.project_id === scope.project_id &&
+        chat.status === "open" &&
+        (!scope.session_id ||
+          (sourceSession.data &&
+            (!sourceSession.data.conversation_id ||
+              sourceSession.data.conversation_id === chat.id))),
+    )
+    .flatMap((chat) => {
+      const thread = sourceSession.data?.scope_key?.startsWith("thread:")
+        ? sourceSession.data.scope_key.slice(7)
+        : undefined;
+      if (thread)
+        return [
+          {
+            value: chat.id + ":" + thread,
+            label: chat.title + " · 所选 Session 的 Thread",
+            chat: chat.id,
+            thread,
+          },
+        ];
+      return [
+        {
+          value: chat.id + ":main",
+          label: chat.title + " · 主会话",
+          chat: chat.id,
+          thread: undefined as string | undefined,
+        },
+        ...(!scope.session_id && chat.id === currentChat && currentThread
+          ? [
+              {
+                value: chat.id + ":" + currentThread,
+                label: chat.title + " · 当前 Thread",
+                chat: chat.id,
+                thread: currentThread,
+              },
+            ]
+          : []),
+      ];
+    });
   const canWrite = !readOnly && !!files.data && !files.error;
   const pathFor = (child: string) => (folder ? folder + "/" + child : child);
+  useLayoutEffect(() => {
+    if (!editing || !draftKey) return;
+    const draft: FileDraft = {
+      editId: editRevision.current,
+      folder,
+      name,
+      text,
+      selected,
+      generation: editGeneration,
+    };
+    if (!saveLocal(draftKey, draft))
+      setStorageProblem(
+        "浏览器无法保存文件草稿，请保留本页。当前编辑内容仍可复制或提交。",
+      );
+  }, [draftKey, editing, folder, name, prefix, editGeneration, selected, text]);
+  useEffect(() => {
+    const update = () =>
+      setDrafts(savedKeys(prefix).filter((key) => key !== operationKey));
+    window.addEventListener("pao-drafts-changed", update);
+    return () => window.removeEventListener("pao-drafts-changed", update);
+  }, [operationKey, prefix]);
+  async function resume(key: string) {
+    const draft = readSaved<FileDraft>(key);
+    if (!draft) return;
+    const token = ++view.current;
+    editRevision.current = draft.editId ?? crypto.randomUUID();
+    setFolder(draft.folder);
+    setName(draft.name);
+    setText(draft.text);
+    setSelected(draft.selected);
+    setDraftKey(key);
+    setEditing(true);
+    setEditGeneration(draft.generation);
+    setConflict(
+      draft.generation !== scope.generation
+        ? "工作区代次已变化。旧草稿保留，请核对目标后明确采用当前版本。"
+        : "",
+    );
+    if (draft.selected) {
+      try {
+        const current = await api<Meta>(
+          base +
+            "/files/content?" +
+            query +
+            "&path=" +
+            encodeURIComponent(draft.folder + "/" + draft.name),
+        );
+        if (token === view.current && current.sha256 !== draft.selected.sha256)
+          setConflict("服务端版本已变化；草稿仍基于原 SHA，未覆盖新文件。");
+      } catch (reason) {
+        if (token === view.current)
+          setConflict("目标文件当前不可用：" + (reason as Error).message);
+      }
+    }
+  }
+  function begin(meta?: Meta) {
+    view.current++;
+    editRevision.current = crypto.randomUUID();
+    const key =
+      prefix +
+      scope.generation +
+      ":" +
+      (meta ? pathFor(meta.name) : "@new/" + folder);
+    if (readSaved<FileDraft>(key)) {
+      void resume(key);
+      return;
+    }
+    setEditGeneration(scope.generation);
+    setDraftKey(key);
+    setSelected(meta);
+    setName(meta?.name ?? "");
+    setText(meta?.text ?? "");
+    setEditing(true);
+    setConflict("");
+  }
+  async function saveOperation(op: FileOperation, file?: File) {
+    const token = view.current;
+    const persist = () => {
+      if (!saveLocal(operationKey, op))
+        throw new Error("无法保存操作身份，已停止提交，请保留本页后重试。");
+      if (alive.current) setOperation({ ...op });
+    };
+    persist();
+    try {
+      if (!op.stage && op.file) {
+        const source =
+          file ??
+          operationFile.current ??
+          (await draftBlob(operationKey + ":" + op.id));
+        if (!source)
+          throw new HttpError(
+            409,
+            "上传原文件无法恢复，请重新选择；原操作身份仍保留。",
+          );
+        const form = new FormData();
+        form.append("file", source, op.file.name);
+        if (op.scope.project_id !== null)
+          form.append("project_id", op.scope.project_id);
+        form.append("generation", String(op.scope.generation));
+        const response = await fetch("/api/v1/" + base + "/upload", {
+          method: "POST",
+          headers: { "Idempotency-Key": op.id },
+          body: form,
+        });
+        if (!response.ok)
+          throw new HttpError(
+            response.status,
+            (await response.json()).detail ?? "上传被拒绝",
+          );
+        op.stage = (await response.json()) as Receipt;
+        persist();
+      } else if (!op.stage) {
+        op.stage = await api<Receipt>(base + "/files", op.body, op.id);
+        persist();
+      }
+      op.receipt = await api<Receipt>(
+        base + "/files/" + op.stage!.id + "/commit",
+        op.scope,
+        op.id + ":commit",
+      );
+      op.state = "complete";
+      persist();
+      const unchanged =
+        !op.draftKey || JSON.stringify(readSaved(op.draftKey)) === op.revision;
+      if (op.draftKey && unchanged) saveLocal(op.draftKey, undefined);
+      if (op.file) void draftBlob(operationKey + ":" + op.id, null);
+      if (alive.current && token === view.current) {
+        const targetFolder = op.receipt.path.split("/").slice(0, -1).join("/");
+        const meta = await api<Meta>(
+          base +
+            (/\.(txt|md|csv|json|log)$/.test(op.receipt.path)
+              ? "/files/content?"
+              : "/files/stat?") +
+            query +
+            "&path=" +
+            encodeURIComponent(op.receipt.path),
+        ).catch(() => undefined);
+        if (token !== view.current) return "文件已确认提交";
+        const later = op.draftKey ? readSaved(op.draftKey) : undefined;
+        if (unchanged && (!later || JSON.stringify(later) === op.revision)) {
+          setFolder(targetFolder);
+          setSelected(meta);
+          setEditing(false);
+          setConflict("");
+        } else
+          setConflict("原操作已提交；后续草稿保留，请重新读取当前版本后提交。");
+      }
+      return "文件已确认提交（版本 " + op.receipt.version + "）";
+    } catch (reason) {
+      op.state =
+        reason instanceof HttpError && reason.status < 500
+          ? "failed"
+          : "unknown";
+      persist();
+      if (
+        reason instanceof HttpError &&
+        reason.status === 409 &&
+        op.draftKey &&
+        alive.current &&
+        token === view.current
+      )
+        setConflict("原操作发生冲突，修改已保留：" + reason.message);
+      throw new Error(
+        (op.state === "unknown"
+          ? "结果尚未确认，请核验原操作。"
+          : "操作被明确拒绝，内容已保留。") + (reason as Error).message,
+      );
+    }
+  }
   function go(path: string) {
+    view.current++;
+    setDraftKey("");
+    setConflict("");
+    setChoosingChat(false);
     setFolder(path);
     setSelected(undefined);
     setEditing(false);
@@ -72,16 +360,20 @@ export function WorkspaceFiles({
     setError("");
   }
   async function run(action: () => Promise<string>) {
+    const token = view.current;
     setPending(true);
     setError("");
     try {
-      setFeedback(await action());
+      const message = await action();
+      if (!alive.current || token !== view.current) return;
+      setFeedback(message);
       files.refresh();
       trash.refresh();
     } catch (e) {
-      setError((e as Error).message);
+      if (alive.current && token === view.current)
+        setError((e as Error).message);
     } finally {
-      setPending(false);
+      if (alive.current) setPending(false);
     }
   }
   async function open(entry: Entry) {
@@ -89,6 +381,7 @@ export function WorkspaceFiles({
       go(pathFor(entry.name));
       return;
     }
+    const token = ++view.current;
     await run(async () => {
       const content =
         entry.mime?.startsWith("text/") || entry.mime === "application/json";
@@ -99,7 +392,9 @@ export function WorkspaceFiles({
           "&path=" +
           encodeURIComponent(pathFor(entry.name)),
       );
+      if (token !== view.current || !alive.current) return "";
       setSelected(meta);
+      setDraftKey("");
       setEditing(false);
       setDestination("");
       return "";
@@ -107,8 +402,69 @@ export function WorkspaceFiles({
   }
   return (
     <div className="workspace-files">
+      {storageProblem && <p role="alert">{storageProblem}</p>}
+      {!!drafts.length && (
+        <details open>
+          <summary>未提交文件草稿 · {drafts.length}</summary>
+          {drafts.map((key) => {
+            const draft = readSaved<FileDraft>(key);
+            return (
+              draft && (
+                <p key={key}>
+                  <button disabled={pending} onClick={() => void resume(key)}>
+                    {draft.folder}/{draft.name || "未命名"} · 第{" "}
+                    {draft.generation} 代
+                  </button>
+                  <button
+                    disabled={pending || operation?.state === "unknown"}
+                    onClick={() => {
+                      saveLocal(key, undefined);
+                      if (draftKey === key) {
+                        setEditing(false);
+                        setDraftKey("");
+                      }
+                    }}
+                  >
+                    丢弃草稿
+                  </button>
+                </p>
+              )
+            );
+          })}
+        </details>
+      )}
+      {operation && operation.state !== "complete" && (
+        <p role="status">
+          {operation.state === "failed"
+            ? "原文件操作被拒绝，内容已保留。"
+            : "文件操作等待确认，原暂存身份已保留。"}
+          {scope.generation !== operation.scope.generation && (
+            <span>
+              工作区代次已变化，原操作暂不能重放，请先核对迁移与操作记录。
+            </span>
+          )}
+          <button
+            disabled={
+              pending || scope.generation !== operation.scope.generation
+            }
+            onClick={() => void run(() => saveOperation({ ...operation }))}
+          >
+            核验／重试原操作
+          </button>
+          {operation.state === "failed" && (
+            <button
+              onClick={() => {
+                saveLocal(operationKey, undefined);
+                setOperation(undefined);
+              }}
+            >
+              结束失败操作并继续编辑
+            </button>
+          )}
+        </p>
+      )}
       <nav aria-label="文件路径" className="workspace-crumbs">
-        <button onClick={() => go("")}>
+        <button disabled={pending} onClick={() => go("")}>
           <FolderOpen size={14} aria-hidden="true" />
           工作区
         </button>
@@ -118,7 +474,10 @@ export function WorkspaceFiles({
           .map((n, i, all) => (
             <span key={i}>
               <ChevronRight size={14} />
-              <button onClick={() => go(all.slice(0, i + 1).join("/"))}>
+              <button
+                disabled={pending}
+                onClick={() => go(all.slice(0, i + 1).join("/"))}
+              >
                 {n}
               </button>
             </span>
@@ -162,6 +521,19 @@ export function WorkspaceFiles({
           <code className="workspace-digest">SHA-256 {selected.sha256}</code>
           {selected.text !== undefined && <pre>{selected.text}</pre>}
           <div className="actions">
+            {/\.(txt|md)$/.test(selected.name) &&
+              selected.text !== undefined &&
+              selected.bytes <= 65536 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChoosingChat(true);
+                    setTarget("");
+                  }}
+                >
+                  用于当前聊天
+                </button>
+              )}
             <a
               className="button"
               href={
@@ -233,10 +605,9 @@ export function WorkspaceFiles({
                 )}
                 {writable(folder) && selected.text !== undefined && (
                   <button
+                    disabled={pending}
                     onClick={() => {
-                      setEditing(true);
-                      setName(selected.name);
-                      setText(selected.text ?? "");
+                      begin(selected);
                     }}
                   >
                     编辑新版本
@@ -245,6 +616,69 @@ export function WorkspaceFiles({
               </>
             )}
           </div>
+          {choosingChat && (
+            <div
+              className="workspace-chat-target"
+              role="group"
+              aria-label="选择附件目标聊天"
+            >
+              <label>
+                附件目标
+                <select
+                  aria-label="附件目标"
+                  value={target}
+                  onChange={(event) => setTarget(event.target.value)}
+                >
+                  <option value="">请选择会话或当前 Thread</option>
+                  {chatTargets.map((chat) => (
+                    <option key={chat.value} value={chat.value}>
+                      {chat.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {conversations.error && (
+                <p role="alert">{conversations.error.message}</p>
+              )}
+              {!!conversations.data && !chatTargets.length && (
+                <p>当前 Bot 与项目范围内没有可用的聊天。请先建立会话。</p>
+              )}
+              <button
+                type="button"
+                disabled={!chatTargets.some((chat) => chat.value === target)}
+                onClick={() => {
+                  const chat = chatTargets.find(
+                    (chat) => chat.value === target,
+                  );
+                  if (!chat) return;
+                  try {
+                    referenceToComposer(chat.chat, chat.thread, {
+                      id: `workspace:${base}:${scope.generation}:${scope.session_id ?? "root"}:${pathFor(selected.name)}:${selected.sha256}`,
+                      ref: {
+                        kind: "workspace",
+                        bot_id: base.split("/")[1],
+                        ...scope,
+                        path: pathFor(selected.name),
+                        sha256: selected.sha256,
+                      },
+                      name: selected.name,
+                      bytes: selected.bytes,
+                      source: "Workspace · " + pathFor(selected.name),
+                      preview: selected.text,
+                    });
+                    setFeedback(
+                      "已加入所选聊天的输入框，发送前会重新核验权限与此版本 SHA。",
+                    );
+                    setChoosingChat(false);
+                  } catch (reason) {
+                    setError((reason as Error).message);
+                  }
+                }}
+              >
+                加入输入框
+              </button>
+            </div>
+          )}
           {canWrite && writable(folder) && (
             <form
               onSubmit={(e) => {
@@ -278,11 +712,9 @@ export function WorkspaceFiles({
       {canWrite && writable(folder) && (
         <>
           <button
+            disabled={pending}
             onClick={() => {
-              setSelected(undefined);
-              setName("");
-              setText("");
-              setEditing(true);
+              begin();
             }}
           >
             新建文本
@@ -292,22 +724,22 @@ export function WorkspaceFiles({
               onSubmit={(e) => {
                 e.preventDefault();
                 void run(async () => {
-                  const change = selected
-                    ? {
-                        operation: "replace_text",
-                        expected_sha256: selected.sha256,
-                      }
-                    : { operation: "create_text" };
-                  const stage = await api<Receipt>(base + "/files", {
-                    ...scope,
-                    ...change,
-                    path: pathFor(name),
-                    text,
-                  });
-                  await api(base + "/files/" + stage.id + "/commit", scope);
-                  setEditing(false);
-                  setSelected(undefined);
-                  return "文件已提交";
+                  const draft = readSaved<FileDraft>(draftKey);
+                  const op: FileOperation = {
+                    id: crypto.randomUUID(),
+                    scope: { ...scope },
+                    state: "pending",
+                    draftKey,
+                    revision: JSON.stringify(draft),
+                    body: {
+                      ...scope,
+                      operation: selected ? "replace_text" : "create_text",
+                      expected_sha256: selected?.sha256,
+                      path: pathFor(name),
+                      text,
+                    },
+                  };
+                  return saveOperation(op);
                 });
               }}
             >
@@ -317,18 +749,63 @@ export function WorkspaceFiles({
                   value={name}
                   disabled={!!selected}
                   required
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    editRevision.current = crypto.randomUUID();
+                    setName(e.target.value);
+                  }}
                 />
               </label>
               <label>
                 文件正文
                 <textarea
                   value={text}
-                  onChange={(e) => setText(e.target.value)}
+                  onChange={(e) => {
+                    editRevision.current = crypto.randomUUID();
+                    setText(e.target.value);
+                  }}
                   rows={5}
                 />
               </label>
-              <button disabled={pending}>提交文件</button>
+              {conflict && (
+                <p role="alert">
+                  {conflict}
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() =>
+                      void run(async () => {
+                        const current = await api<Meta>(
+                          base +
+                            "/files/content?" +
+                            query +
+                            "&path=" +
+                            encodeURIComponent(pathFor(name)),
+                        );
+                        setSelected(current);
+                        setConflict("");
+                        const nextKey =
+                          prefix + scope.generation + ":" + pathFor(name);
+                        if (nextKey !== draftKey)
+                          saveLocal(draftKey, undefined);
+                        setDraftKey(nextKey);
+                        setEditGeneration(scope.generation);
+                        return "已采用当前 SHA 作为基准，请核对修改后提交";
+                      })
+                    }
+                  >
+                    重新读取当前版本并保留修改
+                  </button>
+                </p>
+              )}
+              <button
+                disabled={
+                  pending ||
+                  !!conflict ||
+                  (!!operation && operation.state !== "complete")
+                }
+              >
+                提交文件
+              </button>
             </form>
           )}
         </>
@@ -338,27 +815,29 @@ export function WorkspaceFiles({
           上传至隔离区
           <input
             type="file"
-            disabled={pending}
+            disabled={
+              pending || (!!operation && operation.state !== "complete")
+            }
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = "";
               if (!f) return;
               void run(async () => {
-                const form = new FormData();
-                form.append("file", f);
-                if (scope.project_id !== null)
-                  form.append("project_id", scope.project_id);
-                form.append("generation", String(scope.generation));
-                const res = await fetch("/api/v1/" + base + "/upload", {
-                  method: "POST",
-                  headers: { "Idempotency-Key": crypto.randomUUID() },
-                  body: form,
-                });
-                if (!res.ok) throw new Error("上传未通过内容或权限检查");
-                const stage = (await res.json()) as Receipt;
-                await api(base + "/files/" + stage.id + "/commit", scope);
-                go("quarantine");
-                return "文件已进入隔离区";
+                const op: FileOperation = {
+                  id: crypto.randomUUID(),
+                  scope: { ...scope },
+                  file: { name: f.name },
+                  state: "pending",
+                };
+                operationFile.current = f;
+                saveLocal(operationKey, op);
+                setOperation(op);
+                await draftBlob(operationKey + ":" + op.id, f).catch(() =>
+                  setStorageProblem(
+                    "上传文件无法持久化，请勿刷新；原操作身份已保存。",
+                  ),
+                );
+                return saveOperation(op, f);
               });
             }}
           />

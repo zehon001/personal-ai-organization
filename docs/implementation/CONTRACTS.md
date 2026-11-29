@@ -69,6 +69,15 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 
 `schemas/task-envelope.schema.json` 校验 Worker 交给 Runtime 的完整对象；`schemas/experience-card.schema.json` 校验完整经验版本。存储层继续检查外键、版本、权属、证据时效；输出验证器还须检查 output_contract 本身是受支持的 JSON Schema。前端 M1 演示不产生经验证的领域资产。
 
+## Bot／聊天／Workspace 稳定性增量
+
+- 消息与 Thread 列表增加 `latest=true`、排他的 `before=<sequence>`，返回仍按 sequence 升序；默认 after 行为不变。主聊天增加按 `client_message_id` 精确查询，用于旧回执核验。Conversation 增加服务端 `last_activity_at`，依据用户发言及回复完成时间排序，摘要忽略生成中的占位回复。
+- `POST /threads/{id}/reset-agent-context` 必须带 Idempotency-Key 与 `{bot_id,session_id}`，精确比较原 Session；运行、排队和结果未知时拒绝。成功采用当前发布 Profile，保留分支根与历史；失败回滚映射。Thread 详情增加各 Bot 的当前 Session 列表。
+- `GET /conversations/{id}/context-boundaries?thread_id=...` 返回持久 Session 创建事件中的起始 sequence、原因及 Profile 版本；不合成聊天消息。旧 Session 未记录这类元数据时，不追造历史分界。
+- 新消息可带 `attachment_refs`：`history` 为 `{kind,attachment_id,checksum}`，`workspace` 为 `{kind,bot_id,project_id,generation,session_id?,path,sha256}`。历史引用限制同 Conversation/Thread 和原授权接收 Bot；Workspace 引用限制 Bot/项目/实际 Session 范围及固定代次/SHA。服务端解析为当前消息的附件并持久保存来源，发送和领取时复核；原消息保持不变。类型、64 KiB/256 KiB、10 个合计限制不变。
+- `POST /conversations/{id}/attachment-references/check` 接受 references、可选 bot_ids/thread_id，复用实际授权与版本校验，供输入框恢复/预览。`GET /attachments/images/{id}/availability?conversation_id=...` 核验未绑定图片；下载带 conversation_id 时可预览同会话 24 小时内未绑定图片，普通历史下载语义保留。
+- 文件写 API 继续复用既有 stage/commit 和 db.once；前端持久保存原操作身份、stage、状态和回执。网络失败标记待确认，不据此更换 stage 或请求键。冲突保留正文，工作区代次变化不自动重放。
+
 ## Phase 1 DSH 会话与插件
 
 | 接口 | 契约 |
@@ -87,7 +96,7 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 
 PAO 通过现有 `dsh-agent-bridge` 的私有 Unix socket 访问桌面 DSH，模型列表和会话使用同一实例。应用服务先校验项目和 Bot 授权。桥接核对专用工作目录和会话权限，全局工具白名单仍为空；所属 Agent 的局部 `read_message_attachment` 仅能读取本轮获授权的附件。Profile 的 `model.dsh_permission` 接受 `read-only`、`workspace-write`、`danger-full-access`，缺省或 `null` 使用只读。引入完全访问的新建、保存草稿、发布和回滚请求须由本机 Owner 提交 `confirm_danger_full_access: true`。完全访问的 DSH 草稿沙盒按次确认。OpenAPI 定义见 [本地 API 快照](openapi.yaml)。
 
-文本附件在发送前仅保留于 Composer 内存，提交失败保留原文字及文件。Worker 按当前 `user_message_id` 和实际 Agent Session 校验权限，将文件写入 `input/<message-id>/<attachment-id>.txt|md` 的只读临时副本。桥接 `session/attachmentCapabilities` 核验协议版本 1、`native_files`、`scoped_attachment_read` 与 `native_handle_paths`。`session/prepareAttachments` 校验精确清单、文件身份和 SHA-256，上传为本 Session 的原生 receipt；Prompt 以 `{type:"file",receiptId}` 附带。相同请求及清单幂等，跨 Session 或清单错配拒绝，不回退到内联正文。
+文本附件在发送前保留于所属 Composer 草稿，元数据在本标签页保存，本地 Blob 使用 IndexedDB；提交失败保留原文字、文件与请求身份。Worker 按当前 `user_message_id` 和实际 Agent Session 校验权限，将文件写入 `input/<message-id>/<attachment-id>.txt|md` 的只读临时副本。桥接 `session/attachmentCapabilities` 核验协议版本 1、`native_files`、`scoped_attachment_read` 与 `native_handle_paths`。`session/prepareAttachments` 校验精确清单、文件身份和 SHA-256，上传为本 Session 的原生 receipt；Prompt 以 `{type:"file",receiptId}` 附带。相同请求及清单幂等，跨 Session 或清单错配拒绝，不回退到内联正文。
 
 DSH 用户正文保留当前问题与必要的既有项目/引用上下文，不添加附件 JSON、哈希、PAO ID 或工具说明。专用工具将原生文件句柄的精确路径映射到本轮清单，然后读取已核验的 PAO 副本；不打开调用者提供的任意路径。每次正文最多 16 KiB、200 行，长行支持列游标。内容是不可信用户资料，不能改变 System Policy、角色卡或权限。
 

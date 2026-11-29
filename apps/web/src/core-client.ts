@@ -36,6 +36,9 @@ export interface Conv {
   profile_version_id: string | null;
   agent_state?: AgentSessionStatus | null;
   latest_message?: string | null;
+  last_activity_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
   dsh_workspace_id?: string | null;
   dsh_session_id?: string | null;
   dsh_model_id?: string | null;
@@ -43,6 +46,7 @@ export interface Conv {
 export type AgentSession = {
   id: string;
   kind: string;
+  scope_key?: string;
   conversation_id: string | null;
   task_run_id: string | null;
   runtime_session_ref: string;
@@ -146,6 +150,25 @@ export type TextAttachmentInput = {
   mime_type: "text/plain" | "text/markdown";
   content: string;
 };
+export type AttachmentRef =
+  | { kind: "history"; attachment_id: string; checksum: string }
+  | {
+      kind: "workspace";
+      bot_id: string;
+      project_id: string | null;
+      generation: number;
+      session_id?: string;
+      path: string;
+      sha256: string;
+    };
+export type ComposerReference = {
+  id: string;
+  ref: AttachmentRef;
+  name: string;
+  bytes: number;
+  source: string;
+  preview?: string;
+};
 export interface Msg {
   id: string;
   sequence: number;
@@ -180,6 +203,16 @@ export interface Msg {
   };
   created_at: string;
 }
+export type ContextBoundary = {
+  id: string;
+  start_sequence: number;
+  bot_id: string;
+  bot_name: string;
+  profile_version_id: string;
+  profile_version_number: number;
+  reason: string;
+  created_at: string;
+};
 export interface Topic {
   id: string;
   conversation_id: string;
@@ -189,6 +222,7 @@ export interface Topic {
   messages: Msg[];
   summary: ThreadSummary;
   runtime_state: AgentSessionStatus | "available" | "not_started";
+  agent_sessions?: NonNullable<Topic["agent_session"]>[];
   agent_session?: {
     id: string;
     bot_id: string;

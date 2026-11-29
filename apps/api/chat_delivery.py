@@ -59,21 +59,39 @@ def message_view(row):
     return {**row, "content_json": blocks, "attachments": row.get("attachments", [])}
 
 
-def messages(conn, conversation_id, after=0, limit=500, *, thread_id=None, main=False):
+def messages(
+    conn,
+    conversation_id,
+    after=0,
+    limit=500,
+    *,
+    thread_id=None,
+    main=False,
+    before=None,
+    latest=False,
+):
     filters = " WHERE m.conversation_id=%s AND m.sequence>%s"
     values = [conversation_id, after]
+    if before is not None:
+        filters += " AND m.sequence<%s"
+        values.append(before)
     if thread_id is not None:
         filters += " AND m.thread_id=%s"
         values.append(thread_id)
     elif main:
         filters += " AND m.thread_id IS NULL"
-    return [
+    descending = before is not None or latest
+    rows = [
         message_view(row)
         for row in conn.execute(
-            MESSAGE_SQL + filters + " ORDER BY m.sequence LIMIT %s",
+            MESSAGE_SQL
+            + filters
+            + (" ORDER BY m.sequence DESC" if descending else " ORDER BY m.sequence")
+            + " LIMIT %s",
             (*values, limit),
         )
     ]
+    return rows[::-1] if descending else rows
 
 
 def readable_message(conn, chat, ident):
@@ -141,12 +159,12 @@ def start_thread(conn, chat, msg):
     )
 
 
-def thread_state(conn, chat, topic):
-    session = conn.execute(
+def thread_sessions(conn, chat, topic):
+    return conn.execute(
         """SELECT s.* FROM agent_sessions s LEFT JOIN current_bot_memberships b USING(bot_id,project_id)
            WHERE s.conversation_id=%s AND s.owner_id=%s AND s.project_id IS NOT DISTINCT FROM %s::text AND s.scope_key=%s
            AND (s.project_id IS NULL OR b.bot_id IS NOT NULL)
-           ORDER BY (s.closed_at IS NULL) DESC, (s.bot_id=%s) DESC, s.last_activity_at DESC LIMIT 1""",
+           ORDER BY (s.closed_at IS NULL) DESC, (s.bot_id=%s) DESC, s.last_activity_at DESC""",
         (
             chat["id"],
             db.OWNER,
@@ -154,8 +172,12 @@ def thread_state(conn, chat, topic):
             f"thread:{topic['id']}",
             chat["bot_id"],
         ),
-    ).fetchone()
-    session = agent_sessions.reconcile(conn, session)
+    ).fetchall()
+
+
+def thread_state(conn, chat, topic):
+    sessions = thread_sessions(conn, chat, topic)
+    session = agent_sessions.reconcile(conn, sessions[0] if sessions else None)
     unavailable = conn.execute(
         """SELECT i.runtime_snapshot->>'runtime_unavailable'='true' AS unavailable
            FROM messages m JOIN chat_invocations i ON i.reply_message_id=m.id
@@ -564,9 +586,9 @@ def send(conn, chat, data):
     mentions = [b for b in blocks if b["type"] == "mention"]
     if len(text) > 12000 or len(images) > 10 or len(mentions) > 3:
         raise HTTPException(422, "每条消息支持 12000 字、10 张图片、3 个提及")
-    if (not text and not images and not data.attachments) or len(
-        {b["attachment_id"] for b in images}
-    ) != len(images):
+    if (
+        not text and not images and not data.attachments and not data.attachment_refs
+    ) or len({b["attachment_id"] for b in images}) != len(images):
         raise HTTPException(422, "请输入文字或添加附件，图片不能重复")
     if len({b["bot_id"] for b in mentions}) != len(mentions):
         raise HTTPException(422, "同一 Bot 只能提及一次")
@@ -586,7 +608,14 @@ def send(conn, chat, data):
         recipient(conn, chat, b, topic, mention=bool(mentions), pin=True)
         for b in recipients
     ]
-    if data.attachments:
+    attachment_inputs = [
+        *data.attachments,
+        *chat_attachments.resolve_refs(
+            conn, chat, data.thread_id, recipients, data.attachment_refs
+        ),
+    ]
+    chat_attachments.validate(attachment_inputs, len(images))
+    if attachment_inputs:
         for _, _, profile, routes in targets:
             if not routes:
                 raise HTTPException(422, "当前接收 Bot 没有可读取文本附件的模型连接")
@@ -629,14 +658,26 @@ def send(conn, chat, data):
         seq,
         "owner",
         db.OWNER,
-        {"text": text, "blocks": blocks},
+        {
+            "text": text,
+            "blocks": blocks,
+            **(
+                {
+                    "attachment_sources": [
+                        r.model_dump(mode="json") for r in data.attachment_refs
+                    ]
+                }
+                if data.attachment_refs
+                else {}
+            ),
+        },
         reply=reply_id,
         topic=data.thread_id,
         client_message_id=data.client_message_id,
         status="sent",
     )
     chat_images.bind(conn, chat, user["id"], images)
-    user["attachments"] = chat_attachments.insert(conn, user["id"], data.attachments)
+    user["attachments"] = chat_attachments.insert(conn, user["id"], attachment_inputs)
     event(conn, chat, user)
     replies = [
         invoke(conn, chat, user, target, sequence=seq + offset)

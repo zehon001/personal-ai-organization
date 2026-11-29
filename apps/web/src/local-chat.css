@@ -1014,3 +1014,77 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.context-divider {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 10px 12px;
+  border-block: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+.context-divider small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.context-divider summary,
+.thread-context-controls summary {
+  cursor: pointer;
+}
+.thread-context-controls {
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.thread-context-controls > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.thread-context-controls code {
+  overflow-wrap: anywhere;
+}
+
+.phase-chat .messages {
+  overflow-anchor: none;
+}
+.message-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  flex: 0 0 auto;
+  min-width: 0;
+  width: 100%;
+}
+.message-chunk {
+  display: contents;
+}
+.chat-jump-bottom {
+  align-self: center;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 20px;
+  padding: 8px 14px;
+  margin: 4px;
+  color: var(--link);
+  min-height: 44px;
+}
+.load-earlier {
+  align-self: center;
+  color: var(--link);
+  min-height: 44px;
+}
+.pending-attachment pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow: auto;
+}
+.workspace-chat-target select {
+  width: 100%;
+}

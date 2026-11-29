@@ -95,11 +95,17 @@ export function WorkspacePanel({
   const [tab, setTab] = useState("概览");
   const scopeReady = !!(projects.data || projects.error);
   const projectOptions: StudioOption[] = scopeReady
-    ? [["", organizationScopeName], ...(projects.data ?? []).map((p): StudioOption => [p.id, p.title])]
+    ? [
+        ["", organizationScopeName],
+        ...(projects.data ?? []).map((p): StudioOption => [p.id, p.title]),
+      ]
     : [];
-  const project = chosen === ""
-    ? null
-    : projects.data?.find((p) => p.id === chosen)?.id ?? projects.data?.[0]?.id ?? null;
+  const project =
+    chosen === ""
+      ? null
+      : (projects.data?.find((p) => p.id === chosen)?.id ??
+        projects.data?.[0]?.id ??
+        null);
   const sessionOptions: StudioOption[] = (sessions.data ?? [])
     .filter((s) => s.project_id === project)
     .map((s) => [
@@ -253,11 +259,7 @@ export function WorkspacePanel({
                 label="工作区范围"
                 value={project ?? ""}
                 options={projectOptions}
-                placeholder={
-                  projects.error
-                    ? "项目读取失败"
-                    : "正在读取项目…"
-                }
+                placeholder={projects.error ? "项目读取失败" : "正在读取项目…"}
                 onChange={(next) => {
                   setChosen(next);
                   setSession("");
@@ -380,7 +382,9 @@ export function WorkspacePanel({
         {tab === "权限" && (
           <dl className="studio-workspace-details">
             <dt>Owner 文件管理</dt>
-            <dd>按组织或项目范围访问收件箱、参考目录和隔离区，会话文件需单独选择。</dd>
+            <dd>
+              按组织或项目范围访问收件箱、参考目录和隔离区，会话文件需单独选择。
+            </dd>
             <dt>PAO 工作区工具</dt>
             <dd>
               {capabilities.data?.agent_file_tools === "unsupported"
@@ -469,9 +473,10 @@ export function WorkspacePanel({
           <>
             {artifacts.error && <p role="alert">{artifacts.error.message}</p>}
             {history.error && <p role="alert">{history.error.message}</p>}
-            {artifacts.data?.length === 0 && (project === null || history.data?.length === 0) && (
-              <p>当前范围暂无已提交产物</p>
-            )}
+            {artifacts.data?.length === 0 &&
+              (project === null || history.data?.length === 0) && (
+                <p>当前范围暂无已提交产物</p>
+              )}
             {artifacts.data?.map((item) => (
               <ArtifactCard
                 key={item.id}
@@ -703,7 +708,7 @@ export function WorkspacePanel({
                     }}
                   >
                     <RotateCcw aria-hidden="true" />
-                    重置工作区
+                    重置工作区偏好
                   </button>
                   {data.busy && <small>执行中暂时无法修改工作区</small>}
                 </div>
@@ -730,8 +735,12 @@ export function WorkspacePanel({
           if (pending === "reset") event.preventDefault();
         }}
       >
-        <h3 id="workspace-reset-title">重置工作区</h3>
-        <p>下一次执行将使用新的上下文。历史会话和已保存的文件可继续查看。</p>
+        <h3 id="workspace-reset-title">重置工作区偏好</h3>
+        <p>
+          恢复会话偏好默认值并提升偏好代次，保留文件和既有
+          Session。主聊天按新偏好在下一轮建立上下文；Thread
+          的上下文请在分支内单独重置。
+        </p>
         {error && dialog.current?.open && (
           <p className="field-error" role="alert">
             {error}
@@ -754,11 +763,11 @@ export function WorkspacePanel({
               void perform("reset", async () => {
                 await api(path + "/reset", {});
                 dialog.current?.close();
-                return "工作区已重置";
+                return "工作区偏好已重置，文件与既有 Session 保留";
               })
             }
           >
-            {pending === "reset" ? "正在重置…" : "重置工作区"}
+            {pending === "reset" ? "正在重置…" : "重置工作区偏好"}
           </button>
         </div>
       </dialog>
