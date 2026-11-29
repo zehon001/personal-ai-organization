@@ -1,5 +1,7 @@
 # 实施路线
 
+**稳定性修复与两项局部前端收尾已合入 main。** 功能末提交 `168c712`，快进合并保留全部实现和验收历史，清理 `codex/bot-chat-workspace-stability` 分支。本次只更新 Git 交付记录，领取 COMMIT 确认丢失仍按既定范围后置。[合并记录](../../reports/bot-chat-stability/acceptance.md#git-合并交付)
+
 **局部前端收尾两项已完成并结束本轮。** Workspace 重试前持久 pending、执行中禁止解除、后续更新核对原 ID，区分新操作登记；引用恢复结果只绑定仍选中的引用。5 项准确场景回归通过。领取 COMMIT 确认丢失仅记录触发条件和现有恢复途径，本轮不扩展服务端、调度或恢复框架。[验收与限制](../../reports/bot-chat-stability/acceptance.md#局部前端收尾基线-d953e97)
 
 **稳定性收尾 8 项已完成。** 在 `12b7cd2` 上优先修复三项 P1，再完成历史文件回执、回滚、附件恢复、权限等待和 Thread 事件边界。22 项后端/契约与 12 项受控 Chrome 通过，未扩展到全量回归或真实 DSH 推理。[逐项验收](../../reports/bot-chat-stability/acceptance.md#稳定性收尾审查基线-12b7cd2)

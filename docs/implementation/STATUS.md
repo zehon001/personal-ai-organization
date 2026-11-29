@@ -1,5 +1,7 @@
 # 实施状态
 
+**Bot／聊天／Workspace 稳定性修复已合入 main。** `12b7cd2`、`d953e97`、`168c712` 已快进合并，功能树与已验收分支一致；功能分支的本地和远端清理随本次 main 交付完成。沿用各轮定向验证与已知限制。[Git 交付记录](../../reports/bot-chat-stability/acceptance.md#git-合并交付)
+
 **局部前端收尾两项已完成。** 基线 `d953e97`，仅修改 Workspace 失败重试的 pending/身份保护与引用恢复的 ID 校验。5 项受控 Chrome、相关 ESLint、TypeScript 和生产构建通过；领取事务 COMMIT 确认丢失按要求列为已知限制，保留现有启动恢复途径，本轮不改调度。[改动、验证与后置事项](../../reports/bot-chat-stability/acceptance.md#局部前端收尾基线-d953e97)
 
 **稳定性收尾 8 项已定向验收。** 审查基线 `12b7cd2`，三项 P1 优先完成；覆盖重试身份保护、异常 Future 原请求恢复、草稿换代防丢、跨代次只读回执、回滚目录归属、附件恢复删除竞态、权限等待调度和空 Thread 根消息刷新。22 项后端/契约定向检查与 12 项受控 Chrome 通过，静态检查和生产构建通过；本轮未运行真实 DSH 推理或全量回归。[逐项修复与证据](../../reports/bot-chat-stability/acceptance.md#稳定性收尾审查基线-12b7cd2)

@@ -1,5 +1,7 @@
 # Bot、聊天与 Workspace 稳定性验收
 
+本报告所列功能已快进合入 main，最终功能提交为 `168c712`，本次同步清理功能分支。见 [Git 合并交付](#git-合并交付)。各轮验证范围和后置事项保持原记录。
+
 当前增量仅为 `d953e97` 后的[两项局部前端收尾](#局部前端收尾基线-d953e97)。`12b7cd2` 后的[8 项收尾](#稳定性收尾审查基线-12b7cd2)、原 12 项及其真实 DSH 证据保留为各自前轮记录。
 
 2026-11-29，Asia/Shanghai。实施基础为干净的 PAO `main@0e939bb`；审阅基线为 `a2b5728`，后续两个提交只处理归档 Bot 的显示。工作分支为 `codex/bot-chat-workspace-stability`。以下 12 项已实施并完成所列定向验证；真实模型、真实本地 API 和受控数据分别记录。
@@ -135,3 +137,12 @@ node_modules/.bin/playwright test tests/chat-layout.spec.ts tests/chat-attachmen
 **现有恢复途径**：确认其他执行状态并安排重启现有聊天 Worker／开发服务；启动时的 `recover_native_jobs()` 从数据库扫描持久 generating/unknown 记录，依原 invocation/attempt 和派发标记处理。对本窗口尚未派发的调用明确失败后，可走既有显式重试；已派发调用只查原 request ID，无法确认则保持 unknown。不能把心跳在线当成已派发证明，也不能仅因确认丢失而另建消息重发。
 
 该窗口本轮仅做静态定位和记录，未做数据库 COMMIT 断连注入，未修改调度或恢复责任登记机制。服务端接口、Worker、通用恢复框架、持久字段和依赖均保持现状。Owner 于 2026-11-30 授权提交并推送两项修复、对应测试、文档和合成截图，交付分支为 `codex/bot-chat-workspace-stability`；本轮到此结束。
+
+## Git 合并交付
+
+2026-11-30，Asia/Shanghai。Owner 授权合入 main、删除功能分支并推送。
+
+- 合并前 main 与 origin/main 均为 `0e939bb1fde469a7261d0017170750423ee32b8f`，本地及远端功能分支均为 `168c71265ea53fa4ca3bbb388bf8ea4c1a87f1af`，工作区干净。
+- main 通过 `--ff-only` 合入 `12b7cd2`、`d953e97`、`168c712`；合并后 `git diff 168c712 HEAD` 为空。本次只追加交付文档，沿用各轮已通过的定向验证，未重跑测试。
+- 本地功能分支使用 `git branch -d` 删除；远端分支删除与 main 推送一起提交，并核对功能分支原版本，避免删除后来新增的提交。交付后读回远端 main 和分支清单核对。
+- 功能实现、截图和已知限制完整保留于 main；外部仓库、开发数据库和运行服务未因 Git 交付而修改。
