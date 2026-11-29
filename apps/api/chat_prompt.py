@@ -176,7 +176,10 @@ def dsh_prompt(
     )
     system = {"role": "system", "content": context} if context else None
     return messages(
-        profile, attachment_text(current, attachments), system, quoted=quoted
+        profile,
+        current or ("请阅读本轮附件。" if attachments else current),
+        system,
+        quoted=quoted,
     )
 
 

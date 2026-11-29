@@ -1,6 +1,7 @@
-"""Tool-free, local text generation with immutable profile binding and resumable message updates."""
+"""Scoped DSH and local text generation with pinned Profiles and resumable message updates."""
 
 import json
+import logging
 import time
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from apps.api import (
     agent_sessions,
     bot_studio,
     bot_workspaces,
+    chat_attachments,
     chat_delivery,
     chat_images,
     chat_prompt,
@@ -26,6 +28,7 @@ from apps.api.profile_schema import profile_for
 from .assets import inspect_content
 
 router = APIRouter(tags=["本机模型"])
+LOG = logging.getLogger(__name__)
 MODEL = "Qwen2.5-0.5B-Instruct-Q4_K_M"
 MODEL_HASH = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
 
@@ -115,6 +118,8 @@ def write_message(
             reconciled=reconciled,
         ):
             return
+        if terminal != "unknown_outcome":
+            clear_attachment_inputs(c, job, item)
     c.execute(
         """UPDATE text_jobs SET status=%s,generated_tokens=%s,
         completed_at=CASE WHEN %s IN ('completed','failed','cancelled') THEN now() ELSE NULL END WHERE message_id=%s""",
@@ -157,6 +162,29 @@ def write_message(
         "message.updated",
         job["invocation_id"],
     )
+
+
+def clear_attachment_inputs(c, job, item, *, cleanup=True):
+    if not c.execute(
+        "SELECT 1 FROM message_attachments WHERE message_id=%s LIMIT 1",
+        (job["user_message_id"],),
+    ).fetchone():
+        return
+    row = c.execute(
+        "SELECT * FROM agent_sessions WHERE id=%s", (item["agent_session_id"],)
+    ).fetchone()
+    try:
+        dsh_agent.release_attachments(
+            agent_sessions.launch_config(row),
+            f"{job['invocation_id']}:{job['attempt']}",
+        )
+    except HTTPException:
+        LOG.warning("原生附件授权撤销未确认 | invocation_id=%s", item["id"])
+    if cleanup:
+        try:
+            chat_attachments.cleanup_inputs(c, job, row)
+        except (HTTPException, OSError, ValueError):
+            LOG.warning("附件临时副本清理未完成 | invocation_id=%s", item["id"])
 
 
 JOB_SELECT = """SELECT j.*,v.id AS conversation_id,v.owner_id,v.bot_id AS primary_bot,v.project_id,
@@ -454,7 +482,7 @@ def claim(*, compatible=False):
             current = user["content"].get("text", "")
             inspect_content(current)
             attachments = c.execute(
-                """SELECT a.name,a.mime_type,a.content FROM message_attachments a
+                """SELECT a.id,a.name,a.mime_type,a.content,a.byte_size,a.checksum FROM message_attachments a
                    JOIN messages m ON m.id=a.message_id
                    WHERE a.message_id=%s AND m.conversation_id=%s
                    ORDER BY a.scanned_at,a.id""",
@@ -508,6 +536,27 @@ def claim(*, compatible=False):
                     include_project=True,
                     attachments=attachments,
                 )
+                if attachments:
+                    if not row:
+                        raise HTTPException(
+                            409, "当前 Agent 会话没有隔离的附件输入目录"
+                        )
+                    prior = c.execute(
+                        """SELECT i.idempotency_key FROM agent_invocations i
+                           WHERE i.agent_session_id=%s AND i.id<>%s
+                           AND i.status IN ('completed','failed','interrupted')
+                           AND EXISTS (SELECT 1 FROM message_attachments a WHERE a.message_id=i.user_message_id)
+                           ORDER BY i.ended_at DESC LIMIT 1""",
+                        (row["id"], job["agent_invocation_id"]),
+                    ).fetchone()
+                    if prior:
+                        # Retry a previous confirmed turn's revocation before granting new inputs.
+                        dsh_agent.release_attachments(
+                            agent_sessions.launch_config(row), prior["idempotency_key"]
+                        )
+                    context[-1]["attachment_files"] = chat_attachments.stage_inputs(
+                        c, job, row
+                    )
             else:
                 context = chat_prompt.prompt(
                     profile,
@@ -589,6 +638,11 @@ def fail_authorization(c, job):
             (job["agent_invocation_id"],),
         ).fetchone()["dispatched_at"]
     )
+    if dispatched:
+        item = c.execute(
+            "SELECT * FROM agent_invocations WHERE id=%s", (job["agent_invocation_id"],)
+        ).fetchone()
+        clear_attachment_inputs(c, job, item, cleanup=False)
     write_message(
         c,
         job,
@@ -712,7 +766,11 @@ def generate_dsh(job, prompt, config):
 
     try:
         result = desktop.invoke(
-            {**config, "observe": native_event},
+            {
+                **config,
+                "observe": native_event,
+                "message_id": str(job["user_message_id"]),
+            },
             f"{job['invocation_id']}:{job['attempt']}",
             prompt,
             active,
@@ -790,6 +848,7 @@ def reconcile_session_turn(c, row, *, lost=None):
     try:
         authorized(c, job)
     except HTTPException:
+        clear_attachment_inputs(c, job, item, cleanup=False)
         return row
     if not item["dispatched_at"] and lost:
         c.execute(
@@ -841,6 +900,7 @@ def recover_native_jobs():
                 row = agent_sessions.session(c, item["agent_session_id"])
                 outcome, text, tokens = agent_sessions.recover(row, item)
             except HTTPException:
+                clear_attachment_inputs(c, job, item, cleanup=False)
                 outcome, text, tokens = "unknown_outcome", "授权已变更，结果待核验。", 0
             write_message(
                 c,

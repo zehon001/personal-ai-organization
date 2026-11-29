@@ -234,6 +234,7 @@ test("输入框多文件选择、预览、移除后随消息提交，历史附�
   await expect(
     page.locator("#message-sent-message .message-attachment"),
   ).toHaveCount(2);
+  await expect(page.locator("#message-sent-message .author time")).toContainText("已提交");
   await page.getByRole("button", { name: /^历史说明\.md/ }).click();
   await expect(page.locator(".attachment-list strong")).toHaveText(
     "历史资料仍可读",

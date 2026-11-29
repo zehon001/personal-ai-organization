@@ -95,6 +95,18 @@ def test_attachment_only_message_and_readonly_historical_attachment(client):
     assert len(messages(client, chat)[0]["attachments"]) == 2
 
 
+def test_large_file_is_accepted_without_charging_its_contents_to_prompt_budget(client):
+    chat = conversation(client, registry(client)["personal-assistant"]["id"])
+    content = "合成资料" * 5000
+    assert len(content.encode()) == 60000
+    result = send(
+        client, chat, text="按需读取文件", attachments=[{**TEXT, "content": content}]
+    )
+    assert result.status_code == 201, result.text
+    assert result.json()["attachments"][0]["byte_size"] == 60000
+    assert counts(chat["id"]) == {"messages": 2, "attachments": 1}
+
+
 def test_invalid_files_and_limits_create_no_message_or_attachment(client):
     chat = conversation(client, registry(client)["personal-assistant"]["id"])
     invalid = [
@@ -112,9 +124,6 @@ def test_invalid_files_and_limits_create_no_message_or_attachment(client):
         [{**TEXT, "content": "password=synthetic-secret"}],
         [{**TEXT, "content": "a" * 60000}] * 5,
         [TEXT] * 11,
-        [
-            {**TEXT, "content": "中" * 2000}
-        ],  # Below the file limit, beyond the pinned context budget.
     ]
     for attachments in invalid:
         result = send(client, chat, text="无效资料", attachments=attachments)
@@ -198,32 +207,32 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
             (chat["id"],),
         ).fetchone()["context_snapshot"]
         assert pinned["memory_refs"] == refs["memory_refs"]
-    # Find the exact content accepted by the old preflight that omitted the pinned references.
+    # Only the user text and short file manifest count towards the PAO prompt budget.
     candidate = None
     for length in range(profile.context.context_token_budget):
-        item = {**TEXT, "content": "中" * (length + 1)}
+        text = "中" * (length + 1)
         try:
             chat_prompt.dsh_prompt(
                 profile,
-                "读取资料",
+                text,
                 project="dolphin",
                 include_project=True,
-                attachments=[item],
+                attachments=[TEXT],
             )
         except HTTPException:
             break
-        candidate = item
+        candidate = text
     assert candidate is not None
     with pytest.raises(HTTPException, match="超出预算"):
         chat_prompt.dsh_prompt(
             profile,
-            "读取资料",
+            candidate,
             project="dolphin",
             include_project=True,
-            attachments=[candidate],
+            attachments=[TEXT],
             authorized_refs=refs,
         )
-    result = send(client, chat, text="读取资料", attachments=[candidate])
+    result = send(client, chat, text=candidate, attachments=[TEXT])
     assert result.status_code == 422, result.text
     assert "超出预算" in result.text
     assert counts(chat["id"]) == {"messages": 0, "attachments": 0}

@@ -1072,7 +1072,7 @@ function MessagesWorkspace({
         <div className="author">
           <span>{authorName(m)}</span>
           <time dateTime={m.created_at}>
-            {m.delivery_status === "sent" && "已发送 · "}
+            {m.delivery_status === "sent" && (m.attachments?.length ? "已提交 · " : "已发送 · ")}
             {time(m.created_at)}
           </time>
         </div>

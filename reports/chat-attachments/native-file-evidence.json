@@ -1,0 +1,180 @@
+{
+  "runtime": {
+    "provider": "deepseek-account",
+    "model": "deepseek-flash",
+    "reasoning": "low"
+  },
+  "native_transport": [
+    {
+      "method": "session/attachmentCapabilities",
+      "request": {
+        "sessionId": "session-pao-212ceab7-35ba-57c9-838a-416f7613b515",
+        "workspaceId": "312bd127-80e9-404e-baaf-9f8e57b3292a",
+        "permission": "read-only"
+      },
+      "result": {
+        "version": 1,
+        "native_files": true,
+        "native_handle_paths": true,
+        "scoped_attachment_read": true,
+        "limits": {
+          "maxFiles": 10,
+          "maxFileBytes": 65536,
+          "maxMessageBytes": 262144,
+          "maxReadLines": 200,
+          "maxReadBytes": 16384
+        }
+      }
+    },
+    {
+      "method": "session/attachmentCapabilities",
+      "request": {
+        "sessionId": "session-pao-212ceab7-35ba-57c9-838a-416f7613b515",
+        "workspaceId": "312bd127-80e9-404e-baaf-9f8e57b3292a",
+        "permission": "read-only"
+      },
+      "result": {
+        "version": 1,
+        "native_files": true,
+        "native_handle_paths": true,
+        "scoped_attachment_read": true,
+        "limits": {
+          "maxFiles": 10,
+          "maxFileBytes": 65536,
+          "maxMessageBytes": 262144,
+          "maxReadLines": 200,
+          "maxReadBytes": 16384
+        }
+      }
+    },
+    {
+      "method": "session/prepareAttachments",
+      "request": {
+        "sessionId": "session-pao-212ceab7-35ba-57c9-838a-416f7613b515",
+        "workspaceId": "312bd127-80e9-404e-baaf-9f8e57b3292a",
+        "permission": "read-only",
+        "requestId": "ef322b93-253f-4977-826d-2887ff30a443:1",
+        "messageId": "fe273169-5685-41f1-bce4-8cfa040cabbc",
+        "files": [
+          {
+            "attachmentId": "c721e867-c4dc-405d-bbc1-5def8bc768d7",
+            "name": "补充.md",
+            "mimeType": "text/markdown",
+            "bytes": 29,
+            "sha256": "8f5154c6e0b2811662f4066740f5866bbf6a54dd25b792360e7277f4abb602ce",
+            "path": "input/fe273169-5685-41f1-bce4-8cfa040cabbc/c721e867-c4dc-405d-bbc1-5def8bc768d7.md"
+          },
+          {
+            "attachmentId": "e13c9b7e-7e9d-4fca-a3e9-a9cba492d4bb",
+            "name": "本轮资料.txt",
+            "mimeType": "text/plain",
+            "bytes": 29,
+            "sha256": "364288fcfaee7f7b526a2e226bf447921135726d14fe57c8e9d86297de275bab",
+            "path": "input/fe273169-5685-41f1-bce4-8cfa040cabbc/e13c9b7e-7e9d-4fca-a3e9-a9cba492d4bb.txt"
+          }
+        ]
+      },
+      "result": {
+        "version": 1,
+        "files": [
+          {
+            "attachmentId": "c721e867-c4dc-405d-bbc1-5def8bc768d7",
+            "receiptId": "0c360499-9b2b-488f-873b-bfae72f90786",
+            "name": "补充.md",
+            "bytes": 29,
+            "sha256": "8f5154c6e0b2811662f4066740f5866bbf6a54dd25b792360e7277f4abb602ce",
+            "nativePath": "/Users/azusako/.dsh/attachments/v1/files/8f/8f5154c6e0b2811662f4066740f5866bbf6a54dd25b792360e7277f4abb602ce/补充.md"
+          },
+          {
+            "attachmentId": "e13c9b7e-7e9d-4fca-a3e9-a9cba492d4bb",
+            "receiptId": "cab04e9f-0728-4795-8e90-8d2034ccd2bb",
+            "name": "本轮资料.txt",
+            "bytes": 29,
+            "sha256": "364288fcfaee7f7b526a2e226bf447921135726d14fe57c8e9d86297de275bab",
+            "nativePath": "/Users/azusako/.dsh/attachments/v1/files/36/364288fcfaee7f7b526a2e226bf447921135726d14fe57c8e9d86297de275bab/本轮资料.txt"
+          }
+        ]
+      }
+    },
+    {
+      "method": "session/prompt",
+      "request": {
+        "sessionId": "session-pao-212ceab7-35ba-57c9-838a-416f7613b515",
+        "workspaceId": "312bd127-80e9-404e-baaf-9f8e57b3292a",
+        "requestId": "ef322b93-253f-4977-826d-2887ff30a443:1",
+        "selection": {
+          "model": "deepseek-flash",
+          "provider": "deepseek-account",
+          "reasoning": "low"
+        },
+        "followDefault": false,
+        "followDefaultReasoning": false,
+        "permission": "read-only",
+        "mode": "queue",
+        "content": [
+          {
+            "type": "text",
+            "text": "## 当前项目\n- 标识：dolphin\n\n读取当前两份附件里的验收编号，只回复这两个编号。"
+          },
+          {
+            "type": "file",
+            "receiptId": "0c360499-9b2b-488f-873b-bfae72f90786"
+          },
+          {
+            "type": "file",
+            "receiptId": "cab04e9f-0728-4795-8e90-8d2034ccd2bb"
+          }
+        ]
+      },
+      "result": {
+        "accepted": true
+      }
+    },
+    {
+      "method": "session/releaseAttachments",
+      "request": {
+        "sessionId": "session-pao-212ceab7-35ba-57c9-838a-416f7613b515",
+        "workspaceId": "312bd127-80e9-404e-baaf-9f8e57b3292a",
+        "permission": "read-only",
+        "requestId": "ef322b93-253f-4977-826d-2887ff30a443:1"
+      },
+      "result": {
+        "released": true
+      }
+    }
+  ],
+  "reader_calls": [
+    {
+      "turn": 1,
+      "step": 1,
+      "callId": "call_00_ET_eOQbIgvizIbek1ucURF79234",
+      "name": "read_message_attachment",
+      "arguments": "{\"path\": \"/Users/azusako/.dsh/attachments/v1/files/8f/8f5154c6e0b2811662f4066740f5866bbf6a54dd25b792360e7277f4abb602ce/补充.md\"}"
+    },
+    {
+      "turn": 1,
+      "step": 1,
+      "callId": "call_01_ET_AT2knTi6sTFuh45rmVYi1977",
+      "name": "read_message_attachment",
+      "arguments": "{\"path\": \"/Users/azusako/.dsh/attachments/v1/files/36/364288fcfaee7f7b526a2e226bf447921135726d14fe57c8e9d86297de275bab/本轮资料.txt\"}"
+    }
+  ],
+  "reader_result_errors": {
+    "call_00_ET_eOQbIgvizIbek1ucURF79234": false,
+    "call_01_ET_AT2knTi6sTFuh45rmVYi1977": false
+  },
+  "native_read_bindings": {
+    "c721e867-c4dc-405d-bbc1-5def8bc768d7": [
+      "/Users/azusako/.dsh/attachments/v1/files/8f/8f5154c6e0b2811662f4066740f5866bbf6a54dd25b792360e7277f4abb602ce/补充.md",
+      "sha256:8f5154c6e0b2811662f4066740f5866bbf6a54dd25b792360e7277f4abb602ce"
+    ],
+    "e13c9b7e-7e9d-4fca-a3e9-a9cba492d4bb": [
+      "/Users/azusako/.dsh/attachments/v1/files/36/364288fcfaee7f7b526a2e226bf447921135726d14fe57c8e9d86297de275bab/本轮资料.txt",
+      "sha256:364288fcfaee7f7b526a2e226bf447921135726d14fe57c8e9d86297de275bab"
+    ]
+  },
+  "reply": "海风dcbd3861\n纸鸢15e63068",
+  "attachment_count": 2,
+  "workspace_attachment_files": 0,
+  "native_storage_cleanup": "not asserted: DSH owns its content-addressed attachment store"
+}

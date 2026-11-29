@@ -1,4 +1,8 @@
-"""Validate and persist message-bound UTF-8 inputs in the message transaction."""
+"""Message-bound inputs and disposable, read-only projections for a native turn."""
+
+import os
+import stat
+from uuid import UUID
 
 from fastapi import HTTPException
 
@@ -56,3 +60,218 @@ def insert(conn, message_id, attachments):
         ).fetchone()
         for item in attachments
     ]
+
+
+def _inputs(conn, job, session, *, staging):
+    from . import agent_sessions, db, workspace_gateway
+    from . import managed_workspaces as work
+    from . import workspace_domain as domain
+
+    linked = conn.execute(
+        """SELECT i.user_message_id,i.reply_message_id,i.conversation_id,i.bot_id,i.attempt,
+                  i.agent_invocation_id,m.thread_id,m.sender_type,a.agent_session_id,
+                  a.status AS native_status,a.outcome_certainty
+           FROM chat_invocations i JOIN messages m ON m.id=i.user_message_id
+           JOIN agent_invocations a ON a.id=i.agent_invocation_id
+           WHERE i.id=%s""",
+        (job["invocation_id"],),
+    ).fetchone()
+    if not linked or any(
+        str(linked[column]) != str(job[field])
+        for column, field in (
+            ("user_message_id", "user_message_id"),
+            ("reply_message_id", "message_id"),
+            ("conversation_id", "conversation_id"),
+            ("bot_id", "bot_id"),
+            ("agent_invocation_id", "agent_invocation_id"),
+            ("attempt", "attempt"),
+        )
+    ):
+        raise HTTPException(403, "附件不属于本次消息调用")
+    current = (
+        agent_sessions.session(conn, session["id"])
+        if staging
+        else conn.execute(
+            "SELECT * FROM agent_sessions WHERE id=%s AND owner_id=%s",
+            (session["id"], db.OWNER),
+        ).fetchone()
+    )
+    if not current:
+        raise HTTPException(403, "附件会话不属于当前所有者")
+    expected_key = (
+        f"thread:{linked['thread_id']}"
+        if linked["thread_id"]
+        else f"message:{linked['user_message_id']}:{linked['attempt']}"
+    )
+    if (
+        linked["sender_type"] != "owner"
+        or current["kind"] != "chat"
+        or current["id"] != linked["agent_session_id"]
+        or current["conversation_id"] != linked["conversation_id"]
+        or current["bot_id"] != linked["bot_id"]
+        or current["project_id"] != job["project_id"]
+        or current["scope_key"]
+        not in ((expected_key,) if linked["thread_id"] else ("main", expected_key))
+    ):
+        raise HTTPException(403, "附件超出当前 Agent 会话范围")
+    config = agent_sessions.launch_config(current)
+    if staging and (
+        current["closed_at"]
+        or current["lease_id"] != linked["agent_invocation_id"]
+        or linked["native_status"] != "running"
+    ):
+        raise HTTPException(409, "附件暂存需要当前调用的活动会话租约")
+    generation = config.get("binding_generation")
+    if generation is None:
+        raise HTTPException(409, "历史会话缺少工作区代次，请重置上下文")
+    if staging:
+        scope = workspace_gateway.authorize(
+            conn,
+            current["bot_id"],
+            current["project_id"],
+            current["id"],
+            generation,
+        )
+    else:
+        # Revoking access must still allow removal of this Owner's exact private projection.
+        work.lock(conn, current["bot_id"])
+        binding = domain.resolve_binding(conn, current["bot_id"])
+        if (
+            not binding
+            or binding["id"] != current["workspace_binding_id"]
+            or binding["generation"] != generation
+        ):
+            raise HTTPException(409, "附件所属工作区绑定或代次已变化")
+        scope = workspace_gateway.Scope(binding, current["project_id"], current)
+    files = conn.execute(
+        "SELECT * FROM message_attachments WHERE message_id=%s ORDER BY scanned_at,id",
+        (linked["user_message_id"],),
+    ).fetchall()
+    folder = str(UUID(str(linked["user_message_id"])))
+    inputs = []
+    for item in files:
+        data = item["content"].encode("utf-8")
+        sha = digest(item["content"])
+        if len(data) != item["byte_size"] or sha != item["checksum"]:
+            raise HTTPException(409, "消息附件完整性检查失败")
+        suffix = ".md" if item["mime_type"] == "text/markdown" else ".txt"
+        inputs.append(
+            (
+                {
+                    "attachmentId": str(item["id"]),
+                    "name": item["name"],
+                    "mimeType": item["mime_type"],
+                    "bytes": len(data),
+                    "sha256": sha,
+                    "path": f"input/{folder}/{item['id']}{suffix}",
+                },
+                data,
+            )
+        )
+    return scope, linked, folder, inputs
+
+
+def _remove_known(at, inputs):
+    from . import workspace_files as fs
+
+    for descriptor, expected in inputs:
+        name = descriptor["path"].rsplit("/", 1)[1]
+        try:
+            saved, info = fs.regular(at, name, MAX_FILE_BYTES)
+        except FileNotFoundError:
+            continue
+        if saved != expected or stat.S_IMODE(info.st_mode) != 0o400:
+            raise ValueError("附件临时文件内容或权限已变化")
+        os.unlink(name, dir_fd=at)
+
+
+def stage_inputs(conn, job, session):
+    """Project only this invocation's source message; repeated calls verify the same files."""
+    from . import managed_workspaces as work
+    from . import workspace_domain as domain
+    from . import workspace_files as fs
+    from . import workspace_gateway as gateway
+
+    scope, _, folder, inputs = _inputs(conn, job, session, staging=True)
+    if not inputs:
+        return []
+    try:
+        bits = gateway.physical(scope, "input")
+        with domain.bot_directory(scope.row) as (root, _):
+            fs.reserve(
+                root,
+                scope.row["quota_bytes"],
+                {
+                    "/".join(
+                        (*bits, folder, descriptor["path"].rsplit("/", 1)[1])
+                    ): len(data)
+                    for descriptor, data in inputs
+                },
+            )
+            with fs.directory(root, bits) as parent:
+                fresh = folder not in os.listdir(parent)
+                created = []
+                try:
+                    with fs.directory(parent, (folder,), create=True) as at:
+                        for descriptor, data in inputs:
+                            name = descriptor["path"].rsplit("/", 1)[1]
+                            try:
+                                fs.regular(at, name, MAX_FILE_BYTES)
+                            except FileNotFoundError:
+                                created.append((descriptor, data))
+                            try:
+                                fs.immutable_file(at, name, data)
+                            except FileExistsError:
+                                fs.immutable_file(at, name, data)
+                except (ValueError, OSError):
+                    try:
+                        with fs.directory(parent, (folder,)) as at:
+                            _remove_known(at, created)
+                        if fresh:
+                            os.rmdir(folder, dir_fd=parent)
+                    except (ValueError, OSError):
+                        pass
+                    raise
+            used = work.verify_tree(root, scope.row["quota_bytes"])
+        conn.execute(
+            "UPDATE bot_workspace_bindings SET used_bytes=%s WHERE id=%s",
+            (used, scope.row["id"]),
+        )
+    except (ValueError, OSError):
+        raise HTTPException(
+            409, "附件临时文件路径、权限、完整性或配额检查失败"
+        ) from None
+    return [descriptor for descriptor, _ in inputs]
+
+
+def cleanup_inputs(conn, job, session):
+    """Remove disposable projections only after the native invocation has a known terminal state."""
+    from . import managed_workspaces as work
+    from . import workspace_domain as domain
+    from . import workspace_files as fs
+    from . import workspace_gateway as gateway
+
+    scope, linked, folder, inputs = _inputs(conn, job, session, staging=False)
+    if (
+        not inputs
+        or linked["native_status"] not in ("completed", "failed", "interrupted")
+        or linked["outcome_certainty"] == "unknown"
+    ):
+        return
+    try:
+        bits = gateway.physical(scope, "input")
+        with domain.bot_directory(scope.row) as (root, _):
+            with fs.directory(root, bits) as parent:
+                try:
+                    with fs.directory(parent, (folder,)) as at:
+                        _remove_known(at, inputs)
+                    os.rmdir(folder, dir_fd=parent)
+                except FileNotFoundError:
+                    pass
+            used = work.verify_tree(root, scope.row["quota_bytes"])
+        conn.execute(
+            "UPDATE bot_workspace_bindings SET used_bytes=%s WHERE id=%s",
+            (used, scope.row["id"]),
+        )
+    except (ValueError, OSError):
+        raise HTTPException(409, "附件临时文件清理或完整性检查失败") from None

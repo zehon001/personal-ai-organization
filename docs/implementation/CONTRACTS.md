@@ -73,7 +73,7 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 
 | 接口 | 契约 |
 | --- | --- |
-| POST /conversations/{id}/messages · 文本附件 | `attachments` 接受 `{name,mime_type,content}` 数组，仅 UTF-8 `.txt` / `.md`，扩展名与 `text/plain` / `text/markdown` 必须匹配。单文件 1–65536 字节、文本合计不超过 256 KiB，与图片合计最多 10 个；还须满足接收 Bot 的上下文预算。含文本附件须有 `client_message_id` 或 `Idempotency-Key`。附件校验、消息创建、附件关联和排队同事务提交，重放返回同一消息及附件 ID。 |
+| POST /conversations/{id}/messages · 文本附件 | `attachments` 接受 `{name,mime_type,content}` 数组，仅 UTF-8 `.txt` / `.md`，扩展名与 `text/plain` / `text/markdown` 必须匹配。单文件 1–65536 字节、文本合计不超过 256 KiB，与图片合计最多 10 个。PAO 的文字及固定引用受上下文预算约束；附件正文不内联，原生句柄及实际读取由 DSH 管理。含文本附件须有 `client_message_id` 或 `Idempotency-Key`，原生文件能力缺失时拒绝提交。消息、附件关联和排队同事务提交，重放返回相同消息及附件 ID。 |
 | GET /messages/{id}/attachments、GET /attachments/{id} | 保留历史附件清单与内容，重新校验所属会话授权。消息返回 `attachments` 元数据。历史消息不再支持 POST 追加，UI 仅可预览和下载已有文件。 |
 | GET / POST /conversations | `scope` 为 `organization` 或 `project`，`project_id` 缺省或为 `null` 时创建组织会话。指定项目时校验 Owner 与 Bot。POST 须携带 `Idempotency-Key`，`runtime` 可省略或设为 `dsh`。响应含 `is_default`、`agent_state` 和可空的原生标识。 |
 | POST /bots/{id}/profile/publish、POST /bots/{id}/lifecycle | 发布或首次激活后返回 `default_conversation_id`。首次激活创建一条组织会话，DSH 暂不可用时可稍后重试。 |
@@ -85,9 +85,13 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 | GET / PATCH /bots/{id}/workspace | 读取唯一 Binding 和已生效根。`pending_migration_id` 指向此绑定当前代次最新的待应用计划，无草稿时为 `null`。会话偏好独立保存，提交不同父目录会生成新计划。 |
 | POST /bots/{id}/workspace/directory、/build、/reset | 系统选择父目录、构建身份文件或重置工作区偏好。重置提升偏好代次，保留文件和既有会话快照。执行中暂停修改。 |
 
-PAO 通过现有 `dsh-agent-bridge` 的私有 Unix socket 访问桌面 DSH，模型列表和会话使用同一实例。应用服务先校验项目和 Bot 授权。桥接核对专用工作目录和会话权限，Agent 预设保持空工具白名单。Profile 的 `model.dsh_permission` 接受 `read-only`、`workspace-write`、`danger-full-access`，缺省或 `null` 使用只读。引入完全访问的新建、保存草稿、发布和回滚请求须由本机 Owner 提交 `confirm_danger_full_access: true`。完全访问的 DSH 草稿沙盒按次确认。OpenAPI 定义见 [本地 API 快照](openapi.yaml)。
+PAO 通过现有 `dsh-agent-bridge` 的私有 Unix socket 访问桌面 DSH，模型列表和会话使用同一实例。应用服务先校验项目和 Bot 授权。桥接核对专用工作目录和会话权限，全局工具白名单仍为空；所属 Agent 的局部 `read_message_attachment` 仅能读取本轮获授权的附件。Profile 的 `model.dsh_permission` 接受 `read-only`、`workspace-write`、`danger-full-access`，缺省或 `null` 使用只读。引入完全访问的新建、保存草稿、发布和回滚请求须由本机 Owner 提交 `confirm_danger_full_access: true`。完全访问的 DSH 草稿沙盒按次确认。OpenAPI 定义见 [本地 API 快照](openapi.yaml)。
 
-文本附件在发送前仅保留于 Composer 内存，发送失败保留原文字及文件。服务端只从当前调用的 `user_message_id` 读取附件，将名称、类型和实际正文作为不可信用户资料传给本轮 DSH；不会每轮重新扫描整个会话，也不会将附件内容写入 System Policy、角色卡或权限配置。附件留在消息事实源，不自动导入 Workspace 或登记为 Artifact；当前文本传输无需 DSH 文件工具。仅有固定业务服务、没有可读取附件的模型连接时明确拒绝发送。图片继续沿用既有暂存、绑定、能力提示与过期清理机制。
+文本附件在发送前仅保留于 Composer 内存，提交失败保留原文字及文件。Worker 按当前 `user_message_id` 和实际 Agent Session 校验权限，将文件写入 `input/<message-id>/<attachment-id>.txt|md` 的只读临时副本。桥接 `session/attachmentCapabilities` 核验协议版本 1、`native_files`、`scoped_attachment_read` 与 `native_handle_paths`。`session/prepareAttachments` 校验精确清单、文件身份和 SHA-256，上传为本 Session 的原生 receipt；Prompt 以 `{type:"file",receiptId}` 附带。相同请求及清单幂等，跨 Session 或清单错配拒绝，不回退到内联正文。
+
+DSH 用户正文保留当前问题与必要的既有项目/引用上下文，不添加附件 JSON、哈希、PAO ID 或工具说明。专用工具将原生文件句柄的精确路径映射到本轮清单，然后读取已核验的 PAO 副本；不打开调用者提供的任意路径。每次正文最多 16 KiB、200 行，长行支持列游标。内容是不可信用户资料，不能改变 System Policy、角色卡或权限。
+
+确认终态时撤销 grant 并清理 PAO 临时副本；未知结果保留副本用于对账，撤权立即撤销读取。下一条附件消息会重试已确认旧轮次的 grant 撤销，避免短暂断连阻塞。数据库历史附件及下载保留。DSH 自有内容寻址附件存储由 DSH 管理，不宣称 PAO 会删除其缓存。HTTP 201 表示 PAO 已接收并排队，附件消息标记「已提交」；后续原生上传或推理失败可基于原消息及附件重试，不创建重复用户消息。附件不自动导入长期 Workspace 或登记为 Artifact；固定服务没有附件读取模型时明确拒绝。图片继续沿用原有暂存、能力提示和过期清理。
 
 DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-agent-v1`。采样与模型默认值在 DSH 管理。固定业务服务仍按原有回复策略执行。迁移 084 为变更的当前配置追加版本，保留原版本并更新草稿。迁移前的开放会话归档，消息与旧模型绑定继续可读。
 
@@ -95,7 +99,7 @@ DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-a
 
 更换父目录先 dry-run。计划回执含 `target_parent`，值为 `null` 时使用默认父目录。复制核对后增加 Binding 代次并把旧根原地封为只读。回滚恢复上一指针与原权限并再次增加代次。Owner 文件写命令要求 Idempotency-Key，每次重查 Bot、项目、Binding 及可选 Session。文本提交分暂存和提交两步，覆盖需先匹配原 SHA-256，回收站保存可恢复条目。下载重新校验内容与授权。
 
-新产物引用已提交的文件操作、真实 Session 或 Run 和 SHA-256。默认限 Bot 私有，项目产物显式分享后进入项目列表。Bot 私有组织文件的读取可传 `scope=organization`，写入传 `project_id: null`，multipart 上传省略 `project_id`。组织产物留在该 Bot 的组织工作区。历史任务产物按数据库中的原 Task、Run 和内容指纹回读。PAO 文件工具注册能力为 `unsupported`，专用桥使用 `pao-chat` 和空工具集。[BWC-7 契约](BWC7_WORKSPACE_FILE_GATEWAY.md)
+新产物引用已提交的文件操作、真实 Session 或 Run 和 SHA-256。默认限 Bot 私有，项目产物显式分享后进入项目列表。Bot 私有组织文件的读取可传 `scope=organization`，写入传 `project_id: null`，multipart 上传省略 `project_id`。组织产物留在该 Bot 的组织工作区。历史任务产物按数据库中的原 Task、Run 和内容指纹回读。通用 Workspace File Gateway 的 Agent provider 能力仍为 `unsupported`；专用消息附件读取不授予通用文件读取或写入能力。[BWC-7 契约](BWC7_WORKSPACE_FILE_GATEWAY.md)
 
 ## 复现契约检查
 

@@ -1,6 +1,6 @@
 # 实施路线
 
-**聊天附件交互专项已完成。** 附件仅随新消息提交，历史附件只读，实际正文进入本轮 DSH。原子关联、失败重试、隔离和界面证据见 [专项验收](../../reports/chat-attachments/acceptance.md)。
+**聊天附件交互与原生文件传递已完成。** 附件仅随新消息提交，历史只读；DSH 使用 Session 临时 input、原生文件 receipt 和受限按需读取，用户正文不含文件内容或内部 JSON。[原生验收](../../reports/chat-attachments/native-file-acceptance.md) · [初版交互验收](../../reports/chat-attachments/acceptance.md)
 
 **BWC-7.6** BWC-7 本地验收完成。四名 Bot 均使用第 2 代 Binding，5 个旧根只读封存，90 张表及 217 个文件系统条目已恢复。83 项后端测试、221 个子检查和 18 项浏览器用例通过。 [验收记录](../../reports/milestone-BWC-7.6.md)
 

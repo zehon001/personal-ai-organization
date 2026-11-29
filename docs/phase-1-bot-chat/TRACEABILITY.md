@@ -1,6 +1,6 @@
 # Phase 1 需求追踪
 
-F/G 附件专项：文本附件改为随消息提交，历史追加关闭，保留历史预览和下载。覆盖实际 DSH 正文、多文件与纯附件、失败回滚、幂等、作用域、预算和 Composer 定向浏览器操作。[专项证据](../../reports/chat-attachments/acceptance.md)
+F/G 附件专项：文件随消息提交，历史仅预览和下载。DSH 通过原生文件句柄读取 Session 临时副本，用户正文不包含附件 JSON 或工具说明。覆盖真实工具调用、多文件、原消息重试、幂等、作用域、恢复清理和 Composer 浏览器操作。[原生证据](../../reports/chat-attachments/native-file-acceptance.md)
 
 | ID | 规格 | 实现与证据 |
 |---|---|---|

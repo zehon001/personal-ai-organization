@@ -16,6 +16,7 @@ from . import (
     chat_registry,
     core,
     db,
+    dsh_agent,
 )
 from .profile_schema import SERVICE_ADAPTER, SERVICE_RUNTIME, profile_for
 
@@ -426,8 +427,9 @@ def response(conn, chat, user, target, *, attempt):
                 str(exc.detail),
             )
         if user.get("attachments"):
+            dsh_agent.require_attachment_support(route)
             attachments = conn.execute(
-                """SELECT name,mime_type,content FROM message_attachments
+                """SELECT id,name,mime_type,byte_size,checksum FROM message_attachments
                    WHERE message_id=%s ORDER BY scanned_at,id""",
                 (user["id"],),
             ).fetchall()

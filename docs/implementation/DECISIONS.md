@@ -1,5 +1,7 @@
 # 实施决策
 
+**D34 · 聊天附件走原生文件句柄** 消息数据库仍是事实源，Composer 发送接口与历史下载保持原契约。仅投影当前消息的文件到所属 Session 的只读临时 input；原生 file receipt 随消息传递，附件正文、内部 JSON 清单和工具说明均不拼入 DSH 用户消息。原生句柄只能通过对应 Agent 的专用读取工具解析为本轮已核验的输入副本，不能变成任意路径读取。确认终态撤销授权并清理 PAO 副本，未知结果留待对账；DSH 自有附件存储由 DSH 管理。保持全局工具关闭，原生权限、角色卡与长期 Workspace 导入边界不变。Owner 在本次聊天已授权修改配套桥接。[接口核对](../../reports/chat-attachments/native-file-investigation.md)
+
 **D33 · 组织会话与默认聊天** Bot 身份和工作区归组织所有。Conversation 的 `scope` 由 `project_id` 派生，组织范围以 `NULL` 存储。项目会话校验 Owner 授权、Bot Membership 和 Profile。全局聊天使用 Bot 私有目录，报表、排查、QA 查询及任务引用保留项目边界。Profile 首次发布并激活时按 Owner 与 Bot 唯一约束创建默认会话，提交后尝试建立原生 Session。运行器暂不可用时可在同一 Conversation 重试。
 
 **D34 · 原生会话对账与补建** 桌面原生投影核对 cwd、Agent 预设和权限，桌面归档登记提供归档证据。已确认归档或缺失时关闭旧映射并保存事件，下一条消息或显式重试创建独立原生 Session 及执行目录。自动补建继续使用本次调用的固定 Profile，采用当前发布的权限。已派发且无法确认终态的调用保持 `unknown_outcome`，按原 request ID 对账。未派发的排队调用可安全换绑。[阶段报告](../../reports/milestone-BWC-8.md)
