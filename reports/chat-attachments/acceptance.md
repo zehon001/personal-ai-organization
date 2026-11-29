@@ -2,7 +2,7 @@
 
 本文为初版交互与正文内联的历史验收基线。原生文件传递的后续实现、Owner 截图反馈修订与最新证据见 [原生文件验收](native-file-acceptance.md)。
 
-2026-11-29，Asia/Shanghai。独立分支 `codex/chat-composer-attachments`，从 `main` 增量修改附件交互、消息 DTO、原子关联和当前轮次上下文。未修改其他仓库，未推送或合并。
+2026-11-29，Asia/Shanghai。初版在独立分支 `codex/chat-composer-attachments` 从 `main` 增量实施；初版验收时未修改其他仓库、未推送或合并。后续原生文件实现与 Owner 授权的两仓库合并推送见 [原生验收及合并记录](native-file-acceptance.md)。
 
 ## 实现与边界
 

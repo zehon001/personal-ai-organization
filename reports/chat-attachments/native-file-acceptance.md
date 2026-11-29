@@ -1,6 +1,13 @@
 # 原生文件附件验收
 
-2026-11-29，Asia/Shanghai。Owner 在当前聊天明确授权修改现有 `dsh-agent-bridge`。PAO 位于 `codex/chat-composer-attachments`，配套桥接位于 `codex/chat-file-attachments`；均未推送或合并。初版交互与正文内联的历史记录保留在 [初版报告](acceptance.md)。
+2026-11-29，Asia/Shanghai。Owner 在当前聊天明确授权修改现有 `dsh-agent-bridge`。PAO 原工作分支为 `codex/chat-composer-attachments`，配套桥接原工作分支为 `codex/chat-file-attachments`；按 Owner 后续要求均已合并、推送至各自 `main` 并清理功能分支。初版交互与正文内联的历史记录保留在 [初版报告](acceptance.md)。
+
+## 合并与推送
+
+- PAO 功能提交 `dabf38b`、`1c9ce00` 通过合并提交 `15537f7` 进入 `main` 并正常推送。
+- 桥接功能及兼容修订截至 `81ad92f`，通过 `c42740a` 合入并推送至 `dsh-plugins/main`。
+- 两个合并均无冲突，合并后的代码与已验收的功能分支文件树一致；仅追加合并状态文档。两个本地功能分支已删除，远端同名功能分支均不存在，没有改写提交历史或强制推送。
+- 本次未重复运行测试或构建，沿用下方既有定向验收；安装包所指目录的代码未变，无需为分支切换重启服务。
 
 ## 最终行为
 
