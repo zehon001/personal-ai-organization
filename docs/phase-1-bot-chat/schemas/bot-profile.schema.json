@@ -224,6 +224,35 @@
       "title": "Context",
       "type": "object"
     },
+    "Expertise": {
+      "additionalProperties": false,
+      "properties": {
+        "domain_ids": {
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Domain Ids",
+          "type": "array"
+        },
+        "project_ids": {
+          "items": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Project Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "domain_ids",
+        "project_ids"
+      ],
+      "title": "Expertise",
+      "type": "object"
+    },
     "Identity": {
       "additionalProperties": false,
       "properties": {
@@ -596,32 +625,6 @@
       "title": "Notifications",
       "type": "object"
     },
-    "OutputPreferences": {
-      "additionalProperties": false,
-      "properties": {
-        "format": {
-          "default": "markdown",
-          "enum": [
-            "markdown",
-            "report"
-          ],
-          "title": "Format",
-          "type": "string"
-        },
-        "report_structure": {
-          "items": {
-            "maxLength": 12000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Report Structure",
-          "type": "array"
-        }
-      },
-      "title": "OutputPreferences",
-      "type": "object"
-    },
     "Permissions": {
       "additionalProperties": false,
       "properties": {
@@ -724,97 +727,6 @@
       "title": "Permissions",
       "type": "object"
     },
-    "Persona": {
-      "additionalProperties": false,
-      "properties": {
-        "summary": {
-          "default": "",
-          "maxLength": 4000,
-          "title": "Summary",
-          "type": "string"
-        },
-        "traits": {
-          "items": {
-            "maxLength": 200,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Traits",
-          "type": "array"
-        },
-        "tone": {
-          "default": "",
-          "maxLength": 200,
-          "title": "Tone",
-          "type": "string"
-        },
-        "communication_rules": {
-          "items": {
-            "maxLength": 12000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Communication Rules",
-          "type": "array"
-        },
-        "response_structure": {
-          "default": "",
-          "maxLength": 4000,
-          "title": "Response Structure",
-          "type": "string"
-        },
-        "good_examples": {
-          "items": {
-            "maxLength": 12000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Good Examples",
-          "type": "array"
-        },
-        "bad_examples": {
-          "items": {
-            "maxLength": 12000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Bad Examples",
-          "type": "array"
-        },
-        "forbidden_behaviors": {
-          "items": {
-            "maxLength": 12000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Forbidden Behaviors",
-          "type": "array"
-        },
-        "greeting_style": {
-          "default": "",
-          "maxLength": 4000,
-          "title": "Greeting Style",
-          "type": "string"
-        },
-        "emoji_policy": {
-          "default": "minimal",
-          "enum": [
-            "off",
-            "minimal",
-            "natural"
-          ],
-          "title": "Emoji Policy",
-          "type": "string"
-        }
-      },
-      "title": "Persona",
-      "type": "object"
-    },
     "QuietHours": {
       "additionalProperties": false,
       "properties": {
@@ -850,75 +762,93 @@
       "title": "QuietHours",
       "type": "object"
     },
-    "Role": {
+    "RoleCard": {
       "additionalProperties": false,
       "properties": {
-        "mission": {
-          "maxLength": 500,
-          "minLength": 1,
-          "title": "Mission",
+        "lead": {
+          "default": "",
+          "title": "Lead",
           "type": "string"
         },
-        "responsibilities": {
+        "sections": {
           "items": {
-            "maxLength": 12000,
+            "$ref": "#/$defs/TextSection"
+          },
+          "title": "Sections",
+          "type": "array"
+        },
+        "id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 60,
+          "title": "Name",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "maxLength": 200,
             "minLength": 1,
             "type": "string"
           },
           "maxItems": 80,
-          "minItems": 1,
-          "title": "Responsibilities",
+          "title": "Tags",
           "type": "array"
-        },
-        "non_responsibilities": {
-          "items": {
-            "maxLength": 12000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Non Responsibilities",
-          "type": "array"
-        },
-        "goals": {
-          "items": {
-            "maxLength": 12000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Goals",
-          "type": "array"
-        },
-        "quality_standards": {
-          "items": {
-            "maxLength": 12000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Quality Standards",
-          "type": "array"
-        },
-        "escalation_rules": {
-          "items": {
-            "maxLength": 12000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Escalation Rules",
-          "type": "array"
-        },
-        "output_preferences": {
-          "$ref": "#/$defs/OutputPreferences"
         }
       },
       "required": [
-        "mission",
-        "responsibilities"
+        "id"
       ],
-      "title": "Role",
+      "title": "RoleCard",
+      "type": "object"
+    },
+    "RoleCards": {
+      "additionalProperties": false,
+      "properties": {
+        "identity": {
+          "$ref": "#/$defs/Identity"
+        },
+        "active_card_id": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Active Card Id"
+        },
+        "cards": {
+          "items": {
+            "$ref": "#/$defs/RoleCard"
+          },
+          "title": "Cards",
+          "type": "array"
+        },
+        "expertise_references": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expertise"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "identity"
+      ],
+      "title": "RoleCards",
       "type": "object"
     },
     "Runtime": {
@@ -1001,6 +931,25 @@
       "title": "Runtime",
       "type": "object"
     },
+    "SectionText": {
+      "additionalProperties": false,
+      "properties": {
+        "lead": {
+          "default": "",
+          "title": "Lead",
+          "type": "string"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/TextSection"
+          },
+          "title": "Sections",
+          "type": "array"
+        }
+      },
+      "title": "SectionText",
+      "type": "object"
+    },
     "SkillRef": {
       "additionalProperties": false,
       "properties": {
@@ -1027,6 +976,34 @@
         "version_id"
       ],
       "title": "SkillRef",
+      "type": "object"
+    },
+    "TextSection": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "pattern": "^[^\\r\\n]*$",
+          "title": "Title",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "text"
+      ],
+      "title": "TextSection",
       "type": "object"
     },
     "Tool": {
@@ -1111,14 +1088,11 @@
       "title": "Schema Version",
       "type": "integer"
     },
-    "identity": {
-      "$ref": "#/$defs/Identity"
+    "role_card": {
+      "$ref": "#/$defs/RoleCards"
     },
-    "role": {
-      "$ref": "#/$defs/Role"
-    },
-    "persona": {
-      "$ref": "#/$defs/Persona"
+    "behavior_norms": {
+      "$ref": "#/$defs/SectionText"
     },
     "model": {
       "$ref": "#/$defs/Model"
@@ -1169,9 +1143,8 @@
   },
   "required": [
     "schema_version",
-    "identity",
-    "role",
-    "persona",
+    "role_card",
+    "behavior_norms",
     "model",
     "runtime",
     "context",

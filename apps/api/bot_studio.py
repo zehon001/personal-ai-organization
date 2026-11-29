@@ -23,7 +23,9 @@ from .profile_schema import (
     Runtime,
     Slug,
     from_legacy,
+    merge_split_profile,
     profile_for,
+    read_saved_profile,
     schema_issues,
     to_legacy,
     with_dsh_model,
@@ -83,6 +85,17 @@ def draft(conn, bot):
         "SELECT * FROM profile_drafts WHERE bot_id=%s", (bot["id"],)
     ).fetchone()
     if saved:
+        if "role_card" not in saved["profile"]:
+            base_id = saved["base_published_version_id"]
+            original = None
+            if base_id:
+                base = core.row(conn, "bot_profile_versions", base_id)
+                original = (
+                    base["profile"]
+                    if base["profile_schema_version"] == 1
+                    else base["legacy_profile"]
+                )
+            return {**saved, "profile": read_saved_profile(saved["profile"], original)}
         return saved
     version = current(conn, bot)
     if not version:
@@ -222,6 +235,19 @@ class SaveDraft(DraftRevision):
     confirm_danger_full_access: DangerConfirmation = False
 
 
+def profile_receipt_body(body: CreateBot | SaveDraft):
+    profile = body.profile
+    if not isinstance(profile, BotProfile) or not profile._legacy_prompt_sections:
+        return body
+    # Receipts from before the role card use the normalized split request shape.
+    payload = body.model_dump(mode="json")
+    fields = payload["profile"]
+    fields["identity"] = fields.pop("role_card")["identity"]
+    fields.pop("behavior_norms")
+    fields.update(profile._legacy_prompt_sections)
+    return payload
+
+
 class Publish(DraftRevision):
     change_reason: m.Text
     confirm_project_grants: bool = False
@@ -308,11 +334,12 @@ def save_draft(conn, bot, expected, value, *, confirm_danger_full_access=False):
 
     editable(bot)
     saved = check_revision(conn, bot, expected)
-    require_danger_confirmation(
-        value, confirm_danger_full_access, BotProfile.model_validate(saved["profile"])
-    )
+    previous = BotProfile.model_validate(saved["profile"])
+    require_danger_confirmation(value, confirm_danger_full_access, previous)
     if value.identity.slug != bot["slug"]:
         raise HTTPException(422, "成员 slug 创建后不可修改")
+    if value._legacy_prompt_sections:
+        merge_split_profile(value, **value._legacy_prompt_sections, previous=previous)
     value = with_dsh_model(value)
     serialized = value.model_dump(mode="json")
     inspect_content(serialized)
@@ -326,7 +353,7 @@ def save_draft(conn, bot, expected, value, *, confirm_danger_full_access=False):
 def metadata(conn, bot, body):
     saved = check_revision(conn, bot, body.expected_revision)
     value = BotProfile.model_validate(saved["profile"])
-    value.identity = value.identity.model_copy(
+    value.role_card.identity = value.identity.model_copy(
         update={
             key: val
             for key, val in body.model_dump(exclude_none=True).items()
@@ -489,10 +516,13 @@ def validate(conn, bot, value, revision):
         )
     if value.notifications.events or value.notifications.quiet_hours:
         issue("notifications", "当前保存通知偏好，事件投递未接入", warning=True)
-    for field in ("identity", "appearance"):
-        if getattr(value, field).avatar_asset_id:
+    for path, section in (
+        ("role_card.identity", value.identity),
+        ("appearance", value.appearance),
+    ):
+        if section.avatar_asset_id:
             issue(
-                f"{field}.avatar_asset_id",
+                f"{path}.avatar_asset_id",
                 "头像资产引用仅保存，当前使用主题头像",
                 warning=True,
             )
@@ -637,7 +667,12 @@ def legacy_write(conn, bot, expected_version, reason, *, value=None, restore_id=
         legacy_data = value.model_dump(mode="json")
         for project in value.expertise.project_ids:
             db.authorize_project(conn, project, bot["id"])
-        value = from_legacy(bot["slug"], legacy_data, base=profile_for(bot, previous))
+        value = from_legacy(
+            bot["slug"],
+            legacy_data,
+            base=profile_for(bot, previous),
+            prior=to_legacy(bot, previous),
+        )
     from apps.extensions.assets import inspect_content
 
     inspect_content(legacy_data)

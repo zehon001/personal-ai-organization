@@ -1,10 +1,12 @@
 import io
+import json
 from uuid import uuid4
 
 import pytest
 from PIL import Image, PngImagePlugin
 
-from apps.api import db
+from apps.api import chat_prompt, db, dsh_agent, profile_polish
+from apps.api.profile_schema import profile_for
 from apps.extensions import text_runtime
 from tests.test_bot_profiles import command
 
@@ -42,49 +44,289 @@ def messages(client, chat):
     return client.get(f"/api/v1/conversations/{chat['id']}/messages").json()
 
 
-def test_conversation_keeps_version_and_message_contract(client):
+def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
+    native_inputs = {}
+
+    def call(method, payload):
+        if method == "session/prompt":
+            native_inputs[payload["sessionId"]] = payload["content"][0]["text"]
+            return {"accepted": True}
+        assert method == "session/events"
+        return {"records": []}
+
+    monkeypatch.setattr(dsh_agent, "call", call)
+    monkeypatch.setattr(dsh_agent, "verify_scope", lambda *_: dsh_agent.PERMISSION)
+    monkeypatch.setattr(dsh_agent, "turn_result", lambda *_: ("验证通过", 2))
+
+    def run_chat(chat):
+        body = {
+            "client_message_id": str(uuid4()),
+            "content_json": [{"type": "text", "text": "讲一个简短的比喻"}],
+        }
+        sent = send(client, chat, **body)
+        assert sent.status_code == 201, sent.text
+        assert sent.json() == send(client, chat, **body).json()
+        claimed = text_runtime.claim(compatible=True)
+        assert claimed is not None
+        text_runtime.generate(None, claimed)
+        assert messages(client, chat)[-1]["delivery_status"] == "completed"
+        return claimed[1][0]["content"]
+
     bots = registry(client)
     bot = bots["personal-assistant"]
     chat = conversation(client, bot["id"])
     assert chat["profile_version_id"] == bot["current_profile_version_id"]
+    session_path = f"/api/v1/conversations/{chat['id']}/agent-session"
+    pinned = client.get(session_path).json()
+    original_prompt = run_chat(chat)
+
     path = f"bots/{bot['id']}/profile"
+
+    def save_profile(draft):
+        response = command(
+            client,
+            path + "/draft",
+            {
+                "expected_revision": draft["revision"],
+                "profile": draft["profile"],
+            },
+            method="PUT",
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["revision"]
+
+    def publish_profile(revision):
+        publish = command(
+            client,
+            path + "/publish",
+            {
+                "expected_revision": revision,
+                "change_reason": "测试钉住会话",
+            },
+        )
+        assert publish.status_code == 200, publish.text
+        return publish.json()
+
     draft = client.get("/api/v1/" + path + "/draft").json()
-    draft["profile"]["persona"]["tone"] = "NEW_PROFILE_V2"
-    response = command(
-        client,
-        path + "/draft",
-        {
-            "expected_revision": draft["revision"],
-            "profile": draft["profile"],
-        },
-        method="PUT",
+    profile = draft["profile"]
+    profile["role_card"].update(
+        active_card_id="reviewer",
+        cards=[
+            {
+                "id": "indexer",
+                "name": "索引整理员",
+                "tags": ["归档"],
+                "lead": "你负责整理验收索引。",
+                "sections": [
+                    {"id": "index", "title": "索引格式", "text": "先写索引条目。"}
+                ],
+            },
+            {
+                "id": "reviewer",
+                "name": "版本复核员",
+                "tags": ["验收"],
+                "lead": "你负责版本验收。",
+                "sections": [
+                    {
+                        "id": "evidence",
+                        "title": "怎样说明依据",
+                        "text": "清晰描述版本核验依据",
+                    },
+                    {"id": "note", "title": "", "text": "演练期间记录时间窗。"},
+                    {
+                        "id": "background",
+                        "title": "演练经历",
+                        "text": "参与本地验收演练",
+                    },
+                ],
+            },
+        ],
     )
-    assert response.status_code == 200, response.text
-    current = command(
-        client,
-        path + "/publish",
-        {
-            "expected_revision": response.json()["revision"],
-            "change_reason": "测试钉住会话",
-        },
-    ).json()
-    assert conversation(client, bot["id"])["profile_version_id"] == current["id"]
-    body = {
-        "client_message_id": str(uuid4()),
-        "content_json": [{"type": "text", "text": "讲一个简短的比喻"}],
-    }
-    a = send(client, chat, **body)
-    assert a.status_code == 201, a.text
-    assert a.json() == send(client, chat, **body).json()
-    assert len(messages(client, chat)) == 2
-    msg, prompt = text_runtime.claim(compatible=True)
-    assert "NEW_PROFILE_V2" not in str(prompt)
+    profile["behavior_norms"].update(
+        lead="以证据完整度决定下一步。",
+        sections=[
+            {
+                "id": "review-trigger",
+                "title": "复核条件",
+                "text": "证据矛盾时请所有者复核",
+            },
+            {"id": "receipt", "title": "回执写法", "text": "先核验，再下结论"},
+        ],
+    )
+    profile["context"]["context_sections"] = ["recent_messages", "current_user_message"]
+    current = publish_profile(save_profile(draft))
+
+    assert run_chat(chat) == original_prompt
+    resumed = client.get(session_path).json()
+    for field in (
+        "id",
+        "runtime_session_ref",
+        "profile_version_id",
+        "context_snapshot_id",
+        "context_snapshot",
+    ):
+        assert resumed[field] == pinned[field]
+    assert len(messages(client, chat)) == 4
     assert (
-        messages(client, chat)[1]["invocation"]["profile_version_id"]
-        == chat["profile_version_id"]
+        messages(client, chat)[-1]["invocation"]["profile_version_id"]
+        == pinned["profile_version_id"]
     )
-    assert text_runtime.checkpoint(msg, "completed", "验证通过", 2)
-    assert messages(client, chat)[1]["delivery_status"] == "completed"
+
+    fresh_chat = conversation(client, bot["id"])
+    assert fresh_chat["profile_version_id"] == current["id"]
+    profile_in_prompt = run_chat(fresh_chat)
+    fresh = client.get(f"/api/v1/conversations/{fresh_chat['id']}/agent-session").json()
+    assert fresh["profile_version_id"] == current["id"]
+    assert fresh["id"] != pinned["id"]
+    assert profile_in_prompt in native_inputs[fresh["runtime_session_ref"]]
+    assert original_prompt in native_inputs[pinned["runtime_session_ref"]]
+    sent = native_inputs[fresh["runtime_session_ref"]]
+    expected_sections = (
+        "## 角色卡\n### 版本复核员\n标签：验收\n你负责版本验收。\n"
+        "【怎样说明依据】\n清晰描述版本核验依据\n"
+        "演练期间记录时间窗。\n"
+        "【演练经历】\n参与本地验收演练\n"
+        "## 行为规范\n以证据完整度决定下一步。\n"
+        "【复核条件】\n证据矛盾时请所有者复核\n"
+        "【回执写法】\n先核验，再下结论"
+    )
+    assert expected_sections in sent
+    assert "索引整理员" not in sent
+    assert "先写索引条目。" not in sent
+    assert "怎样说明依据" not in native_inputs[pinned["runtime_session_ref"]]
+    assert "复核条件" not in native_inputs[pinned["runtime_session_ref"]]
+    assert "engineering" not in sent
+
+    history = messages(client, chat)
+    reset = command(client, f"conversations/{chat['id']}/reset-agent-context", {})
+    assert reset.is_success, reset.text
+    assert reset.json()["profile_version_id"] == current["id"]
+    assert reset.json()["id"] != pinned["id"]
+    assert messages(client, chat) == history
+    assert run_chat(chat) == profile_in_prompt
+
+    switched_draft = client.get("/api/v1/" + path + "/draft").json()
+    switched_draft["profile"]["role_card"]["active_card_id"] = "indexer"
+    pending_revision = save_profile(switched_draft)
+    before_switch = conversation(client, bot["id"])
+    assert before_switch["profile_version_id"] == current["id"]
+    switched = publish_profile(pending_revision)
+    assert switched["id"] != current["id"]
+    assert run_chat(before_switch) == profile_in_prompt
+    assert run_chat(fresh_chat) == profile_in_prompt
+    after_switch = conversation(client, bot["id"])
+    assert after_switch["profile_version_id"] == switched["id"]
+    switched_prompt = run_chat(after_switch)
+    assert "### 索引整理员\n标签：归档\n你负责整理验收索引。" in switched_prompt
+    assert "先写索引条目。" in switched_prompt
+    assert "版本复核员" not in switched_prompt
+    assert "证据矛盾时请所有者复核" in switched_prompt
+
+
+def test_old_v2_context_keeps_selected_sections_in_order():
+    profile = profile_for(
+        {"slug": "context-fixture"},
+        {
+            "profile_schema_version": 2,
+            "legacy_profile": None,
+            "profile": {
+                "identity": {"display_name": "测试成员", "slug": "context-fixture"},
+                "role": {"mission": "旧职责内容", "responsibilities": ["回答"]},
+                "persona": {"tone": "旧表达风格"},
+                "context": {
+                    "context_sections": [
+                        "project_context",
+                        "persona",
+                        "current_user_message",
+                    ],
+                },
+            },
+        },
+    )
+    text = chat_prompt.system_message(profile, "dolphin")["content"]
+    assert "旧职责内容" not in text
+    assert "## 角色卡" not in text
+    assert "## 行为规范" not in text
+    assert text.splitlines()[-2:] == [
+        '{"id": "dolphin"}',
+        json.dumps(
+            {
+                "summary": "",
+                "traits": [],
+                "tone": "旧表达风格",
+                "communication_rules": [],
+                "response_structure": "",
+                "good_examples": [],
+                "bad_examples": [],
+                "forbidden_behaviors": [],
+                "greeting_style": "",
+                "emoji_policy": "minimal",
+            },
+            ensure_ascii=False,
+        ),
+    ]
+
+
+@pytest.mark.parametrize("answer", ["  先检查证据，再给出结论。  ", ""])
+def test_profile_polish_is_a_read_only_suggestion(
+    client, monkeypatch, tmp_path, answer
+):
+    bot = registry(client)["personal-assistant"]
+    path = f"bots/{bot['id']}/profile"
+    draft_url = f"/api/v1/{path}/draft"
+    version_url = f"/api/v1/{path}/versions"
+    draft = client.get(draft_url).json()
+    versions = client.get(version_url).json()
+    opened = []
+    archived = []
+    monkeypatch.setattr(
+        dsh_agent,
+        "workspace",
+        lambda _: {"workspaceId": "profile-polish", "path": str(tmp_path)},
+    )
+    monkeypatch.setattr(
+        dsh_agent,
+        "ensure_session",
+        lambda project, session_id, *_args, **_kwargs: opened.append(
+            (project, session_id)
+        ),
+    )
+    monkeypatch.setattr(
+        profile_polish.desktop, "close_session", lambda config: archived.append(config)
+    )
+
+    def invoke(config, _, prompt, active):
+        assert active()
+        assert config["managed"] and config["permission"] == "read-only"
+        assert config["selection"]["model"] == "default-fixture"
+        assert config["workspace_path"] == str(tmp_path)
+        source = prompt[1]["content"]
+        for text in ("行为规范", "证据取舍", "交付节奏", "核验后回答"):
+            assert text in source
+        assert "梳理目标，协调工作与交付" not in source
+        return answer, 3
+
+    monkeypatch.setattr(profile_polish.desktop, "invoke", invoke)
+    body = {
+        "kind": "norms",
+        "title": "证据取舍",
+        "text": "核验后回答",
+        "others": ["交付节奏"],
+    }
+    stale = command(
+        client, path + "/polish", {**body, "expected_revision": draft["revision"] + 1}
+    )
+    assert stale.status_code == 409
+    assert not opened
+    result = command(
+        client, path + "/polish", {**body, "expected_revision": draft["revision"]}
+    )
+    assert result.status_code == (200 if answer else 502), result.text
+    if answer:
+        assert result.json() == {"text": answer.strip()}
+    assert opened == [(profile_polish.PROJECT, archived[0]["session_id"])]
+    assert client.get(draft_url).json() == draft
+    assert client.get(version_url).json() == versions
 
 
 def upload(client, chat, raw=None, mime="image/png"):

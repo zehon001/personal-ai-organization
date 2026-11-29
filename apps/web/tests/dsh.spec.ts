@@ -233,8 +233,9 @@ test("Bot Studio 选择的 DSH 模型应用到沙盒和新会话", async ({
   await page.getByLabel("显示名称").fill(name);
   await page.getByLabel("稳定标识").fill(slug);
   await page.getByRole("button", { name: "下一步" }).click();
-  await page.getByLabel("使命").fill("验证选择桌面 DSH 模型");
-  await page.getByLabel("职责", { exact: true }).fill("按用户请求简明回应");
+  await page
+    .getByLabel("开场", { exact: true })
+    .fill("验证选择桌面 DSH 模型，按用户请求简明回应。");
   await page.getByRole("button", { name: "下一步" }).click();
   await page.getByRole("button", { name: "继续配置发布" }).click();
   await expect(

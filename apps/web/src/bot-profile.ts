@@ -19,3 +19,17 @@ export const lifeNames: Record<string, string> = {
 };
 export const asValues = (value: Value | undefined) => (value ?? {}) as Values;
 export const asList = (value: Value | undefined) => (value ?? []) as Value[];
+export const profileRoleCard = (profile?: Values) =>
+  asValues(profile?.role_card ?? profile?.role);
+export const profileIdentity = (profile?: Values) =>
+  asValues(profileRoleCard(profile).identity ?? profile?.identity);
+export function profileActiveRole(profile?: Values) {
+  const role = profileRoleCard(profile);
+  return (
+    asList(role.cards)
+      .map(asValues)
+      .find((card) => card.id === role.active_card_id) ?? {}
+  );
+}
+export const profileRoleSections = (profile?: Values) =>
+  asList(profileActiveRole(profile).sections).map(asValues);

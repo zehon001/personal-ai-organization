@@ -20,12 +20,63 @@ def test_profile_example_and_strict_sections():
     assert not schema_issues(sample)
     model = BotProfile.model_validate(sample)
     assert model.context.include_images is False
+    assert model.role_card.active_card.id == "default"
+    assert model.role_card.active_card.sections[0].title == "背景"
+    assert model.behavior_norms.sections[0].text == "- 先核对数据来源与可见范围"
+    for value in (
+        {**sample, "role": {"mission": "冲突入口"}},
+        {**sample, "role_card": {**sample["role_card"], "model": {}}},
+        {**sample, "behavior_norms": {**sample["behavior_norms"], "sections": "文本"}},
+        {
+            **sample,
+            "behavior_norms": {
+                "sections": [{"id": "custom", "title": "换\n行", "text": "两行标题"}],
+            },
+        },
+    ):
+        assert schema_issues(value)
+        with pytest.raises(ValidationError):
+            BotProfile.model_validate(value)
     with pytest.raises(ValidationError):
         BotProfile.model_validate({**sample, "model": {"api_key": "untrusted"}})
     with pytest.raises(ValidationError):
         BotProfile.model_validate(
             {**sample, "context": {"context_sections": ["arbitrary"]}}
         )
+    with pytest.raises(ValidationError, match="当前角色卡必须指向已有角色卡"):
+        BotProfile.model_validate(
+            {
+                **sample,
+                "role_card": {**sample["role_card"], "active_card_id": "missing"},
+            }
+        )
+    with pytest.raises(ValidationError, match="角色卡标识不能重复"):
+        BotProfile.model_validate(
+            {
+                **sample,
+                "role_card": {
+                    **sample["role_card"],
+                    "cards": sample["role_card"]["cards"] * 2,
+                },
+            }
+        )
+    with pytest.raises(ValidationError, match="分节标识不能重复"):
+        BotProfile.model_validate(
+            {
+                **sample,
+                "behavior_norms": {
+                    "sections": [sample["behavior_norms"]["sections"][0]] * 2
+                },
+            }
+        )
+    empty = BotProfile.model_validate(
+        {
+            **sample,
+            "role_card": {"identity": sample["role_card"]["identity"]},
+            "behavior_norms": {},
+        }
+    )
+    assert empty.role_card.active_card is None and empty.behavior_norms.sections == []
 
 
 @pytest.mark.parametrize(
@@ -52,7 +103,18 @@ def test_seed_profile_projection_preserves_source_and_scope(client):
         projected = profile_for(bot, v1)
         assert v1["version_number"] == v1["profile_schema_version"] == 1
         assert v1["profile"]["model_policy"] == {"runtime": "demo-local"}
-        assert projected.role.quality_standards == v1["profile"]["role"]["quality_bar"]
+        quality = next(
+            section
+            for section in projected.behavior_norms.sections
+            if section.id == "quality_standards"
+        )
+        assert quality.text.splitlines() == [
+            "- " + item for item in v1["profile"]["role"]["quality_bar"]
+        ]
+        assert (
+            projected.role_card.expertise_references.model_dump()
+            == v1["profile"]["expertise"]
+        )
         assert projected.memory_policy.read_scope_refs == ["private_bot"]
         assert projected.permissions.project_allowlist == [
             "documents",
@@ -62,6 +124,15 @@ def test_seed_profile_projection_preserves_source_and_scope(client):
         assert projected.runtime.response_mode == "hybrid"
         assert projected.runtime.runtime_profile_id == dsh_agent.RUNTIME
         assert projected.model.model_profile_id == dsh_agent.DEFAULT_MODEL
+        assert not schema_issues(projected.model_dump(mode="json"))
+        v1["profile"]["role"]["quality_bar"] = ["补充质量要求"] * 81
+        projected = profile_for(bot, v1)
+        quality = next(
+            section
+            for section in projected.behavior_norms.sections
+            if section.id == "quality_standards"
+        )
+        assert len(quality.text.splitlines()) == 81
         assert not schema_issues(projected.model_dump(mode="json"))
 
 
@@ -84,11 +155,223 @@ def make_bot(client, slug="acceptance-bot"):
             "slug": slug,
             "change_reason": "创建验收成员",
             "profile": {
-                "identity": {"slug": slug, "display_name": "验收成员"},
-                "role": {"mission": "验证草稿", "responsibilities": ["回答验收问题"]},
+                "role_card": {
+                    "identity": {"slug": slug, "display_name": "验收成员"},
+                    "active_card_id": "default",
+                    "cards": [
+                        {"id": "default", "name": "验收角色卡", "lead": "验证草稿"}
+                    ],
+                },
             },
         },
     )
+
+
+def test_old_split_profile_read_save_and_publish_preserves_history(client, desktop_dsh):
+    ident = uuid5(db.OWNER, "sdk-qa")
+    path = f"bots/{ident}/profile"
+    api = "/api/v1/" + path
+    with db.transaction() as c:
+        bot = bot_studio.core.row(c, "bots", ident)
+        v1 = bot_studio.current(c, bot)
+        original = v1["profile"]
+        original["expertise"] = {
+            "domain_ids": ["sdk-definitions"],
+            "project_ids": ["sdk-sandbox"],
+        }
+        split = {
+            "schema_version": 2,
+            "identity": {
+                "slug": bot["slug"],
+                "display_name": "旧版验收成员",
+                "description": "历史资料",
+                "language": "en-US",
+                "timezone": "Asia/Shanghai",
+                "tags": ["历史类型"],
+                "avatar_asset_id": "legacy-avatar",
+            },
+            "role": {
+                "mission": "核对历史资料",
+                "responsibilities": ["整理问答"],
+                "non_responsibilities": ["修改项目资料"],
+                "goals": ["术语一致"],
+                "quality_standards": ["提供出处"],
+                "escalation_rules": ["出现分歧时升级"],
+                "output_preferences": {
+                    "format": "report",
+                    "report_structure": ["摘要", "出处"],
+                },
+            },
+            "persona": {
+                "summary": "审慎回答",
+                "traits": ["专业"],
+                "tone": "平实",
+                "communication_rules": ["先说结论"],
+                "response_structure": "结论 / 依据",
+                "good_examples": ["依据本地手册"],
+                "bad_examples": ["凭空猜测"],
+                "forbidden_behaviors": ["添加未经核实的内容"],
+                "greeting_style": "问好后直接回答",
+                "emoji_policy": "off",
+            },
+        }
+        source = profile_for(bot, v1).model_dump(mode="json")
+        split.update(
+            {
+                name: source[name]
+                for name in ("model", "runtime", "permissions", "behavior")
+            }
+        )
+        old_id = c.execute(
+            """INSERT INTO bot_profile_versions
+                 (bot_id,version_number,profile_schema_version,profile,legacy_profile,change_reason,created_by)
+               VALUES (%s,2,2,%s,%s,'旧版格式',%s) RETURNING id""",
+            (ident, Jsonb(split), Jsonb(original), db.OWNER),
+        ).fetchone()["id"]
+        c.execute(
+            "UPDATE bots SET current_profile_version_id=%s WHERE id=%s",
+            (old_id, ident),
+        )
+        c.execute(
+            """INSERT INTO profile_drafts
+                 (bot_id,base_published_version_id,profile,revision,dirty)
+               VALUES (%s,%s,%s,5,true)""",
+            (ident, old_id, Jsonb(split)),
+        )
+
+    draft = client.get(api + "/draft").json()
+    doc = draft["profile"]
+    assert draft["revision"] == 5
+    assert doc == client.get(api).json()["profile"]
+    assert not {"identity", "role", "persona"} & doc.keys()
+    assert doc["role_card"]["identity"] == split["identity"]
+    role = doc["role_card"]
+    card = role["cards"][0]
+    norms = doc["behavior_norms"]
+    assert card["id"] == role["active_card_id"] == "default"
+    assert card["lead"] == "历史资料"
+    assert card["tags"] == ["历史类型"]
+    role_text = "\n".join(section["text"] for section in card["sections"])
+    norms_text = "\n".join(section["text"] for section in norms["sections"])
+    for text in (
+        "核对历史资料",
+        "整理问答",
+        "修改项目资料",
+        "术语一致",
+        "report",
+        "审慎回答",
+        "专业",
+        "平实",
+        "结论 / 依据",
+        "依据本地手册",
+        "凭空猜测",
+        "问好后直接回答",
+        "off",
+    ):
+        assert text in role_text
+    for text in ("先说结论", "提供出处", "出现分歧时升级", "添加未经核实的内容"):
+        assert text in norms_text
+    assert role["expertise_references"] == original["expertise"]
+    assert doc["permissions"] == split["permissions"]
+
+    card["lead"] = "维护组织术语表"
+    card["sections"].insert(
+        0, {"id": "custom", "title": "术语目录", "text": "任意正文与自定义标题"}
+    )
+    expression = next(item for item in card["sections"] if item["id"] == "expression")
+    expression["title"] = "我自定义的表达标题"
+    expression["text"] += "\n\n### 后续记录\n保留我自己加的内容"
+    card["sections"] = [
+        item for item in card["sections"] if item["id"] != "personality"
+    ]
+    role["cards"].append(
+        {
+            "id": "alternate",
+            "name": "另一张卡",
+            "tags": ["并行草案"],
+            "lead": "留作切换实验",
+            "sections": [
+                {"id": "custom", "title": "同 ID 相互独立", "text": "另一张卡的内容"}
+            ],
+        }
+    )
+    norms["lead"] = "补充规范适用范围"
+    norms["sections"].insert(
+        0, {"id": "custom-norm", "title": "自定义约定", "text": "先核对已发布术语"}
+    )
+    norms["sections"].reverse()
+    response = command(
+        client, path + "/draft", {"expected_revision": 5, "profile": doc}, method="PUT"
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["profile"] == doc
+    assert client.get(api + "/draft").json()["profile"] == doc
+
+    split_for_edit = {**split, "persona": {**split["persona"], "tone": "直接"}}
+    response = command(
+        client,
+        path + "/draft",
+        {"expected_revision": 6, "profile": split_for_edit},
+        key="split-profile-receipt",
+        method="PUT",
+    )
+    assert response.status_code == 200, response.text
+    expression["text"] = expression["text"].replace(
+        "### 沟通风格\n平实", "### 沟通风格\n直接"
+    )
+    card["sections"].append(
+        {
+            "id": "personality",
+            "title": "性格与人设",
+            "text": "### 人设摘要\n审慎回答\n\n### 性格特征\n- 专业",
+        }
+    )
+    assert response.json()["profile"] == doc
+    assert (
+        command(
+            client,
+            path + "/draft",
+            {"expected_revision": 6, "profile": split_for_edit},
+            key="split-profile-receipt",
+            method="PUT",
+        ).json()
+        == response.json()
+    )
+    publish = command(
+        client,
+        path + "/publish",
+        {"expected_revision": 7, "change_reason": "发布角色卡与行为规范"},
+    )
+    assert publish.status_code == 200, publish.text
+    assert publish.json()["profile"] == doc
+    assert publish.json()["version_number"] == 3
+    assert client.get(api).json() == publish.json()
+    assert len(client.get(api + "/versions").json()) == 3
+    with db.transaction() as c:
+        old = bot_studio.core.row(c, "bot_profile_versions", old_id)
+        assert old["profile"] == split and old["legacy_profile"] == original
+        stored = bot_studio.current(c, bot_studio.core.row(c, "bots", ident))
+        assert stored["profile"] == doc
+
+    projected = client.get(api + "-versions").json()[0]["profile"]
+    assert projected["expertise"] == original["expertise"]
+    assert projected["reporting"]["language"] == "en-US"
+    projected["persona"]["tone"] = "平和"
+    patched = command(
+        client,
+        path,
+        {
+            "expected_version": 3,
+            "profile": projected,
+            "change_reason": "旧接口更新语气",
+        },
+        method="PATCH",
+    )
+    assert patched.status_code == 200, patched.text
+    expression["text"] = expression["text"].replace(
+        "### 沟通风格\n直接", "### 沟通风格\n平和"
+    )
+    assert client.get(api).json()["profile"] == doc
 
 
 def test_registry_create_duplicate_and_archive(client):
@@ -369,14 +652,17 @@ def test_draft_publish_rollback_and_diff(client, monkeypatch):
         {"id": "dolphin", "title": "Dolphin"}
     ]
     r = client.get(api + base + "/draft").json()
-    doc["persona"]["tone"] = "清晰表达"
+    doc["role_card"]["cards"][0]["lead"] = "清晰表达"
     r = command(
         client,
         base + "/draft",
         {"expected_revision": r["revision"], "profile": doc},
         method="PUT",
     ).json()
-    assert client.get(api + base).json()["profile"]["persona"]["tone"] == ""
+    assert (
+        client.get(api + base).json()["profile"]["role_card"]["cards"][0]["lead"]
+        == "验证草稿"
+    )
     v2 = command(
         client,
         base + "/publish",
@@ -386,7 +672,9 @@ def test_draft_publish_rollback_and_diff(client, monkeypatch):
     changes = client.get(
         api + base + "/diff", params={"from": v1["id"], "to": v2["id"]}
     ).json()
-    assert changes == [{"path": "persona.tone", "before": "", "after": "清晰表达"}]
+    assert changes == [
+        {"path": "role_card.cards.0.lead", "before": "验证草稿", "after": "清晰表达"}
+    ]
     r = client.get(api + base + "/draft").json()
     v3 = command(
         client,
@@ -441,7 +729,7 @@ def test_dsh_cutover_rebases_current_config_and_keeps_chat_history(client):
         old.runtime.runtime_adapter_id = "llama.cpp"
         old.runtime.runtime_profile_id = "local-text-v1"
         version = bot_studio.append_version(c, bot, old, "旧版模型")
-        old.persona.summary = "保留尚未发布的草稿"
+        old.role_card.active_card.lead = "保留尚未发布的草稿"
         bot_studio.put_draft(c, bot_id, version["id"], 3, old)
         chat = c.execute(
             """INSERT INTO conversations(bot_id,owner_id,project_id,title,profile_version_id)
@@ -476,7 +764,7 @@ def test_dsh_cutover_rebases_current_config_and_keeps_chat_history(client):
             saved["base_published_version_id"] == current["id"]
             and saved["revision"] == 4
         )
-        assert saved["profile"]["persona"]["summary"] == "保留尚未发布的草稿"
+        assert saved["profile"]["role_card"]["cards"][0]["lead"] == "保留尚未发布的草稿"
         assert c.execute(
             "SELECT status,profile_version_id FROM conversations WHERE id=%s",
             (chat["id"],),

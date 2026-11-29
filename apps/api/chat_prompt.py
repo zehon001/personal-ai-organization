@@ -8,16 +8,21 @@ from fastapi import HTTPException
 TEMPLATE = re.compile(r"\{\{\s*(bot_name|project_id|language)\s*\}\}")
 
 
+def document_lines(document):
+    yield document.lead
+    for section in document.sections:
+        yield (
+            f"【{section.title}】\n{section.text}"
+            if section.title.strip()
+            else section.text
+        )
+
+
 def system_message(profile, project=None, project_context=None):
     values = {
         "bot_name": profile.identity.display_name,
         "language": profile.identity.language,
         "project_id": project or "sandbox",
-    }
-    sections = {
-        "role": lambda: profile.role.model_dump(),
-        "persona": lambda: profile.persona.model_dump(),
-        "project_context": lambda: project_context or {"id": project},
     }
     parts = [
         f"你是{values['bot_name']}。使用 {values['language']} 回答。",
@@ -31,9 +36,25 @@ def system_message(profile, project=None, project_context=None):
     parts.append(
         TEMPLATE.sub(lambda m: values[m[1]], profile.context.system_instruction)
     )
+    legacy = profile._legacy_prompt_sections
+    if legacy is None:
+        parts.append("## 角色卡")
+        card = profile.role_card.active_card
+        if card is not None:
+            if card.name.strip():
+                parts.append(f"### {card.name}")
+            if card.tags:
+                parts.append("标签：" + "、".join(card.tags))
+            parts.extend(document_lines(card))
+        parts.append("## 行为规范")
+        parts.extend(document_lines(profile.behavior_norms))
     for source in profile.context.context_sections:
-        if source in sections:
-            parts.append(json.dumps(sections[source](), ensure_ascii=False))
+        if source == "project_context":
+            parts.append(
+                json.dumps(project_context or {"id": project}, ensure_ascii=False)
+            )
+        elif legacy is not None and source in legacy:
+            parts.append(json.dumps(legacy[source], ensure_ascii=False))
     parts.append(
         TEMPLATE.sub(lambda m: values[m[1]], profile.advanced.custom_prompt_appendix)
     )

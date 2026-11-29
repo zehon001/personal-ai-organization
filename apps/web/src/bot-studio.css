@@ -527,15 +527,17 @@
   gap: 6px 12px;
   padding: 13px 16px 0 16px;
 }
-.studio-card-head label {
+.studio-card-head :is(label, h3) {
   color: color-mix(
     in srgb,
     var(--card-tone) var(--card-title-strength),
     var(--ink)
   );
+  margin: 0;
+  font-size: inherit;
   font-weight: 650;
 }
-.studio-card-head label::before {
+.studio-card-head :is(label, h3)::before {
   content: "";
   display: inline-block;
   width: 6px;
@@ -544,6 +546,227 @@
   margin-inline-end: 7px;
   border-radius: 50%;
   background: var(--card-tone);
+}
+/* Profile cards use the Blueprint role list and shared section editor. */
+.studio-role-card-split {
+  display: grid;
+  grid-template-columns: minmax(160px, 230px) minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+.studio-role-card-list,
+.studio-role-card-pane {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+}
+.studio-role-card-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 360px;
+  padding: 6px;
+}
+.studio-role-card-list h3 {
+  padding: 8px 8px 10px;
+  margin: 0;
+  font-size: inherit;
+  color: var(--muted);
+}
+.studio-role-card-items {
+  display: grid;
+  gap: 2px;
+  max-height: 520px;
+  overflow: auto;
+}
+.studio-role-card-item {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 9px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  text-align: start;
+}
+.studio-role-card-item > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.studio-role-card-item small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.studio-role-card-item:hover {
+  background: var(--hover);
+}
+.studio-role-card-item[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--wash);
+}
+.studio-role-current {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  line-height: 18px;
+}
+.studio-role-add {
+  min-height: 30px;
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 9px;
+  color: var(--muted);
+}
+.studio-role-add:hover:not(:disabled),
+.studio-add-cards button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--wash);
+  color: var(--link);
+}
+.studio-role-list-empty {
+  margin: 0;
+  padding: 24px 8px;
+  text-align: center;
+  color: var(--muted);
+}
+.studio-role-card-pane {
+  padding: 14px;
+}
+.studio-role-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.studio-role-card-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.studio-role-card-head p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.studio-role-card-head .actions {
+  gap: 5px;
+}
+.studio .button.studio-role-remove {
+  color: var(--danger);
+  background: transparent;
+  border-color: transparent;
+}
+.studio-profile-editor {
+  border: 0;
+  background: transparent;
+}
+.studio-role-meta {
+  display: grid;
+  gap: 5px;
+}
+.studio-role-meta .studio-field {
+  grid-template-columns: 84px minmax(0, 320px);
+  align-items: center;
+  gap: 10px;
+  padding: 2px 0;
+  border: 0;
+}
+.studio-profile-card .studio-card-head {
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: start;
+  gap: 6px;
+  padding: 9px 9px 0 15px;
+}
+.studio-profile-card .studio-card-head label,
+.studio-card-title {
+  flex: 1;
+  min-width: 75px;
+}
+.studio-card-title {
+  min-height: 25px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: color-mix(in srgb, var(--card-tone) 52%, var(--ink));
+  font-weight: 650;
+}
+.studio-profile-card .studio-card-head:has(.studio-card-title)::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--card-tone);
+}
+.studio-profile-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+  opacity: 0.64;
+  transition: opacity 150ms ease;
+}
+.studio-profile-card:is(:hover, :focus-within) .studio-profile-card-actions {
+  opacity: 1;
+}
+.studio-card-polish {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.studio-card-polish:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--card-tone) 12%, transparent);
+  color: color-mix(in srgb, var(--card-tone) 65%, var(--ink));
+}
+.studio .studio-profile-card-actions .studio-card-delete:hover:not(:disabled) {
+  color: var(--danger);
+}
+.studio-profile-card > textarea {
+  min-height: 76px;
+  padding: 6px 14px 12px 25px;
+}
+.studio-card-comparison {
+  margin: 0 12px 12px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--card-tone) 28%, var(--line));
+  border-radius: 10px;
+  background: var(--wash);
+}
+.studio-card-comparison-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.studio-card-comparison pre {
+  max-height: 220px;
+  overflow: auto;
+  margin: 8px 0 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.studio-add-cards .studio-custom-section {
+  border-style: solid;
 }
 .studio-add-cards {
   display: flex;
@@ -939,6 +1162,20 @@
   }
   .studio-field {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .studio-role-card-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .studio-role-card-list {
+    min-height: auto;
+  }
+  .studio-profile-card-actions {
+    opacity: 1;
+  }
+  .studio-role-add,
+  .studio-role-card-item,
+  .studio-card-polish {
+    min-height: 44px;
   }
   .studio-workspace-card {
     padding: 16px;

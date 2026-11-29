@@ -1,13 +1,21 @@
 import { useData, type LocalBot } from "./core-client";
-import { asList, asValues, lifeNames, type Version } from "./bot-profile";
+import {
+  asList,
+  asValues,
+  lifeNames,
+  profileActiveRole,
+  profileRoleSections,
+  type Version,
+} from "./bot-profile";
+import RichText from "./RichText";
 import { Action, Info, Panel, Section, State, Tag } from "./ui";
 
 export default function ProfilePanel({ bot }: { bot: LocalBot }) {
   const path = "bots/" + bot.id + "/profile";
   const data = useData<Version>(bot.current_profile_version_id ? path : "");
   const profile = data.data?.profile;
-  const role = asValues(profile?.role);
-  const persona = asValues(profile?.persona);
+  const role = profileActiveRole(profile);
+  const sections = profileRoleSections(profile);
   const permissions = asValues(profile?.permissions);
   return (
     <div className="article-grid">
@@ -18,19 +26,14 @@ export default function ProfilePanel({ bot }: { bot: LocalBot }) {
               <Tag tone="jade">Profile v{data.data?.version_number}</Tag>
               {bot.slug}
             </div>
-            <h2>职责范围</h2>
-            <p>{String(role.mission)}</p>
-            <ul>
-              {asList(role.responsibilities).map((item, index) => (
-                <li key={index}>{String(item)}</li>
-              ))}
-            </ul>
-            <dl>
-              <Info label="职责边界">
-                {asList(role.non_responsibilities).join("、")}
-              </Info>
-              <Info label="沟通风格">{String(persona.tone ?? "")}</Info>
-            </dl>
+            <h2>角色卡</h2>
+            <RichText text={String(role.lead || bot.description)} />
+            {sections.map(({ id, title, text }) => (
+              <div key={String(id)}>
+                {title && <h3>{String(title)}</h3>}
+                <RichText text={String(text ?? "")} />
+              </div>
+            ))}
           </>
         ) : (
           <State

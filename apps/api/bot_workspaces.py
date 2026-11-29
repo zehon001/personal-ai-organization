@@ -25,6 +25,7 @@ from . import (
 from . import (
     workspace_files as fs,
 )
+from .profile_schema import profile_introduction
 
 ROOT = dsh_agent.ROOT / "bot-workspaces"
 LOG = logging.getLogger(__name__)
@@ -226,7 +227,7 @@ def build(conn, bot):
 
     texts = {
         "AGENTS.md": "# 工作区约定\n遵循 PAO 的项目授权和已发布 Profile。\n",
-        "PERSON.md": f"# {profile.identity.display_name}\n\n{profile.role.mission}\n",
+        "PERSON.md": f"# {profile.identity.display_name}\n\n{profile_introduction(profile)}\n",
     }
     with (
         domain.bot_directory(row) as (root, _),

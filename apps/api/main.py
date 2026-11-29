@@ -40,6 +40,7 @@ from . import (
     gates,
     managed_workspaces,
     plugins,
+    profile_polish,
 )
 from . import bot_studio as studio
 from . import models as m
@@ -814,7 +815,7 @@ def save_profile_draft(
         conn,
         key,
         f"profile_draft/{bot_id}",
-        body,
+        studio.profile_receipt_body(body),
         lambda: studio.save_draft(
             conn,
             bot,
@@ -859,6 +860,13 @@ def profile_tests(bot_id: UUID, conn: Conn):
         "SELECT * FROM profile_sandbox_tests WHERE bot_id=%s ORDER BY created_at DESC,id LIMIT 20",
         (bot_id,),
     ).fetchall()
+
+
+@router.post(
+    "/bots/{bot_id}/profile/polish", response_model=profile_polish.PolishResult
+)
+def polish_profile(bot_id: UUID, body: profile_polish.PolishRequest):
+    return profile_polish.polish(bot_id, body)
 
 
 @router.post("/bots/{bot_id}/profile/publish", response_model=studio.VersionView)
@@ -1391,7 +1399,13 @@ def chat_events(
 
 @router.post("/bots", status_code=201, response_model=m.Bot)
 def draft_bot(body: studio.CreateBot, conn: Conn, key: RequiredKey):
-    return db.once(conn, key, "bot_draft", body, lambda: studio.new_bot(conn, body))
+    return db.once(
+        conn,
+        key,
+        "bot_draft",
+        studio.profile_receipt_body(body),
+        lambda: studio.new_bot(conn, body),
+    )
 
 
 @router.post("/bots/{bot_id}/duplicate", status_code=201, response_model=m.Bot)

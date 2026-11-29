@@ -34,72 +34,24 @@ const choice = (key: string, label: string, values: string[]) =>
   f(key, label, "choice", pairs(values));
 export const sections = [
   {
-    id: "identity",
-    name: "身份",
-    english: "Identity",
-    description: "设置成员名称、稳定标识和默认语言。",
-    fields: [
-      f("display_name", "显示名称"),
-      { ...f("slug", "稳定标识"), readonly: true },
-      f("description", "简介", "multiline"),
-      f("avatar_asset_id", "头像资产引用", "nullable"),
-      f("tags", "标签", "lines"),
-      f("language", "语言"),
-      f("timezone", "时区", "nullable"),
-    ],
+    id: "role_card",
+    name: "角色卡",
+    english: "Role Card",
+    description: "定义 Bot 的身份、职责边界与表达方式。",
+    fields: [],
   },
   {
-    id: "role",
-    name: "职责",
-    english: "Role",
-    description: "定义使命、职责边界和可核验的产出要求。",
-    fields: [
-      f("mission", "使命", "multiline"),
-      f("responsibilities", "职责", "lines"),
-      f("non_responsibilities", "职责边界", "lines"),
-      f("goals", "目标", "lines"),
-      f("quality_standards", "质量标准", "lines"),
-      f("escalation_rules", "升级规则", "lines"),
-      {
-        ...f("output_preferences", "输出偏好", "object"),
-        fields: [
-          f("format", "默认格式", "choice", [
-            ["markdown", "Markdown"],
-            ["report", "报告"],
-          ]),
-          f("report_structure", "报告结构", "lines"),
-        ],
-      },
-    ],
-  },
-  {
-    id: "persona",
-    name: "人设",
-    english: "Persona",
-    description: "设置语气、沟通规则和表达示例。",
-    fields: [
-      f("summary", "人设摘要", "multiline"),
-      f("traits", "特征", "lines"),
-      f("tone", "沟通风格"),
-      f("communication_rules", "沟通规则", "lines"),
-      f("response_structure", "回复结构", "multiline"),
-      f("good_examples", "正向示例", "lines"),
-      f("bad_examples", "反向示例", "lines"),
-      f("forbidden_behaviors", "禁止行为", "lines"),
-      f("greeting_style", "问候风格", "multiline"),
-      f("emoji_policy", "Emoji 偏好", "choice", [
-        ["off", "关闭"],
-        ["minimal", "少量"],
-        ["natural", "自然"],
-      ]),
-    ],
+    id: "behavior_norms",
+    name: "行为规范",
+    english: "Behavior Norms",
+    description: "定义 Bot 的工作、沟通和异常处理规则。",
+    fields: [],
   },
   {
     id: "model",
     name: "模型",
     english: "Model",
-    description:
-      "配置 Bot 的平台、大模型、思考强度和 DSH 原生文件权限。",
+    description: "配置 Bot 的平台、大模型、思考强度和 DSH 原生文件权限。",
     fields: [
       {
         ...f("provider_connection_id", "平台", "choice"),
@@ -173,7 +125,7 @@ export const sections = [
       },
       {
         ...f("context_sections", "上下文分区顺序", "lines"),
-        hint: "role、persona、project_context、knowledge、skills、memory、conversation_summary、recent_messages、current_user_message",
+        hint: "project_context、knowledge、skills、memory、conversation_summary、recent_messages、current_user_message。role 和 persona 可读作历史顺序标记，DSH 始终读取角色卡与行为规范。",
       },
       f("history_strategy", "历史策略", "choice", [
         ["last_n", "最近消息"],

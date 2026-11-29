@@ -37,16 +37,15 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   await page.getByLabel("稳定标识").fill("phase-one-" + nonce);
   await page.getByLabel("简介").fill("本机浏览器验收成员");
   await page.getByRole("button", { name: "下一步" }).click();
-  await page.getByLabel("使命").fill("验证本机 Bot 对话与版本");
   await page
-    .getByLabel("职责", { exact: true })
-    .fill("简明回答\n说明可验证的事实");
+    .getByRole("textbox", { name: "开场", exact: true })
+    .fill("验证本机 Bot 对话与版本");
   await page.getByRole("button", { name: "下一步" }).click();
   await page.getByRole("button", { name: "保存草稿" }).click();
   const panel = page.getByRole("navigation", { name: "Bot 配置分区" });
   const groups = page.getByRole("group", { name: "配置分类" });
   const sections = {
-    资料: ["身份", "职责", "人设"],
+    资料: ["角色卡", "行为规范"],
     能力: [
       "模型",
       "工作区",
@@ -65,12 +64,12 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
     await expect(panel.getByRole("button")).toHaveText(names);
   }
   await groups.getByRole("button", { name: "资料", exact: true }).click();
-  await expect(page.getByLabel("显示名称")).toHaveValue(name);
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   await page.getByLabel("标签", { exact: true }).fill("本机验收");
   await page.getByRole("button", { name: "保存本分区" }).click();
   await expect(page.getByText("已保存本分区")).toBeVisible();
-  await page.locator(".studio-title").scrollIntoViewIfNeeded();
-  await page.screenshot({ path: reports + "studio-identity.png" });
+  await page.locator(".studio-role-card-head").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: reports + "studio-role-card.png" });
   const section = async (name: string) => {
     const group = Object.entries(sections).find(([, names]) =>
       names.includes(name),
@@ -82,72 +81,93 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   };
   const saveSection = () =>
     page.getByRole("button", { name: "保存本分区" }).click();
-  await section("职责");
-  await page.getByRole("button", { name: "添加质量标准" }).click();
-  await page.getByLabel("质量标准").fill("说明证据范围");
-  await section("人设");
-  await page.getByLabel("人设摘要").fill("专业、直接");
+  await section("行为规范");
+  await page
+    .getByRole("button", { name: "添加工作质量标准", exact: true })
+    .click();
+  await page
+    .getByRole("textbox", { name: "工作质量标准", exact: true })
+    .fill("说明证据范围");
+  await section("角色卡");
+  await page
+    .getByRole("button", { name: "添加性格与人设", exact: true })
+    .click();
+  await page
+    .getByRole("textbox", { name: "性格与人设", exact: true })
+    .fill("专业、直接");
   const activeGroup = groups.getByRole("button", { name: "资料", exact: true });
   await expect(activeGroup).toHaveAttribute("aria-pressed", "true");
   await expect(activeGroup).toHaveCSS("color", "rgb(91, 140, 255)");
   await expect(activeGroup).toHaveCSS("background-color", /\/ 0\.2\)$/);
   await expect(
-    panel.getByRole("button", { name: "人设", exact: true }),
+    panel.getByRole("button", { name: "角色卡", exact: true }),
   ).toHaveCSS("color", "rgb(91, 140, 255)");
   await page.getByRole("button", { name: "整段", exact: true }).click();
   const whole = page.getByLabel("整段编辑", { exact: true });
   const body = await whole.inputValue();
-  expect(body).toContain("## 人设摘要\n专业、直接");
+  expect(body).toContain("【性格与人设】\n专业、直接");
   await whole.fill("标题格式错误");
   await expect(page.getByRole("button", { name: "保存本分区" })).toBeDisabled();
-  await whole.fill(
-    body
-      .replace("专业、直接", "专业、直接，说明依据")
-      .replace(/## 沟通规则\n/, "## 沟通规则\n- 明确区分事实与推测"),
-  );
+  await whole.fill(body.replace("专业、直接", "专业、直接，说明依据"));
   await whole.evaluate((node) => {
     node.scrollTop = 0;
     node.blur();
   });
   await page.screenshot({
-    path: reports + "studio-persona-whole.png",
+    path: reports + "studio-role-card-whole.png",
     animations: "disabled",
   });
   await page.getByRole("button", { name: "分节", exact: true }).click();
   const split = page.getByRole("button", { name: "分节", exact: true });
   await expect(split).toHaveCSS("color", "rgb(112, 154, 252)");
   await expect(split).toHaveCSS("background-color", /\/ 0\.2\)$/);
-  await expect(page.getByLabel("人设摘要")).toHaveValue("专业、直接，说明依据");
-  await expect(page.getByLabel("沟通规则")).toHaveValue("明确区分事实与推测");
-  await page.getByRole("button", { name: "添加禁止行为" }).click();
-  await page.getByLabel("禁止行为").fill("信息不足时避免给出未经核验的结论");
+  await expect(
+    page.getByRole("textbox", { name: "性格与人设", exact: true }),
+  ).toHaveValue("专业、直接，说明依据");
+  await saveSection();
+  await expect(page.getByText("已保存本分区")).toBeVisible();
+  await section("行为规范");
+  await page.getByRole("button", { name: "添加沟通规则", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "沟通规则", exact: true })
+    .fill("明确区分事实与推测");
+  await page.getByRole("button", { name: "添加禁止行为", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "禁止行为", exact: true })
+    .fill("信息不足时避免给出未经核验的结论");
   await expect
     .poll(() =>
       page
-        .locator(".studio-text-cards label")
+        .locator(".studio-text-cards .studio-card-head")
         .evaluateAll((labels) =>
           labels.map(
-            (label) => getComputedStyle(label, "::before").backgroundColor,
+            (head) =>
+              getComputedStyle(head.querySelector("label") ?? head, "::before")
+                .backgroundColor,
           ),
         ),
     )
-    .toEqual(["rgb(91, 140, 255)", "rgb(79, 154, 140)", "rgb(138, 123, 192)"]);
+    .toEqual([
+      "rgb(91, 140, 255)",
+      "rgb(79, 154, 140)",
+      "rgb(138, 123, 192)",
+      "rgb(192, 138, 74)",
+    ]);
   await saveSection();
   await expect(page.getByText("已保存本分区")).toBeVisible();
-  await page.locator(".studio-title").scrollIntoViewIfNeeded();
+  await page.locator(".studio-role-card-head").scrollIntoViewIfNeeded();
   await page.screenshot({
-    path: reports + "studio-persona.png",
+    path: reports + "studio-behavior-norms.png",
     animations: "disabled",
   });
   await groups.getByRole("button", { name: "能力", exact: true }).click();
   await groups.getByRole("button", { name: "资料", exact: true }).click();
   await expect(
-    panel.getByRole("button", { name: "人设", exact: true }),
+    panel.getByRole("button", { name: "行为规范", exact: true }),
   ).toHaveAttribute("aria-current", "true");
-  await section("职责");
-  await expect(page.getByLabel("质量标准")).toHaveValue("说明证据范围");
-  await saveSection();
-  await expect(page.getByText("已保存本分区")).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "工作质量标准", exact: true }),
+  ).toHaveValue("说明证据范围");
   await section("模型");
   await expect(
     page.getByRole("combobox", { name: "平台", exact: true }),
@@ -257,9 +277,11 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   await page.getByRole("button", { name: "确认发布" }).click();
   await expect(page.getByText("已发布 v1", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel("显示名称")).toHaveValue(name);
-  await section("人设");
-  await page.getByLabel("沟通风格").fill("清晰且简练");
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await section("角色卡");
+  await page
+    .getByRole("textbox", { name: "开场", exact: true })
+    .fill("清晰且简练");
   await page.getByRole("button", { name: "发布", exact: true }).click();
   await page.getByLabel("变更理由").fill("改进表达");
   await page.getByRole("button", { name: "确认发布" }).click();
@@ -267,14 +289,18 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   await section("版本历史");
   await page.getByLabel("起始版本").selectOption({ label: "v1" });
   await page.getByLabel("目标版本").selectOption({ label: "v2" });
-  await expect(page.getByText("persona.tone", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("role_card.cards.0.lead", { exact: true }),
+  ).toBeVisible();
   await page.screenshot({ path: reports + "studio-history.png" });
   await page.getByRole("button", { name: "回滚到 v1" }).click();
   await page.getByLabel("变更理由").fill("检查回滚产生新版本");
   await page.getByRole("button", { name: "确认回滚" }).click();
   await expect(page.getByText("已发布 v3", { exact: true })).toBeVisible();
-  await section("人设");
-  await expect(page.getByLabel("沟通风格")).toHaveValue("准确、简洁");
+  await section("角色卡");
+  await expect(
+    page.getByRole("textbox", { name: "开场", exact: true }),
+  ).toHaveValue("验证本机 Bot 对话与版本");
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.screenshot({ path: reports + "studio-tablet.png" });
   await page.setViewportSize({ width: 390, height: 844 });

@@ -4054,6 +4054,55 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/profile/polish:
+    post:
+      summary: Polish Profile
+      operationId: polish_profile_api_v1_bots__bot_id__profile_polish_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolishRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolishResult'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/bots/{bot_id}/profile/publish:
     post:
       summary: Publish Profile
@@ -10334,12 +10383,10 @@ components:
           const: 2
           title: Schema Version
           default: 2
-        identity:
-          $ref: '#/components/schemas/apps__api__profile_schema__Identity'
-        role:
-          $ref: '#/components/schemas/apps__api__profile_schema__Role'
-        persona:
-          $ref: '#/components/schemas/apps__api__profile_schema__Persona'
+        role_card:
+          $ref: '#/components/schemas/RoleCards'
+        behavior_norms:
+          $ref: '#/components/schemas/SectionText'
         model:
           $ref: '#/components/schemas/Model'
         runtime:
@@ -10375,8 +10422,7 @@ components:
       additionalProperties: false
       type: object
       required:
-      - identity
-      - role
+      - role_card
       title: BotProfile
     Budget:
       properties:
@@ -13423,26 +13469,6 @@ components:
       additionalProperties: false
       type: object
       title: Notifications
-    OutputPreferences:
-      properties:
-        format:
-          type: string
-          enum:
-          - markdown
-          - report
-          title: Format
-          default: markdown
-        report_structure:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Report Structure
-      additionalProperties: false
-      type: object
-      title: OutputPreferences
     PathInput:
       properties:
         project_id:
@@ -13548,6 +13574,26 @@ components:
       additionalProperties: false
       type: object
       title: Permissions
+    Persona:
+      properties:
+        tone:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Tone
+        style_rules:
+          items:
+            type: string
+            maxLength: 12000
+            minLength: 1
+          type: array
+          title: Style Rules
+      additionalProperties: false
+      type: object
+      required:
+      - tone
+      - style_rules
+      title: Persona
     PlanInput:
       properties:
         directory:
@@ -13559,6 +13605,53 @@ components:
       additionalProperties: false
       type: object
       title: PlanInput
+    PolishRequest:
+      properties:
+        expected_revision:
+          type: integer
+          minimum: 0.0
+          title: Expected Revision
+        kind:
+          type: string
+          enum:
+          - card
+          - norms
+          title: Kind
+        title:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Title
+        text:
+          type: string
+          maxLength: 12000
+          title: Text
+        others:
+          items:
+            type: string
+            maxLength: 200
+            minLength: 1
+          type: array
+          maxItems: 20
+          title: Others
+      additionalProperties: false
+      type: object
+      required:
+      - expected_revision
+      - kind
+      - title
+      - text
+      title: PolishRequest
+    PolishResult:
+      properties:
+        text:
+          type: string
+          title: Text
+      additionalProperties: false
+      type: object
+      required:
+      - text
+      title: PolishResult
     Preview:
       properties:
         text:
@@ -13577,9 +13670,9 @@ components:
         identity:
           $ref: '#/components/schemas/apps__api__models__Identity'
         role:
-          $ref: '#/components/schemas/apps__api__models__Role'
+          $ref: '#/components/schemas/Role'
         persona:
-          $ref: '#/components/schemas/apps__api__models__Persona'
+          $ref: '#/components/schemas/Persona'
         expertise:
           $ref: '#/components/schemas/Expertise'
         behavior:
@@ -14666,6 +14759,105 @@ components:
       - detail
       - created_at
       title: ReviewView
+    Role:
+      properties:
+        responsibilities:
+          items:
+            type: string
+            maxLength: 12000
+            minLength: 1
+          type: array
+          maxItems: 20
+          minItems: 1
+          title: Responsibilities
+        non_responsibilities:
+          items:
+            type: string
+            maxLength: 12000
+            minLength: 1
+          type: array
+          title: Non Responsibilities
+        quality_bar:
+          items:
+            type: string
+            maxLength: 12000
+            minLength: 1
+          type: array
+          title: Quality Bar
+        escalation_rules:
+          items:
+            type: string
+            maxLength: 12000
+            minLength: 1
+          type: array
+          title: Escalation Rules
+      additionalProperties: false
+      type: object
+      required:
+      - responsibilities
+      - non_responsibilities
+      - quality_bar
+      - escalation_rules
+      title: Role
+    RoleCard:
+      properties:
+        lead:
+          type: string
+          title: Lead
+          default: ''
+        sections:
+          items:
+            $ref: '#/components/schemas/TextSection'
+          type: array
+          title: Sections
+        id:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Id
+        name:
+          type: string
+          maxLength: 60
+          title: Name
+          default: ''
+        tags:
+          items:
+            type: string
+            maxLength: 200
+            minLength: 1
+          type: array
+          maxItems: 80
+          title: Tags
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      title: RoleCard
+    RoleCards:
+      properties:
+        identity:
+          $ref: '#/components/schemas/apps__api__profile_schema__Identity'
+        active_card_id:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Active Card Id
+        cards:
+          items:
+            $ref: '#/components/schemas/RoleCard'
+          type: array
+          title: Cards
+        expertise_references:
+          anyOf:
+          - $ref: '#/components/schemas/Expertise'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - identity
+      title: RoleCards
     Rollback:
       properties:
         reason:
@@ -15087,6 +15279,20 @@ components:
       - project_id
       - generation
       title: ScopeInput
+    SectionText:
+      properties:
+        lead:
+          type: string
+          title: Lead
+          default: ''
+        sections:
+          items:
+            $ref: '#/components/schemas/TextSection'
+          type: array
+          title: Sections
+      additionalProperties: false
+      type: object
+      title: SectionText
     Selection:
       properties:
         provider:
@@ -16126,6 +16332,28 @@ components:
       - sha256
       - text
       title: TextFile
+    TextSection:
+      properties:
+        id:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Id
+        title:
+          type: string
+          maxLength: 200
+          pattern: ^[^\r\n]*$
+          title: Title
+        text:
+          type: string
+          title: Text
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - title
+      - text
+      title: TextSection
     ThreadDetail:
       properties:
         id:
@@ -16857,66 +17085,6 @@ components:
       - read
       - write
       title: MemoryPolicy
-    apps__api__models__Persona:
-      properties:
-        tone:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Tone
-        style_rules:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          title: Style Rules
-      additionalProperties: false
-      type: object
-      required:
-      - tone
-      - style_rules
-      title: Persona
-    apps__api__models__Role:
-      properties:
-        responsibilities:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 20
-          minItems: 1
-          title: Responsibilities
-        non_responsibilities:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          title: Non Responsibilities
-        quality_bar:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          title: Quality Bar
-        escalation_rules:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          title: Escalation Rules
-      additionalProperties: false
-      type: object
-      required:
-      - responsibilities
-      - non_responsibilities
-      - quality_bar
-      - escalation_rules
-      title: Role
     apps__api__plugins__Entry:
       properties:
         name:
@@ -17099,135 +17267,6 @@ components:
       additionalProperties: false
       type: object
       title: MemoryPolicy
-    apps__api__profile_schema__Persona:
-      properties:
-        summary:
-          type: string
-          maxLength: 4000
-          title: Summary
-          default: ''
-        traits:
-          items:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Traits
-        tone:
-          type: string
-          maxLength: 200
-          title: Tone
-          default: ''
-        communication_rules:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Communication Rules
-        response_structure:
-          type: string
-          maxLength: 4000
-          title: Response Structure
-          default: ''
-        good_examples:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Good Examples
-        bad_examples:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Bad Examples
-        forbidden_behaviors:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Forbidden Behaviors
-        greeting_style:
-          type: string
-          maxLength: 4000
-          title: Greeting Style
-          default: ''
-        emoji_policy:
-          type: string
-          enum:
-          - 'off'
-          - minimal
-          - natural
-          title: Emoji Policy
-          default: minimal
-      additionalProperties: false
-      type: object
-      title: Persona
-    apps__api__profile_schema__Role:
-      properties:
-        mission:
-          type: string
-          maxLength: 500
-          minLength: 1
-          title: Mission
-        responsibilities:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 80
-          minItems: 1
-          title: Responsibilities
-        non_responsibilities:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Non Responsibilities
-        goals:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Goals
-        quality_standards:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Quality Standards
-        escalation_rules:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Escalation Rules
-        output_preferences:
-          $ref: '#/components/schemas/OutputPreferences'
-      additionalProperties: false
-      type: object
-      required:
-      - mission
-      - responsibilities
-      title: Role
     apps__api__workspace_models__Artifact:
       properties:
         id:

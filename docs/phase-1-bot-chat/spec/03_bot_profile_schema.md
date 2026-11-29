@@ -5,9 +5,8 @@ BotProfile 是 JSONB 中的结构化版本快照，必须由 Pydantic + JSON Sch
 
 根字段：
 - schema_version
-- identity
-- role
-- persona
+- role_card
+- behavior_norms
 - model
 - runtime
 - context
@@ -21,37 +20,23 @@ BotProfile 是 JSONB 中的结构化版本快照，必须由 Pydantic + JSON Sch
 - appearance
 - advanced
 
-## 2. Identity
-- display_name：1–40 字，必填
-- slug：唯一、稳定，不允许发布后随意改变；改名另设 display_name
-- description：0–160 字
-- avatar_asset_id：可空
-- tags：字符串数组
-- language：默认 zh-CN
-- timezone：可空
+## 2. 角色卡 `role_card`
 
-## 3. Role
-- mission：一句话使命
-- responsibilities[]：必填至少一条
-- non_responsibilities[]
-- goals[]
-- quality_standards[]
-- escalation_rules[]
-- output_preferences：默认 Markdown；可选报告结构
+- `identity` 保存显示名（1–40 字）、稳定 slug、简介（0–160 字）、头像资产引用、标签、语言（默认 zh-CN）和可空时区。
+- `cards` 保存多张卡。每张卡有稳定 `id`、名字 `name`、标签 `tags`、开场 `lead` 和自由文本小节 `sections`。
+- `active_card_id` 选中唯一生效的角色卡。没有角色卡时取空值。
+- 小节以 `id`、`title`、`text` 保存。数组顺序为显示和提示顺序。身份、背景、角色定位、职责与非职责、专业领域、性格与人设和表达方式作为编辑器建议标题，支持改名、删除与新增。
+- 历史领域和项目 ID 留在 `expertise_references`，作为兼容元数据。
 
-## 4. Persona
-- summary
-- traits[]
-- tone
-- communication_rules[]
-- response_structure
-- good_examples[]
-- bad_examples[]
-- forbidden_behaviors[]
-- greeting_style
-- emoji_policy：off / minimal / natural
+## 3. 行为规范 `behavior_norms`
 
-Persona 只影响表达，不授予权限。
+行为规范保存前言 `lead` 和自由文本小节 `sections`。工作原则、沟通规则、工作质量标准、工作方法指导、禁止行为和异常处理与升级规则作为编辑器建议标题。
+
+当前角色卡与行为规范共同进入新 Profile 的 Agent 提示。组织授权继续由现有权限契约决定。
+
+## 4. 历史 Profile
+
+旧版 `identity`、`role` 和 `persona` 在读取时映射到默认角色卡与行为规范的小节。草稿保存使用新结构，发布或回滚追加新版本。历史 Profile JSON 和已固定的会话上下文继续保留。
 
 ## 5. Model
 - provider_connection_id

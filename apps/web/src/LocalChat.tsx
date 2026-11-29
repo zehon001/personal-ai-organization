@@ -40,7 +40,13 @@ import {
   State,
   Tag,
 } from "./ui";
-import { asList, asValues, type Version } from "./bot-profile";
+import {
+  asValues,
+  profileActiveRole,
+  profileIdentity,
+  profileRoleSections,
+  type Version,
+} from "./bot-profile";
 import { href } from "./data";
 import { Pending, botDisplay, statusName, time } from "./Local";
 import useMessages from "./useMessages";
@@ -122,6 +128,9 @@ export default function LocalChat({
       : "",
   );
   const part = pinned.data?.profile;
+  const role = profileRoleSections(part).find(
+    ({ id, title }) => id === "responsibilities" || title === "职责与非职责",
+  );
   const botName = String(
     asValues(part?.appearance).display_label || bot?.display_name || "",
   );
@@ -461,9 +470,7 @@ export default function LocalChat({
               <Avatar bot={avatar ?? botDisplay(bot)} />
               <h3>{botName}</h3>
               <p>
-                {String(
-                  asValues(part?.identity).description ?? bot.description,
-                )}
+                {String(profileIdentity(part).description ?? bot.description)}
               </p>
               <dl>
                 <Info label="项目">{selected.project_id}</Info>
@@ -471,8 +478,11 @@ export default function LocalChat({
                   {pinned.data ? "v" + pinned.data.version_number : "—"}
                 </Info>
                 <Info label="职责">
-                  {asList(asValues(part?.role).responsibilities).join("、") ||
-                    "—"}
+                  <RichText
+                    text={String(
+                      role?.text || profileActiveRole(part).lead || "—",
+                    )}
+                  />
                 </Info>
               </dl>
               <ChatAgentContext

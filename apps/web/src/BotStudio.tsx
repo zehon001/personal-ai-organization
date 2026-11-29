@@ -13,6 +13,7 @@ import {
   Component,
   FlaskConical,
   IdCard,
+  Pencil,
   PanelRightClose,
   Plus,
   RefreshCw,
@@ -45,7 +46,14 @@ import {
   type Values,
   type Value,
 } from "./studio-fields";
-import { asList, asValues, lifeNames, type Version } from "./bot-profile";
+import {
+  asList,
+  asValues,
+  lifeNames,
+  profileIdentity,
+  type Version,
+} from "./bot-profile";
+import { ProfileCardsEditor } from "./ProfileCardsEditor";
 import { formatTextCards, parseTextCards } from "./studio-text";
 import { StudioSelect, type StudioOption } from "./StudioSelect";
 import { BindingsPanel, SessionsPanel } from "./AgentPanels";
@@ -53,7 +61,7 @@ import { WorkspacePanel } from "./WorkspacePanel";
 import "./bot-studio.css";
 
 const sectionGroups = [
-  { name: "资料", icon: IdCard, sections: ["identity", "role", "persona"] },
+  { name: "资料", icon: IdCard, sections: ["role_card", "behavior_norms"] },
   {
     name: "能力",
     icon: Component,
@@ -83,10 +91,17 @@ const sectionGroups = [
   },
 ];
 const requiredCards = {
-  role: ["mission", "responsibilities"],
-  persona: ["summary", "communication_rules"],
   context: ["system_instruction", "context_sections"],
 } as Record<string, string[] | undefined>;
+const identityFields: FieldSpec[] = [
+  { key: "display_name", label: "显示名称" },
+  { key: "slug", label: "稳定标识", readonly: true },
+  { key: "description", label: "简介", kind: "multiline" },
+  { key: "tags", label: "Bot 标签", kind: "lines" },
+  { key: "language", label: "语言" },
+  { key: "timezone", label: "时区", kind: "nullable" },
+  { key: "avatar_asset_id", label: "头像资产引用", kind: "nullable" },
+];
 const reasoningNames: Record<string, string> = {
   off: "关闭",
   minimal: "最低",
@@ -124,8 +139,13 @@ type Trial = {
 type Diff = { path: string; before: Value; after: Value };
 const equals = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
-const sectionFor = (path: string) =>
-  path.startsWith("skill_refs") ? "knowledge_policy" : path.split(".")[0];
+const sectionFor = (path: string) => {
+  const [section] = path.split(".");
+  if (section === "skill_refs") return "knowledge_policy";
+  return ["identity", "role", "persona"].includes(section)
+    ? "role_card"
+    : section;
+};
 const clean = (value: Value): Value =>
   Array.isArray(value)
     ? value.filter((item) => typeof item !== "string" || item.trim()).map(clean)
@@ -480,7 +500,7 @@ function StudioEditor({
   const [saved, setSaved] = useState(original);
   const [value, setValue] = useState(original.profile);
   const initialSection = sections.find(
-    (item) => item.id === query.get("section"),
+    (item) => item.id === sectionFor(query.get("section") ?? ""),
   );
   const [index, setIndex] = useState(
     initialSection ? sections.indexOf(initialSection) : 0,
@@ -510,7 +530,9 @@ function StudioEditor({
   } | null>(null);
   const [openedCards, setOpenedCards] = useState<string[]>([]);
   const [cardError, setCardError] = useState("");
+  const [identityDraft, setIdentityDraft] = useState<Values>({});
   const dialog = useRef<HTMLDialogElement>(null);
+  const identityDialog = useRef<HTMLDialogElement>(null);
   const subnav = useRef<HTMLElement>(null);
   const lastSection = useRef(new Map<string, string>());
   const receipts = useRef(new Map<string, string>());
@@ -526,6 +548,8 @@ function StudioEditor({
     life === "archived" || life === "retired" || query.has("view") || !!view;
   const dirty = !!cardError || !equals(value, saved.profile);
   const selected = sections[index];
+  const profileCardsSection =
+    selected.id === "role_card" || selected.id === "behavior_norms";
   const group =
     sectionGroups.find((item) => item.sections.includes(selected.id)) ??
     sectionGroups[0];
@@ -873,7 +897,7 @@ function StudioEditor({
       issues={allIssues}
     />
   );
-  const cardsFirst = selected.id === "role" || selected.id === "context";
+  const cardsFirst = selected.id === "context";
   function changeWhole(next: string) {
     if (!whole) return;
     setWhole({ ...whole, text: next });
@@ -903,9 +927,26 @@ function StudioEditor({
           <BotIcon size={22} />
         </span>
         <div className="grow">
-          <h1>{String(asValues(value.identity).display_name)}</h1>
+          <h1>
+            {String(profileIdentity(shown).display_name ?? bot.display_name)}
+          </h1>
           <small>Bot Studio · {bot.slug}</small>
         </div>
+        {!readOnly && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="编辑 Bot 资料"
+            title="编辑 Bot 资料"
+            disabled={busy || !!cardError}
+            onClick={() => {
+              setIdentityDraft(profileIdentity(value));
+              identityDialog.current?.showModal();
+            }}
+          >
+            <Pencil size={16} aria-hidden="true" />
+          </button>
+        )}
         <Tag tone={life === "active" ? "jade" : "amber"}>{lifeNames[life]}</Tag>
         <button
           type="button"
@@ -972,7 +1013,7 @@ function StudioEditor({
           aria-label={selected.name}
         >
           <div className="studio-editor-inner">
-            {selected.id !== "workspace" && (
+            {selected.id !== "workspace" && !profileCardsSection && (
               <div className="studio-title">
                 <div>
                   <h2>{selected.name}</h2>
@@ -1146,6 +1187,38 @@ function StudioEditor({
                   </div>
                 )}
               </div>
+            ) : profileCardsSection ? (
+              <ProfileCardsEditor
+                key={`${selected.id}-${view}`}
+                kind={selected.id === "role_card" ? "card" : "norms"}
+                value={partValue}
+                dirty={!equals(partValue, asValues(saved.profile[selected.id]))}
+                disabled={readOnly || busy}
+                issues={allIssues}
+                onSave={
+                  readOnly
+                    ? undefined
+                    : () =>
+                        void action(async () => {
+                          await save(selected.id);
+                        })
+                }
+                onChange={(next) => {
+                  setValue((previous) => ({
+                    ...previous,
+                    [selected.id]: next,
+                  }));
+                  setValidation(undefined);
+                  setIssues([]);
+                  setFeedback("");
+                }}
+                onPolish={(request) =>
+                  api<{ text: string }>(base + "/polish", {
+                    ...request,
+                    expected_revision: saved.revision,
+                  })
+                }
+              />
             ) : (
               <>
                 <fieldset className="studio-fields" disabled={readOnly || busy}>
@@ -1643,6 +1716,58 @@ function StudioEditor({
           )}
         </form>
       </dialog>
+      <dialog
+        ref={identityDialog}
+        className="studio-dialog"
+        aria-labelledby="studio-identity-title"
+      >
+        <form
+          className="stack-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setValue((previous) => ({
+              ...previous,
+              role_card: {
+                ...asValues(previous.role_card),
+                identity: identityDraft,
+              },
+            }));
+            setFeedback("");
+            setValidation(undefined);
+            identityDialog.current?.close();
+          }}
+        >
+          <div className="studio-dialog-title">
+            <h2 id="studio-identity-title">编辑 Bot 资料</h2>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="取消"
+              onClick={() => identityDialog.current?.close()}
+            >
+              <X size={18} />
+            </button>
+          </div>
+          {identityFields.map((field) => (
+            <Field
+              key={field.key}
+              spec={field}
+              path={"role_card.identity." + field.key}
+              value={identityDraft[field.key]}
+              set={(next) =>
+                setIdentityDraft((previous) => ({
+                  ...previous,
+                  [field.key]: next,
+                }))
+              }
+              issues={allIssues}
+            />
+          ))}
+          <button type="submit" className="button primary">
+            应用到草稿
+          </button>
+        </form>
+      </dialog>
     </div>
   );
 }
@@ -1655,9 +1780,7 @@ export function NewBot({ query }: { query: URLSearchParams }) {
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [description, setDescription] = useState("");
-  const [mission, setMission] = useState("");
-  const [duties, setDuties] = useState("");
-  const [tone, setTone] = useState("准确、简洁");
+  const [lead, setLead] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const back = query.get("return") ?? "chat";
@@ -1675,15 +1798,19 @@ export function NewBot({ query }: { query: URLSearchParams }) {
         : await api<LocalBot>("bots", {
             slug,
             profile: {
-              identity: { slug, display_name: name, description },
-              role: {
-                mission,
-                responsibilities: duties
-                  .split("\n")
-                  .map((s) => s.trim())
-                  .filter(Boolean),
+              role_card: {
+                identity: { slug, display_name: name, description },
+                active_card_id: "default",
+                cards: [
+                  {
+                    id: "default",
+                    name: "默认角色卡",
+                    tags: [],
+                    lead,
+                    sections: [],
+                  },
+                ],
               },
-              persona: { tone },
             },
             change_reason: "创建 Bot 草稿",
           });
@@ -1693,7 +1820,7 @@ export function NewBot({ query }: { query: URLSearchParams }) {
           "/studio?" +
           new URLSearchParams({
             return: back,
-            section: configure ? "model" : "identity",
+            section: configure ? "model" : "role_card",
           }),
       );
     } catch (reason) {
@@ -1730,7 +1857,7 @@ export function NewBot({ query }: { query: URLSearchParams }) {
           </details>
         )}
         <div className="wizard-steps" aria-label="创建步骤">
-          {(source ? ["身份", "核对"] : ["身份", "职责与人设", "核对"]).map(
+          {(source ? ["基本信息", "核对"] : ["基本信息", "角色卡", "核对"]).map(
             (part, i) => (
               <span key={part} aria-current={step === i ? "step" : undefined}>
                 {part}
@@ -1779,37 +1906,22 @@ export function NewBot({ query }: { query: URLSearchParams }) {
               )}
             </>
           ) : step === 1 && !source ? (
-            <>
-              <label>
-                使命
-                <input
-                  required
-                  maxLength={500}
-                  value={mission}
-                  onChange={(e) => setMission(e.target.value)}
-                />
-              </label>
-              <label>
-                职责
-                <textarea
-                  required
-                  rows={3}
-                  placeholder="每行一项"
-                  value={duties}
-                  onChange={(e) => setDuties(e.target.value)}
-                />
-              </label>
-              <label>
-                沟通风格
-                <input value={tone} onChange={(e) => setTone(e.target.value)} />
-              </label>
-            </>
+            <label>
+              开场
+              <textarea
+                rows={4}
+                maxLength={12000}
+                placeholder="写一句开场介绍，保存草稿后可添加小节"
+                value={lead}
+                onChange={(e) => setLead(e.target.value)}
+              />
+            </label>
           ) : (
             <>
               <h2>{name}</h2>
               <p>
                 {slug}
-                {mission && " · " + mission}
+                {description && " · " + description}
               </p>
               <p>
                 默认无项目授权及工具 Grant。发布前可在 Studio 选择模型、Runtime

@@ -6,17 +6,19 @@
 ## 2. 现有数据兼容
 - 保留现有 Bot UUID、slug、membership。
 - 保留现有 Profile Versions 和 Profile JSON。
-- 写显式 `profile_schema_version=1` 迁移函数，将旧字段映射到新结构：
-  - identity.display_name/description/avatar → identity
-  - role.responsibilities/non_responsibilities/quality_bar/escalation_rules → role
-  - persona.tone/style_rules → persona
-  - expertise.domain_ids/project_ids → permissions/project scope 或 expertise（不可丢语义）
+- `profile_schema_version=1` 在读取时映射到新结构：
+  - identity.display_name/description/avatar → role_card.identity
+  - role.responsibilities/non_responsibilities → 默认角色卡的「职责与非职责」小节
+  - role.quality_bar/escalation_rules → 行为规范的「工作质量标准」「异常处理与升级规则」小节
+  - persona.tone → 默认角色卡的「表达方式」小节
+  - persona.style_rules → 行为规范的「沟通规则」小节
+  - expertise.domain_ids/project_ids → role_card.expertise_references
   - behavior.proactivity/clarify_when_ambiguous → behavior
   - memory_policy.read/write → memory_policy.read_scope_refs/write_scope_refs
   - capability_refs → tool/skill refs 的候选映射；不能猜测具体 Tool，需逐项核验
   - model_policy → model/runtime 的候选旧设置；只有确认真实引用时才映射
   - reporting → notifications/output_preferences 的候选字段，需核验
-- 原始 JSON 备份到迁移审计或可恢复快照。
+- 历史 V2 的 identity、role、persona 投影到同一角色卡与行为规范，原始 JSON 留在原版本。草稿按现有修订号保存，新发布继续追加 V2 版本。
 - 迁移后四个 Bot 仍可读、可聊天，Profile Version 历史保留。
 
 ## 3. 推荐最小数据结构
