@@ -598,7 +598,7 @@ export function ProfileCardsEditor({
               <span>
                 {card.name.trim() || "未命名角色卡"}
                 {card.id === active?.id && (
-                  <span className="studio-role-current">当前</span>
+                  <span className="studio-role-current">正在用</span>
                 )}
               </span>
               {card.tags.some((tag) => tag.trim()) && (
@@ -650,7 +650,7 @@ export function ProfileCardsEditor({
                   disabled={disabled}
                   onClick={() => deleteCard(selected)}
                 >
-                  <Trash2 size={13} aria-hidden="true" /> 删除角色卡
+                  <Trash2 size={13} aria-hidden="true" /> 删除
                 </button>
               </>
             )}

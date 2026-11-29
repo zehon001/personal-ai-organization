@@ -2,6 +2,8 @@
 
 **REQ-03/04/14 · Bot Profile 角色卡与行为规范** Chrome 核对选卡、生效标记、模板与自定义小节、排序删除、分节与整段往返、润色取舍和发布。兼容 V1 与原 V2 Profile。定向测试截取 DSH 原生请求，核对已发布的生效卡、共享规范及旧会话的固定上下文。[验收证据](../../reports/bot-profile/acceptance.md)
 
+**REQ-03 · 角色卡按钮对齐** Chrome 核对「正在用」徽标、删除按钮的默认与悬停样式、取消删除和 390 px 下的点击区域。[验收截图](../../reports/bot-profile/role-card-controls.png)
+
 **REQ-03/04/14 · 已有 Chat 权限同步** 隔离库验证发布、运行租约结束、排队权限更新、原生同 ID/cwd、恢复及建立时快照。开发环境另核对报表 Bot 的真实原会话。[实测与截图](../../reports/milestone-DSH-permissions.md#已有会话原地同步)
 
 **REQ-03/04/05/14 · DSH 原生权限** Profile 三种模式读写、Owner 高风险确认、原生 Session 参数和权限漂移都有定向用例。真实桌面 DSH 读回新旧 Chat、Thread 和 R0 Task 的独立 cwd 与权限，核对恢复前后快照。[定向验收](../../reports/milestone-DSH-permissions.md)

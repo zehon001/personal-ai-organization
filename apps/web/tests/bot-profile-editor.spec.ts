@@ -122,8 +122,11 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
   await expect(nav.getByRole("button")).toHaveText(["角色卡", "行为规范"]);
   await expect(lead).toHaveValue("负责检查发布记录。");
   await expect(editor.getByRole("button", { name: /发布核对/ })).toContainText(
-    "当前",
+    "正在用",
   );
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await editor.getByRole("button", { name: "删除", exact: true }).click();
+  await expect(lead).toHaveValue("负责检查发布记录。");
 
   await editor.getByRole("button", { name: "添加背景", exact: true }).click();
   const background = editor.getByRole("region", { name: "背景", exact: true });
@@ -206,11 +209,11 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
     .fill("季度复盘");
   await lead.fill("汇总和核对季度交接事项。");
   await expect(editor.getByRole("button", { name: /发布核对/ })).toContainText(
-    "当前",
+    "正在用",
   );
   await editor.getByRole("button", { name: "设为当前", exact: true }).click();
   await expect(editor.getByRole("button", { name: /季度复盘/ })).toContainText(
-    "当前",
+    "正在用",
   );
   await editor.getByRole("button", { name: /发布核对/ }).click();
   await expect(lead).toHaveValue("负责检查发布记录。");

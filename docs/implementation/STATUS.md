@@ -2,6 +2,8 @@
 
 **Bot Profile 角色卡与行为规范** Studio「资料」采用 Blueprint 的左侧角色卡列表、右侧分节编辑器和规范页。小节可自定义标题、排序、删除和比较润色候选。发布追加 Profile Version，新会话读取当版生效角色卡和行为规范。[定向验收与截图](../../reports/bot-profile/acceptance.md)
 
+**角色卡按钮对齐** 生效标记显示「正在用」，编辑栏使用 Blueprint 的「删除」弱化按钮。[实拍](../../reports/bot-profile/role-card-controls.png)
+
 **DSH 已有 Chat 权限同步** 发布的模式实时同步到开放 Chat，PAO 执行中的轮次结束后同步。2026-11-29 已核对 Dolphin 报表原会话的 DSH 权限为工作区可写，目录及会话标识保持原值。[实测与限制](../../reports/milestone-DSH-permissions.md#已有会话原地同步)
 
 **DSH 原生权限** Bot Studio 按成员配置三种权限，新 Chat 使用已发布的默认值，既有 Session 按原权限和目录恢复。R0 Task 使用独立的只读快照。完全访问须由本机 Owner 明确确认。隔离库已在真实桌面 DSH 验证只读和工作区可写的会话创建及恢复。[定向验收](../../reports/milestone-DSH-permissions.md)

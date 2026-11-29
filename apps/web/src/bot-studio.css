@@ -609,11 +609,13 @@
   background: var(--wash);
 }
 .studio-role-current {
+  flex: none;
   padding: 0 7px;
   border-radius: 999px;
   background: var(--accent);
   color: #fff;
   font-size: 10px;
+  font-weight: 500;
   line-height: 18px;
 }
 .studio-role-add {
@@ -662,9 +664,16 @@
   gap: 5px;
 }
 .studio .button.studio-role-remove {
-  color: var(--danger);
+  min-height: 28px;
+  padding-inline: 10px;
+  font-size: 11px;
+  color: var(--muted);
   background: transparent;
   border-color: transparent;
+}
+.studio .button.studio-role-remove:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
 }
 .studio-profile-editor {
   border: 0;
@@ -1180,7 +1189,8 @@
   .studio-workspace-card {
     padding: 16px;
   }
-  .studio .button.studio-workspace-small {
+  .studio .button.studio-workspace-small,
+  .studio .button.studio-role-remove {
     min-height: 44px;
   }
   .studio-summary {
