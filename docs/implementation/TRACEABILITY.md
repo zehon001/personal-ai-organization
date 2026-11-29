@@ -1,5 +1,7 @@
 # 需求追踪
 
+**REQ-03/04 · 界面改造 Git 交付** 功能提交 `abe1279` 经 `fb64508` 合入 main，删除 `codex/chat-layout-modal` 后推送；远端 main 的提交已读回确认。沿用本轮已通过的前端与浏览器验收。[交付记录](../../reports/chat-layout/acceptance.md#git-交付)
+
 **REQ-03/04 · Bot 成员折叠补充** `LocalChat.tsx` 的成员分组使用原生 details/summary，默认展开，标题支持鼠标、Enter 和 Space 切换，搜索自动展开；与最近会话共享折叠样式。3 项定向浏览器用例通过，覆盖桌面/手机折叠、搜索恢复、菜单和编辑弹窗回归。[截图与补充验收](../../reports/chat-layout/acceptance.md#bot-成员折叠补充验收)
 
 **REQ-03/04 · 聊天布局与 Bot 编辑弹窗** `LocalChat.tsx` 调整成员与最近会话顺序、默认折叠、搜索和「+」菜单，移除独立聊天页头并增加消息区高度。`BotStudioModal.tsx` 复用原生 dialog 与 Studio，聊天和成员详情不跳转；发布、关闭刷新、未保存拦截、失败保留、嵌套弹窗 Escape 和焦点恢复均有 Chrome 操作。真实本地 API 在隔离 PostgreSQL 中创建、发布 v1/v2，并核对聊天地址和草稿不变。[验收与截图](../../reports/chat-layout/acceptance.md)
