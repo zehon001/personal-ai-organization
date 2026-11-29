@@ -123,7 +123,7 @@ function StableSlugField({ value }: { value: string }) {
   return (
     <div className="studio-field">
       <label htmlFor="role-card-slug">稳定标识</label>
-      <div>
+      <div className="studio-role-slug-control">
         <input
           id="role-card-slug"
           value={value}

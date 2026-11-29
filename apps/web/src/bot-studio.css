@@ -747,6 +747,13 @@
   padding: 2px 0;
   border: 0;
 }
+.studio-role-slug-control {
+  cursor: default;
+  user-select: none;
+}
+.studio-role-slug-control input:disabled {
+  pointer-events: none;
+}
 .studio-role-slug-help {
   display: block;
   margin-top: 2px;

@@ -125,6 +125,17 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
   await expect(lead).toHaveValue("负责检查发布记录。");
   await expect(slug).toHaveValue(bot.slug);
   await expect(slug).toBeDisabled();
+  await slug.scrollIntoViewIfNeeded();
+  const bounds = await slug.boundingBox();
+  if (!bounds) throw new Error("稳定标识应可见");
+  await page.mouse.dblclick(bounds.x + 24, bounds.y + bounds.height / 2);
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("");
+  await expect(slug).not.toBeFocused();
+  await editor.getByRole("textbox", { name: "标签", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(
+    mode.getByRole("button", { name: "分节", exact: true }),
+  ).toBeFocused();
   await expect(editor.getByRole("button", { name: /发布核对/ })).toContainText(
     "正在用",
   );
