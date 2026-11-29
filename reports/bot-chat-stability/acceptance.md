@@ -1,6 +1,6 @@
 # Bot、聊天与 Workspace 稳定性验收
 
-本轮在 `12b7cd21fcd00dcf2030c621b10ab67aa64e2564` 上继续收尾，记录见[稳定性收尾](#稳定性收尾审查基线-12b7cd2)。下方原 12 项的验证数字和真实 DSH 证据属于前轮。
+当前增量仅为 `d953e97` 后的[两项局部前端收尾](#局部前端收尾基线-d953e97)。`12b7cd2` 后的[8 项收尾](#稳定性收尾审查基线-12b7cd2)、原 12 项及其真实 DSH 证据保留为各自前轮记录。
 
 2026-11-29，Asia/Shanghai。实施基础为干净的 PAO `main@0e939bb`；审阅基线为 `a2b5728`，后续两个提交只处理归档 Bot 的显示。工作分支为 `codex/bot-chat-workspace-stability`。以下 12 项已实施并完成所列定向验证；真实模型、真实本地 API 和受控数据分别记录。
 
@@ -110,3 +110,28 @@ node_modules/.bin/playwright test tests/chat-attachments.spec.ts tests/chat-layo
 Git 交付：Owner 于 2026-11-30 授权提交并推送本轮代码、定向测试、Schema、文档和合成截图，交付分支为 `codex/bot-chat-workspace-stability`。外部仓库及既有桥接保持原版本。
 
 收尾服务交接：在正式开发库确认 queued/generating、Session 活动租约和 sandbox running 均为 0 后，通过 `scripts/dev.sh` 重启本项目服务。Web 5173、API 8875 和两类 Worker 就绪，Chat Worker 并发 4、心跳实时；pending_events/dead_letters 为 0，4 名 Bot 可见，运行实例的 168 路径 OpenAPI 与快照一致。原有 1 条 failed/unknown 聊天记录仍保留待核验，没有以新请求重发。本轮三张新增截图均已逐张查看。
+
+## 局部前端收尾（基线 d953e97）
+
+2026-11-30，Asia/Shanghai。开始时分支为 `codex/bot-chat-workspace-stability`，HEAD 为 `d953e9732c8c69801b2b8798fd42bc4da6f49939`，工作区干净。按 Owner 缩减后的范围，只完成以下两处前端修复。
+
+| 项目 | 实际改动 | 准确回归场景 |
+| --- | --- | --- |
+| Workspace 失败操作重试 | 派发前立即持久化 pending；按钮禁用与处理函数同时阻止解除执行中的原操作。后续暂存、提交、错误和只读核验更新都核对原操作 ID，丢失/更换身份时不覆盖存储。新文本和上传先按现有字段登记新操作，后续结果只更新已登记的原身份，完成后可继续保存下一项。 | 首次明确拒绝 → 重试并延迟 stage → 同事件轮次尝试解除；原 ID/body/修订保持且状态为 pending，完成后连续保存使用新 ID。另延迟 commit 回执，通过原草稿存储函数换入另一项操作，旧回执与其错误收尾均不能覆盖新记录。 |
+| 引用恢复 | 使用当前引用 ID 约束恢复校验；取消、替换和确认后清理同步更新 ID。发起校验及应用迟到错误时均核对引用，旧校验不改变取消后的输入框或新的引用。 | 恢复引用 A、延迟返回 403，分别取消或更换成 B；结果返回后输入框可发送，实际请求分别不带引用或只引用 B。对照场景保留 A 时仍正确提示并阻止发送。 |
+
+验证仅包含以上 **5 项受控 Chrome 用例，全部通过**，命令如下（`apps/web` 目录）：
+
+```sh
+node_modules/.bin/playwright test tests/chat-layout.spec.ts tests/chat-attachments.spec.ts --workers=1 -g '局部收尾：'
+```
+
+相关 4 个前端源文件/测试文件的 ESLint、TypeScript、Vite 生产构建、`git diff --check` 通过。浏览器使用受控 HTTP 延迟及合成数据，不调用真实 DSH、不修改正式库；本轮没有运行后端测试或全量浏览器回归，未扩展两项以外的故障组合。截图已逐张查看：[重试进入 pending](local-operation-pending.png) · [旧校验返回后保留新引用](local-quote-replaced.png)。
+
+### 后置事项：领取事务 COMMIT 确认丢失
+
+**触发条件**：`claim()` 的领取事务已在 PostgreSQL 提交，把任务改为 generating、调用改为 running 并取得 Session 租约；客户端在接收 COMMIT 成功确认时断连。此时 `claim()` 可能抛出数据库异常，尚未返回任务供 `dispatch()` 创建并登记 Future。现有 Future 异常恢复队列因而没有该项责任，Worker 心跳仍可能在线，同 Session 后续工作可能等待。
+
+**现有恢复途径**：确认其他执行状态并安排重启现有聊天 Worker／开发服务；启动时的 `recover_native_jobs()` 从数据库扫描持久 generating/unknown 记录，依原 invocation/attempt 和派发标记处理。对本窗口尚未派发的调用明确失败后，可走既有显式重试；已派发调用只查原 request ID，无法确认则保持 unknown。不能把心跳在线当成已派发证明，也不能仅因确认丢失而另建消息重发。
+
+该窗口本轮仅做静态定位和记录，未做数据库 COMMIT 断连注入，未修改调度或恢复责任登记机制。服务端接口、Worker、通用恢复框架、持久字段和依赖均保持现状。Owner 于 2026-11-30 授权提交并推送两项修复、对应测试、文档和合成截图，交付分支为 `codex/bot-chat-workspace-stability`；本轮到此结束。

@@ -262,6 +262,205 @@ async function edgeFiles(page: Page) {
   return modal;
 }
 
+async function failedWorkspaceOperation(page: Page) {
+  await edgeWorkspace(page);
+  const attempts: { body: Record<string, unknown>; key: string }[] = [];
+  const stages = new Map<
+    string,
+    { id: string; state: string; path: string; sha256: string }
+  >();
+  let held: "stage" | "commit" | undefined;
+  let finish = () => {};
+  let delayed: Promise<void> | undefined;
+  let commits = 0;
+  await page.route(
+    "**/api/v1/bots/reading-bot/workspace/files",
+    async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const body = route.request().postDataJSON();
+      attempts.push({
+        body,
+        key: route.request().headers()["idempotency-key"],
+      });
+      if (attempts.length === 1)
+        return route.fulfill({ status: 422, json: { detail: "合成首次拒绝" } });
+      if (held === "stage") await delayed;
+      const stage = {
+        id: "local-stage-" + attempts.length,
+        state: "staged",
+        path: body.path,
+        sha256: "c".repeat(64),
+      };
+      stages.set(stage.id, stage);
+      return route.fulfill({ json: stage });
+    },
+  );
+  await page.route(
+    "**/api/v1/bots/reading-bot/workspace/files/*/commit",
+    async (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-2)!;
+      commits++;
+      if (held === "commit") await delayed;
+      return route.fulfill({
+        json: { ...stages.get(id)!, state: "committed", version: 1 },
+      });
+    },
+  );
+  await page.evaluate(() =>
+    sessionStorage.setItem(
+      "pao-workspace-draft:bots/reading-bot/workspace:organization:root:2:shared/inbox/notes.txt",
+      JSON.stringify({
+        editId: "local-edit",
+        folder: "shared/inbox",
+        name: "notes.txt",
+        text: "原文件修改",
+        generation: 2,
+        selected: {
+          name: "notes.txt",
+          sha256: "b".repeat(64),
+          text: "当前版本",
+          mime: "text/plain",
+          bytes: 20,
+        },
+      }),
+    ),
+  );
+  const modal = await edgeFiles(page);
+  await modal
+    .getByRole("button", { name: /shared\/inbox\/notes.txt · 第 2 代/ })
+    .click();
+  await modal.getByRole("button", { name: "提交文件", exact: true }).click();
+  await expect(
+    modal.getByRole("button", { name: "结束失败操作并继续编辑", exact: true }),
+  ).toBeEnabled();
+  return {
+    modal,
+    attempts,
+    commits: () => commits,
+    hold: (kind: "stage" | "commit") => {
+      held = kind;
+      delayed = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    },
+    finish: () => finish(),
+  };
+}
+
+test("局部收尾：文件失败重试先进入 pending，阻止解除并保持连续保存", async ({
+  page,
+}) => {
+  const state = await failedWorkspaceOperation(page);
+  const key =
+    "pao-workspace-draft:bots/reading-bot/workspace:organization:root:operation:2";
+  const original = await page.evaluate(
+    (key) => JSON.parse(sessionStorage.getItem(key)!),
+    key,
+  );
+  expect(original.state).toBe("failed");
+  state.hold("stage");
+  await page.evaluate(() => {
+    const buttons = [...document.querySelectorAll("button")];
+    const retry = buttons.find(
+      (button) => button.textContent === "核验／重试原操作",
+    )!;
+    const release = buttons.find(
+      (button) => button.textContent === "结束失败操作并继续编辑",
+    )!;
+    retry.click();
+    release.click();
+  });
+  await expect.poll(() => state.attempts.length).toBe(2);
+  expect(
+    await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)!), key),
+  ).toEqual({ ...original, state: "pending" });
+  await expect(
+    state.modal.getByRole("button", {
+      name: "结束失败操作并继续编辑",
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  await expect(
+    state.modal.getByRole("button", { name: "核验／重试原操作", exact: true }),
+  ).toBeDisabled();
+  expect(state.attempts[1]).toEqual(state.attempts[0]);
+  mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+  await state.modal
+    .getByRole("button", { name: "核验／重试原操作", exact: true })
+    .scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: "../../reports/bot-chat-stability/local-operation-pending.png",
+  });
+  state.finish();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (key) => JSON.parse(sessionStorage.getItem(key)!).state,
+        key,
+      ),
+    )
+    .toBe("complete");
+  expect(state.commits()).toBe(1);
+  await expect(
+    state.modal.getByRole("button", { name: "新建文本", exact: true }),
+  ).toBeEnabled();
+  await state.modal
+    .getByRole("button", { name: "新建文本", exact: true })
+    .click();
+  await state.modal.getByLabel("文件名", { exact: true }).fill("next.txt");
+  await state.modal
+    .getByLabel("文件正文", { exact: true })
+    .fill("下一次独立保存");
+  await state.modal
+    .getByRole("button", { name: "提交文件", exact: true })
+    .click();
+  await expect.poll(state.commits).toBe(2);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (key) => JSON.parse(sessionStorage.getItem(key)!).state,
+        key,
+      ),
+    )
+    .toBe("complete");
+  expect(state.attempts).toHaveLength(3);
+  expect(state.attempts[2].key).not.toBe(original.id);
+  expect(state.attempts[2].body.path).toBe("shared/inbox/next.txt");
+});
+
+test("局部收尾：迟到文件回执不能覆盖另一项操作", async ({ page }) => {
+  const state = await failedWorkspaceOperation(page);
+  const key =
+    "pao-workspace-draft:bots/reading-bot/workspace:organization:root:operation:2";
+  state.hold("commit");
+  await state.modal
+    .getByRole("button", { name: "核验／重试原操作", exact: true })
+    .click();
+  await expect.poll(state.commits).toBe(1);
+  const replacement = await page.evaluate(async (key) => {
+    const source = "/src/draft-storage.ts";
+    const { saveLocal } = await import(source);
+    const next = {
+      ...JSON.parse(sessionStorage.getItem(key)!),
+      id: "other-operation",
+      state: "pending",
+      stage: undefined,
+      body: { path: "shared/inbox/other.txt", text: "另一项操作" },
+    };
+    saveLocal(key, next);
+    return JSON.parse(sessionStorage.getItem(key)!);
+  }, key);
+  state.finish();
+  await expect(
+    state.modal.getByRole("alert").filter({ hasText: "原操作记录已变化" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)!), key),
+  ).toEqual(replacement);
+  expect(state.attempts).toHaveLength(2);
+  expect(state.commits()).toBe(1);
+});
+
 for (const exit of ["概览", "关闭", "存储失败", "采用新代次"])
   test(`收尾：旧代次草稿重新读取期间${exit}仍保留完整草稿`, async ({
     page,

@@ -276,17 +276,22 @@ export function WorkspaceFiles({
     setEditing(true);
     setConflict("");
   }
+  function persistOperation(op: FileOperation, register = false) {
+    const stored = currentOperation();
+    if (register ? stored && stored.state !== "complete" : stored?.id !== op.id)
+      throw new Error("原操作记录已变化，已保留当前操作，请重新核对。");
+    if (!saveLocal(operationKey, op))
+      throw new Error("无法保存操作身份，已停止提交，请保留本页后重试。");
+    if (readSaved<FileOperation>(legacyOperationKey)?.id === op.id)
+      saveLocal(legacyOperationKey, undefined);
+    if (alive.current) setOperation({ ...op });
+  }
   async function saveOperation(op: FileOperation, file?: File) {
     if (op.scope.generation !== scope.generation)
       throw new Error("历史代次仅支持只读核验，不会重放写入。");
     const token = view.current;
-    const persist = () => {
-      if (!saveLocal(operationKey, op))
-        throw new Error("无法保存操作身份，已停止提交，请保留本页后重试。");
-      if (readSaved<FileOperation>(legacyOperationKey)?.id === op.id)
-        saveLocal(legacyOperationKey, undefined);
-      if (alive.current) setOperation({ ...op });
-    };
+    const persist = () => persistOperation(op);
+    op.state = "pending";
     persist();
     try {
       if (!op.stage && op.file) {
@@ -398,11 +403,12 @@ export function WorkspaceFiles({
     } else if (["cancelled", "expired"].includes(receipt.state))
       next.state = "failed";
     const key = legacyOperationKey + ":" + op.scope.generation;
-    const stored = readSaved<FileOperation>(key);
+    const stored =
+      readSaved<FileOperation>(key) ??
+      readSaved<FileOperation>(legacyOperationKey);
     if (
-      stored &&
-      (stored.id !== op.id ||
-        (stored.state === "complete" && next.state !== "complete"))
+      stored?.id !== op.id ||
+      (stored.state === "complete" && next.state !== "complete")
     )
       return "已读取原回执，当前操作记录已更新，保留更新后的状态。";
     if (!saveLocal(key, next))
@@ -549,7 +555,15 @@ export function WorkspaceFiles({
           </button>
           {operation.state === "failed" && (
             <button
+              disabled={pending}
               onClick={() => {
+                const stored = currentOperation();
+                if (
+                  pending ||
+                  stored?.id !== operation.id ||
+                  stored.state !== "failed"
+                )
+                  return;
                 saveLocal(operationKey, undefined);
                 if (
                   readSaved<FileOperation>(legacyOperationKey)?.id ===
@@ -864,6 +878,7 @@ export function WorkspaceFiles({
                       text,
                     },
                   };
+                  persistOperation(op, true);
                   return saveOperation(op);
                 });
               }}
@@ -979,9 +994,8 @@ export function WorkspaceFiles({
                   file: { name: f.name },
                   state: "pending",
                 };
+                persistOperation(op, true);
                 operationFile.current = f;
-                saveLocal(operationKey, op);
-                setOperation(op);
                 await draftBlob(operationKey + ":" + op.id, f).catch(() =>
                   setStorageProblem(
                     "上传文件无法持久化，请勿刷新；原操作身份已保存。",

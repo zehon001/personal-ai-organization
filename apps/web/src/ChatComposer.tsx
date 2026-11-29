@@ -141,6 +141,7 @@ export default function ChatComposer({
     draftRevision.current = crypto.randomUUID();
   }
   const [quoted, setQuoted] = useState(restored?.quote ?? quote);
+  const quoteId = useRef(quoted?.id);
   const [mentions, setMentions] = useState<Recipient[]>(
     restored?.mentions ?? [],
   );
@@ -266,6 +267,7 @@ export default function ChatComposer({
   useEffect(() => {
     if (quote) {
       draftRevision.current = crypto.randomUUID();
+      quoteId.current = quote.id;
       setQuoted(quote);
       setQuoteInvalid(false);
     }
@@ -451,13 +453,13 @@ export default function ChatComposer({
           !removedAttachments.current.has(item.id)
         )
           upload(item);
-      if (restored?.quote) {
+      if (restored?.quote && quoteId.current === restored.quote.id) {
         try {
           await api(
             "conversations/" + conv.id + "/messages/" + restored.quote.id,
           );
         } catch {
-          if (active) {
+          if (active && quoteId.current === restored.quote.id) {
             setQuoteInvalid(true);
             setProblem("引用消息当前不可用；请检查权限或明确取消引用后发送。");
           }
@@ -789,6 +791,7 @@ export default function ChatComposer({
       pendingFiles.current.clear();
       setDocuments([]);
       setReferences([]);
+      quoteId.current = undefined;
       setQuoted(undefined);
       clearQuote();
     } else {
@@ -1069,6 +1072,7 @@ export default function ChatComposer({
             disabled={busy}
             onClick={() => {
               touchDraft();
+              quoteId.current = undefined;
               setQuoted(undefined);
               setQuoteInvalid(false);
               clearQuote();

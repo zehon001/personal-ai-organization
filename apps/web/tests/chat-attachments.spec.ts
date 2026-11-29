@@ -199,6 +199,81 @@ const textFile = (
   buffer: Buffer.from(content),
 });
 
+for (const action of ["取消", "更换", "保留"])
+  test(`局部收尾：引用恢复校验返回前${action}引用`, async ({ page }) => {
+    const state = await fixture(page);
+    const key = "pao-chat-draft:attachment-chat:main";
+    await page.evaluate(
+      ({ key, quote }) =>
+        sessionStorage.setItem(
+          key,
+          JSON.stringify({
+            text: "引用恢复的草稿",
+            editId: "quote-revision",
+            mentions: [],
+            images: [],
+            documents: [],
+            consent: false,
+            quote,
+          }),
+        ),
+      { key, quote: state.messages[0] },
+    );
+    let finish = () => {};
+    const delayed = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let validating = false;
+    await page.route(
+      "**/api/v1/conversations/attachment-chat/messages/historical-message",
+      async (route) => {
+        validating = true;
+        await delayed;
+        return route.fulfill({
+          status: 403,
+          json: { detail: "旧引用无权读取" },
+        });
+      },
+    );
+    await page.reload();
+    await expect.poll(() => validating).toBeTruthy();
+    if (action === "取消")
+      await page.getByRole("button", { name: "取消引用", exact: true }).click();
+    if (action === "更换") {
+      await page
+        .locator("#message-historical-reply")
+        .getByRole("button", { name: "消息操作", exact: true })
+        .click();
+      await page.getByRole("button", { name: "引用回复", exact: true }).click();
+      await expect(page.locator(".composer-quote")).toContainText(
+        state.messages[1].content.text!,
+      );
+    }
+    finish();
+    const send = page.getByRole("button", { name: "发送消息", exact: true });
+    if (action === "保留") {
+      await expect(page.getByRole("alert")).toContainText("引用消息当前不可用");
+      await expect(send).toBeDisabled();
+      return;
+    }
+    await expect(send).toBeEnabled();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    if (action === "取消")
+      await expect(page.locator(".composer-quote")).toHaveCount(0);
+    else {
+      mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+      await page.screenshot({
+        path: "../../reports/bot-chat-stability/local-quote-replaced.png",
+      });
+    }
+    await send.click();
+    await expect.poll(() => state.sent.length).toBe(1);
+    expect(
+      (state.sent[0].body as SentBody & { reply_to_message_id?: string })
+        .reply_to_message_id,
+    ).toBe(action === "取消" ? undefined : "historical-reply");
+  });
+
 test("输入框多文件选择、预览、移除后随消息提交，历史附件只读可下载", async ({
   page,
 }) => {

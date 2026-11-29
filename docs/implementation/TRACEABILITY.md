@@ -1,5 +1,7 @@
 # 需求追踪
 
+**REQ-03/04/13 · 两项局部前端收尾** `d953e97` 后仅修 `WorkspaceFiles` 的失败重试 pending/原 ID 更新保护和连续新操作登记，以及 `ChatComposer` 的引用恢复 ID 绑定。受控 Chrome 5 项覆盖重试解除、迟到回执、连续保存和引用取消/更换/保留，静态检查与构建通过。领取 COMMIT 确认丢失保持后置。[逐项证据与边界](../../reports/bot-chat-stability/acceptance.md#局部前端收尾基线-d953e97)
+
 **REQ-03/04/13/14 · 稳定性收尾 8 项** `12b7cd2` 边界复核后补齐原请求/attempt 保护、异常执行定向对账、草稿直接持久转移、历史代次只读回执、迁移回滚的版本归属、附件删除竞态、权限待同步 Session 跳过及 Thread 根 sequence 更新。22 项后端/契约与 12 项受控 Chrome 通过，截图使用合成数据；本轮没有新增真实 DSH 推理证据。[需求逐项对应与验证范围](../../reports/bot-chat-stability/acceptance.md#稳定性收尾审查基线-12b7cd2)
 
 **Bot／聊天／Workspace 三批稳定性修复已本地验收。** 12 项覆盖完整草稿、原请求与文件回执恢复、迁移核验、分支重置和持久分界、暂停策略、有界并发、附件复用、活动排序、滚动及历史分页。18 项后端定向集合、11 项受控 Chrome 和 1 项真实本地 API Chrome 通过；最小真实 DSH 3 轮验证双 Session 并行与附件重新授权。未运行全量回归，桥接仓库未改动，Git 交付分支为 `codex/bot-chat-workspace-stability`。详见 [实施清单、限制与截图](../../reports/bot-chat-stability/acceptance.md)。
