@@ -575,7 +575,6 @@ function StudioEditor({
     value;
   const identity = profileIdentity(shown);
   const displayName = String(identity.display_name ?? bot.display_name);
-  const slug = String(identity.slug ?? bot.slug);
   const avatarSrc = profileAvatarSrc(bot.id, identity.avatar_asset_id);
   const headerDisabled = busy || !!cardError;
   const differences = useData<Diff[]>(
@@ -1094,7 +1093,7 @@ function StudioEditor({
               {nameError}
             </small>
           )}
-          <small>Bot Studio · {slug}</small>
+          <small>Bot Studio · {bot.slug}</small>
         </div>
         <Tag tone={life === "active" ? "jade" : "amber"}>{lifeNames[life]}</Tag>
         <button
@@ -1341,12 +1340,7 @@ function StudioEditor({
                 key={`${selected.id}-${view}`}
                 kind={selected.id === "role_card" ? "card" : "norms"}
                 value={partValue}
-                slug={slug}
-                slugEditable={
-                  life === "draft" &&
-                  !saved.base_published_version_id &&
-                  !bot.current_profile_version_id
-                }
+                slug={bot.slug}
                 dirty={!equals(partValue, asValues(saved.profile[selected.id]))}
                 disabled={readOnly || busy}
                 issues={allIssues}

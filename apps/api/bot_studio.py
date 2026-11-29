@@ -7,7 +7,6 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, StrictBool, model_validator
 
@@ -392,11 +391,8 @@ def save_draft(conn, bot, expected, value, *, confirm_danger_full_access=False):
     saved = check_revision(conn, bot, expected)
     previous = BotProfile.model_validate(saved["profile"])
     require_danger_confirmation(value, confirm_danger_full_access, previous)
-    can_rename = (
-        bot["lifecycle"] == "draft" and bot["current_profile_version_id"] is None
-    )
-    if not can_rename and value.identity.slug != bot["slug"]:
-        raise HTTPException(422, "成员首次发布后不可修改稳定标识")
+    if value.identity.slug != bot["slug"]:
+        raise HTTPException(422, "成员创建后不可修改稳定标识")
     if value._legacy_prompt_sections:
         merge_split_profile(value, **value._legacy_prompt_sections, previous=previous)
     value.role_card.sync_identity()
@@ -418,24 +414,18 @@ def save_draft(conn, bot, expected, value, *, confirm_danger_full_access=False):
     inspect_content(serialized)
     if issues := schema_issues(serialized):
         raise HTTPException(422, issues)
-    if can_rename and (
-        value.identity.slug != bot["slug"]
-        or value.identity.display_name != bot["display_name"]
-        or value.identity.description != bot["description"]
+    if (
+        bot["lifecycle"] == "draft"
+        and bot["current_profile_version_id"] is None
+        and (
+            value.identity.display_name != bot["display_name"]
+            or value.identity.description != bot["description"]
+        )
     ):
-        try:
-            with conn.transaction():
-                conn.execute(
-                    "UPDATE bots SET slug=%s,display_name=%s,description=%s,updated_at=now() WHERE id=%s",
-                    (
-                        value.identity.slug,
-                        value.identity.display_name,
-                        value.identity.description,
-                        bot["id"],
-                    ),
-                )
-        except UniqueViolation:
-            raise HTTPException(409, "成员标识已存在") from None
+        conn.execute(
+            "UPDATE bots SET display_name=%s,description=%s,updated_at=now() WHERE id=%s",
+            (value.identity.display_name, value.identity.description, bot["id"]),
+        )
     return put_draft(
         conn, bot["id"], saved["base_published_version_id"], expected + 1, value
     )

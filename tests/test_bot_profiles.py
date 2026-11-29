@@ -167,7 +167,7 @@ def make_bot(client, slug="acceptance-bot"):
     )
 
 
-def test_profile_active_card_metadata_and_unpublished_slug(client, desktop_dsh):
+def test_profile_active_card_metadata_and_stable_slug(client, desktop_dsh):
     created = make_bot(client)
     assert created.status_code == 201, created.text
     bot = created.json()
@@ -186,7 +186,7 @@ def test_profile_active_card_metadata_and_unpublished_slug(client, desktop_dsh):
     )
     role["active_card_id"] = "chosen"
     role["identity"].update(
-        slug="personal-assistant",
+        slug="unpublished-slug-edit",
         display_name="换名后的成员",
         description="旧简介",
         tags=["旧标签"],
@@ -207,10 +207,12 @@ def test_profile_active_card_metadata_and_unpublished_slug(client, desktop_dsh):
             {"expected_revision": revision, "change_reason": "验收当前卡片元数据"},
         )
 
-    assert save(1).status_code == 409
+    rejected = save(1)
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"] == "成员创建后不可修改稳定标识"
     assert client.get(api).json()["slug"] == bot["slug"]
     assert client.get(api + "/profile/draft").json()["revision"] == 1
-    role["identity"]["slug"] = "renamed-acceptance"
+    role["identity"]["slug"] = bot["slug"]
     saved = save(1)
     assert saved.status_code == 200, saved.text
     identity = saved.json()["profile"]["role_card"]["identity"]
@@ -219,7 +221,7 @@ def test_profile_active_card_metadata_and_unpublished_slug(client, desktop_dsh):
         "发布标签",
     ]
     registry = client.get(api).json()
-    assert registry["slug"] == "renamed-acceptance"
+    assert registry["slug"] == bot["slug"]
     assert registry["display_name"] == "换名后的成员"
     assert registry["description"] == lead and registry["tags"] == identity["tags"]
     assert registry in client.get("/api/v1/bots").json()
@@ -234,7 +236,7 @@ def test_profile_active_card_metadata_and_unpublished_slug(client, desktop_dsh):
 
     role["identity"]["slug"] = "second-rename"
     assert save(3).status_code == 422
-    role["identity"]["slug"] = "renamed-acceptance"
+    role["identity"]["slug"] = bot["slug"]
     role["active_card_id"] = "default"
     switched = save(3)
     assert switched.status_code == 200, switched.text

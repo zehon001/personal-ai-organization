@@ -922,7 +922,8 @@
 #studio-whole {
   min-height: 210px;
 }
-.studio-field input[readonly] {
+.studio-field input[readonly],
+#role-card-slug:disabled {
   background: var(--bg);
   color: var(--muted);
 }

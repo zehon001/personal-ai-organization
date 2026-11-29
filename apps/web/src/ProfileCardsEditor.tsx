@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Save, Sparkles, Trash2 } from "lucide-react";
-import { asList, asValues } from "./bot-profile";
+import { asList } from "./bot-profile";
 import type { Values } from "./studio-fields";
 
 type Kind = "card" | "norms";
@@ -119,14 +119,7 @@ type EditorProps = {
   onChange: (value: Values) => void;
   onPolish: (request: PolishRequest) => Promise<{ text: string }>;
 };
-type StableSlug = {
-  value: string;
-  editable: boolean;
-  issue?: Issue;
-  onChange: (value: string) => void;
-};
-
-function StableSlugField({ value, editable, issue, onChange }: StableSlug) {
+function StableSlugField({ value }: { value: string }) {
   return (
     <div className="studio-field">
       <label htmlFor="role-card-slug">稳定标识</label>
@@ -134,26 +127,12 @@ function StableSlugField({ value, editable, issue, onChange }: StableSlug) {
         <input
           id="role-card-slug"
           value={value}
-          maxLength={64}
-          readOnly={!editable}
-          autoComplete="off"
-          spellCheck={false}
-          aria-invalid={!!issue}
-          aria-describedby={
-            issue ? "role-card-slug-error" : "role-card-slug-help"
-          }
-          onChange={(event) => onChange(event.target.value)}
+          disabled
+          aria-describedby="role-card-slug-help"
         />
         <small id="role-card-slug-help" className="studio-role-slug-help">
-          {editable
-            ? "仅使用小写字母、数字或连字符，首次发布后固定。"
-            : "首次发布后固定。"}
+          创建 Bot 时设置。
         </small>
-        {issue && (
-          <small className="field-error" id="role-card-slug-error">
-            {issue.message}
-          </small>
-        )}
       </div>
     </div>
   );
@@ -168,7 +147,7 @@ function TextSectionsEditor({
   onChange,
   onPolish,
   stableSlug,
-}: EditorProps & { kind: Kind; root: string; stableSlug?: StableSlug }) {
+}: EditorProps & { kind: Kind; root: string; stableSlug?: string }) {
   const lead = String(value.lead ?? "");
   const sections = asList(value.sections) as Section[];
   const modeKey = "pao.profile-editor." + kind;
@@ -464,7 +443,7 @@ function TextSectionsEditor({
               )}
             </div>
           </div>
-          {stableSlug && <StableSlugField {...stableSlug} />}
+          {stableSlug !== undefined && <StableSlugField value={stableSlug} />}
         </div>
       )}
       <div className="studio-card-bar">
@@ -562,14 +541,12 @@ export function ProfileCardsEditor({
   dirty,
   onSave,
   slug,
-  slugEditable,
   ...props
 }: EditorProps & {
   kind: Kind;
   dirty: boolean;
   onSave?: () => void;
   slug: string;
-  slugEditable: boolean;
 }) {
   const { value, disabled, onChange } = props;
   const cards = asList(value.cards) as RoleCard[];
@@ -599,17 +576,6 @@ export function ProfileCardsEditor({
         <TextSectionsEditor {...props} kind={kind} root="behavior_norms" />
       </div>
     );
-
-  const stableSlug: StableSlug = {
-    value: slug,
-    editable: slugEditable,
-    issue: props.issues.find((item) => item.path === "role_card.identity.slug"),
-    onChange: (next) =>
-      onChange({
-        ...value,
-        identity: { ...asValues(value.identity), slug: next },
-      }),
-  };
 
   function addCard() {
     const id = crypto.randomUUID();
@@ -724,7 +690,7 @@ export function ProfileCardsEditor({
             kind={kind}
             root={`role_card.cards.${cards.indexOf(selected)}`}
             value={selected}
-            stableSlug={stableSlug}
+            stableSlug={slug}
             onChange={(next) =>
               onChange({
                 ...value,
@@ -740,7 +706,7 @@ export function ProfileCardsEditor({
             disabled={disabled}
           >
             <div className="studio-role-meta">
-              <StableSlugField {...stableSlug} />
+              <StableSlugField value={slug} />
             </div>
           </fieldset>
         )}

@@ -114,6 +114,7 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
 
   const nav = page.getByRole("navigation", { name: "Bot 配置分区" });
   const editor = page.getByRole("region", { name: "角色卡", exact: true });
+  const slug = editor.getByRole("textbox", { name: "稳定标识" });
   const norms = page.getByRole("region", { name: "行为规范", exact: true });
   const lead = editor.getByRole("textbox", { name: "开场", exact: true });
   const whole = page.getByRole("textbox", { name: "整段编辑" });
@@ -122,6 +123,8 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
   await page.goto(`/#/bots/${bot.id}/studio?section=persona`);
   await expect(nav.getByRole("button")).toHaveText(["角色卡", "行为规范"]);
   await expect(lead).toHaveValue("负责检查发布记录。");
+  await expect(slug).toHaveValue(bot.slug);
+  await expect(slug).toBeDisabled();
   await expect(editor.getByRole("button", { name: /发布核对/ })).toContainText(
     "正在用",
   );
@@ -205,6 +208,8 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
     .fill("只核对当前批次。");
 
   await editor.getByRole("button", { name: "新增角色卡", exact: true }).click();
+  await expect(slug).toHaveValue(bot.slug);
+  await expect(slug).toBeDisabled();
   await editor
     .getByRole("textbox", { name: "名字", exact: true })
     .fill("季度复盘");
@@ -340,7 +345,7 @@ test("新建 Bot 的向导提交可切换的角色卡草稿", async ({ page }) =
   ).toBeVisible();
 });
 
-test("在页头编辑名字和头像，稳定标识随角色卡草稿保存并在首发后固定", async ({
+test("在页头编辑名字和头像，角色卡始终展示固定的 Bot 标识", async ({
   page,
 }) => {
   const assetId = "avatar-" + "a".repeat(64);
@@ -459,7 +464,16 @@ test("在页头编辑名字和头像，稳定标识随角色卡草稿保存并�
   await expect(
     page.locator(".studio-role-meta .studio-field > label"),
   ).toHaveText(["名字", "标签", "稳定标识"]);
-  await slug.fill("profile-fixture-next");
+  await expect(slug).toHaveValue(bot.slug);
+  await expect(slug).toBeDisabled();
+  await page.getByRole("button", { name: "新增角色卡", exact: true }).click();
+  await expect(
+    page.getByRole("textbox", { name: "名字", exact: true }),
+  ).toHaveValue("新角色卡");
+  await expect(slug).toHaveValue(bot.slug);
+  await expect(slug).toBeDisabled();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "删除", exact: true }).click();
   await page.getByRole("button", { name: "保存本分区" }).click();
   await expect(page.getByText("已保存本分区", { exact: true })).toBeVisible();
   expect(saves[0]).toMatchObject({
@@ -468,7 +482,7 @@ test("在页头编辑名字和头像，稳定标识随角色卡草稿保存并�
       role_card: {
         ...original.role_card,
         identity: {
-          slug: "profile-fixture-next",
+          slug: bot.slug,
           display_name: "更新后的 Bot 名称",
           avatar_asset_id: assetId,
         },
@@ -483,14 +497,16 @@ test("在页头编辑名字和头像，稳定标识随角色卡草稿保存并�
   await expect(
     page.getByRole("heading", { name: "更新后的 Bot 名称" }),
   ).toBeVisible();
-  await expect(slug).toHaveValue("profile-fixture-next");
+  await expect(slug).toHaveValue(bot.slug);
+  await expect(slug).toBeDisabled();
   await expect(avatar.locator("img")).toBeVisible();
   await page.getByRole("button", { name: "发布", exact: true }).click();
   await page.getByLabel("变更理由").fill("确认身份资料");
   await page.getByRole("button", { name: "确认发布" }).click();
   await expect(page.getByText("已发布 v1", { exact: true })).toBeVisible();
-  await expect(slug).toHaveJSProperty("readOnly", true);
+  await expect(slug).toHaveValue(bot.slug);
+  await expect(slug).toBeDisabled();
   await expect(
-    page.getByText("首次发布后固定。", { exact: true }),
+    page.getByText("创建 Bot 时设置。", { exact: true }),
   ).toBeVisible();
 });

@@ -1,6 +1,6 @@
 # 需求追踪
 
-**REQ-03/04 · Bot Studio 资料入口** Chrome 核对页头改名、换头像、角色卡稳定标识及首次发布锁定。Profile 读取与发布按生效卡提供简介和标签。[验收证据](../../reports/bot-profile/acceptance.md#bot-资料入口)
+**REQ-03/04 · Bot Studio 资料入口** Chrome 核对页头改名、换头像，以及新增和切换角色卡时自动显示禁用的 Bot 稳定标识。Profile 读取与发布按生效卡提供简介和标签。[验收证据](../../reports/bot-profile/acceptance.md#bot-资料入口)
 
 **REQ-03/04/14 · Bot Profile 角色卡与行为规范** Chrome 核对选卡、生效标记、模板与自定义小节、排序删除、分节与整段往返、润色取舍和发布。兼容 V1 与原 V2 Profile。定向测试截取 DSH 原生请求，核对已发布的生效卡、共享规范及旧会话的固定上下文。[验收证据](../../reports/bot-profile/acceptance.md)
 
