@@ -491,7 +491,7 @@ export default function LocalChat({
               sent={(message) =>
                 setPreview((previous) => ({
                   ...previous,
-                  [selected.id]: message.content.text || "图片消息",
+                  [selected.id]: message.content.text || message.attachments?.[0]?.name || "图片消息",
                 }))
               }
             />
@@ -742,7 +742,7 @@ function MessageQuote({
     target ? "" : "conversations/" + conversationId + "/messages/" + id,
   );
   const original = target ?? source.data;
-  const preview = original?.content.text || "图片消息";
+  const preview = original?.content.text || original?.attachments?.[0]?.name || "图片消息";
   return (
     <button
       type="button"
@@ -1072,7 +1072,7 @@ function MessagesWorkspace({
         <div className="author">
           <span>{authorName(m)}</span>
           <time dateTime={m.created_at}>
-            {m.delivery_status === "sent" && "已发送 · "}
+            {m.delivery_status === "sent" && (m.attachments?.length ? "已提交 · " : "已发送 · ")}
             {time(m.created_at)}
           </time>
         </div>
@@ -1113,6 +1113,9 @@ function MessagesWorkspace({
               />
             </button>
           ),
+        )}
+        {!!m.attachments?.length && (
+          <MessageAttachments attachments={m.attachments} />
         )}
         {(invocation || state) && (
           <div className="model-state">
@@ -1295,12 +1298,6 @@ function MessagesWorkspace({
             <a className="more" href={href("tasks/" + taskId)}>
               查看关联任务 <ArrowRight size={14} />
             </a>
-          )}
-          {owner && lane !== "root" && (
-            <MessageAttachments
-              message={m.id}
-              readOnly={archivedConversation}
-            />
           )}
         </div>
         {summary && (

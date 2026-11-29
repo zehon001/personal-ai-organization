@@ -190,7 +190,33 @@ class MentionBlock(Input):
 Block = Annotated[TextBlock | ImageBlock | MentionBlock, Field(discriminator="type")]
 
 
+class AttachmentInput(Input):
+    name: Annotated[
+        str,
+        StringConstraints(
+            max_length=120, pattern=r"^[^/\\\x00-\x1f\x7f]{1,120}\.(txt|md)$"
+        ),
+    ]
+    mime_type: Literal["text/plain", "text/markdown"]
+    content: Annotated[str, StringConstraints(min_length=1, max_length=65536)]
+
+
+class Attachment(BaseModel):
+    id: UUID
+    message_id: UUID
+    name: str
+    mime_type: str
+    byte_size: int
+    checksum: str
+    scanned_at: datetime
+
+
+class AttachmentContent(Attachment):
+    content: str
+
+
 class MessageCreate(Input):
+    attachments: list[AttachmentInput] = Field(default_factory=list, max_length=10)
     text: Text | None = None
     content_json: list[Block] | None = Field(default=None, max_length=14, min_length=1)
     reply_to_message_id: UUID | None = None
@@ -227,6 +253,7 @@ class ThreadSummary(BaseModel):
 
 
 class Message(BaseModel):
+    attachments: list[Attachment] = Field(default_factory=list)
     assistant_message_ids: list[UUID] = Field(default_factory=list)
     invocation_ids: list[UUID] = Field(default_factory=list)
     id: UUID
@@ -476,25 +503,3 @@ class DomainError(BaseModel):
 
 class EvidenceNote(Action):
     evidence_ref: Short
-
-
-class AttachmentInput(Input):
-    name: Annotated[
-        str, StringConstraints(pattern=r"^[^/\\\x00-\x1f]{1,120}\.(txt|md)$")
-    ]
-    mime_type: Literal["text/plain", "text/markdown"]
-    content: Annotated[str, StringConstraints(min_length=1, max_length=65536)]
-
-
-class Attachment(BaseModel):
-    id: UUID
-    message_id: UUID
-    name: str
-    mime_type: str
-    byte_size: int
-    checksum: str
-    scanned_at: datetime
-
-
-class AttachmentContent(Attachment):
-    content: str

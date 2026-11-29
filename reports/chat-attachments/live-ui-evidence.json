@@ -1,0 +1,14 @@
+{
+  "environment": "local development API + Chrome + real desktop DSH",
+  "conversation_id": "c0b4427d-8b0e-5aed-b749-69b01a9a5382",
+  "message_id": "475d8bea-275e-4c21-8211-197689983b65",
+  "attachment_count": 2,
+  "attachment_names": [
+    "补充资料.md",
+    "会议笔记.txt"
+  ],
+  "reply": "- 补充资料.md：验收编号为 **星河二六**。\n- 会议笔记.txt：验收编号为 **山茶三九**。",
+  "status": "completed",
+  "download_name": "补充资料.md",
+  "legacy_add_entry_count": 0
+}

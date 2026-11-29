@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowUp, AtSign, ImagePlus, X } from "lucide-react";
+import {
+  ArrowUp,
+  AtSign,
+  FileText,
+  ImagePlus,
+  Paperclip,
+  X,
+} from "lucide-react";
 import {
   api,
   useData,
@@ -8,6 +15,7 @@ import {
   type LocalBot,
   type Msg,
   type Recipient,
+  type TextAttachmentInput,
 } from "./core-client";
 
 type Upload = {
@@ -16,6 +24,12 @@ type Upload = {
   preview: string;
   progress: number;
   attachment?: string;
+  error?: string;
+};
+type PendingFile = {
+  id: string;
+  file: File;
+  input?: TextAttachmentInput;
   error?: string;
 };
 const imageMime = ["image/png", "image/jpeg", "image/webp"];
@@ -33,7 +47,8 @@ function readDraft(key: string): Draft | undefined {
 
 function storeDraft(key: string, draft: Draft) {
   try {
-    if (draft.text || draft.receipt) sessionStorage.setItem(key, JSON.stringify(draft));
+    if (draft.text || draft.receipt)
+      sessionStorage.setItem(key, JSON.stringify(draft));
     else sessionStorage.removeItem(key);
   } catch {
     // The mounted editor remains usable when browser storage is unavailable.
@@ -74,9 +89,14 @@ export default function ChatComposer({
   const draftKey = `pao-chat-draft:${conv.id}:${topic ?? "main"}`;
   const [restored] = useState(() => readDraft(draftKey));
   const [input, setInput] = useState(restored?.text ?? "");
-  const edit = useRef({ text: restored?.text ?? "", editId: restored?.editId ?? "" });
+  const edit = useRef({
+    text: restored?.text ?? "",
+    editId: restored?.editId ?? "",
+  });
   const [mentions, setMentions] = useState<Recipient[]>([]);
   const [uploads, setUploads] = useState<Upload[]>([]);
+  const [documents, setDocuments] = useState<PendingFile[]>([]);
+  const pendingFiles = useRef(new Map<string, PendingFile>());
   const [picker, setPicker] = useState<{
     query: string;
     from: number;
@@ -89,6 +109,7 @@ export default function ChatComposer({
   const [dragging, setDragging] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
+  const documentFiles = useRef<HTMLInputElement>(null);
   const requests = useRef(new Map<string, XMLHttpRequest>());
   const urls = useRef(new Map<string, string>());
   const composing = useRef(false);
@@ -121,13 +142,19 @@ export default function ChatComposer({
     !blocked &&
     !archive &&
     !busy &&
-    (input.trim() || uploads.length) &&
+    (input.trim() || uploads.length || documents.length) &&
+    documents.every((item) => item.input) &&
     uploads.every((u) => u.attachment) &&
     (!imageNotice || consent) &&
     (bot.lifecycle === "active" || mentions.length > 0);
   const prefix = topic ? "thread-" + topic : "chat";
   const dirty = Boolean(
-    input || mentions.length || uploads.length || quote || busy,
+    input ||
+    mentions.length ||
+    uploads.length ||
+    documents.length ||
+    quote ||
+    busy,
   );
   useEffect(() => {
     if (topic) retainDraft?.(topic, dirty);
@@ -136,11 +163,13 @@ export default function ChatComposer({
   useEffect(() => {
     const activeRequests = requests.current;
     const previews = urls.current;
+    const localFiles = pendingFiles.current;
     return () => {
       activeRequests.forEach((xhr) => xhr.abort());
       previews.forEach((url) => URL.revokeObjectURL(url));
       activeRequests.clear();
       previews.clear();
+      localFiles.clear();
     };
   }, []);
 
@@ -186,7 +215,105 @@ export default function ChatComposer({
     xhr.send(form);
   }
 
-  function addImages(selected: FileList | File[]) {
+  async function readDocument(item: PendingFile) {
+    pendingFiles.current.set(item.id, {
+      ...item,
+      error: undefined,
+      input: undefined,
+    });
+    setDocuments([...pendingFiles.current.values()]);
+    try {
+      const bytes = await item.file.arrayBuffer();
+      let content: string;
+      try {
+        content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        throw new Error("附件需要使用 UTF-8 编码。");
+      }
+      if (
+        !content ||
+        Array.from(content).some(
+          (char) => char.charCodeAt(0) < 32 && !"\n\t\r".includes(char),
+        )
+      )
+        throw new Error("附件需要是无控制字符的非空 UTF-8 文本。");
+      if (pendingFiles.current.has(item.id))
+        pendingFiles.current.set(item.id, {
+          ...item,
+          error: undefined,
+          input: {
+            name: item.file.name,
+            mime_type: item.file.name.endsWith(".md")
+              ? "text/markdown"
+              : "text/plain",
+            content,
+          },
+        });
+    } catch (reason) {
+      if (pendingFiles.current.has(item.id))
+        pendingFiles.current.set(item.id, {
+          ...item,
+          error: (reason as Error).message,
+        });
+    }
+    setDocuments([...pendingFiles.current.values()]);
+  }
+
+  function addDocuments(selected: FileList | File[], report = true) {
+    const errors: string[] = [];
+    for (const file of Array.from(selected)) {
+      if (
+        !/^[^/\\]{1,120}\.(txt|md)$/.test(file.name) ||
+        file.name.length > 120 ||
+        Array.from(file.name).some(
+          (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127,
+        ) ||
+        !["", "text/plain", "text/markdown"].includes(file.type) ||
+        file.size === 0 ||
+        file.size > 65536
+      ) {
+        errors.push(
+          file.name + "：只支持 1 字节至 64 KiB 的 UTF-8 .txt / .md 文件。",
+        );
+        continue;
+      }
+      if (urls.current.size + pendingFiles.current.size >= 10) {
+        errors.push("每条消息最多 10 个文件（含图片）。");
+        break;
+      }
+      const total = [...pendingFiles.current.values()].reduce(
+        (size, item) => size + item.file.size,
+        0,
+      );
+      if (total + file.size > 256 * 1024) {
+        errors.push("每条消息的文本附件合计不能超过 256 KiB。");
+        continue;
+      }
+      const item = { id: crypto.randomUUID(), file };
+      pendingFiles.current.set(item.id, item);
+      void readDocument(item);
+    }
+    setDocuments([...pendingFiles.current.values()]);
+    const message = errors.join(" ");
+    if (report) setProblem(message);
+    return message;
+  }
+
+  function removeDocument(id: string) {
+    pendingFiles.current.delete(id);
+    setDocuments([...pendingFiles.current.values()]);
+  }
+
+  function addFiles(selected: FileList | File[]) {
+    const incoming = Array.from(selected);
+    const images = incoming.filter((file) => imageMime.includes(file.type));
+    const imageError = images.length ? addImages(images, false) : "";
+    const text = incoming.filter((file) => !imageMime.includes(file.type));
+    const textError = text.length ? addDocuments(text, false) : "";
+    setProblem([imageError, textError].filter(Boolean).join(" "));
+  }
+
+  function addImages(selected: FileList | File[], report = true) {
     const incoming = Array.from(selected);
     const valid = incoming.filter(
       (file) =>
@@ -195,21 +322,22 @@ export default function ChatComposer({
         file.size <= 10 * 1024 * 1024,
     );
     const added = valid
-      .slice(0, Math.max(0, 10 - urls.current.size))
+      .slice(0, Math.max(0, 10 - urls.current.size - pendingFiles.current.size))
       .map((file) => {
         const id = crypto.randomUUID(),
           preview = URL.createObjectURL(file);
         urls.current.set(id, preview);
         return { id, preview, file, progress: 0 };
       });
-    setProblem(
+    const message =
       added.length !== incoming.length
-        ? "每条最多 10 张 PNG、JPEG 或 WebP 图片，单张不超过 10 MiB。"
-        : "",
-    );
+        ? "每条最多 10 个文件（含图片）；PNG、JPEG 或 WebP 图片单张不超过 10 MiB。"
+        : "";
+    if (report) setProblem(message);
     setUploads((old) => [...old, ...added]);
     setConsent(false);
     added.forEach(upload);
+    return message;
   }
 
   function remove(id: string) {
@@ -259,7 +387,9 @@ export default function ChatComposer({
     setProblem("");
     const draft = edit.current;
     const blocks: Block[] = [
-      ...(draft.text.trim() ? [{ type: "text" as const, text: draft.text.trim() }] : []),
+      ...(draft.text.trim()
+        ? [{ type: "text" as const, text: draft.text.trim() }]
+        : []),
       ...mentions.map((m) => ({
         type: "mention" as const,
         bot_id: m.id,
@@ -272,17 +402,24 @@ export default function ChatComposer({
       })),
     ];
     const body = {
-      content_json: blocks,
+      content_json: blocks.length ? blocks : undefined,
       reply_to_message_id: quote?.id,
       thread_id: topic,
       allow_unread_images: consent,
+      attachments: documents.map((item) => item.input!),
     };
-    const request = JSON.stringify(body);
-    if (key.current?.request !== request)
-      key.current = { request, uuid: crypto.randomUUID() };
-    const receipt = key.current;
-    storeDraft(draftKey, { ...draft, receipt });
     try {
+      const digest = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(JSON.stringify(body)),
+      );
+      const request = Array.from(new Uint8Array(digest), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      if (key.current?.request !== request)
+        key.current = { request, uuid: crypto.randomUUID() };
+      const receipt = key.current;
+      storeDraft(draftKey, { ...draft, receipt });
       const message = await api<Msg>(
         "conversations/" + conv.id + "/messages",
         { ...body, client_message_id: receipt.uuid },
@@ -291,7 +428,11 @@ export default function ChatComposer({
       key.current = null;
       const stored = readDraft(draftKey);
       if (stored?.receipt?.uuid === receipt.uuid)
-        storeDraft(draftKey, { ...stored, text: stored.editId === draft.editId ? "" : stored.text, receipt: null });
+        storeDraft(draftKey, {
+          ...stored,
+          text: stored.editId === draft.editId ? "" : stored.text,
+          receipt: null,
+        });
       if (edit.current.editId === draft.editId) {
         edit.current = { text: "", editId: "" };
         setInput("");
@@ -300,6 +441,8 @@ export default function ChatComposer({
       setPicker(undefined);
       setConsent(false);
       uploads.forEach((u) => remove(u.id));
+      pendingFiles.current.clear();
+      setDocuments([]);
       clearQuote();
       sent(message);
     } catch (reason) {
@@ -335,13 +478,16 @@ export default function ChatComposer({
         if (e.dataTransfer.files.length) {
           e.preventDefault();
           setDragging(false);
-          if (!busy) addImages(e.dataTransfer.files);
+          if (!busy && !blocked && active) addFiles(e.dataTransfer.files);
         }
       }}
     >
       {quote && (
         <div className="composer-quote">
-          <span>引用 · {quote.content.text || "图片消息"}</span>
+          <span>
+            引用 ·{" "}
+            {quote.content.text || quote.attachments?.[0]?.name || "图片消息"}
+          </span>
           <button
             type="button"
             className="icon-button"
@@ -373,6 +519,52 @@ export default function ChatComposer({
           ))}
         </div>
       )}
+      {documents.length > 0 && (
+        <div className="pending-attachments" aria-label="待发送附件">
+          {documents.map((item) => (
+            <div className="pending-attachment" key={item.id}>
+              <FileText size={18} />
+              <span className="pending-file-info">
+                <strong title={item.file.name}>{item.file.name}</strong>
+                <small>
+                  {item.file.name.endsWith(".md") ? "Markdown" : "TXT"} ·{" "}
+                  {item.file.size < 1024
+                    ? item.file.size + " 字节"
+                    : (item.file.size / 1024).toFixed(1) + " KiB"}{" "}
+                  ·{" "}
+                  {item.error
+                    ? "读取失败"
+                    : item.input
+                      ? "待发送"
+                      : "正在读取…"}
+                </small>
+                {item.error && (
+                  <small role="alert">
+                    {item.error}{" "}
+                    <button
+                      type="button"
+                      className="text-action"
+                      disabled={busy}
+                      onClick={() => void readDocument(item)}
+                    >
+                      重试读取
+                    </button>
+                  </small>
+                )}
+              </span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={"移除附件 " + item.file.name}
+                disabled={busy}
+                onClick={() => removeDocument(item.id)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {uploads.length > 0 && (
         <div className="upload-tray">
           {uploads.map((item) => (
@@ -389,12 +581,20 @@ export default function ChatComposer({
                   <X size={15} />
                 </button>
               </div>
+              <small className="upload-file-name" title={item.file.name}>
+                {item.file.name}
+              </small>
+              <small>
+                {item.file.type.replace("image/", "").toUpperCase()} ·{" "}
+                {(item.file.size / 1024).toFixed(1)} KiB
+              </small>
               {item.error ? (
                 <small role="alert">
                   {item.error}{" "}
                   <button
                     type="button"
                     className="text-action"
+                    disabled={busy}
                     onClick={() => upload(item)}
                   >
                     重试上传
@@ -459,6 +659,33 @@ export default function ChatComposer({
         </div>
       )}
       <div className="compose-entry">
+        <input
+          type="file"
+          hidden
+          ref={documentFiles}
+          accept=".txt,.md,text/plain,text/markdown"
+          multiple
+          aria-label={topic ? "选择 Thread 附件" : "选择聊天附件"}
+          onChange={(e) => {
+            if (e.target.files) addDocuments(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <button
+          type="button"
+          className="icon-button composer-attachment"
+          aria-label="添加附件"
+          title="添加 UTF-8 .txt / .md 附件，单个 64 KiB，合计 256 KiB"
+          disabled={
+            busy ||
+            blocked ||
+            !active ||
+            uploads.length + documents.length >= 10
+          }
+          onClick={() => documentFiles.current?.click()}
+        >
+          <Paperclip size={20} />
+        </button>
         <textarea
           ref={field}
           value={input}
@@ -545,7 +772,12 @@ export default function ChatComposer({
             type="button"
             className="icon-button composer-image"
             aria-label="添加图片"
-            disabled={busy || blocked || uploads.length >= 10}
+            disabled={
+              busy ||
+              blocked ||
+              !active ||
+              uploads.length + documents.length >= 10
+            }
             onClick={() => files.current?.click()}
           >
             <ImagePlus size={20} />
@@ -586,10 +818,10 @@ export default function ChatComposer({
           {busy
             ? "正在提交"
             : !online
-            ? "离线 · 草稿已保留"
-            : connected
-              ? "已连接"
-              : "正在重连事件流"}{" "}
+              ? "离线 · 草稿已保留"
+              : connected
+                ? "已连接"
+                : "正在重连事件流"}{" "}
           · 发给{" "}
           {mentions.length
             ? mentions.map((m) => m.display_name).join("、")

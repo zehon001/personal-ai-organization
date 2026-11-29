@@ -39,6 +39,7 @@ Phase 1 的 [实施记录](docs/phase-1-bot-chat/STATUS.md) 和 [浏览器验收
 
 ## 可复核的操作
 
+- 聊天输入框左侧回形针可多选 UTF-8 `.txt` / `.md`，预览和移除后随消息提交；提交失败保留草稿和文件。单文件最多 64 KiB、文本合计 256 KiB、与图片合计最多 10 个。DSH 使用 Session 只读临时文件与原生附件卡片按需读取，用户消息不附加内部 JSON 或工具说明。完成后清理 PAO 临时副本，历史附件仍可查看和下载；不自动导入长期 Workspace 或 Artifact。已发送消息不能再追加附件。
 - 演示总览的任务、待决策和知识候选可下钻。聊天的上下文可收起。经验卡首屏给出结论和适用条件，可展开证据和版本。
 - 本地模式选择项目会话，再向总助手发送“最近报表”或“任务进度”。向 SDK 客服查询已核验的问题，缺失记录进入项目知识缺口。可在知识进化的“SDK 客服记录”登记带来源和期限的 Owner 确认记录。
 - 在“Dolphin 报表与调查”按应用、平台、起止时间筛选。选报表并填写症状，生成带 Evidence 的调查。可补充同范围的脱敏日志节选，提取固定版本解析器支持的音频/播放事件，保留源行号。默认与相邻 dolphin-behavior-analysis checkout 对接，也可设置 PAO_DOLPHIN_BEHAVIOR_REPO。
@@ -60,6 +61,8 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 
 ## DSHAgent 和插件
 
+本次原生消息附件依赖 `dsh-plugins` 的本地分支 `codex/chat-file-attachments`（`81ad92f`），尚未推送或合并。已安装的桥接指向该本地包，桌面 DSH 与 PAO 已重启并完成真实读取；旧桥接缺少原生句柄读取能力时会明确拒绝附件发送。[本地验收与协议](reports/chat-attachments/native-file-acceptance.md)
+
 在现有 `dsh-agent-bridge` 中启用专用会话的 Unix socket。使用支持 DSH 权限预设、工作区登记和原生指令文件加载的版本，本地联调使用已合入并推送至桥接仓库 `main` 的提交 `74fe062`。基于 `7d53fdd` 的安装可应用仓库中的 [最小补丁](scripts/dsh-desktop-bridge/scoped-agents-md.patch)，使 `pao-chat` 挂载 DSH 原生 `agent-instructions`。桌面 profile 的 `cordis.patch.yml` 需要四个设置，路径使用本项目的绝对路径。保存后重启桌面 DSH。桥接的源码和配置说明见 [dsh-plugins](https://github.com/zehon001/dsh-plugins)。
 
 ```yaml
@@ -75,7 +78,7 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 
 「能力 → 工作区」统一展示 Studio 和组织使用的 Binding、父目录、实际根、容量和迁移状态。默认父目录为 `.local/workspaces/bots`，可用 `PAO_WORKSPACE_ROOT` 配置私有存储。更换父目录先生成迁移计划，核对清单后应用。源目录原地只读保留，回滚恢复原指针和权限。重置偏好保留文件。新 Chat 使用 `sessions/chat/<conversation-id>/<session-id>`，新 Task 使用 `sessions/task/<run-id>`。历史原生会话继续使用登记时的 cwd，目录丢失时须显式重置上下文。
 
-Owner 在工作区的「文件」上传至隔离区，显式导入后可预览、下载、提交新版本、移动或恢复。「会话文件」要求选择具体会话。「产物」显示来源和 SHA-256，历史任务产物保留原 Task 与 Run。聊天中点击「保存回复为文件」可将一条已确认的原生回复登记为产物。桌面桥的 PAO 文件工具注册能力仍为 `agent_file_tools=unsupported`，会话使用 `pao-chat` 空工具集。[实测能力矩阵](docs/discovery/bwc7-dsh-tool-capability.md)
+Owner 在工作区的「文件」上传至隔离区，显式导入后可预览、下载、提交新版本、移动或恢复。「会话文件」要求选择具体会话。「产物」显示来源和 SHA-256，历史任务产物保留原 Task 与 Run。聊天中点击「保存回复为文件」可将一条已确认的原生回复登记为产物。通用 Workspace File Gateway 的 Agent provider 仍为 `agent_file_tools=unsupported`；消息附件使用独立的局部受限读取工具，全局工具仍关闭。[工作区原有能力矩阵](docs/discovery/bwc7-dsh-tool-capability.md) · [消息附件原生验收](reports/chat-attachments/native-file-acceptance.md)
 
 「Agent 会话」显示聊天、任务和原生会话映射。「运行绑定」显示模型与权限的版本。聊天支持停止、刷新后继续、重置上下文，以及从消息创建独立 DSH 任务。结果待核验时，Worker 会按原请求 ID 对账。旧 API 调用创建任务时沿用原模式，直接创建原生任务可传 `execution_mode: "dsh_agent"`。
 

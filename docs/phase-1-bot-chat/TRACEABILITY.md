@@ -1,5 +1,7 @@
 # Phase 1 需求追踪
 
+F/G 附件专项：文件随消息提交，历史仅预览和下载。DSH 通过原生文件句柄读取 Session 临时副本，用户正文不包含附件 JSON 或工具说明。覆盖真实工具调用、多文件、原消息重试、幂等、作用域、恢复清理和 Composer 浏览器操作。[原生证据](../../reports/chat-attachments/native-file-acceptance.md)
+
 | ID | 规格 | 实现与证据 |
 |---|---|---|
 | A | 03 / 06 §1–2 | 073、profile_schema.py、test_seed_profile_projection_preserves_source_and_scope，通过 |

@@ -131,6 +131,11 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
   await expect(other.getByText("会话已建立", { exact: true })).toBeVisible();
   const message = "验收 **固定版本** 并产生本地演示回执";
   await page.getByRole("textbox", { name: "消息" }).fill(message);
+  await page.getByLabel("选择聊天附件", { exact: true }).setInputFiles({
+    name: "acceptance.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("**文本附件验收**"),
+  });
   await page.getByRole("button", { name: "发送消息" }).click();
   await expect(
     other.locator(".rich-text strong", { hasText: "固定版本" }),
@@ -139,12 +144,10 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
   await expect(
     page.locator(".rich-text strong", { hasText: "固定版本" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "消息附件" }).click();
-  await page.getByLabel("添加文本附件", { exact: true }).setInputFiles({
-    name: "acceptance.md",
-    mimeType: "text/markdown",
-    buffer: Buffer.from("**文本附件验收**"),
-  });
+  await expect(
+    page.getByRole("button", { name: "消息附件", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: /^acceptance\.md/ }).click();
   await expect(
     page.locator(".attachment-list strong", { hasText: "文本附件验收" }),
   ).toBeVisible();

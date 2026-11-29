@@ -1,5 +1,7 @@
 # Phase 1 实施状态
 
+2026-11-29 附件专项：Composer 多文件随消息原子发送，历史只读；DSH 使用 Session 只读临时文件与原生附件句柄按需读取，不内联正文或内部 JSON，不自动导入长期 Workspace。后续运行状态以 [实施状态](../implementation/STATUS.md) 为准，最新测试与截图见 [原生验收](../../reports/chat-attachments/native-file-acceptance.md)。
+
 更新时间 2026-11-29 Asia/Shanghai。A–J 已完成本机验收。应用由 `scripts/dev.sh` 启动，Web 5173、API 8875、任务 Worker、llama.cpp 文本 Worker 与回环兼容模型 Worker 已就绪。
 
 - 073–081 已在原开发数据库应用。4 个预置 Bot 的 UUID、现有 v1、项目范围及既有会话保留。升级前后备份均已在独立临时库完成恢复核对。

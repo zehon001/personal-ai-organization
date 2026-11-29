@@ -23,6 +23,7 @@ def stub_desktop_dsh(monkeypatch):
         "ensure_session",
         lambda project, *args, **kwargs: "dsh-" + (project or "organization"),
     )
+    monkeypatch.setattr(dsh_agent, "require_attachment_support", lambda config: None)
     from apps.api.agent_adapter import desktop
 
     monkeypatch.setattr(desktop, "close_session", lambda config: None)

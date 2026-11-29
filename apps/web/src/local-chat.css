@@ -338,10 +338,6 @@
 .message-menu-options button > svg {
   color: var(--link);
 }
-.phase-chat .message-actions .attachments {
-  min-width: 0;
-  flex-shrink: 0;
-}
 .message-highlight {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -587,8 +583,8 @@
 }
 .compose-entry {
   display: grid !important;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  grid-template-areas: "image mention field send";
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "attachment image mention field send";
   justify-content: stretch !important;
   align-items: center;
   gap: 4px;
@@ -602,6 +598,9 @@
 }
 .compose-entry .composer-tools {
   display: contents;
+}
+.compose-entry .composer-attachment {
+  grid-area: attachment;
 }
 .compose-entry .composer-image {
   grid-area: image;
@@ -902,4 +901,89 @@
     min-width: 40px;
     min-height: 42px;
   }
+}
+
+.pending-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 126px;
+  overflow-y: auto;
+  padding: 4px 0 7px;
+}
+.pending-attachment {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 270px;
+  padding: 5px 5px 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.pending-attachment > svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.pending-file-info {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+}
+.pending-file-info strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.pending-file-info small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.pending-file-info [role="alert"] {
+  color: var(--danger);
+}
+.message-attachments {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 4px;
+  min-width: 0;
+}
+.message-attachment {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 5px 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.message-attachment .attachment-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.message-attachment .attachment-name small {
+  color: var(--muted);
+}
+.message-attachments .attachment-list {
+  margin: 0;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.upload-file-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

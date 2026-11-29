@@ -486,6 +486,49 @@ def session_title(profile, title):
     return f"{profile.identity.display_name} · {title}"[:120]
 
 
+def attachment_address(config):
+    return {
+        "sessionId": config["session_id"],
+        "workspaceId": config["workspace_id"],
+        "permission": config.get("permission", PERMISSION),
+    }
+
+
+def require_attachment_support(config):
+    try:
+        capabilities = call(
+            "session/attachmentCapabilities", attachment_address(config)
+        )
+    except DSHErr as error:
+        if error.code == "bridge/unsupported-operation":
+            raise DSHErr(
+                "当前 DSH 桥接尚未支持原生附件，请更新桥接后重试",
+                code="attachments-unsupported",
+                status=422,
+            ) from None
+        raise
+    if (
+        not isinstance(capabilities, dict)
+        or capabilities.get("version") != 1
+        or not all(
+            capabilities.get(key) is True
+            for key in ("native_files", "scoped_attachment_read", "native_handle_paths")
+        )
+    ):
+        raise DSHErr(
+            "当前 DSH 会话没有受限附件读取能力，请更新桥接或重置会话",
+            code="attachments-unsupported",
+            status=422,
+        )
+
+
+def release_attachments(config, request_id):
+    return call(
+        "session/releaseAttachments",
+        {**attachment_address(config), "requestId": request_id},
+    )
+
+
 def native_turn(config, request_id, prompt, active):
     if not active():
         return None
@@ -518,6 +561,7 @@ def native_turn(config, request_id, prompt, active):
             permission=permission,
         )
     text = "\n\n".join(row["content"] for row in prompt if row.get("content"))
+    files = [item for row in prompt for item in row.get("attachment_files", [])]
     if not active():
         return None
     if config.get("managed"):
@@ -529,6 +573,52 @@ def native_turn(config, request_id, prompt, active):
             raise DSHErr(
                 "输入含疑似凭据，请脱敏后重试", code="unsafe-input", status=422
             ) from None
+    content = [{"type": "text", "text": text}]
+    if files:
+        require_attachment_support(config)
+        prepared = call(
+            "session/prepareAttachments",
+            {
+                **attachment_address(config),
+                "requestId": request_id,
+                "messageId": config["message_id"],
+                "files": files,
+            },
+        )
+        receipts = prepared.get("files", []) if isinstance(prepared, dict) else []
+        indexed = (
+            {
+                receipt.get("attachmentId"): receipt
+                for receipt in receipts
+                if isinstance(receipt, dict)
+                and isinstance(receipt.get("attachmentId"), str)
+            }
+            if isinstance(receipts, list)
+            else {}
+        )
+        if (
+            not isinstance(prepared, dict)
+            or prepared.get("version") != 1
+            or len(indexed) != len(files)
+            or len(receipts) != len(files)
+            or any(
+                not (receipt := indexed.get(item["attachmentId"]))
+                or receipt.get("sha256") != item["sha256"]
+                or receipt.get("bytes") != item["bytes"]
+                or not isinstance(receipt.get("receiptId"), str)
+                or not receipt["receiptId"]
+                for item in files
+            )
+        ):
+            raise DSHErr(
+                "DSH 附件回执与当前消息不匹配", code="attachment-mismatch", status=409
+            )
+        content.extend(
+            {"type": "file", "receiptId": indexed[item["attachmentId"]]["receiptId"]}
+            for item in files
+        )
+        if not active():
+            return None
     observe = config.get("observe", lambda *_: None)
     observe("dispatching")
     receipt = call(
@@ -542,7 +632,7 @@ def native_turn(config, request_id, prompt, active):
             "followDefaultReasoning": config.get("follow_default_reasoning", True),
             "permission": permission,
             "mode": "queue",
-            "content": [{"type": "text", "text": text}],
+            "content": content,
         },
     )
     if not receipt.get("accepted"):

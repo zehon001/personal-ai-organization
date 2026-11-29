@@ -1161,6 +1161,10 @@ def new_message(chat_id: UUID, body: m.MessageCreate, conn: Conn, key: Key = Non
     chat = core.conversation(conn, chat_id, lock=True)
     if body.client_message_id:
         key = f"chat:{chat_id}:{body.client_message_id}"
+    if body.attachments and not key:
+        raise HTTPException(
+            422, "含附件的消息需要 client_message_id 或 Idempotency-Key"
+        )
     return db.once(
         conn,
         key,
@@ -1653,58 +1657,6 @@ def report_unknown(task_id: UUID, body: m.EvidenceNote, conn: Conn, key: Require
         return result
 
     return db.once(conn, key, f"task.unknown/{task_id}", body, park)
-
-
-@router.post(
-    "/messages/{message_id}/attachments", status_code=201, response_model=m.Attachment
-)
-def add_attachment(
-    message_id: UUID, body: m.AttachmentInput, conn: Conn, key: RequiredKey
-):
-    from .runtime import digest
-
-    msg = core.row(conn, "messages", message_id)
-    chat = core.conversation(conn, msg["conversation_id"], lock=True)
-    if msg["sender_type"] != "owner":
-        raise HTTPException(403, "附件仅可附至所有者的消息")
-    encoded = body.content.encode("utf-8")
-    suffix = ".md" if body.mime_type == "text/markdown" else ".txt"
-    if (
-        not body.name.endswith(suffix)
-        or len(encoded) > 65536
-        or any(ord(x) < 32 and x not in "\n\t\r" for x in body.content)
-    ):
-        raise HTTPException(422, "只支持 64 KiB 以内的 UTF-8 纯文本或 Markdown")
-    if (
-        "EICAR-STANDARD-ANTIVIRUS-TEST-FILE" in body.content
-        or "<script" in body.content.lower()
-    ):
-        raise HTTPException(422, "文本附件未通过内容检查")
-
-    def attach():
-        item = conn.execute(
-            """INSERT INTO message_attachments(message_id,name,mime_type,content,byte_size,checksum)
-                             VALUES(%s,%s,%s,%s,%s,%s) RETURNING *""",
-            (
-                message_id,
-                body.name,
-                body.mime_type,
-                body.content,
-                len(encoded),
-                digest(body.content),
-            ),
-        ).fetchone()
-        db.emit(
-            conn,
-            "message.attachment_added",
-            "conversation",
-            chat["id"],
-            project=chat["project_id"],
-            payload={"attachment_id": item["id"], "message_id": message_id},
-        )
-        return m.Attachment.model_validate(item)
-
-    return db.once(conn, key, f"attachment/{message_id}", body, attach)
 
 
 @router.get("/messages/{message_id}/attachments", response_model=list[m.Attachment])
