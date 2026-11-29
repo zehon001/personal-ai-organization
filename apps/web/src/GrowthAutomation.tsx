@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ChevronRight,
   CalendarClock,
@@ -13,6 +7,7 @@ import {
 } from "lucide-react";
 import { Heading, Panel, Section, State, Tag } from "./ui";
 import { href } from "./data";
+import { useData } from "./core-client";
 
 type Bot = { id: string; slug: string; display_name: string };
 type Rule = {
@@ -91,6 +86,20 @@ const suiteTitles: Record<string, string> = {
   document_excerpt: "文档摘录",
   skill_regression: "Skill 回归",
 };
+const automationTargets = [
+  {
+    id: "document_excerpt",
+    project: "documents",
+    slug: "personal-assistant",
+    title: "文档摘录",
+  },
+  {
+    id: "report_snapshot",
+    project: "dolphin",
+    slug: "dolphin-reporter",
+    title: "统计快照",
+  },
+];
 const when = (date: string) =>
   new Date(date).toLocaleString("zh-CN", {
     month: "2-digit",
@@ -128,27 +137,8 @@ async function request<T>(
 }
 
 function useLoad<T>(path: string, tick: number) {
-  const [state, setState] = useState<{
-    path: string;
-    data?: T;
-    error?: string;
-  }>({ path: "" });
-  useEffect(() => {
-    let active = true;
-    setState({ path });
-    if (path)
-      request<T>(path)
-        .then((data) => {
-          if (active) setState({ path, data });
-        })
-        .catch((error) => {
-          if (active) setState({ path, error: error.message });
-        });
-    return () => {
-      active = false;
-    };
-  }, [path, tick]);
-  return state.path === path ? state : { path };
+  const source = useData<T>(path, 0, tick);
+  return { path, data: source.data, error: source.error?.message };
 }
 
 function LoadState({
@@ -293,13 +283,23 @@ function BudgetEditor({
   tick: number;
   refresh: () => void;
 }) {
-  const [project, setProject] = useState("documents"),
+  const [preferredProject, setProject] = useState("documents"),
     [scope, setScope] = useState("project");
-  const bots = useLoad<Bot[]>("bots", tick),
-    limits = useLoad<Budget[]>(
-      "automation/budgets?project_id=" + project,
-      tick,
-    );
+  const bots = useLoad<Bot[]>("bots", tick);
+  const choices = automationTargets.filter((target) =>
+    bots.data?.some((bot) => bot.slug === target.slug),
+  );
+  const project =
+    scope === "bot"
+      ? (choices.find((target) => target.project === preferredProject)
+          ?.project ??
+        choices[0]?.project ??
+        "")
+      : preferredProject;
+  const limits = useLoad<Budget[]>(
+    "automation/budgets?project_id=" + project,
+    tick,
+  );
   const role =
     project === "documents" ? "personal-assistant" : "dolphin-reporter";
   const bot = bots.data?.find((b) => b.slug === role);
@@ -312,6 +312,7 @@ function BudgetEditor({
         )?.max_runs_per_day;
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (scope === "bot" && !bot) return;
     const n = Number(new FormData(e.currentTarget).get("runs"));
     if (scope === "owner")
       mutation.send(
@@ -350,12 +351,21 @@ function BudgetEditor({
                 value={project}
                 onChange={(e) => setProject(e.target.value)}
               >
-                <option value="documents">
-                  {scope === "bot" ? "Personal Assistant" : "个人文档"}
-                </option>
-                <option value="dolphin">
-                  {scope === "bot" ? "Dolphin 错误报表 Bot" : "Dolphin"}
-                </option>
+                {scope === "bot" ? (
+                  choices.map((target) => (
+                    <option key={target.project} value={target.project}>
+                      {
+                        bots.data?.find((bot) => bot.slug === target.slug)
+                          ?.display_name
+                      }
+                    </option>
+                  ))
+                ) : (
+                  <>
+                    <option value="documents">个人文档</option>
+                    <option value="dolphin">Dolphin</option>
+                  </>
+                )}
               </select>
             </label>
           )}
@@ -377,7 +387,10 @@ function BudgetEditor({
               : "每日额度按 UTC 日期计算。"}
             {current === undefined ? "当前沿用所有者上限。" : ""}
           </small>
-          <button className="button" disabled={!limits.data || !bot}>
+          <button
+            className="button"
+            disabled={!limits.data || (scope === "bot" && !bot)}
+          >
             保存每日预算
           </button>
           {mutation.feedback}
@@ -392,11 +405,19 @@ function Automations() {
     refresh = () => bump((n) => n + 1);
   const rules = useLoad<Rule[]>("automations", tick),
     control = useLoad<Control>("automation/control", tick),
-    docs = useLoad<Doc[]>("automation/documents", tick);
+    docs = useLoad<Doc[]>("automation/documents", tick),
+    bots = useLoad<Bot[]>("bots", tick);
   const [tab, setTab] = useState("rules"),
     [selected, setSelected] = useState(""),
     [trigger, setTrigger] = useState("manual"),
-    [target, setTarget] = useState("document_excerpt");
+    [preferredTarget, setTarget] = useState("document_excerpt");
+  const choices = automationTargets.filter((target) =>
+    bots.data?.some((bot) => bot.slug === target.slug),
+  );
+  const target =
+    choices.find((target) => target.id === preferredTarget)?.id ??
+    choices[0]?.id ??
+    "";
   const mutation = useMutation(refresh);
   function saveDoc(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -411,6 +432,7 @@ function Automations() {
   }
   function saveRule(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!target) return;
     const f = new FormData(e.currentTarget);
     const body = {
       title: f.get("title"),
@@ -515,12 +537,15 @@ function Automations() {
                     value={target}
                     onChange={(e) => setTarget(e.target.value)}
                   >
-                    <option value="document_excerpt">
-                      Personal Assistant · 文档摘录
-                    </option>
-                    <option value="report_snapshot">
-                      Dolphin 错误报表 Bot · 统计快照
-                    </option>
+                    {choices.map((target) => (
+                      <option key={target.id} value={target.id}>
+                        {
+                          bots.data?.find((bot) => bot.slug === target.slug)
+                            ?.display_name
+                        }{" "}
+                        · {target.title}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label>
@@ -587,7 +612,9 @@ function Automations() {
                     required
                   />
                 </label>
-                <button className="button primary">建立规则</button>
+                <button className="button primary" disabled={!target}>
+                  建立规则
+                </button>
               </Fieldset>
             </form>
           </Panel>
@@ -786,8 +813,8 @@ function Growth() {
   const mutation = useMutation(refresh);
   const slug = suite === "sdk_qa" ? "sdk-qa" : "personal-assistant";
   const botId =
-    suite === "skill_regression" && chosenBot
-      ? chosenBot
+    suite === "skill_regression"
+      ? (bots.data?.find((b) => b.id === chosenBot) ?? bots.data?.[0])?.id
       : bots.data?.find((b) => b.slug === slug)?.id;
   const runs = allRuns.data?.filter(
     (r) =>

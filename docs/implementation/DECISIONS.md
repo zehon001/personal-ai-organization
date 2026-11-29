@@ -1,5 +1,7 @@
 # 实施决策
 
+**D37 · 日常成员候选由服务端过滤** `GET /bots` 默认排除 archived，历史身份解析显式使用 `include_archived=true` 或按 ID 查询；项目候选 `sharing/membership-options` 同样排除 archived，同时保持 Owner/Project ACL。此决策更新 D36 中完整名单的默认读取约定，不删除旧数据或授权历史。Assets、成长和自动化复用公共读取 Hook，在路径/修订变化及窗口恢复焦点或可见时重读；失效的已选成员不能作为新操作目标。自动化目标和成员预算从实际可选 Bot 推导，不继续显示已归档角色的固定标签。[回归与实测](../../reports/bot-directory/acceptance.md)
+
 **D36 · 归档成员退出日常目录** Owner 清理额外 Bot 时使用既有生命周期归档，不绕过不可变历史约束做物理清空。聊天成员、最近会话、组织目录、总览和复制来源过滤 archived，默认聊天优先选择未归档成员；完整注册表用于解析历史作者和直达详情，既有 API 契约保持不变。本次开发库保留四名指定成员，其余 23 名归档，备份与核对见 [清理记录](../../reports/bot-cleanup/acceptance.md)。
 
 **D35 · Bot 编辑保留当前页面** 按本轮界面需求，聊天和成员详情中的编辑、Profile 与版本历史在大模态弹窗复用 Studio，更新 Phase 1 §8 原全屏编辑入口约定。发布成功只登记刷新需求，关闭编辑弹窗时重读底页数据；嵌套发布/沙盒/权限弹窗关闭不关闭编辑器。原生 dialog 负责模态与焦点隔离，未保存修改仍需确认，执行中的保存或发布阻止关闭。新建、复制向导与既有 Studio 直达路由保持兼容；API、Profile 固定版本及权限契约不变。[验收](../../reports/chat-layout/acceptance.md)

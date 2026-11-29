@@ -402,8 +402,8 @@ def project_workspace_artifacts(project_id: str, conn: Conn):
 
 
 @router.get("/bots", response_model=list[m.Bot])
-def bots(conn: Conn):
-    return studio.registry(conn)
+def bots(conn: Conn, include_archived: bool = False):
+    return studio.registry(conn, include_archived=include_archived)
 
 
 @router.get("/bots/mention-picker", response_model=list[m.Recipient])

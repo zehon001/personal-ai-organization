@@ -114,6 +114,12 @@ DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-a
 
 ## Bot & Chat Phase 1
 
+### 日常成员候选与归档历史
+
+`GET /api/v1/bots` 默认 `include_archived=false`，排除 `lifecycle=archived`。历史身份映射显式使用 `include_archived=true`，按 ID 读取 Bot/Profile 也继续支持已归档成员。`GET /api/v1/sharing/membership-options` 只返回未归档且具有当前项目授权的成员，Owner 和 Project 校验保持原逻辑。此变更不清空 Bot、Membership、Profile、消息或工作区历史；更新后的参数与 422 校验响应见本目录 OpenAPI 快照。
+
+聊天、组织、总览和任务的完整注册表只用于历史显示，日常列表仍排除 archived。私有记忆、知识共享、成长、复制向导和自动化采用对应的日常候选；当已选成员不再存在时，选择回退到当前可用成员或空态，不保留失效提交目标。公共读取在窗口恢复焦点/可见时重新校验服务端数据。[跨页验收](../../reports/bot-directory/acceptance.md)
+
 旧 Profile 写入、历史和回滚 API 继续支持 V1 客户端。Studio 通过版本化 Profile、独立 Draft、字段级校验和发布接口保存 V2。旧 `{text}` 仍可发送；消息新增 `content_json`、客户端消息 ID、引用与 Thread 指针，以及调用状态。图片走独立 multipart 和授权下载。路由和载荷以本目录 OpenAPI 快照为准，历史兼容与 ACL 见 [Phase 1 决策](../phase-1-bot-chat/DECISIONS.md)。
 
 Chat 控制台用 `scope=main` 读取主时间线，旧的组合查询保留。Thread 详情和 SSE 可绑定 `conversation_id`，按分支分页和续传。根消息提供 `thread_summary`，详情提供 `runtime_state` 及 Agent Session 状态。`thread_id` 与显式 `reply_to_message_id` 分别验证，重复创建通过现有根消息唯一约束返回同一个分支。[消息与 Thread 契约](../phase-1-bot-chat/spec/05_chat_messages_images_mentions_threads.md#4-引用回复thread-与独立会话)

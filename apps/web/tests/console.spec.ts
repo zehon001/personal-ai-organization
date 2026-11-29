@@ -86,7 +86,7 @@ test("十一项导航及五种通用状态均可呈现；搜索和筛选可恢�
 });
 
 test("本地服务错误保持在本地模式，允许重试", async ({ page }) => {
-  await page.route("**/api/v1/bots", (route) =>
+  await page.route(/\/api\/v1\/bots(?:\?.*)?$/, (route) =>
     route.fulfill({
       status: 403,
       contentType: "application/json",

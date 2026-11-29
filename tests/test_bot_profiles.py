@@ -503,6 +503,10 @@ def test_registry_create_duplicate_and_archive(client):
         == "archived"
     )
     assert client.get(api + "bots/" + bot["id"]).json()["slug"] == "acceptance-bot"
+    assert bot["id"] not in {item["id"] for item in client.get(api + "bots").json()}
+    assert bot["id"] in {
+        item["id"] for item in client.get(api + "bots?include_archived=true").json()
+    }
 
 
 def test_profile_permission_owner_confirmation(client, monkeypatch):

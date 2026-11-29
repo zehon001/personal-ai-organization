@@ -280,7 +280,7 @@ export async function api<T>(
   }
   return r.json() as Promise<T>;
 }
-export function useData<T>(path: string, refreshMs = 0) {
+export function useData<T>(path: string, refreshMs = 0, revision = 0) {
   const [tick, bump] = useState(0),
     [state, setState] = useState<{ path: string; data?: T; error?: Error }>({
       path: "",
@@ -317,8 +317,20 @@ export function useData<T>(path: string, refreshMs = 0) {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [path, tick, refreshMs]);
+  }, [path, tick, refreshMs, revision]);
   const refresh = useCallback(() => bump((n) => n + 1), []);
+  useEffect(() => {
+    if (!path) return;
+    const revalidate = () => {
+      if (!document.hidden) refresh();
+    };
+    window.addEventListener("focus", revalidate);
+    document.addEventListener("visibilitychange", revalidate);
+    return () => {
+      window.removeEventListener("focus", revalidate);
+      document.removeEventListener("visibilitychange", revalidate);
+    };
+  }, [path, refresh]);
   return {
     data: state.path === path ? state.data : undefined,
     error: state.path === path ? state.error : undefined,

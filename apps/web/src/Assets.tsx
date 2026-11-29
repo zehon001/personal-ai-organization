@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { ChevronRight, BookOpen, Files } from "lucide-react";
 import { Heading, Panel, State, Tag } from "./ui";
+import { HttpError, useData } from "./core-client";
 
 type Memory = {
   id: string;
@@ -128,24 +129,15 @@ async function api<T>(
   return r.json();
 }
 function useRead<T>(path: string, revision: number) {
-  const [data, setData] = useState<{ key: string; value?: T; error?: string }>({
-    key: "",
-  });
-  useEffect(() => {
-    let active = true;
-    if (path)
-      api<T>(path)
-        .then((value) => {
-          if (active) setData({ key: path, value });
-        })
-        .catch((e) => {
-          if (active) setData({ key: path, error: String(e) });
-        });
-    return () => {
-      active = false;
-    };
-  }, [path, revision]);
-  return data.key === path ? data : { key: path };
+  const source = useData<T>(path, 0, revision);
+  return {
+    key: path,
+    value: source.data,
+    error:
+      source.error instanceof HttpError
+        ? `HTTP ${source.error.status} · ${source.error.message}`
+        : source.error?.message,
+  };
 }
 function Result({ error }: { error?: string }) {
   return error ? (

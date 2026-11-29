@@ -90,7 +90,7 @@ def registry_metadata(profile):
     }
 
 
-def registry(conn, bot_id=None):
+def registry(conn, bot_id=None, *, include_archived=False):
     rows = conn.execute(
         """SELECT b.*,v.profile_schema_version,v.profile,v.legacy_profile,d.profile AS draft_profile,
                   c.id AS default_conversation_id
@@ -98,9 +98,9 @@ def registry(conn, bot_id=None):
            LEFT JOIN bot_profile_versions v ON v.id=b.current_profile_version_id
            LEFT JOIN profile_drafts d ON d.bot_id=b.id
            LEFT JOIN conversations c ON c.bot_id=b.id AND c.owner_id=%s AND c.is_default
-           WHERE (%s::uuid IS NULL OR b.id=%s)
+           WHERE (%s::uuid IS NULL OR b.id=%s) AND (%s OR b.lifecycle<>'archived')
            ORDER BY b.created_at,b.display_name""",
-        (db.OWNER, bot_id, bot_id),
+        (db.OWNER, bot_id, bot_id, include_archived),
     ).fetchall()
     bots = []
     for row in rows:
@@ -127,7 +127,7 @@ def registry(conn, bot_id=None):
 
 
 def registry_bot(conn, bot_id):
-    matches = registry(conn, bot_id)
+    matches = registry(conn, bot_id, include_archived=True)
     if not matches:
         raise HTTPException(404, "资源不存在")
     return matches[0]

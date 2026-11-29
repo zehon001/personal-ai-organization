@@ -2156,6 +2156,14 @@ paths:
     get:
       summary: Bots
       operationId: bots_api_v1_bots_get
+      parameters:
+      - name: include_archived
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Include Archived
       responses:
         '200':
           description: Successful Response
@@ -2184,6 +2192,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
     post:
       summary: Draft Bot
       operationId: draft_bot_api_v1_bots_post

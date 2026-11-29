@@ -109,7 +109,7 @@ export default function LocalChat({
   query: URLSearchParams;
 }) {
   const conversations = useData<Conv[]>("conversations"),
-    reg = useData<LocalBot[]>("bots");
+    reg = useData<LocalBot[]>("bots?include_archived=true");
   const [adding, setAdding] = useState(query.has("bot")),
     [botId, setBotId] = useState(query.get("bot") ?? ""),
     [project, setProject] = useState(""),

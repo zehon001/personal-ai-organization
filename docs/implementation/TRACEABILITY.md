@@ -1,5 +1,7 @@
 # 需求追踪
 
+**REQ-03/04/08/11/12 · Bot 归档后选择器无残留** `bot_studio.registry` 与 `sharing.membership_options` 在服务端过滤日常候选，`include_archived=true` 和按 ID 查询保留历史身份。Assets/GrowthAutomation 复用 `useData` 的范围切换、修订刷新与窗口激活重读；成长、自动化与预算从当前成员推导有效选择。后端逐一归档四个试点验证两种候选来源即时移除且 Profile/授权历史保留；Chrome 验证选择后归档、切回窗口、跨页、空名单、禁用动作和真实开发库四名候选。[契约与证据](../../reports/bot-directory/acceptance.md)
+
 **REQ-03/04/13 · 四名成员与额外 Bot 清理** 使用既有 `POST /bots/{id}/lifecycle` 归档额外成员，日常 UI 排除 archived；API 完整注册表、历史聊天与 Profile 详情继续可读。真实开发库核对四名保留成员和关联历史指纹不变，68 个 Profile、65 个会话、286 条消息、19 个任务保留；备份恢复核对 90 张表，Chrome 实测聊天/组织目录/总览均为 4。[证据](../../reports/bot-cleanup/acceptance.md)
 
 **REQ-03/04 · 界面改造 Git 交付** 功能提交 `abe1279` 经 `fb64508` 合入 main，删除 `codex/chat-layout-modal` 后推送；远端 main 的提交已读回确认。沿用本轮已通过的前端与浏览器验收。[交付记录](../../reports/chat-layout/acceptance.md#git-交付)

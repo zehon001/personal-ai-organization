@@ -443,6 +443,6 @@ def membership_options():
         return c.execute(
             """SELECT m.bot_id,m.project_id,p.title AS project_name,b.display_name FROM current_bot_memberships m
                  JOIN projects p ON p.id=m.project_id JOIN bots b ON b.id=m.bot_id JOIN current_owner_projects g ON g.project_id=p.id
-                 WHERE g.owner_id=%s ORDER BY p.title,b.display_name""",
+                 WHERE g.owner_id=%s AND b.lifecycle<>'archived' ORDER BY p.title,b.display_name""",
             (db.OWNER,),
         ).fetchall()

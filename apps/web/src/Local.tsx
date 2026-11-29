@@ -123,7 +123,7 @@ function taskActivity(task: Task) {
 }
 
 export function LocalOverview() {
-  const reg = useData<LocalBot[]>("bots", 10000),
+  const reg = useData<LocalBot[]>("bots?include_archived=true", 10000),
     jobs = useData<Task[]>("tasks", 5000);
   const members = reg.data?.filter((bot) => bot.lifecycle !== "archived");
   const activity = useData<
@@ -359,7 +359,7 @@ export function LocalOverview() {
   );
 }
 export function LocalOrg({ detail }: { detail: string }) {
-  const reg = useData<LocalBot[]>("bots"),
+  const reg = useData<LocalBot[]>("bots?include_archived=true"),
     record = reg.data?.find((b) => b.id === detail);
   const members = reg.data?.filter((bot) => bot.lifecycle !== "archived");
   return (
@@ -502,7 +502,7 @@ export function LocalTasks({
       (!query.get("project") || t.project_id === query.get("project")) &&
       (!query.get("risk") || t.risk_level === query.get("risk")),
   );
-  const people = useData<LocalBot[]>("bots");
+  const people = useData<LocalBot[]>("bots?include_archived=true");
   const goals = useData<
     {
       id: string;
