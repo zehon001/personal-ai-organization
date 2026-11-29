@@ -1,5 +1,7 @@
 # DSH 原生权限定向验收
 
+[已有会话原地同步](#已有会话原地同步)记录后续行为。以下先保留初次交付的验收记录。
+
 2026-11-29，Bot Studio 在「能力 → 模型 → 权限」保存 `model.dsh_permission`。已发布 Profile 决定新 Chat 的权限。Thread 和重置后创建的 Session 也读取当前已发布权限。R0 Task Run 使用独立只读快照，引用同一版本化 Bot Runtime Binding。PAO 使用既有 Profile、Binding 和 Session JSON 字段，数据库结构无需迁移。
 
 | 模式 | DSH 文件系统范围 |
@@ -37,3 +39,11 @@ Studio 选中完全访问时显示风险并要求确认。发布或回滚启用�
 真实 DSH 验收通过空会话和投影核对完成，未派发模型轮次、执行文件写入或启用真实完全访问会话。完全访问的参数映射和确认使用模拟传输及隔离库测试。未运行全量 pytest、全量 Playwright 或全量构建。
 
 [Studio 权限下拉](dsh-permissions/studio-dsh-permission-modes.png) · [完全访问确认](dsh-permissions/studio-dsh-permission-confirmation.png)
+
+## 已有会话原地同步
+
+2026-11-29，按 Owner 后续要求，发布的权限同步到已有开放 Chat。实际 Dolphin 错误报表原会话的桌面 DSH 投影从 `read-only` 切换为 `workspace-write`，原生 Session ID、原生 Workspace ID、实际 cwd、上下文及创建权限快照逐项一致。原目录在先前迁移中封存为 `0500`，系统仍禁止写入该目录。使用当前 Binding 建立的会话位于独立可写目录。
+
+同步目标在原生调用前持久化。DSH 回读确认后，PAO 更新有效权限和未派发调用，并记录权限变化事件。已有运行租约的 Chat 在轮次结束后同步。R0 Task 保留独立只读快照。对已有 Chat 的完全访问授权要求 Owner 明确确认发布或回滚。开发环境实测没有派发模型轮次。
+
+定向 pytest 30 项通过，6 项未选中。真实桌面 DSH 隔离用例 1 项通过，覆盖排队、运行租约、发布后的同 ID/cwd 与恢复。定向 TypeScript、Ruff 和 Git 空白检查通过。定向 Playwright 2 项通过，验证 Studio 发布提示、完全访问确认，以及同一 Chat 从待同步切换为已生效并保留创建快照。页面使用合成 API 回执。[同会话权限截图](dsh-permissions/chat-dsh-permission-live.png)

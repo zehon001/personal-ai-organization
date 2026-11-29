@@ -28,6 +28,7 @@ class AgentRuntimeAdapter(Protocol):
     def capabilities(self) -> Capabilities: ...
     def health_check(self): ...
     def create_session(self, config): ...
+    def set_permission(self, config, permission): ...
     def invoke(self, config, request_id, prompt, active): ...
     def resume(self, config): ...
     def interrupt(self, config): ...
@@ -72,6 +73,15 @@ class DesktopDshAdapter:
 
     def resume(self, config):
         return self.get_status(config)
+
+    def set_permission(self, config, permission):
+        return dsh_agent.set_session_permission(
+            config["session_id"],
+            config.get("workspace_id"),
+            config["workspace_path"],
+            config["permission"],
+            permission,
+        )
 
     def invoke(self, config, request_id, prompt, active):
         return dsh_agent.native_turn(config, request_id, prompt, active)

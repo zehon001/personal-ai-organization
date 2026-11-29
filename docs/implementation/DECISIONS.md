@@ -1,5 +1,7 @@
 # 实施决策
 
+**D28 · 开放 Chat 权限实时同步** 已发布的 Bot 权限应用到开放、仍授权且具备可核验原生登记的 Chat，正在执行的 PAO 轮次结束后同步。同步调用现有 `session/permission`，先持久化同步目标，回读原生投影后登记生效权限和事件，并更新未派发的调用。创建快照、原生 ID 和工作目录保留。完全访问须由 Owner 在现代发布或回滚中明确确认后才向现有会话应用。R0 Task 保留独立快照，迁移封存目录仍受操作系统写权限保护。此决策更新 D27 对已建立 Chat 的权限应用方式。[实测](../../reports/milestone-DSH-permissions.md#已有会话原地同步)
+
 **D27 · DSH 原生权限** `BotProfile.model.dsh_permission` 保存已发布的 Bot 默认模式，并随模型进入版本化运行绑定。缺省及历史空值为 `read-only`。启用 `danger-full-access` 复用当前本机 Owner 入口，保存启用草稿及发布或回滚启用分别要求确认，草稿试运行按次确认。新 Chat 把自己的执行目录登记为 DSH 工作区，当前 R0 Task 在独立 Run 目录固定只读模式。Session 恢复仅核对目录和原生权限投影，发生漂移须显式重置。此决策替代 D18、D20 和 D24 中对所有新 Session 固定只读的约定。工具白名单、项目 ACL 和 Artifact 权限继续按各自原有策略处理。[定向验收](../../reports/milestone-DSH-permissions.md)
 
 **BWC-7.6** D26 新根绑定目录归属，旧根按原权限清单可逆封存。备份同时锁定组织写入和各 Binding，保存独立 SHA-256 清单并校验恢复后的纳秒修改时间。 [验收记录](../../reports/milestone-BWC-7.6.md)

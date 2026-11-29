@@ -9,6 +9,7 @@ import pytest
 from apps.api import agent_sessions as ledger
 from apps.api import bot_studio, db, dsh_agent, task_agent, worker
 from apps.api.agent_adapter import desktop
+from apps.extensions import text_runtime
 from tests.test_bot_profiles import command
 
 pytestmark = pytest.mark.skipif(
@@ -38,7 +39,7 @@ def test_native_permission_snapshots_and_execution_roots(client):
         assert chat["agent_state"] == "ready"
         return chat
 
-    def check(row, permission):
+    def check(row, permission, initial=None):
         config = row["runtime_config"]
         path = Path(row["working_directory"])
         assert row["status"] == "ready" and path.is_dir()
@@ -46,8 +47,9 @@ def test_native_permission_snapshots_and_execution_roots(client):
         assert (
             config["permission"]
             == row["permission_snapshot"]["permission"]
-            == permission
+            == (initial or permission)
         )
+        assert ledger.launch_config(row)["permission"] == permission
         assert (
             dsh_agent.verify_scope(row["runtime_session_ref"], str(path)) == permission
         )
@@ -57,6 +59,8 @@ def test_native_permission_snapshots_and_execution_roots(client):
     with db.transaction() as c:
         original = ledger.current(c, old["id"], bot)
         old_path = check(original, "read-only")
+        active = ledger.new_invocation(c, original, "模拟进行中的轮次")
+        assert ledger.acquire(c, active)
 
     draft = client.get(api + profile_path + "/draft").json()
     draft["profile"]["model"]["dsh_permission"] = "workspace-write"
@@ -72,15 +76,39 @@ def test_native_permission_snapshots_and_execution_roots(client):
         {"expected_revision": saved.json()["revision"], "change_reason": "权限验收"},
     )
 
+    with db.command() as c:
+        assert not ledger.sync_chat_permission(c)
+        assert (
+            dsh_agent.verify_scope(original["runtime_session_ref"], str(old_path))
+            == "read-only"
+        )
+        assert ledger.finish(c, active, "completed")
+
+    reply = post(f"conversations/{old['id']}/messages", {"text": "合成权限验收"})
+    assert text_runtime.claim(compatible=True) is None
+    with db.command() as c:
+        assert ledger.sync_chat_permission(c)
+    pending = client.get(api + f"agent-sessions/{original['id']}").json()
+    assert pending["pending_permission"] == "workspace-write"
+    assert pending["effective_permission"] == "read-only"
+    with db.command() as c:
+        assert ledger.sync_chat_permission(c)
+
     new = new_chat()
-    assert post(f"agent-sessions/{original['id']}/resume", {})["status"] == "ready"
+    resumed = post(f"agent-sessions/{original['id']}/resume", {})
+    assert resumed["status"] == "ready"
+    assert resumed["effective_permission"] == "workspace-write"
+    assert resumed["pending_permission"] is None
     new_session = client.get(api + f"conversations/{new['id']}/agent-session").json()
     assert post(f"agent-sessions/{new_session['id']}/resume", {})["status"] == "ready"
     with db.transaction() as c:
         old_row = ledger.current(c, old["id"], bot)
         new_row = ledger.current(c, new["id"], bot)
         new_path = check(new_row, "workspace-write")
-        assert check(old_row, "read-only") == old_path != new_path
+        assert check(old_row, "workspace-write", "read-only") == old_path != new_path
+        assert old_row["id"] == original["id"]
+        assert old_row["runtime_session_ref"] == original["runtime_session_ref"]
+        assert old_row["context_snapshot_id"] == original["context_snapshot_id"]
         assert old_row["last_resume_verified_at"] is not None
         assert old_row["permission_snapshot"] == original["permission_snapshot"]
         assert old_path.parts[-4:] == (
@@ -96,13 +124,12 @@ def test_native_permission_snapshots_and_execution_roots(client):
             str(new_row["id"]),
         )
 
-    reply = post(f"conversations/{old['id']}/messages", {"text": "合成权限验收"})
     with db.transaction() as c:
         queued = c.execute(
             "SELECT runtime_snapshot FROM chat_invocations WHERE id=%s",
             (reply["invocation_ids"][0],),
         ).fetchone()["runtime_snapshot"]
-        assert queued["permission"] == "read-only"
+        assert queued["permission"] == "workspace-write"
         assert queued["workspace_path"] == str(old_path)
 
     topic = post(f"messages/{reply['id']}/threads", {})

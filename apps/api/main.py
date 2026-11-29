@@ -504,6 +504,8 @@ def resume_agent_session(session_id: UUID, conn: Conn):
     if row["lease_id"] or row["closed_at"] or row["status"] == "unknown_outcome":
         raise HTTPException(409, "当前会话不可恢复，请查看执行状态")
     agent_sessions.runnable(conn, row)
+    if row["native_workspace_id"] and agent_sessions.chat_permission_pending(conn, row):
+        raise HTTPException(409, "正在同步此会话的已发布权限")
     return agent_sessions.provision(conn, row)
 
 

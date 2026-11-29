@@ -15177,6 +15177,29 @@ components:
           additionalProperties: true
           type: object
           title: Permission Snapshot
+        effective_permission:
+          anyOf:
+          - type: string
+            enum:
+            - read-only
+            - workspace-write
+            - danger-full-access
+          - type: 'null'
+          title: Effective Permission
+        pending_permission:
+          anyOf:
+          - type: string
+            enum:
+            - read-only
+            - workspace-write
+            - danger-full-access
+          - type: 'null'
+          title: Pending Permission
+        permission_sync_error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Permission Sync Error
         status:
           type: string
           title: Status

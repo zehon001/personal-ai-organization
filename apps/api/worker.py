@@ -244,11 +244,14 @@ def main():
                 reviewed = growth.tick(conn)
             with command() as conn:
                 archived = agent_sessions.deliver_archive(conn)
+            with command() as conn:
+                synchronized = agent_sessions.sync_chat_permission(conn)
             work = finish_one()
             claimed = claim_one()
             delivered = deliver_events()
             if not (
                 archived
+                or synchronized
                 or reviewed
                 or resumed
                 or triggered

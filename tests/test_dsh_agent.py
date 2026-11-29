@@ -1,4 +1,4 @@
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 from uuid import uuid4
 
 import pytest
@@ -362,6 +362,73 @@ def test_permission_catalog_ignores_desktop_default_and_custom_presets(monkeypat
         ["read-only", "workspace-write", "danger-full-access"],
         "read-only",
     )
+
+
+@pytest.mark.parametrize(
+    ("current", "wrong_path", "readback", "error"),
+    [
+        ("read-only", False, "workspace-write", None),
+        ("workspace-write", False, "workspace-write", None),
+        ("read-only", False, "read-only", "未应用所选权限"),
+        ("danger-full-access", False, None, "当前权限已变化"),
+        ("read-only", True, None, "超出项目工作区"),
+    ],
+)
+def test_update_existing_native_session_requires_scope_and_readback(
+    monkeypatch, tmp_path, current, wrong_path, readback, error
+):
+    directory = tmp_path.resolve() / "session"
+    directory.mkdir(mode=0o700)
+    config = {
+        "session_id": "session-pao-fixture",
+        "workspace_id": "fixture",
+        "workspace_path": str(directory),
+        "permission": "read-only",
+    }
+
+    def projection(mode, path):
+        return {
+            "kind": "sequenced",
+            "values": {
+                "agentPreset": "pao-chat",
+                "workingDirectory": str(path),
+                "permissions": {"currentValue": mode},
+            },
+        }
+
+    native = Mock(
+        side_effect=[
+            projection(current, directory.parent if wrong_path else directory),
+            projection("workspace-write", directory),
+            projection(readback, directory),
+        ]
+    )
+    monkeypatch.setattr(dsh_agent, "call", native)
+    if error:
+        with pytest.raises(dsh_agent.DSHErr, match=error):
+            desktop.set_permission(config, "workspace-write")
+    else:
+        assert desktop.set_permission(config, "workspace-write") == "workspace-write"
+    assert config["permission"] == "read-only"
+    expected_projection = call(
+        "session/projections", {"sessionId": config["session_id"]}
+    )
+    expected = [expected_projection]
+    if readback:
+        expected.extend(
+            [
+                call(
+                    "session/permission",
+                    {
+                        "sessionId": config["session_id"],
+                        "workspaceId": config["workspace_id"],
+                        "permission": "workspace-write",
+                    },
+                ),
+                expected_projection,
+            ]
+        )
+    assert native.call_args_list == expected
 
 
 def test_native_turn_archives_after_reply_with_selected_permission(monkeypatch):

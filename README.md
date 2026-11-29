@@ -71,7 +71,7 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
     scopedSessionPrefix: session-pao-
 ```
 
-在 Bot Studio 的「能力 → 模型」选择桌面模型、思考强度和 DSH 原生权限。权限默认 `read-only`，也可选择 `workspace-write`。Owner 选择 `danger-full-access` 时须确认解除常规文件沙箱限制的风险，发布启用时再次确认。新 Chat 使用当前已发布的权限，既有会话保留原快照。R0 Task Run 单独固定为只读。
+在 Bot Studio 的「能力 → 模型」选择桌面模型、思考强度和 DSH 原生权限。权限默认 `read-only`，也可选择 `workspace-write`。Owner 选择 `danger-full-access` 时须确认解除常规文件沙箱限制的风险，发布启用时再次确认。已发布权限同步到开放 Chat，运行中的 PAO 轮次结束后生效。会话保留原始权限快照，可查看当前有效权限。R0 Task Run 单独固定为只读。
 
 「能力 → 工作区」统一展示 Studio 和组织使用的 Binding、父目录、实际根、容量和迁移状态。默认父目录为 `.local/workspaces/bots`，可用 `PAO_WORKSPACE_ROOT` 配置私有存储。更换父目录先生成迁移计划，核对清单后应用。源目录原地只读保留，回滚恢复原指针和权限。重置偏好保留文件。新 Chat 使用 `sessions/chat/<conversation-id>/<session-id>`，新 Task 使用 `sessions/task/<run-id>`。历史原生会话继续使用登记时的 cwd，目录丢失时须显式重置上下文。
 

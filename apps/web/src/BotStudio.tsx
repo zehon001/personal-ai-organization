@@ -561,14 +561,18 @@ function StudioEditor({
   );
   const fixedService =
     asValues(value.runtime).response_mode === "deterministic_service";
+  const pendingPermission =
+    asValues((restore?.profile ?? value).model).dsh_permission ??
+    DSH_DEFAULT_PERMISSION;
+  const usingDanger = pendingPermission === DSH_DANGER_PERMISSION;
+  const publishedPermission =
+    asValues(current?.profile.model).dsh_permission ?? DSH_DEFAULT_PERMISSION;
+  const permissionChanging = pendingPermission !== publishedPermission;
   const confirmDangerAction =
     !!modal &&
     modal !== "danger" &&
-    asValues((restore?.profile ?? value).model).dsh_permission ===
-      DSH_DANGER_PERMISSION &&
-    (modal === "test"
-      ? !fixedService
-      : asValues(current?.profile.model).dsh_permission !== DSH_DANGER_PERMISSION);
+    usingDanger &&
+    (modal !== "test" || !fixedService);
   const activeRun = runs.data?.[0];
   const shownFixedService =
     asValues(shown.runtime).response_mode === "deterministic_service";
@@ -1557,8 +1561,11 @@ function StudioEditor({
               <p>
                 {restore
                   ? "旧版本会生成一条新发布记录。请确认当前草稿可被覆盖。"
-                  : "新会话将采用发布版本。已有会话继续使用固定版本。"}
+                  : "新会话将采用发布版本。"}
               </p>
+              {(permissionChanging || usingDanger) && (
+                <p>文件权限会同步到仍开放的聊天，正在执行的轮次结束后同步。</p>
+              )}
               <label>
                 变更理由
                 <input

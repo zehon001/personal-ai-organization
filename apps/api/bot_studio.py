@@ -46,7 +46,7 @@ def require_danger_confirmation(value, confirmed, previous=None):
     ):
         raise HTTPException(
             409,
-            "完全访问（danger-full-access）解除 DSH 文件沙箱限制，可能读取、修改或删除工作区外的本机文件，需要 Owner 二次确认。",
+            "完全访问（danger-full-access）解除 DSH 文件沙箱限制，可能读取、修改或删除工作区外的本机文件。发布会同步到开放聊天，需要 Owner 二次确认。",
         )
 
 
@@ -504,7 +504,9 @@ def validate(conn, bot, value, revision):
     }, route
 
 
-def append_version(conn, bot, value, reason, *, legacy=None, restored=None):
+def append_version(
+    conn, bot, value, reason, *, legacy=None, restored=None, confirm_danger=False
+):
     version = conn.execute(
         """INSERT INTO bot_profile_versions(bot_id,version_number,profile_schema_version,profile,
                     legacy_profile,change_reason,created_by,restored_from_id)
@@ -538,6 +540,7 @@ def append_version(conn, bot, value, reason, *, legacy=None, restored=None):
         payload={
             "profile_version_id": version["id"],
             "restored_from_id": restored,
+            **({"confirm_danger_full_access": True} if confirm_danger else {}),
         },
     )
     return version
@@ -572,11 +575,7 @@ def confirm_publication(conn, bot, body, restore_id=None):
         if restored
         else BotProfile.model_validate(saved["profile"])
     )
-    require_danger_confirmation(
-        value,
-        body.confirm_danger_full_access,
-        profile_for(bot, previous) if previous else None,
-    )
+    require_danger_confirmation(value, body.confirm_danger_full_access)
     validation, _ = validate(conn, bot, value, body.expected_revision)
     if validation["errors"]:
         raise HTTPException(422, validation["errors"])
@@ -606,7 +605,13 @@ def confirm_publication(conn, bot, body, restore_id=None):
         else None
     )
     version = append_version(
-        conn, bot, value, body.change_reason, legacy=old_json, restored=restore_id
+        conn,
+        bot,
+        value,
+        body.change_reason,
+        legacy=old_json,
+        restored=restore_id,
+        confirm_danger=value.model.dsh_permission == dsh_agent.DANGER_PERMISSION,
     )
     put_draft(
         conn, bot["id"], version["id"], body.expected_revision + 1, value, dirty=False

@@ -1,5 +1,7 @@
 # 实施状态
 
+**DSH 已有 Chat 权限同步** 发布的模式实时同步到开放 Chat，PAO 执行中的轮次结束后同步。2026-11-29 已核对 Dolphin 报表原会话的 DSH 权限为工作区可写，目录及会话标识保持原值。[实测与限制](../../reports/milestone-DSH-permissions.md#已有会话原地同步)
+
 **DSH 原生权限** Bot Studio 按成员配置三种权限，新 Chat 使用已发布的默认值，既有 Session 按原权限和目录恢复。R0 Task 使用独立的只读快照。完全访问须由本机 Owner 明确确认。隔离库已在真实桌面 DSH 验证只读和工作区可写的会话创建及恢复。[定向验收](../../reports/milestone-DSH-permissions.md)
 
 **BWC-7 工作区界面** 项目和会话复用模型页的下拉组件。待迁移的 Bot 在概览和工作区偏好均可生成计划，文件页也能直接进入迁移流程。已在真实开发库为「复制Dolphin Bot」保存预览，5 个文件、0 项冲突，仍使用第 1 代绑定。[迁移入口与清单](../../reports/milestone-BWC-7.6.md#旧工作区迁移入口与清单) · [选择器](../../reports/milestone-BWC-7.6.md#工作区选择器样式修订)

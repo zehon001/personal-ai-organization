@@ -99,7 +99,7 @@ export const sections = [
     name: "模型",
     english: "Model",
     description:
-      "配置 Bot 沙盒和发布后新会话使用的平台、大模型、思考强度与权限。",
+      "配置 Bot 的平台、大模型、思考强度和 DSH 原生文件权限。",
     fields: [
       {
         ...f("provider_connection_id", "平台", "choice"),
@@ -113,7 +113,7 @@ export const sections = [
       },
       {
         ...f("dsh_permission", "权限", "choice"),
-        hint: "DSH 原生文件权限。发布后供新会话使用，已有会话沿用权限快照。",
+        hint: "发布后应用到新建和仍开放的聊天。",
       },
     ],
   },

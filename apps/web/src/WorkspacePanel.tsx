@@ -398,7 +398,7 @@ export function WorkspacePanel({
                 : "正在核验"}
             </dd>
             <dt>原生文件权限</dt>
-            <dd>会话建立时固定，可在「Agent 会话」查看权限快照。</dd>
+            <dd>在「Agent 会话」查看当前权限。Task 使用独立的权限快照。</dd>
           </dl>
         )}
         {tab === "概览" && binding && (

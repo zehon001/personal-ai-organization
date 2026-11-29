@@ -276,6 +276,30 @@ def verify_scope(session_id, path):
     return values.get("permissions", {}).get("currentValue")
 
 
+def set_session_permission(
+    session_id, workspace_id, directory, previous_permission, permission
+):
+    require_permission_mode(previous_permission)
+    require_permission_mode(permission)
+    if not isinstance(workspace_id, str) or not workspace_id:
+        raise DSHErr("会话缺少原生 DSH 工作区绑定", code="scope-changed", status=409)
+    # A retry can find DSH at the target after the PAO transaction rolled back.
+    if verify_scope(session_id, directory) not in (previous_permission, permission):
+        raise DSHErr("DSH 会话当前权限已变化", code="scope-changed", status=409)
+    call(
+        "session/permission",
+        {
+            "sessionId": session_id,
+            "workspaceId": workspace_id,
+            "permission": permission,
+        },
+    )
+    applied = verify_scope(session_id, directory)
+    if applied != permission:
+        raise DSHErr("DSH 会话未应用所选权限", code="scope-changed", status=409)
+    return applied
+
+
 def ensure_session(
     project,
     session_id,

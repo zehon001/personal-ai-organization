@@ -386,6 +386,16 @@ def claim(*, compatible=False):
                 agent_sessions.runnable(c, row)
                 if row["status"] in ("unknown_outcome", "closed"):
                     raise HTTPException(409, "当前 Agent 会话无法继续")
+                if agent_sessions.chat_permission_pending(c, row):
+                    error = row["runtime_config"].get("permission_sync_error")
+                    if error:
+                        raise HTTPException(409, error)
+                    return None
+                if (
+                    job["runtime_snapshot"].get("permission")
+                    != agent_sessions.launch_config(row)["permission"]
+                ):
+                    raise HTTPException(409, "排队调用的权限与原生会话不同步，请重试")
                 if not agent_sessions.acquire(c, item):
                     return None
                 pinned_context = {

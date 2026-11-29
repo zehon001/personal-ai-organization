@@ -5,7 +5,7 @@ import time
 
 import psycopg
 
-from apps.api import chat_images, db
+from apps.api import agent_sessions, chat_images, db
 from apps.api.main import initialize
 from apps.extensions import sandbox
 from apps.extensions.text_runtime import claim, generate, recover_native_jobs
@@ -27,11 +27,13 @@ def main():
                              ON CONFLICT(name) DO UPDATE SET last_seen=excluded.last_seen""")
                 chat_images.cleanup()
                 cleaned = time.monotonic()
+            with db.command() as conn:
+                synchronized = agent_sessions.sync_chat_permission(conn)
             trial = sandbox.run_one(None, local=False)
             job = claim(compatible=True)
             if job:
                 generate(None, job)
-            elif not trial:
+            elif not (trial or synchronized):
                 time.sleep(1)
 
 

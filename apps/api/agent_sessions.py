@@ -8,7 +8,7 @@ from uuid import UUID, uuid4, uuid5
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel
+from pydantic import AliasChoices, AliasPath, BaseModel, Field
 
 from apps.extensions.assets import pins, read_memories
 
@@ -40,6 +40,27 @@ class SessionView(BaseModel):
     context_snapshot_id: UUID
     context_snapshot: dict[str, Any]
     permission_snapshot: dict[str, Any]
+    effective_permission: dsh_agent.PermissionMode | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "effective_permission",
+            AliasPath("runtime_config", "effective_permission"),
+            AliasPath("permission_snapshot", "permission"),
+        ),
+    )
+    pending_permission: dsh_agent.PermissionMode | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "pending_permission", AliasPath("runtime_config", "permission_target")
+        ),
+    )
+    permission_sync_error: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "permission_sync_error",
+            AliasPath("runtime_config", "permission_sync_error"),
+        ),
+    )
     status: str
     last_sequence: int
     created_at: datetime
@@ -291,7 +312,121 @@ def launch_config(row):
             code="scope-changed",
             status=409,
         )
-    return config
+    effective = config.get("effective_permission", permission)
+    dsh_agent.require_permission_mode(effective)
+    return {**config, "permission": effective}
+
+
+def published_chat_permission(conn, row, version=None):
+    if version is None:
+        bot = core.row(conn, "bots", row["bot_id"])
+        version = bot_studio.current(conn, bot)
+    permission = (version["profile"].get("model") or {}).get(
+        "dsh_permission"
+    ) or dsh_agent.PERMISSION
+    if permission == dsh_agent.DANGER_PERMISSION:
+        approved = conn.execute(
+            """SELECT 1 FROM event_outbox WHERE event_type='bot.profile.updated'
+               AND aggregate_id=%s AND actor='owner' AND payload @> %s LIMIT 1""",
+            (
+                row["bot_id"],
+                Jsonb(
+                    {
+                        "profile_version_id": str(version["id"]),
+                        "confirm_danger_full_access": True,
+                    }
+                ),
+            ),
+        ).fetchone()
+        if not approved:
+            return launch_config(row)["permission"]
+    dsh_agent.require_permission_mode(permission)
+    return permission
+
+
+def chat_permission_pending(conn, row):
+    return row["kind"] == "chat" and (
+        row["runtime_config"].get("permission_target") is not None
+        or launch_config(row)["permission"] != published_chat_permission(conn, row)
+    )
+
+
+def sync_chat_permission(conn):
+    row = conn.execute(
+        """SELECT s.*, v.id AS current_version_id, v.profile AS current_profile
+           FROM agent_sessions s JOIN conversations c ON c.id=s.conversation_id
+           JOIN bots b ON b.id=s.bot_id
+           JOIN bot_profile_versions v ON v.id=b.current_profile_version_id
+           JOIN current_owner_projects o ON o.owner_id=s.owner_id AND o.project_id=s.project_id
+           JOIN current_bot_memberships m ON m.bot_id=s.bot_id AND m.project_id=s.project_id
+           JOIN current_bot_memberships cm ON cm.bot_id=c.bot_id AND cm.project_id=s.project_id
+           WHERE s.owner_id=%s AND s.kind='chat' AND s.closed_at IS NULL AND c.status='open'
+           AND b.lifecycle='active' AND s.native_workspace_id IS NOT NULL AND s.lease_id IS NULL
+           AND s.status IN ('ready','failed','interrupted')
+           AND (v.profile#>'{permissions,project_allowlist}') ? s.project_id
+           AND NOT coalesce((v.profile#>'{permissions,action_denylist}') ? 'chat.respond', false)
+           AND coalesce((s.runtime_config->>'permission_retry_at')::double precision, 0) <= extract(epoch FROM now())
+           AND (s.runtime_config ? 'permission_target' OR (
+               coalesce(s.runtime_config->>'effective_permission', s.runtime_config->>'permission')
+                   <> coalesce(v.profile#>>'{model,dsh_permission}', 'read-only')
+               AND (v.profile#>>'{model,dsh_permission}' IS DISTINCT FROM 'danger-full-access'
+                    OR EXISTS (SELECT 1 FROM event_outbox e WHERE e.event_type='bot.profile.updated'
+                      AND e.aggregate_id=b.id AND e.actor='owner'
+                      AND e.payload @> jsonb_build_object('profile_version_id',v.id,'confirm_danger_full_access',true)))
+           )) ORDER BY s.last_activity_at,s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED""",
+        (db.OWNER,),
+    ).fetchone()
+    if not row:
+        return False
+    config = row["runtime_config"]
+    pending = config.get("permission_target")
+    try:
+        launch = launch_config(row)
+        desired = published_chat_permission(
+            conn,
+            row,
+            {"id": row["current_version_id"], "profile": row["current_profile"]},
+        )
+        if pending != desired:
+            if pending:
+                observed = dsh_agent.verify_scope(
+                    launch["session_id"], launch["workspace_path"]
+                )
+                if observed not in (launch["permission"], pending):
+                    raise dsh_agent.DSHErr(
+                        "原 Agent 会话权限已变化，请重置上下文", code="scope-changed"
+                    )
+                config["effective_permission"] = observed
+            # Commit intent before touching DSH so a retry can identify an applied target.
+            config["permission_target"] = desired
+        else:
+            verified = desktop.set_permission(launch, desired)
+            config["effective_permission"] = verified
+            config.pop("permission_target")
+            conn.execute(
+                """UPDATE chat_invocations i SET runtime_snapshot=jsonb_set(
+                       i.runtime_snapshot,'{permission}',to_jsonb(%s::text))
+                   FROM agent_invocations a WHERE a.id=i.agent_invocation_id
+                   AND a.agent_session_id=%s AND a.status='queued' AND i.status='queued'""",
+                (verified, row["id"]),
+            )
+            event(
+                conn,
+                row["id"],
+                "session.permission_changed",
+                permission=verified,
+                profile_version_id=str(row["current_version_id"]),
+            )
+        config.pop("permission_sync_error", None)
+        config.pop("permission_retry_at", None)
+    except dsh_agent.DSHErr as error:
+        config["permission_sync_error"] = error.detail
+        config["permission_retry_at"] = datetime.now().timestamp() + 10
+    conn.execute(
+        "UPDATE agent_sessions SET runtime_config=%s WHERE id=%s",
+        (Jsonb(config), row["id"]),
+    )
+    return True
 
 
 def provision(conn, row):

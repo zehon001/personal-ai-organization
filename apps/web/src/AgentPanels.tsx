@@ -37,6 +37,9 @@ type Session = {
   model_profile_id: string;
   resume_supported: boolean;
   failure_summary: string | null;
+  effective_permission?: string | null;
+  pending_permission?: string | null;
+  permission_sync_error?: string | null;
   permission_snapshot: { permission: string };
   context_snapshot: { skill_version_ids?: string[]; knowledge_refs?: string[] };
 };
@@ -77,8 +80,29 @@ const stamp = (value: string) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-const permissionLabel = ({ permission }: Session["permission_snapshot"]) =>
+const permissionLabel = (permission: string) =>
   dshPermissionNames[permission] ?? permission;
+
+function SessionPermissions({ session }: { session: Session }) {
+  const saved = session.permission_snapshot.permission;
+  const effective = session.effective_permission ?? saved;
+  return (
+    <>
+      <Info label="当前 DSH 权限">{permissionLabel(effective)}</Info>
+      {session.pending_permission && (
+        <Info label="待同步权限">
+          {permissionLabel(session.pending_permission)}
+        </Info>
+      )}
+      {session.permission_sync_error && (
+        <Info label="权限同步失败">{session.permission_sync_error}</Info>
+      )}
+      {saved !== effective && (
+        <Info label="建立时权限">{permissionLabel(saved)}</Info>
+      )}
+    </>
+  );
+}
 
 export function SessionsPanel({
   botId,
@@ -141,9 +165,7 @@ export function SessionsPanel({
           </summary>
           <dl>
             <Info label="运行时">DSH Agent · {s.model_profile_id}</Info>
-            <Info label="原生权限快照">
-              {permissionLabel(s.permission_snapshot)}
-            </Info>
+            <SessionPermissions session={s} />
             <Info label="最近活动">{stamp(s.last_activity_at)}</Info>
             <Info label="Profile">
               <code>{s.profile_version_id}</code>
@@ -233,7 +255,7 @@ export function BindingsPanel({ botId }: { botId: string }) {
             <Info label="模型">{r.selection.model}</Info>
             <Info label="提供方">{r.selection.provider}</Info>
             <Info label="原生默认权限">
-              {permissionLabel(r.permission_snapshot)}
+              {permissionLabel(r.permission_snapshot.permission)}
             </Info>
             <Info label="建立时间">{stamp(r.created_at)}</Info>
           </dl>
@@ -306,14 +328,12 @@ export function ChatAgentContext({
       </header>
       {s && (
         <dl>
+          <SessionPermissions session={s} />
           <Info label="模型">{s.model_profile_id}</Info>
           <Info label="原生 ID">
             <code title={s.runtime_session_ref}>
               {s.runtime_session_ref.slice(-12)}
             </code>
-          </Info>
-          <Info label="原生权限快照">
-            {permissionLabel(s.permission_snapshot)}
           </Info>
           <Info label="固定引用">
             知识 {s.context_snapshot.knowledge_refs?.length ?? 0} · 技能{" "}

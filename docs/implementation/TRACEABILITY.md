@@ -1,5 +1,7 @@
 # 需求追踪
 
+**REQ-03/04/14 · 已有 Chat 权限同步** 隔离库验证发布、运行租约结束、排队权限更新、原生同 ID/cwd、恢复及建立时快照。开发环境另核对报表 Bot 的真实原会话。[实测与截图](../../reports/milestone-DSH-permissions.md#已有会话原地同步)
+
 **REQ-03/04/05/14 · DSH 原生权限** Profile 三种模式读写、Owner 高风险确认、原生 Session 参数和权限漂移都有定向用例。真实桌面 DSH 读回新旧 Chat、Thread 和 R0 Task 的独立 cwd 与权限，核对恢复前后快照。[定向验收](../../reports/milestone-DSH-permissions.md)
 
 **REQ-03 · Bot Studio 工作区** 项目和会话使用模型页的 StudioSelect。概览展示迁移目标、文件数、冲突数和逐文件 SHA-256。待迁移时，原构建按钮可生成或查看计划，重新打开页面可继续核对当前绑定代次的草稿。[迁移实操](../../reports/milestone-BWC-7.6.md#旧工作区迁移入口与清单) · [选择器实操](../../reports/milestone-BWC-7.6.md#工作区选择器样式修订)
