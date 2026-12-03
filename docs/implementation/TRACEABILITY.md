@@ -1,16 +1,18 @@
 # 需求追踪
 
-**Foundation Cleanup 1.0 · C5** REQ-03/04/05/13/14 · 正式 Chat 页面、主线及分支消息、成员菜单各有入口；13 项浏览器定向、TypeScript 与 ESLint 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+**Foundation Cleanup 1.0 · C6** REQ-02/03/04/05/13/14 · 开发库迁移 101，68 份版本、24 份草稿和 15 张业务表指纹核对通过。真实本地 API 浏览器 2 项通过，C6 后端两组 25 项和 20 项通过。交付在独立本地分支。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
-**Foundation Cleanup 1.0 · C4** REQ-03/04/05/13/14 · 会话授权、重置与 Diff 已回到服务层，同版本重复读取已清理。16 项定向测试和 192 个契约子检查通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+**Foundation Cleanup 1.0 · C5** REQ-03/04 · 正式 Chat 页面、主线及分支消息、成员菜单各有入口。13 项浏览器定向、TypeScript 与 ESLint 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
-**Foundation Cleanup 1.0 · C3** REQ-03/04/05/13/14 · 根解析、旧目录与代次目标统一；Chat/Task 共用安全分配。25 项 Workspace、Artifact、权限及恢复用例通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+**Foundation Cleanup 1.0 · C4** REQ-02/04/05/14 · 会话授权、重置与 Diff 已回到服务层，同版本重复读取已清理。16 项定向测试和 192 个契约子检查通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
-**Foundation Cleanup 1.0 · C2** REQ-03/04/05/13/14 · 正式 Chat 保留 API 路径，演示变为只读。14 项后端和 8 项 Chrome 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+**Foundation Cleanup 1.0 · C3** REQ-04/05/13/14 · 根解析、旧目录与代次目标统一。Chat/Task 共用安全分配。25 项 Workspace、Artifact、权限及恢复用例通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
-**Foundation Cleanup 1.0 · C1** REQ-03/04/05/13/14 · 100/101 已应用，68 个版本与 24 份草稿逐项核对通过。Profile 定向 26 项、契约 192 个子检查和 Chrome 3 项通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+**Foundation Cleanup 1.0 · C2** REQ-03/04 · 正式 Chat 保留 API 路径，演示变为只读。14 项后端和 8 项 Chrome 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
-**Foundation Cleanup 1.0 · C0** REQ-03/04/05/13/14 · 已核对 68 个版本、24 份草稿、两条聊天路径及 Workspace/Session 调用。3 项基线测试通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+**Foundation Cleanup 1.0 · C1** REQ-02/03/04/14 · 100/101 已应用，68 个版本与 24 份草稿逐项核对通过。Profile 定向 26 项、契约 192 个子检查和 Chrome 3 项通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C0** REQ-01/02/04/13 · 已核对 68 个版本、24 份草稿、两条聊天路径及 Workspace/Session 调用。3 项基线测试通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **REQ-03/04/13/14 · 稳定性 Git 交付** `12b7cd2`、`d953e97`、`168c712` 通过快进合入 main；合并前后功能树一致，沿用各轮已记录的验证，不新增功能范围。功能分支清理与 main 同步交付。[提交与清理记录](../../reports/bot-chat-stability/acceptance.md#git-合并交付)
 
