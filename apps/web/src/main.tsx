@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { bots, cards, href, nav, tasks } from "./data";
 import Overview from "./Overview";
-import Chat from "./Chat";
+import DemoChatHistory from "./DemoChatHistory";
 import Knowledge from "./Knowledge";
 import { DemoOrg, DemoOther, DemoTasks, ModeSettings } from "./DemoPages";
 import { LocalActivity, LocalOrg, LocalOverview, LocalTasks } from "./Local";
@@ -213,7 +213,7 @@ function App() {
   } else if (page === "overview") content = <Overview />;
   else if (page === "organization")
     content = <DemoOrg detail={detail} key={page + detail} />;
-  else if (page === "chat") content = <Chat detail={detail} />;
+  else if (page === "chat") content = <DemoChatHistory detail={detail} />;
   else if (page === "knowledge") content = <Knowledge detail={detail} />;
   else if (page === "tasks")
     content = <DemoTasks detail={detail} query={query} />;

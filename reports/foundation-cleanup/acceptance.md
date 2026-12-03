@@ -27,3 +27,9 @@ V2 只读规格中的旧 Profile 传输形态和当前 Blueprint 卡片发布契
 - 删除运行时 Role/Persona、双向 Markdown 拆解与回写、旧请求签名重构，以及旧 Profile 三条路由和独立 metadata PATCH。历史数据转换仅在迁移中执行，早期 090/092 种子升级保留在迁移目录。旧的 Studio 分区书签仍可定位正式角色卡编辑器。
 - 数据核验覆盖 68 份发布快照、24 份草稿及相应指令，转换前后只规范化分区名称，全部指纹一致。15 张历史/业务表的行数和全行指纹一致。隔离库另外验证了旧头像、长文本、草稿嵌套小节、重复命令、权限确认、旧版回滚、DSH 新旧 Session 以及具有重复正文的历史指令。
 - Python 定向集合 26 项、OpenAPI 192 个子检查通过。Chrome 3 项通过，覆盖新增/切卡、规范保存、头像、固定 slug 和发布。[角色卡操作实拍（合成数据）](profile-cards.png)
+
+## C2 · Chat
+
+本地模式的 `#/chat`、成员入口和 Thread 深链均进入 LocalChat。Conversation、Message、Thread 和 Invocation 来自 PostgreSQL；useMessages 处理 SSE/分页，ChatComposer 管理草稿及不可变发送回执，AgentPanels 读取 Session 和上下文分界。DEMO 的 DemoChatHistory 只读既有浏览器记录或示例，保留上下文及任务链接。固定回复、模拟发送状态和 localStorage 写入均已移除。
+
+定向测试暴露基线查询丢失 `thread_id IS NULL`，分支回复会改写主线最近摘要。恢复原主线范围，保留实际发送/完成时间排序；分支仍在自己的根消息和摘要中更新。原有 Thread 和最近活动断言同时通过。后端 14 项覆盖图文、提及、并发建分支、引用/重试、附件事务与分页。受控 Chrome 8 项覆盖 DEMO 只读刷新、正式入口、多文件、草稿恢复、停止、Thread 及上翻分页。[分支入口实拍](chat-thread.png)

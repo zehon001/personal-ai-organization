@@ -1000,7 +1000,7 @@ def conversations(conn: Conn):
                SELECT m.content,GREATEST(m.created_at,i.completed_at) activity_at,
                    (SELECT a.name FROM message_attachments a WHERE a.message_id=m.id ORDER BY a.scanned_at,a.id LIMIT 1) attachment_name
                FROM messages m LEFT JOIN chat_invocations i ON i.reply_message_id=m.id
-               WHERE m.conversation_id=c.id AND m.delivery_status NOT IN ('queued','running')
+               WHERE m.conversation_id=c.id AND m.thread_id IS NULL AND m.delivery_status NOT IN ('queued','running')
                ORDER BY GREATEST(m.created_at,i.completed_at) DESC,m.sequence DESC LIMIT 1
            ) latest ON true
            WHERE c.owner_id=%s AND (c.project_id IS NULL OR EXISTS (

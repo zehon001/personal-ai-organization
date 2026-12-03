@@ -1,5 +1,7 @@
 # 实施决策
 
+**Foundation Cleanup 1.0 · C2** DEMO 只读历史演示记录。主线最近活动只取主线消息，Thread 活动由根消息摘要承载，两处均使用持久化数据。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **Foundation Cleanup 1.0 · C1** 正式输入只接受卡片和共享规范。历史版本用原 ID 的只读投影，存在重复正文的旧指令按原文固化，Session 仍按固定 SHA 恢复。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **Foundation Cleanup 1.0 · C0** 采用逐版本的只读投影保存历史版本 ID 与不可变原文；以转换前的有效配置、指令及业务数据指纹核验迁移。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)

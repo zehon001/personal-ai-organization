@@ -1,5 +1,7 @@
 # 需求追踪
 
+**Foundation Cleanup 1.0 · C2** REQ-03/04/05/13/14 · 正式 Chat 保留 API 路径，演示变为只读。14 项后端和 8 项 Chrome 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **Foundation Cleanup 1.0 · C1** REQ-03/04/05/13/14 · 100/101 已应用，68 个版本与 24 份草稿逐项核对通过。Profile 定向 26 项、契约 192 个子检查和 Chrome 3 项通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **Foundation Cleanup 1.0 · C0** REQ-03/04/05/13/14 · 已核对 68 个版本、24 份草稿、两条聊天路径及 Workspace/Session 调用。3 项基线测试通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
