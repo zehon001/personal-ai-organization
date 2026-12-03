@@ -1,5 +1,7 @@
 # 实施决策
 
+**Foundation Cleanup 1.0 · C0** 采用逐版本的只读投影保存历史版本 ID 与不可变原文；以转换前的有效配置、指令及业务数据指纹核验迁移。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **D39 · 稳定性收尾的异步身份与历史归属** 聊天重试前先持久标记待确认，执行期间 UI 与处理函数均不能解除原请求；附件恢复按仍存在的 ID 合并，尊重用户删除。文件草稿换代先核验界面存活与代次，再直接保存完整新记录，成功后删除旧记录。文件操作按代次独立保存，历史记录经当前 ACL 查询原数据库回执，不跨代次重放。文件版本核验依据迁移与回滚时间线定位原代次根，同时检查迁移复制的祖先回执。Future 保存原调用与 attempt，异常执行单独对账；未知结果持久标记并持续只读查询，数据库异常时保留恢复责任，不影响其他 Future。sandbox 以原请求与派发标记核验，未知时释放 running 配额并保留 `outcome_uncertain`。领取跳过等待权限同步的 Session，同步优先有排队工作的 Session；Thread 创建事件按根 sequence 刷新已加载记录。[收尾验收](../../reports/bot-chat-stability/acceptance.md#稳定性收尾审查基线-12b7cd2)
 
 **D38 · 聊天与文件草稿、原请求恢复及连续使用** 本浏览器草稿元数据按会话/分支或 Bot/范围/Session/代次/路径隔离，Blob 使用 IndexedDB，不把图片 Base64 写入 sessionStorage。已提交请求与后续草稿分离，原 UUID、完整 body、文件操作键和 stage 保留到确认；异步回执只清理匹配修订。Thread 重置只针对指定 Bot/原 Session，采用当前发布版本；unknown_outcome 先核验原请求，不能重置绕过。上下文分界取持久创建事件的 sequence 和 Profile 版本。暂停的 finish_running 仅允许持当前运行租约的固定策略轮次完成，当前 ACL 继续有效。Worker 使用可配置小执行池与交替领取，原 Session 独占、配额和 Task Worker 保留。历史/Workspace 附件通过新消息的来源引用重新校验、投影和授予局部读取；Workspace 固定代次/SHA，不改原消息，不追加长期资产。日常迁移核验分别检查封存源/回执与活跃树/版本历史。主线与 Thread 首次读取最近页，旧引用按需补页，滚动按可见消息锚点保位。[本轮验收](../../reports/bot-chat-stability/acceptance.md)
