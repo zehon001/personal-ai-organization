@@ -252,8 +252,11 @@ def test_legacy_chat_requires_explicit_reset_and_keeps_demo_message(
 
 
 def test_reporter_migrates_open_native_chat_and_routes_each_message(
-    client, desktop_dsh
+    pre_cards_client, desktop_dsh
 ):
+    from scripts.migrations import profile_cards, profile_instructions
+
+    client = pre_cards_client
     with db.command() as c:
         bot = c.execute("SELECT * FROM bots WHERE slug='dolphin-reporter'").fetchone()
         old = c.execute(
@@ -281,6 +284,13 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
         from scripts.migrations.service_chat import upgrade_reporter_chat
 
         upgrade_reporter_chat(c)
+        raw = c.execute(
+            "SELECT profile FROM bot_profile_versions WHERE bot_id=%s ORDER BY version_number DESC LIMIT 1",
+            (bot["id"],),
+        ).fetchone()["profile"]
+        assert raw["context"]["context_sections"][:2] == ["role", "persona"]
+        profile_cards.migrate(c)
+        profile_instructions.migrate(c)
         updated = c.execute(
             "SELECT profile_version_id,agent_state,dsh_session_id FROM conversations WHERE id=%s",
             (chat["id"],),

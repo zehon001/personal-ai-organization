@@ -326,9 +326,34 @@ def test_old_split_profile_read_save_and_publish_preserves_history(
                VALUES (%s,%s,%s,5,true)""",
             (ident, old_id, Jsonb(split)),
         )
+        jobs = c.execute(
+            """INSERT INTO profile_sandbox_tests
+                 (bot_id,draft_revision,runtime_profile_id,profile,runtime_snapshot,input_text,status)
+               SELECT %s,5,%s,%s,'{}','合成历史沙盒',s
+               FROM unnest(ARRAY['queued','running','completed','failed']) s
+               RETURNING id,to_jsonb(profile_sandbox_tests) AS original""",
+            (ident, source["runtime"]["runtime_profile_id"], Jsonb(split)),
+        ).fetchall()
 
         profile_cards.migrate(c)
         profile_cards.migrate(c)
+        for job in jobs:
+            saved = c.execute(
+                """SELECT to_jsonb(t) AS row, a.original FROM profile_sandbox_tests t
+                   LEFT JOIN profile_migration_originals a ON a.source='sandbox' AND a.id=t.id
+                   WHERE t.id=%s""",
+                (job["id"],),
+            ).fetchone()
+            if job["original"]["status"] in ("queued", "running"):
+                assert saved["original"] == job["original"]
+                assert {**saved["row"], "profile": split} == job["original"]
+                migrated = BotProfile.model_validate(saved["row"]["profile"])
+                assert (
+                    migrated.role_card.active_card.lead
+                    == split["identity"]["description"]
+                )
+            else:
+                assert saved == {"row": job["original"], "original": None}
         archived = c.execute(
             "SELECT original FROM profile_migration_originals WHERE id=%s AND source='draft'",
             (ident,),

@@ -619,25 +619,26 @@ def validate(conn, bot, value, revision):
     }, route
 
 
-def append_version(
-    conn, bot, value, reason, *, legacy=None, restored=None, confirm_danger=False
-):
+def append_version(conn, bot, value, reason, *, restored=None, confirm_danger=False):
     value.role_card.sync_identity()
     version = conn.execute(
         """INSERT INTO bot_profile_versions(bot_id,version_number,profile_schema_version,profile,
-                    legacy_profile,change_reason,created_by,restored_from_id)
-           SELECT %s, COALESCE(max(version_number),0)+1,2,%s,%s,%s,%s,%s
+                    change_reason,created_by,restored_from_id)
+           SELECT %s, COALESCE(max(version_number),0)+1,2,%s,%s,%s,%s
            FROM bot_profile_versions WHERE bot_id=%s RETURNING *""",
         (
             bot["id"],
             Jsonb(value.model_dump(mode="json")),
-            Jsonb(legacy) if legacy else None,
             reason,
             db.OWNER,
             restored,
             bot["id"],
         ),
     ).fetchone()
+    return activate_version(conn, bot, version, value, confirm_danger=confirm_danger)
+
+
+def activate_version(conn, bot, version, value, *, confirm_danger=False):
     profile_instructions.published(bot, version)
     changed = conn.execute(
         """UPDATE bots SET current_profile_version_id=%s,display_name=%s,description=%s,updated_at=now(),
@@ -659,7 +660,7 @@ def append_version(
         bot["id"],
         payload={
             "profile_version_id": version["id"],
-            "restored_from_id": restored,
+            "restored_from_id": version["restored_from_id"],
             **({"confirm_danger_full_access": True} if confirm_danger else {}),
         },
     )

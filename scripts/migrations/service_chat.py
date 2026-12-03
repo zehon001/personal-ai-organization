@@ -3,10 +3,11 @@
 from psycopg.types.json import Jsonb
 
 from apps.api import core, db
-from apps.api.bot_studio import append_version
+from apps.api.bot_studio import activate_version
 from apps.api.profile_schema import SERVICE_BOTS, with_dsh_model
 
 from .profile_cards import from_v1
+from .profile_instructions import historical_markdown
 
 
 def upgrade_service_seed(conn, slug, reason):
@@ -26,12 +27,33 @@ def upgrade_service_seed(conn, slug, reason):
     profile = from_v1(bot, old["profile"])
     profile.runtime.response_mode = "hybrid"
     profile = with_dsh_model(profile)
-    new = append_version(conn, bot, profile, reason, legacy=old["profile"])
+    # These migrations predate card-based context section names. Preserve their stored
+    # bytes and let 100 project the row, just as it does on an existing installation.
+    raw = profile.model_dump(mode="json")
+    raw["context"]["context_sections"] = [
+        "role",
+        "persona",
+        "recent_messages",
+        "current_user_message",
+    ]
+    new = conn.execute(
+        """INSERT INTO bot_profile_versions(bot_id,version_number,profile_schema_version,profile,
+                   legacy_profile,change_reason,created_by)
+           SELECT %s,COALESCE(max(version_number),0)+1,2,%s,%s,%s,%s
+           FROM bot_profile_versions WHERE bot_id=%s RETURNING *""",
+        (bot["id"], Jsonb(raw), Jsonb(old["profile"]), reason, db.OWNER, bot["id"]),
+    ).fetchone()
+    activate_version(
+        conn,
+        bot,
+        {**new, "archived_instructions": historical_markdown(profile)},
+        profile,
+    )
     conn.execute(
         """UPDATE profile_drafts SET base_published_version_id=%s,profile=%s,
                   revision=revision+1,updated_at=now()
            WHERE bot_id=%s AND NOT dirty AND base_published_version_id=%s""",
-        (new["id"], Jsonb(profile.model_dump(mode="json")), bot["id"], old["id"]),
+        (new["id"], Jsonb(raw), bot["id"], old["id"]),
     )
     return bot, old, new
 

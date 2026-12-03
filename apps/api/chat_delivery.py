@@ -167,15 +167,21 @@ def start_thread(conn, chat, msg):
     if bot["lifecycle"] in ("retired", "archived"):
         raise HTTPException(409, "该会话已只读")
     latest = bot_studio.current(conn, bot)
-    if not latest or not profile_allowed(profile_for(latest), chat["project_id"]):
+    policy = profile_for(latest) if latest else None
+    if not policy or not profile_allowed(policy, chat["project_id"]):
         raise HTTPException(403, "项目或聊天动作已被 Bot Profile 禁止")
-    pinned = bot_studio.lookup_version(conn, bot, chat["profile_version_id"])
-    if profile_for(pinned).runtime.session_policy == "per_thread":
-        pinned = latest
+    pinned_id = chat["profile_version_id"]
+    parent = (
+        policy
+        if pinned_id == latest["id"]
+        else profile_for(bot_studio.lookup_version(conn, bot, pinned_id))
+    )
+    if parent.runtime.session_policy == "per_thread":
+        pinned_id = latest["id"]
     created = conn.execute(
         """INSERT INTO chat_threads(conversation_id,root_message_id,profile_version_id)
            VALUES(%s,%s,%s) ON CONFLICT(conversation_id,root_message_id) DO NOTHING RETURNING *""",
-        (chat["id"], msg["id"], pinned["id"]),
+        (chat["id"], msg["id"], pinned_id),
     ).fetchone()
     if created:
         db.emit(

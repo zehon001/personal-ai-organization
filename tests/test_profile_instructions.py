@@ -21,7 +21,7 @@ from apps.api import (
     worker,
 )
 from apps.api.agent_adapter import desktop
-from apps.api.profile_schema import profile_for
+from apps.api.profile_schema import TextSection, profile_for
 from apps.extensions import text_runtime
 from scripts.migrations.profile_cards import from_v2
 from tests.fixtures.desktop_workspaces import temporary_registrations
@@ -446,6 +446,13 @@ def test_migration_preserves_published_instruction_bytes_and_receipt(pre_cards_c
         ).fetchone()
         profile = profile_cards.from_v1(bot, seed["profile"])
         marker = "去重验收专用正文"
+        shared = "同时写进角色卡和规范小节的正文"
+        profile.role_card.active_card.sections.append(
+            TextSection(id="card-overlap", title="工作约定", text=shared)
+        )
+        profile.behavior_norms.sections.append(
+            TextSection(id="norm-overlap", title="共同要求", text=shared)
+        )
         profile.behavior_norms.lead = marker
         profile.context.system_instruction = marker
         profile.advanced.custom_prompt_appendix = marker
@@ -495,4 +502,13 @@ def test_migration_preserves_published_instruction_bytes_and_receipt(pre_cards_c
         )
         assert chat_prompt.agents_markdown(profile).count(marker) == 1
         assert chat_prompt.system_message(profile)["content"].count(marker) == 1
+        for rendered in (
+            chat_prompt.agents_markdown(profile),
+            chat_prompt.system_message(profile)["content"],
+        ):
+            assert rendered.count(shared) == 1
+            assert "#### 工作约定" in rendered
+            assert rendered.index("## 行为规范") < rendered.index(
+                "### 共同要求\n" + shared
+            )
         assert marker not in str(chat_prompt.dsh_prompt(profile, "消息"))

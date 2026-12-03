@@ -953,7 +953,7 @@ test("真实本地 API：从加号新建 Bot，聊天中弹窗发布并保留输
   request,
 }) => {
   test.skip(
-    process.env.PAO_E2E_LOCAL !== "1",
+    process.env.PAO_E2E_LOCAL !== "1" && process.env.PAO_STABILITY_LOCAL !== "1",
     "使用隔离 PostgreSQL 和本地 API 验收",
   );
   test.setTimeout(60000);
@@ -964,10 +964,9 @@ test("真实本地 API：从加号新建 Bot，聊天中弹窗发布并保留输
     .click();
   await page.getByRole("link", { name: "新建 Bot", exact: true }).click();
   const name = "聊天布局验收 Bot";
+  const slug = "chat-layout-" + Date.now().toString(36);
   await page.getByLabel("显示名称").fill(name);
-  await page
-    .getByLabel("稳定标识")
-    .fill("chat-layout-" + Date.now().toString(36));
+  await page.getByLabel("稳定标识").fill(slug);
   await page.getByRole("button", { name: "下一步", exact: true }).click();
   await page
     .getByRole("textbox", { name: "开场", exact: true })
@@ -991,11 +990,15 @@ test("真实本地 API：从加号新建 Bot，聊天中弹窗发布并保留输
   await expect(modal.locator(".studio-feedback")).toHaveText("已发布 v2");
   await expect(page).toHaveURL(url);
   await page.screenshot({ path: screenshots + "/live-bot-editor.png" });
-  const refreshed = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/api/v1/bots") &&
-      response.request().method() === "GET",
-  );
+  const refreshed = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.ok() &&
+      response.request().method() === "GET" &&
+      url.pathname === "/api/v1/bots" &&
+      url.searchParams.get("include_archived") === "true"
+    );
+  });
   await modal.getByRole("button", { name: "关闭 Bot 编辑" }).click();
   await refreshed;
   await expect(modal).not.toBeVisible();
@@ -1004,11 +1007,25 @@ test("真实本地 API：从加号新建 Bot，聊天中弹窗发布并保留输
   const registry = (await (
     await request.get("/api/v1/bots")
   ).json()) as LocalBot[];
-  const record = registry.find((item) => item.display_name === name)!;
+  const record = registry.find((item) => item.slug === slug)!;
+  expect(record.display_name).toBe(name);
   const published = (await (
     await request.get("/api/v1/bots/" + record.id + "/profile")
   ).json()) as Version;
   expect(published.version_number).toBe(2);
+  const chats = (await (
+    await request.get("/api/v1/conversations")
+  ).json()) as Conv[];
+  const pinned = chats.find((chat) => chat.id === url.split("/").pop())!;
+  expect(pinned.bot_id).toBe(record.id);
+  expect(pinned.profile_version_id).not.toBe(published.id);
+  const original = await request.get(
+    "/api/v1/bots/" +
+      record.id +
+      "/profile?version_id=" +
+      pinned.profile_version_id,
+  );
+  expect((await original.json()).version_number).toBe(1);
   await page.screenshot({ path: screenshots + "/live-chat.png" });
 });
 
