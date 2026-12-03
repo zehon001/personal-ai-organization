@@ -8,7 +8,7 @@ from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
@@ -957,13 +957,7 @@ def profile_diff(
     right: Annotated[UUID, Query(alias="to")],
 ):
     bot = core.row(conn, "bots", bot_id)
-    a = studio.profile_for(studio.lookup_version(conn, bot, left))
-    b = studio.profile_for(studio.lookup_version(conn, bot, right))
-    derived = {"role_card": {"identity": {"description", "tags"}}}
-    return studio.diff(
-        a.model_dump(mode="json", exclude=derived),
-        b.model_dump(mode="json", exclude=derived),
-    )
+    return studio.version_diff(conn, bot, left, right)
 
 
 @router.post("/bots/{bot_id}/lifecycle", response_model=m.Bot)
@@ -992,23 +986,7 @@ def lifecycle(
 
 @router.get("/conversations", response_model=list[m.Conversation])
 def conversations(conn: Conn):
-    return conn.execute(
-        """SELECT c.*, CASE WHEN latest.activity_at IS NULL THEN NULL ELSE COALESCE(NULLIF(left(latest.content->>'text',120),''),latest.attachment_name,'图片消息') END AS latest_message,
-                  GREATEST(c.created_at,latest.activity_at) AS last_activity_at
-           FROM conversations c
-           LEFT JOIN LATERAL (
-               SELECT m.content,GREATEST(m.created_at,i.completed_at) activity_at,
-                   (SELECT a.name FROM message_attachments a WHERE a.message_id=m.id ORDER BY a.scanned_at,a.id LIMIT 1) attachment_name
-               FROM messages m LEFT JOIN chat_invocations i ON i.reply_message_id=m.id
-               WHERE m.conversation_id=c.id AND m.thread_id IS NULL AND m.delivery_status NOT IN ('queued','running')
-               ORDER BY GREATEST(m.created_at,i.completed_at) DESC,m.sequence DESC LIMIT 1
-           ) latest ON true
-           WHERE c.owner_id=%s AND (c.project_id IS NULL OR EXISTS (
-               SELECT 1 FROM current_owner_projects p JOIN current_bot_memberships m USING(project_id)
-               WHERE p.owner_id=c.owner_id AND m.bot_id=c.bot_id AND p.project_id=c.project_id
-           )) ORDER BY last_activity_at DESC,c.id""",
-        (db.OWNER,),
-    ).fetchall()
+    return chat_delivery.conversations(conn)
 
 
 @router.post("/conversations", status_code=201, response_model=m.Conversation)
@@ -1018,31 +996,12 @@ def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
     if key is None:
         raise HTTPException(422, "创建 DSH 会话需要 Idempotency-Key")
 
-    def create():
-        bot = core.active_bot(conn, body.bot_id, body.project_id)
-        version = studio.current(conn, bot)
-        if not version:
-            raise HTTPException(409, "Bot 尚未发布 Profile")
-        profile = studio.profile_for(version)
-        if not chat_delivery.profile_allowed(profile, body.project_id):
-            raise HTTPException(403, "此会话未获 Bot Profile 授权")
-        ident = uuid5(db.OWNER, f"dsh-chat:{key}:{body.bot_id}:{body.project_id}")
-        return core.new_conversation(
-            conn,
-            bot,
-            version,
-            profile,
-            ident=ident,
-            title=body.title,
-            project=body.project_id,
-        )
-
     return db.once(
         conn,
         key,
         "conversations",
         body.model_dump(exclude_none=True, exclude={"scope"}),
-        create,
+        lambda: chat_delivery.create_conversation(conn, body, key),
     )
 
 
@@ -1059,7 +1018,8 @@ def conversation_agent_session(chat_id: UUID, conn: Conn):
     "/conversations/{chat_id}/agent-session", response_model=agent_sessions.SessionView
 )
 def provision_chat_session(chat_id: UUID, conn: Conn):
-    return change_chat_session(conn, chat_id, reset=False)
+    chat = core.conversation(conn, chat_id, lock=True)
+    return chat_delivery.change_chat_session(conn, chat, reset=False)
 
 
 @router.post(
@@ -1067,56 +1027,16 @@ def provision_chat_session(chat_id: UUID, conn: Conn):
     response_model=agent_sessions.SessionView,
 )
 def reset_chat_session(chat_id: UUID, conn: Conn, key: RequiredKey):
-    core.conversation(conn, chat_id)
+    chat = core.conversation(conn, chat_id, lock=True)
     return db.once(
         conn,
         key,
         f"reset-agent/{chat_id}",
         {},
         lambda: agent_sessions.SessionView.model_validate(
-            change_chat_session(conn, chat_id, reset=True)
+            chat_delivery.change_chat_session(conn, chat, reset=True)
         ),
     )
-
-
-def change_chat_session(conn, chat_id, *, reset):
-    chat = core.conversation(conn, chat_id, lock=True)
-    chat_delivery.require_open(chat)
-    bot = core.active_bot(conn, chat["bot_id"], chat["project_id"])
-    version = studio.lookup_version(conn, bot, chat["profile_version_id"])
-    published = studio.current(conn, bot)
-    if not all(
-        chat_delivery.profile_allowed(studio.profile_for(v), chat["project_id"])
-        for v in (version, published)
-    ):
-        raise HTTPException(403, "聊天授权已变更")
-    selected = published if reset else version
-    try:
-        row = agent_sessions.chat_anchor(
-            conn, chat, bot, selected, studio.profile_for(selected), reset=reset
-        )
-    except dsh_agent.DSHErr:
-        previous = agent_sessions.latest_external(conn, chat_id, bot["id"])
-        if reset or previous is None:
-            raise
-        return previous
-    if selected["id"] != version["id"]:
-        conn.execute(
-            "UPDATE conversations SET profile_version_id=%s WHERE id=%s",
-            (selected["id"], chat_id),
-        )
-        db.emit(
-            conn,
-            "conversation.profile.upgraded",
-            "conversation",
-            chat_id,
-            project=chat["project_id"],
-            payload={
-                "previous_profile_version_id": version["id"],
-                "profile_version_id": selected["id"],
-            },
-        )
-    return row
 
 
 @router.get("/conversations/{chat_id}/messages", response_model=list[m.Message])
@@ -1218,12 +1138,12 @@ def open_thread(message_id: UUID, conn: Conn):
     return chat_delivery.start_thread(conn, chat, msg)
 
 
-def thread_chat(conn, thread_id, conversation_id=None):
+def thread_chat(conn, thread_id, conversation_id=None, *, lock=False):
     if conversation_id is None:
         topic = core.row(conn, "chat_threads", thread_id)
-        chat = core.conversation(conn, topic["conversation_id"])
+        chat = core.conversation(conn, topic["conversation_id"], lock=lock)
     else:
-        chat = core.conversation(conn, conversation_id)
+        chat = core.conversation(conn, conversation_id, lock=lock)
         topic = chat_delivery.thread(conn, chat, thread_id)
     return chat, topic
 
@@ -1271,48 +1191,17 @@ def read_thread(
 def reset_thread_session(
     thread_id: UUID, body: m.ThreadReset, conn: Conn, key: RequiredKey
 ):
-    chat, _topic = thread_chat(conn, thread_id)
-    chat = core.conversation(conn, chat["id"], lock=True)
+    chat, _topic = thread_chat(conn, thread_id, lock=True)
     chat_delivery.require_open(chat)
 
-    def reset():
-        bot = core.active_bot(conn, body.bot_id, chat["project_id"])
-        previous = agent_sessions.current(
-            conn, chat["id"], bot["id"], f"thread:{thread_id}"
-        )
-        if not previous or previous["id"] != body.session_id:
-            raise HTTPException(409, "分支 Session 已变化，请重新读取后选择目标")
-        version = studio.current(conn, bot)
-        pinned = studio.lookup_version(conn, bot, previous["profile_version_id"])
-        if not all(
-            chat_delivery.profile_allowed(studio.profile_for(v), chat["project_id"])
-            for v in (version, pinned)
-        ):
-            raise HTTPException(403, "分支 Bot 的聊天授权已变化")
-        row = agent_sessions.chat_anchor(
-            conn,
-            chat,
-            bot,
-            version,
-            studio.profile_for(version),
-            reset=True,
-            key=f"thread:{thread_id}",
-        )
-        if bot["id"] == chat["bot_id"]:
-            conn.execute(
-                "UPDATE chat_threads SET profile_version_id=%s WHERE id=%s",
-                (version["id"], thread_id),
-            )
-        else:
-            conn.execute(
-                """INSERT INTO chat_recipient_sessions(conversation_id,bot_id,session_id,profile_version_id)
-                VALUES(%s,%s,%s,%s) ON CONFLICT(conversation_id,bot_id,session_id)
-                DO UPDATE SET profile_version_id=excluded.profile_version_id""",
-                (chat["id"], bot["id"], thread_id, version["id"]),
-            )
-        return agent_sessions.SessionView.model_validate(row)
-
-    return db.once(conn, key, f"reset-thread/{thread_id}", body, reset, required=True)
+    return db.once(
+        conn,
+        key,
+        f"reset-thread/{thread_id}",
+        body,
+        lambda: chat_delivery.reset_thread_session(conn, chat, thread_id, body),
+        required=True,
+    )
 
 
 @router.get(

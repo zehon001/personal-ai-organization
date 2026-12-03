@@ -733,6 +733,16 @@ def confirm_publication(conn, bot, body, restore_id=None):
     )
 
 
+def version_diff(conn, bot, left, right):
+    a = profile_for(lookup_version(conn, bot, left))
+    b = profile_for(lookup_version(conn, bot, right))
+    derived = {"role_card": {"identity": {"description", "tags"}}}
+    return diff(
+        a.model_dump(mode="json", exclude=derived),
+        b.model_dump(mode="json", exclude=derived),
+    )
+
+
 def diff(before, after, path=""):
     if before == after:
         return []

@@ -1,5 +1,7 @@
 # 需求追踪
 
+**Foundation Cleanup 1.0 · C4** REQ-03/04/05/13/14 · 会话授权、重置与 Diff 已回到服务层，同版本重复读取已清理。16 项定向测试和 192 个契约子检查通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **Foundation Cleanup 1.0 · C3** REQ-03/04/05/13/14 · 根解析、旧目录与代次目标统一；Chat/Task 共用安全分配。25 项 Workspace、Artifact、权限及恢复用例通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **Foundation Cleanup 1.0 · C2** REQ-03/04/05/13/14 · 正式 Chat 保留 API 路径，演示变为只读。14 项后端和 8 项 Chrome 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)

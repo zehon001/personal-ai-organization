@@ -1,5 +1,7 @@
 # 实施决策
 
+**Foundation Cleanup 1.0 · C4** 路由保留幂等和授权入口。Worker 复用当前/固定 Profile 读取；不同版本须分别核验。原生对账后重新查询开放 Session 有独立职责。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **Foundation Cleanup 1.0 · C3** Binding 与物理根定位归 workspace_domain。Task 规划只传递同一事务中已固定的版本和 Binding，执行目录统一由 Workspace 服务验证与分配。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **Foundation Cleanup 1.0 · C2** DEMO 只读历史演示记录。主线最近活动只取主线消息，Thread 活动由根消息摘要承载，两处均使用持久化数据。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)

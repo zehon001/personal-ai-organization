@@ -961,7 +961,11 @@ def chat_anchor(conn, chat, bot, version, profile, *, reset=False, key="main"):
             close(conn, session(conn, previous["id"], lock=True))
     elif key == "main" and chat["agent_state"] is None and not reset:
         raise HTTPException(409, "历史会话保留在原工作区，请显式重置 Agent 上下文")
-    published = bot_studio.profile_for(bot_studio.current(conn, bot))
+    published = (
+        profile
+        if version["id"] == bot["current_profile_version_id"]
+        else bot_studio.profile_for(bot_studio.current(conn, bot))
+    )
     config = dsh_agent.session_configuration(
         desktop.health_check(),
         profile.model.model_copy(

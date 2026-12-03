@@ -44,3 +44,10 @@ V2 只读规格中的旧 Profile 传输形态和当前 Blueprint 卡片发布契
 |Artifact 与迁移|workspace_artifacts 继续通过已有 stage/commit、来源及版本机制提升产物。没有 Agent Session 的固定服务任务仍需准备输出目录。workspace_migration 负责清单、复制、封存和回滚，目标及历史根都取自同一 resolver。|
 
 25 项后端定向测试通过，覆盖 Resolver、Workspace 安全、跨 Session/代次拒绝、Task/Chat 恢复、Artifact、备份恢复、回滚后的历史回执和三种 DSH 原生权限。Task 恢复用例额外断言每次领取只分配一次目录。
+
+## C4 · 后端职责
+
+- HTTP 路由只处理输入、当前资源授权、幂等和输出。会话列表、创建、主 Session 及 Thread 重置由 chat_delivery 编排；固定版本和当前版本都须允许该项目。Profile Diff 对派生简介/标签的排除归 bot_studio。
+- 当前版本就是固定版本时，接收者解析、Session 创建和 Worker 授权复用已经读取的配置。版本不同时仍分别核验，暂停中轮次只按自身固定中断策略完成。Thread 重置一次读取并锁定 Conversation，保留原 Session/Bot 身份核验和命令回执。
+- 删除 Workspace 偏好保存中不可能生效的 directory 比较。chat_registry 仍负责模型/Provider/Runtime 选择；旧 Provider 创建返回 410，历史已排队模型任务仍依赖按固定连接读取客户端。Thread 列表在原生对账前后分别读取，会话可能在对账中关闭，保留此处刷新。
+- 隔离库、受控原生接口和契约定向集合 16 项、192 个 OpenAPI 子检查通过，覆盖组织和项目聊天、发布后固定版本、主/分支重置、撤权、权限同步、独立提及与历史回执。

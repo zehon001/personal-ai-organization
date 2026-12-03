@@ -225,10 +225,11 @@ def authorized(c, job, *, stopping=False):
     )
     if bot["lifecycle"] != "active" and not (bot["lifecycle"] == "paused" and finish):
         raise HTTPException(403, "成员已暂停或退役")
-    current = bot_studio.current(c, bot)
-    if not current or not chat_delivery.profile_allowed(
-        profile_for(current), job["project_id"]
-    ):
+    current_id = bot["current_profile_version_id"]
+    policy = profile
+    if current_id and current_id != job["profile_version_id"]:
+        policy = profile_for(bot_studio.current(c, bot))
+    if not current_id or not chat_delivery.profile_allowed(policy, job["project_id"]):
         raise HTTPException(403, "聊天许可已变化")
     return profile
 

@@ -147,8 +147,7 @@ def save(conn, bot, patch):
         changes["session_title"] = changes["session_title"].strip()
     settings = {**old, **changes}
     invalidates_session = any(
-        old[key] != settings[key]
-        for key in ("directory", "reuse_session", "archive_after_run")
+        old[key] != settings[key] for key in ("reuse_session", "archive_after_run")
     )
     conn.execute(
         """INSERT INTO bot_workspaces(bot_id,directory,session_title,reuse_session,archive_after_run,generation)
