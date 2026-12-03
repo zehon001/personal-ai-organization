@@ -1,5 +1,7 @@
 # 实施决策
 
+**Foundation Cleanup 1.0 · C5** 主线与 Thread 共享消息行、分页与 Composer；成员展示和 Profile 模型选择跨页复用，保留独立的文件回执、Artifact 和迁移界面。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **Foundation Cleanup 1.0 · C4** 路由保留幂等和授权入口。Worker 复用当前/固定 Profile 读取；不同版本须分别核验。原生对账后重新查询开放 Session 有独立职责。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **Foundation Cleanup 1.0 · C3** Binding 与物理根定位归 workspace_domain。Task 规划只传递同一事务中已固定的版本和 Binding，执行目录统一由 Workspace 服务验证与分配。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)

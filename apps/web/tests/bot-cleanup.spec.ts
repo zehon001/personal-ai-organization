@@ -37,7 +37,7 @@ test("归档成员移出日常入口，旧会话与成员详情仍可读取", as
         json: {
           id: "current-v1",
           version_number: 1,
-          profile: { identity: { display_name: "保留的身份" } },
+          profile: { role_card: { identity: { display_name: "保留的身份" } } },
         },
       });
     if (path.endsWith("/messages"))

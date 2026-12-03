@@ -1,3 +1,4 @@
+import { DSH_DEFAULT_MODEL, DSH_DEFAULT_PERMISSION } from "./core-client";
 import type { Value, Values } from "./studio-fields";
 
 export type Version = {
@@ -20,6 +21,13 @@ export const lifeNames: Record<string, string> = {
 };
 export const asValues = (value: Value | undefined) => (value ?? {}) as Values;
 export const asList = (value: Value | undefined) => (value ?? []) as Value[];
+export function profileModelSelection(profile?: Values) {
+  const model = asValues(profile?.model);
+  return {
+    modelRef: String(model.model_profile_id ?? DSH_DEFAULT_MODEL),
+    permissionMode: String(model.dsh_permission ?? DSH_DEFAULT_PERMISSION),
+  };
+}
 export const profileRoleCard = (profile?: Values) =>
   asValues(profile?.role_card);
 export const profileIdentity = (profile?: Values) =>
@@ -36,7 +44,7 @@ export const profileRoleSections = (profile?: Values) =>
   asList(profileActiveRole(profile).sections).map(asValues);
 
 export const profileRoleDescription = (profile?: Values, fallback = "") =>
-  String(profileActiveRole(profile).lead ?? fallback);
+  String(profile ? (profileActiveRole(profile).lead ?? "") : fallback);
 
 export const profileRoleTags = (profile?: Values) =>
   asList(profileActiveRole(profile).tags).map(String);
