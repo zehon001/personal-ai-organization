@@ -33,3 +33,14 @@ V2 只读规格中的旧 Profile 传输形态和当前 Blueprint 卡片发布契
 本地模式的 `#/chat`、成员入口和 Thread 深链均进入 LocalChat。Conversation、Message、Thread 和 Invocation 来自 PostgreSQL；useMessages 处理 SSE/分页，ChatComposer 管理草稿及不可变发送回执，AgentPanels 读取 Session 和上下文分界。DEMO 的 DemoChatHistory 只读既有浏览器记录或示例，保留上下文及任务链接。固定回复、模拟发送状态和 localStorage 写入均已移除。
 
 定向测试暴露基线查询丢失 `thread_id IS NULL`，分支回复会改写主线最近摘要。恢复原主线范围，保留实际发送/完成时间排序；分支仍在自己的根消息和摘要中更新。原有 Thread 和最近活动断言同时通过。后端 14 项覆盖图文、提及、并发建分支、引用/重试、附件事务与分页。受控 Chrome 8 项覆盖 DEMO 只读刷新、正式入口、多文件、草稿恢复、停止、Thread 及上翻分页。[分支入口实拍](chat-thread.png)
+
+## C3 · Workspace 与 Agent Session
+
+|职责|唯一入口与保留的约束|
+|---|---|
+|Binding、根与代次|workspace_domain 负责查找/确保 Binding、事务锁、当前根、默认根、旧 Studio 目录及已登记迁移目标。Studio 展示、迁移 apply/rollback/verify、备份和历史盘点共用解析。85 号偏好锁和 86 号 Binding 锁保护不同对象。|
+|目录与文件|managed_workspaces 对账布局、配额和不可变资料，用同一分配函数创建 Chat/Thread epoch、Task Run 和沙盒目录。Workspace 文件仍通过 workspace_files 的描述符、权限、标记和完整性检查，workspace_gateway 校验 Owner/项目、Session 与代次。|
+|Session 与运行器|agent_sessions 分配并持久化固定的版本、cwd、权限、上下文和租约；agent_adapter/dsh_agent 继续核验原生映射并执行、停止、恢复。Task 规划和登记在同一事务共享已锁定的 Binding 与 Profile，目录只分配一次；R0 Task 保留只读快照。|
+|Artifact 与迁移|workspace_artifacts 继续通过已有 stage/commit、来源及版本机制提升产物。没有 Agent Session 的固定服务任务仍需准备输出目录。workspace_migration 负责清单、复制、封存和回滚，目标及历史根都取自同一 resolver。|
+
+25 项后端定向测试通过，覆盖 Resolver、Workspace 安全、跨 Session/代次拒绝、Task/Chat 恢复、Artifact、备份恢复、回滚后的历史回执和三种 DSH 原生权限。Task 恢复用例额外断言每次领取只分配一次目录。

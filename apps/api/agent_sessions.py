@@ -15,6 +15,7 @@ from apps.extensions.assets import pins, read_memories
 
 from . import bot_studio, core, db, dsh_agent, profile_instructions
 from . import managed_workspaces as work
+from . import workspace_domain as domain
 from .agent_adapter import desktop
 
 MAX_BOT_RUNNING = 4
@@ -232,13 +233,14 @@ def allocate(
     context=None,
     context_id=None,
     runtime_binding_id=None,
+    workspace_binding=None,
     archive=False,
     context_start_sequence=None,
 ):
     kind, parent = ("chat", chat_id) if chat_id else ("task", run_id)
     if bool(chat_id) == bool(run_id):
         raise ValueError("Session requires one primary binding")
-    work.lock(conn, bot["id"])
+    domain.lock(conn, bot["id"])
     if bot["lifecycle"] != "active":
         raise HTTPException(409, "成员未启用")
     prior = current(conn, chat_id, bot["id"], key) if chat_id else None
@@ -256,7 +258,13 @@ def allocate(
         ).fetchone()["count"]
         ident = uuid5(chat_id, f"{bot['id']}:{key}:{epoch}")
     workspace, path = work.execution_directory(
-        conn, bot["id"], project, kind, parent, ident if chat_id else None
+        conn,
+        bot["id"],
+        project,
+        kind,
+        parent,
+        ident if chat_id else None,
+        binding=workspace_binding,
     )
     instructions = profile_instructions.write_file(
         path, profile_instructions.published(bot, version)
@@ -870,7 +878,7 @@ def runnable(conn, row, *, invocation=None):
         and row["project_id"] not in profile.permissions.project_allowlist
     ):
         raise HTTPException(403, "项目授权已变更")
-    binding = work.binding(conn, row["bot_id"])
+    binding = domain.resolve_binding(conn, row["bot_id"])
     if not binding or not (
         binding["status"] == "ready"
         or (finishing_paused and binding["status"] == "suspended")

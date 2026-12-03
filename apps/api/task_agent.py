@@ -1,5 +1,6 @@
 """Independent, tool-free DSH Task Runs with durable dispatch and result reconciliation."""
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -11,6 +12,7 @@ from apps.extensions import growth
 
 from . import agent_sessions as ledger
 from . import bot_studio, chat_prompt, core, db, dsh_agent, gates, managed_workspaces
+from . import workspace_domain as domain
 from .agent_adapter import desktop
 from .runtime import deliver_output
 
@@ -20,6 +22,13 @@ class Output(BaseModel):
     mime_type: Literal["text/markdown"] = "text/markdown"
     source: Literal["DSH Agent"] = "DSH Agent"
     content: str = Field(min_length=1, max_length=dsh_agent.MAX_OUTPUT_CHARACTERS)
+
+
+@dataclass(frozen=True)
+class TaskSessionPlan:
+    version: dict
+    config: dict
+    workspace: dict
 
 
 def plan(c, task, bot, envelope, run_id):
@@ -32,9 +41,8 @@ def plan(c, task, bot, envelope, run_id):
         # Native Task Runs currently accept only R0. Their read-only scope is independent of chat.
         profile.model.model_copy(update={"dsh_permission": dsh_agent.PERMISSION}),
     )
-    workspace, _ = managed_workspaces.execution_directory(
-        c, bot["id"], task["project_id"], "task", run_id
-    )
+    workspace = managed_workspaces.reconcile(c, bot["id"])
+    domain.writable(workspace)
     binding = ledger.bind(
         c,
         workspace,
@@ -44,7 +52,7 @@ def plan(c, task, bot, envelope, run_id):
     envelope.update(
         {
             "workspace_id": str(workspace["id"]),
-            "working_scope": f"sessions/task/{run_id}",
+            "working_scope": "/".join(managed_workspaces.session_parts("task", run_id)),
             "runtime_binding_version_id": str(binding),
             "model": config["selection"],
             "permission_snapshot": ledger.permission_snapshot(config["permission"]),
@@ -60,11 +68,14 @@ def plan(c, task, bot, envelope, run_id):
             },
         }
     )
-    return {**config, "timeout": 120, "vision": False, "runtime_adapter_id": "dsh"}
+    return TaskSessionPlan(
+        version,
+        {**config, "timeout": 120, "vision": False, "runtime_adapter_id": "dsh"},
+        workspace,
+    )
 
 
-def register(c, task, bot, envelope, run_id, config, attempt):
-    version = bot_studio.current(c, bot)
+def register(c, task, bot, envelope, run_id, plan: TaskSessionPlan, attempt):
     context = {
         key: envelope[key]
         for key in ("skill_version_ids", "knowledge_refs", "memory_refs")
@@ -73,8 +84,9 @@ def register(c, task, bot, envelope, run_id, config, attempt):
         c,
         bot=bot,
         project=task["project_id"],
-        version=version,
-        config=config,
+        version=plan.version,
+        config=plan.config,
+        workspace_binding=plan.workspace,
         run_id=run_id,
         title="任务 · " + task["title"],
         context=context,

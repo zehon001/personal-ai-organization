@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import sql
 
-from apps.api import bot_workspaces, db, profile_instructions
+from apps.api import db, profile_instructions, workspace_domain
 from apps.api.main import app
 from tests.fixtures.desktop_dsh import stub_desktop_dsh
 from tests.fixtures.desktop_workspaces import temporary_registrations
@@ -20,7 +20,9 @@ def desktop_dsh(monkeypatch):
 
 @pytest.fixture
 def client(monkeypatch, tmp_path, request):
-    monkeypatch.setattr(bot_workspaces, "ROOT", (tmp_path / "workspaces").resolve())
+    monkeypatch.setattr(
+        workspace_domain, "LEGACY_STUDIO_ROOT", (tmp_path / "workspaces").resolve()
+    )
     monkeypatch.setattr(profile_instructions, "ROOT", tmp_path.resolve())
     schema = "pao_pilot_" + uuid4().hex
     with psycopg.connect(db.dsn(), autocommit=True) as admin:
@@ -54,6 +56,8 @@ def pre_cards_client(monkeypatch, request):
     """Open an isolated revision-99 database so historical rows precede migration 100."""
     from scripts.migrations import (
         profile_cards,
+    )
+    from scripts.migrations import (
         profile_instructions as instruction_migration,
     )
 

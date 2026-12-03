@@ -10,6 +10,27 @@ from fastapi import HTTPException
 from . import db, dsh_agent
 from . import workspace_files as fs
 
+LEGACY_STUDIO_ROOT = dsh_agent.ROOT / "bot-workspaces"
+
+
+def lock(conn, bot_id):
+    conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,86))", (str(bot_id),)
+    )
+
+
+def require_binding(conn, bot_id):
+    lock(conn, bot_id)
+    conn.execute(
+        """INSERT INTO bot_workspace_bindings(bot_id,owner_id,root_key)
+                    SELECT id,%s,'bots/'||id FROM bots WHERE id=%s ON CONFLICT(bot_id) DO NOTHING""",
+        (db.OWNER, bot_id),
+    )
+    result = resolve_binding(conn, bot_id)
+    if not result:
+        raise HTTPException(404, "未找到成员工作区")
+    return result
+
 
 def resolve_binding(conn, bot_id):
     row = conn.execute(
@@ -25,13 +46,22 @@ def resolve_binding(conn, bot_id):
     return row
 
 
-def legacy_studio(conn, bot_id):
-    from . import bot_workspaces as studio
+def studio_preferences(conn, bot_id):
+    return conn.execute(
+        "SELECT * FROM bot_workspaces WHERE bot_id=%s", (bot_id,)
+    ).fetchone()
 
-    prefs = studio.stored(conn, bot_id)
-    active, default = studio.directories(bot_id, prefs)
+
+def legacy_studio(conn, bot_id):
+    prefs = studio_preferences(conn, bot_id) or {}
+    default = LEGACY_STUDIO_ROOT / str(bot_id)
+    active = (
+        Path(prefs["directory"]) / f".pao-bot-{bot_id}"
+        if prefs.get("directory")
+        else default
+    )
     paths = {"studio-active": str(active), "studio-default": str(default)}
-    if prefs["built_directory"]:
+    if prefs.get("built_directory"):
         paths["studio-built"] = prefs["built_directory"]
     return paths
 
@@ -57,6 +87,29 @@ def location(row):
     if row["absolute_path"] and path != Path(row["absolute_path"]):
         raise ValueError("工作区定位与登记不符")
     return path
+
+
+def default_location(row):
+    return location(
+        {
+            **row,
+            "configured_parent": None,
+            "absolute_path": None,
+            "storage_name": None,
+            "schema_version": 2,
+        }
+    )
+
+
+def migration_target(row, plan):
+    target = {
+        **row,
+        "configured_parent": plan["target_parent"],
+        "storage_name": plan["target_name"],
+        "absolute_path": None,
+        "schema_version": 2,
+    }
+    return {**target, "absolute_path": str(location(target))}
 
 
 def marker(row):
@@ -104,7 +157,8 @@ def bot_directory(row, *, create=False):
 def writable(row):
     if row["migration_state"] != "current":
         raise HTTPException(
-            409, "旧工作区待迁移。请在工作区概览生成迁移计划，核对文件后点击“应用迁移”。"
+            409,
+            "旧工作区待迁移。请在工作区概览生成迁移计划，核对文件后点击“应用迁移”。",
         )
     if row["status"] != "ready":
         raise HTTPException(409, "工作区未就绪")

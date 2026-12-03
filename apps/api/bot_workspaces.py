@@ -26,7 +26,6 @@ from . import (
     workspace_files as fs,
 )
 
-ROOT = dsh_agent.ROOT / "bot-workspaces"
 LOG = logging.getLogger(__name__)
 
 
@@ -55,7 +54,6 @@ class WorkspacePlan:
     path: str
     generation: int
     session_title: str
-    reuse_session: bool
     archive_after_run: bool
 
 
@@ -66,9 +64,7 @@ def lock(conn, bot_id):
 
 
 def stored(conn, bot_id):
-    return conn.execute(
-        "SELECT * FROM bot_workspaces WHERE bot_id=%s", (bot_id,)
-    ).fetchone() or {
+    return domain.studio_preferences(conn, bot_id) or {
         **WorkspaceSettings().model_dump(),
         "built_at": None,
         "built_directory": None,
@@ -85,15 +81,9 @@ def busy(conn, bot_id):
     ).fetchone()["busy"]
 
 
-def directories(bot_id, settings):
-    default = ROOT / str(bot_id)
-    parent = settings["directory"]
-    return (Path(parent) / f".pao-bot-{bot_id}" if parent else default), default
-
-
 def view(conn, bot_id):
     settings = stored(conn, bot_id)
-    row = managed_workspaces.require_binding(conn, bot_id)
+    row = domain.require_binding(conn, bot_id)
     active = domain.location(row)
     pending = conn.execute(
         """SELECT id FROM workspace_migrations
@@ -111,9 +101,7 @@ def view(conn, bot_id):
         pending_migration_id=pending["id"] if pending else None,
         binding=row,
         active_directory=str(active),
-        default_directory=str(
-            domain.configured_root() / "bots" / (str(bot_id) + "-" + str(row["id"]))
-        ),
+        default_directory=str(domain.default_location(row)),
         built_at=settings["built_at"],
         busy=busy(conn, bot_id),
     )
@@ -152,7 +140,7 @@ def save(conn, bot, patch):
     if changes.get("directory") is not None:
         changes["directory"] = str(parent_directory(changes["directory"]))
     if "directory" in changes:
-        row = managed_workspaces.require_binding(conn, bot_id)
+        row = domain.require_binding(conn, bot_id)
         if changes.pop("directory") != row["configured_parent"]:
             raise HTTPException(409, "更换父目录需要创建迁移计划")
     if "session_title" in changes:
@@ -201,7 +189,7 @@ def choose_directory():
     return DirectoryChoice(directory=str(parent_directory(result.stdout.rstrip("\n"))))
 
 
-def prepare(conn, bot_id, profile, project, *, sandbox=False):
+def prepare_sandbox(conn, bot_id, project):
     settings = stored(conn, bot_id)
     _, path = managed_workspaces.execution_directory(
         conn, bot_id, project, "sandbox", uuid4()
@@ -210,7 +198,6 @@ def prepare(conn, bot_id, profile, project, *, sandbox=False):
         path,
         settings["generation"],
         settings["session_title"],
-        settings["reuse_session"],
         settings["archive_after_run"],
     )
 
@@ -279,7 +266,7 @@ def record_run(bot_id, config, outcome):
         return
     try:
         with db.command() as conn:
-            managed_workspaces.lock(conn, bot_id)
+            domain.lock(conn, bot_id)
             row = domain.resolve_binding(conn, bot_id)
             if (
                 not row

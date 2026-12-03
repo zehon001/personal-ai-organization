@@ -3,10 +3,8 @@ from pathlib import Path
 import pytest
 
 from apps.api import (
-    bot_workspaces as studio,
-)
-from apps.api import (
     db,
+    workspace_domain,
 )
 from apps.api import (
     managed_workspaces as work,
@@ -29,7 +27,7 @@ def test_copy_conflict_retry_rollback_and_stale_source(client, tmp_path, monkeyp
     special = old / "identity" / "PERSON.md"
     special.write_text("组织资料")
     special.chmod(0o600)
-    legacy = studio.ROOT / bot
+    legacy = workspace_domain.LEGACY_STUDIO_ROOT / bot
     legacy.mkdir(parents=True, mode=0o700)
     original = legacy / "PERSON.md"
     original.write_text("旧资料")
@@ -97,7 +95,7 @@ def test_copy_conflict_retry_rollback_and_stale_source(client, tmp_path, monkeyp
 
 def test_studio_only_installation_keeps_original_and_can_roll_back(client):
     bot = client.get("/api/v1/bots").json()[0]["id"]
-    legacy = studio.ROOT / bot
+    legacy = workspace_domain.LEGACY_STUDIO_ROOT / bot
     legacy.mkdir(parents=True, mode=0o700)
     original = legacy / "PERSON.md"
     original.write_text("已有资料")

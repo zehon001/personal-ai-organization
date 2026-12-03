@@ -1,5 +1,7 @@
 # 实施决策
 
+**Foundation Cleanup 1.0 · C3** Binding 与物理根定位归 workspace_domain。Task 规划只传递同一事务中已固定的版本和 Binding，执行目录统一由 Workspace 服务验证与分配。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **Foundation Cleanup 1.0 · C2** DEMO 只读历史演示记录。主线最近活动只取主线消息，Thread 活动由根消息摘要承载，两处均使用持久化数据。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **Foundation Cleanup 1.0 · C1** 正式输入只接受卡片和共享规范。历史版本用原 ID 的只读投影，存在重复正文的旧指令按原文固化，Session 仍按固定 SHA 恢复。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)

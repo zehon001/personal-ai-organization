@@ -807,9 +807,7 @@ def enqueue_sandbox(conn, bot, body):
         }
     )
     if snapshot["runtime_adapter_id"] == dsh_agent.ADAPTER:
-        plan = bot_workspaces.prepare(
-            conn, bot["id"], value, body.project_id, sandbox=True
-        )
+        plan = bot_workspaces.prepare_sandbox(conn, bot["id"], body.project_id)
         snapshot = {
             **snapshot,
             "workspace_path": plan.path,

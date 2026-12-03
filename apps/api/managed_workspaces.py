@@ -13,8 +13,6 @@ from pydantic import BaseModel
 from . import db
 from . import workspace_domain as domain
 from . import workspace_files as fs
-from .workspace_domain import bot_directory
-from .workspace_domain import resolve_binding as binding
 from .workspace_files import directory, immutable_file
 
 LAYOUT = (
@@ -62,25 +60,6 @@ class FileEntry(BaseModel):
     bytes: int
 
 
-def lock(conn, bot_id):
-    conn.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended(%s,86))", (str(bot_id),)
-    )
-
-
-def require_binding(conn, bot_id):
-    lock(conn, bot_id)
-    conn.execute(
-        """INSERT INTO bot_workspace_bindings(bot_id,owner_id,root_key)
-                    SELECT id,%s,'bots/'||id FROM bots WHERE id=%s ON CONFLICT(bot_id) DO NOTHING""",
-        (db.OWNER, bot_id),
-    )
-    result = binding(conn, bot_id)
-    if not result:
-        raise HTTPException(404, "未找到成员工作区")
-    return result
-
-
 def entries(fd):
     for name in os.listdir(fd):
         info = os.stat(name, dir_fd=fd, follow_symlinks=False)
@@ -117,7 +96,7 @@ def profile_snapshot(conn, fd, bot):
 
 
 def reconcile(conn, bot_id, *, repair=False):
-    row = require_binding(conn, bot_id)
+    row = domain.require_binding(conn, bot_id)
     bot = conn.execute("SELECT * FROM bots WHERE id=%s", (bot_id,)).fetchone()
     if row["status"] == "archived" or bot["lifecycle"] in (
         "retired",
@@ -150,11 +129,11 @@ def reconcile(conn, bot_id, *, repair=False):
             "UPDATE bot_workspace_bindings SET schema_version=1,migration_state='required' WHERE id=%s",
             (row["id"],),
         )
-        return binding(conn, bot_id)
+        return domain.resolve_binding(conn, bot_id)
     create = row["absolute_path"] is None or repair
     path, used, failure = row["absolute_path"], row["used_bytes"], None
     try:
-        with bot_directory(row, create=create) as (fd, expected):
+        with domain.bot_directory(row, create=create) as (fd, expected):
             for part in LAYOUT:
                 with directory(fd, part.split("/"), create=create):
                     pass
@@ -188,17 +167,28 @@ def reconcile_due(conn):
         reconcile(conn, row["bot_id"])
 
 
-def execution_directory(conn, bot_id, project, kind, ident, epoch=None):
+def session_parts(kind, ident, epoch=None):
     if kind not in ("chat", "task", "sandbox"):
         raise HTTPException(422, "无效的执行目录类型")
+    parts = ("sessions", kind, str(UUID(str(ident))))
+    return (*parts, str(UUID(str(epoch)))) if epoch is not None else parts
+
+
+def execution_directory(
+    conn, bot_id, project, kind, ident, epoch=None, *, binding=None
+):
+    parts = session_parts(kind, ident, epoch)
     if project is not None or kind == "task":
         db.authorize_project(conn, project, bot_id)
-    row = reconcile(conn, bot_id)
+    # Task planning already reconciled and locked this binding in the same command.
+    row = binding if binding is not None else reconcile(conn, bot_id)
+    if str(row["bot_id"]) != str(bot_id) or row["owner_id"] != db.OWNER:
+        raise HTTPException(403, "执行目录不属于此成员")
     domain.writable(row)
-    parts = ("sessions", kind, str(UUID(str(ident))))
-    if epoch is not None:
-        parts += (str(UUID(str(epoch))),)
-    with bot_directory(row) as (fd, path), directory(fd, parts, create=True) as at:
+    with (
+        domain.bot_directory(row) as (fd, path),
+        directory(fd, parts, create=True) as at,
+    ):
         for child in ("input", "output", "tmp"):
             with directory(at, (child,), create=True):
                 pass
@@ -210,7 +200,7 @@ def execution_directory(conn, bot_id, project, kind, ident, epoch=None):
 
 
 def archive(conn, bot_id):
-    row = require_binding(conn, bot_id)
+    row = domain.require_binding(conn, bot_id)
     if row["status"] != "archived":
         if conn.execute(
             """SELECT EXISTS(SELECT 1 FROM tasks WHERE assignee_bot_id=%s AND
@@ -231,7 +221,7 @@ def archive(conn, bot_id):
             bot_id,
             payload={"workspace_id": row["id"]},
         )
-    return binding(conn, bot_id)
+    return domain.resolve_binding(conn, bot_id)
 
 
 class CleanupResult(BaseModel):
@@ -241,7 +231,7 @@ class CleanupResult(BaseModel):
 
 def cleanup(conn, bot_id, apply):
     """Only the tmp subtree is disposable. Session directories, artifacts and the binding remain durable."""
-    row = require_binding(conn, bot_id)
+    row = domain.require_binding(conn, bot_id)
     if row["migration_state"] != "current":
         raise HTTPException(409, "旧工作区按只读保留")
     if not conn.execute(
@@ -273,7 +263,7 @@ def cleanup(conn, bot_id, apply):
         return count
 
     try:
-        with bot_directory(row) as (fd, _), directory(fd, ("tmp",)) as temp:
+        with domain.bot_directory(row) as (fd, _), directory(fd, ("tmp",)) as temp:
             verify_tree(temp, row["quota_bytes"])
             count = remove(temp)
     except (OSError, ValueError):

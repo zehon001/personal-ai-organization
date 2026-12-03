@@ -160,7 +160,6 @@ def insert(conn, message_id, attachments):
 
 def _inputs(conn, job, session, *, staging):
     from . import agent_sessions, db, workspace_gateway
-    from . import managed_workspaces as work
     from . import workspace_domain as domain
 
     linked = conn.execute(
@@ -230,7 +229,7 @@ def _inputs(conn, job, session, *, staging):
         )
     else:
         # Revoking access must still allow removal of this Owner's exact private projection.
-        work.lock(conn, current["bot_id"])
+        domain.lock(conn, current["bot_id"])
         binding = domain.resolve_binding(conn, current["bot_id"])
         if (
             not binding

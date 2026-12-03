@@ -25,6 +25,10 @@ def test_task_worker_loss_and_no_duplicate_delivery(client, desktop_dsh, monkeyp
         for b in client.get("/api/v1/bots").json()
         if b["slug"] == "personal-assistant"
     )
+    from unittest.mock import patch
+
+    from apps.api import managed_workspaces
+
     for confirmed in (False, True):
         req = post(
             "requests", {"project_id": "dolphin", "title": "核验", "objective": "验证"}
@@ -39,7 +43,14 @@ def test_task_worker_loss_and_no_duplicate_delivery(client, desktop_dsh, monkeyp
                 "execution_mode": "dsh_agent",
             },
         ).json()
-        assert worker.claim_one()
+        with patch.object(
+            managed_workspaces,
+            "execution_directory",
+            wraps=managed_workspaces.execution_directory,
+        ) as allocate:
+            assert worker.claim_one()
+            allocate.assert_called_once()
+        assert allocate.call_args.args[3] == "task"
         _, _, row, item, _ = task_agent.acquire_job()
         with db.transaction() as c:
             agent_sessions.observe(c, item, "dispatching")
