@@ -96,7 +96,7 @@ const sectionGroups = [
   },
 ];
 const requiredCards = {
-  context: ["system_instruction", "context_sections"],
+  context: ["system_instruction"],
 } as Record<string, string[] | undefined>;
 const avatarImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const reasoningNames: Record<string, string> = {

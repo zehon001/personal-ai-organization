@@ -221,9 +221,9 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
   await editor.getByRole("button", { name: "新增角色卡", exact: true }).click();
   await expect(slug).toHaveValue(bot.slug);
   await expect(slug).toBeDisabled();
-  await editor
-    .getByRole("textbox", { name: "名字", exact: true })
-    .fill("季度复盘");
+  const cardName = editor.getByRole("textbox", { name: "名字", exact: true });
+  await expect(cardName).toBeFocused();
+  await cardName.fill("季度复盘");
   await lead.fill("汇总和核对季度交接事项。");
   await expect(editor.getByRole("button", { name: /发布核对/ })).toContainText(
     "正在用",

@@ -149,11 +149,12 @@ def from_v2(raw, original=None):
         )
     context = data.get("context", {})
     if "context_sections" in context:
-        rename = {"role": "role_card", "persona": "behavior_norms"}
         data["context"] = {
             **context,
             "context_sections": [
-                rename.get(section, section) for section in context["context_sections"]
+                section
+                for section in context["context_sections"]
+                if section not in ("role", "persona")
             ],
         }
     if "timeout_seconds" in data.get("model", {}):

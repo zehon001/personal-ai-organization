@@ -166,6 +166,7 @@ def test_markdown_versions_and_runtime_boundaries(client):
     assert "不能调用工具" in chat_prompt.prompt(split, "本机消息")[0]["content"]
     current = chat_prompt.dsh_prompt(split, "本轮消息")
     assert current == [{"role": "user", "content": "本轮消息"}]
+    split.context.context_sections.append("knowledge")
     dynamic = chat_prompt.dsh_prompt(
         split,
         "本轮消息",
@@ -489,11 +490,7 @@ def test_migration_preserves_published_instruction_bytes_and_receipt(pre_cards_c
 
         replay = db.once(conn, key, route, body, unexpected_dispatch)
         assert replay["id"] == response["id"]
-        assert replay["profile"]["context"]["context_sections"] == [
-            "role_card",
-            "behavior_norms",
-            "current_user_message",
-        ]
+        assert replay["profile"]["context"]["context_sections"] == []
         assert (
             conn.execute(
                 "SELECT response FROM command_receipts WHERE key=%s", (key,)

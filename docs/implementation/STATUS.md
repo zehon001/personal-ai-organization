@@ -1,6 +1,8 @@
 # 实施状态
 
-**Foundation Cleanup 1.0 · C6** 开发库迁移 101，68 份版本、24 份草稿和 15 张业务表指纹核对通过。真实本地 API 浏览器 2 项通过，C6 后端两组 25 项和 20 项通过。交付在独立本地分支。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+**Foundation Cleanup 1.0 · 必需上下文复核** 角色卡和行为规范固定加载。Studio 可将所有可选来源关闭并保存。后端定向 24 项、相关 Chrome 4 项通过。远端分支已回读确认，本次复核在同一分支本地提交。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)
+
+**Foundation Cleanup 1.0 · C6** 开发库迁移 101，68 份版本、24 份草稿和 15 张业务表指纹核对通过。真实本地 API 浏览器 2 项通过，C6 后端两组 25 项和 20 项通过。[阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **Foundation Cleanup 1.0 · C5** 正式 Chat 页面、主线及分支消息、成员菜单各有入口。13 项浏览器定向、TypeScript 与 ESLint 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 

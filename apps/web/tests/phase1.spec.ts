@@ -200,11 +200,9 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   await page.screenshot({ path: reports + "studio-runtime.png" });
   await section("上下文");
   await page.getByLabel("系统指令").fill("请用 {{language}} 提供简明信息。");
-  await page
-    .getByLabel("上下文分区顺序")
-    .fill(
-      "role\npersona\nproject_context\nrecent_messages\ncurrent_user_message",
-    );
+  const optionalContext = page.getByRole("group", { name: "可选上下文" });
+  await optionalContext.getByRole("checkbox", { name: "项目上下文" }).check();
+  await optionalContext.getByRole("checkbox", { name: "最近消息" }).check();
   await page.getByRole("checkbox", { name: "包含授权工具结果" }).check();
   await saveSection();
   await expect(page.getByText("已保存本分区")).toBeVisible();

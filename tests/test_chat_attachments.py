@@ -180,6 +180,7 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
     draft["profile"]["memory_policy"].update(
         {"enabled": True, "read_scope_refs": ["private_bot"]}
     )
+    draft["profile"]["context"]["context_sections"].append("memory")
     saved = command(
         client,
         base + "/draft",

@@ -7,7 +7,15 @@ from typing import Annotated, Literal
 from uuid import uuid5
 
 from jsonschema import Draft202012Validator
-from pydantic import ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SerializationInfo,
+    StringConstraints,
+    field_serializer,
+    model_validator,
+)
 
 from . import dsh_agent
 from . import models as m
@@ -35,16 +43,14 @@ Lines = Annotated[list[Line], Field(max_length=80)]
 Refs = Annotated[list[Ref], Field(max_length=80)]
 Clock = Annotated[str, StringConstraints(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
 ContextSection = Literal[
-    "role_card",
-    "behavior_norms",
     "project_context",
     "knowledge",
     "skills",
     "memory",
     "conversation_summary",
     "recent_messages",
-    "current_user_message",
 ]
+_LEGACY_REQUIRED_SECTIONS = ("role_card", "behavior_norms", "current_user_message")
 
 
 class Section(m.Input):
@@ -146,13 +152,9 @@ class Runtime(Section):
 class Context(Section):
     system_instruction: str = Field(default="", max_length=12000)
     context_sections: list[ContextSection] = Field(
-        default_factory=lambda: [
-            "role_card",
-            "behavior_norms",
-            "recent_messages",
-            "current_user_message",
-        ],
+        default_factory=lambda: ["recent_messages"],
         max_length=9,
+        description="可选上下文来源。角色卡、行为规范和当前用户消息始终加载。",
     )
     history_strategy: Literal["last_n", "token_budget", "summary_plus_recent"] = (
         "last_n"
@@ -162,6 +164,35 @@ class Context(Section):
     compression_enabled: bool = False
     include_tool_results: bool = False
     include_images: bool = False
+    _legacy_context_sections: list[str] | None = PrivateAttr(default=None)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def normalize_legacy_context_sections(cls, data, handler):
+        sections = data.get("context_sections") if isinstance(data, dict) else None
+        if not isinstance(sections, list) or len(sections) > 9:
+            return handler(data)
+        optional = [name for name in sections if name not in _LEGACY_REQUIRED_SECTIONS]
+        if optional == sections:
+            return handler(data)
+        context = handler({**data, "context_sections": optional})
+        context._legacy_context_sections = sections
+        return context
+
+    @field_serializer("context_sections")
+    def serialize_context_sections(self, sections, info: SerializationInfo):
+        if (info.context or {}).get("command_signature"):
+            # Keep retries compatible with command receipts written before normalization.
+            if self._legacy_context_sections is not None:
+                return self._legacy_context_sections
+            if "context_sections" not in self.model_fields_set:
+                return [
+                    "role_card",
+                    "behavior_norms",
+                    "recent_messages",
+                    "current_user_message",
+                ]
+        return sections
 
 
 class MemoryPolicy(Section):

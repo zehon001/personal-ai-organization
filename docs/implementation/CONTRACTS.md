@@ -132,6 +132,8 @@ DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-a
 
 Foundation Cleanup 1.0 统一了 Profile 写入与历史读取。创建使用 `POST /bots`，编辑使用 `GET/PUT /bots/{id}/profile/draft`、`POST /bots/{id}/profile/publish`。已发布内容、列表、差异与回滚使用 `/profile`、`/profile/versions`、`/profile/diff` 和 `POST /bots/{id}/profile/rollback/{version_id}`。路径前缀为 `/api/v1`。稳定 slug、头像、当前角色卡与共享规范均由同一 BotProfile 管理。草稿以修订号控制并发，回滚追加版本。迁移 100/101 保留旧版本 ID、原始 JSON、回执及必要的原始指令。[基础模块验收](../../reports/foundation-cleanup/acceptance.md)
 
+生效角色卡、共享行为规范和当前用户消息固定加载。`context_sections` 只记录可选来源，允许空列表。旧草稿、版本和回执在 API 读取时归一化。角色卡格式下的既有创建和草稿请求保留原幂等签名。[配置说明](../phase-1-bot-chat/spec/03_bot_profile_schema.md#7-context)
+
 简单文本消息仍可发送 `{text}`，消息支持 `content_json`、客户端消息 ID、引用与 Thread 指针，以及调用状态。图片走独立 multipart 和授权下载。路由和载荷以本目录 OpenAPI 快照为准，历史兼容与 ACL 见 [Phase 1 决策](../phase-1-bot-chat/DECISIONS.md)。
 
 Chat 控制台用 `scope=main` 读取主时间线，旧的组合查询保留。Thread 详情和 SSE 可绑定 `conversation_id`，按分支分页和续传。根消息提供 `thread_summary`，详情提供 `runtime_state` 及 Agent Session 状态。`thread_id` 与显式 `reply_to_message_id` 分别验证，重复创建通过现有根消息唯一约束返回同一个分支。[消息与 Thread 契约](../phase-1-bot-chat/spec/05_chat_messages_images_mentions_threads.md#4-引用回复thread-与独立会话)

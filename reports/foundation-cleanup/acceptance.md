@@ -95,7 +95,7 @@ TypeScript、受影响源文件的 ESLint 和 13 项受控 Chrome 测试通过�
 |C6|复验 Profile/历史升级/固定快照与核心调用，另复验 Chat、Workspace、恢复及契约|两组分别 25 项与 20 项通过，后者含 192 个契约子检查|
 |C6|Chrome → Vite → 真实本机 FastAPI → 隔离 PostgreSQL 与临时 Workspace。DSH 使用受控适配器|2 项通过。从聊天页创建 Bot、发布 v2 后读取原会话 v1。提交文件、模拟丢失 HTTP 回执、核验原操作、刷新并预览窄屏引用。|
 
-各阶段复用了部分场景，计数按运行批次记录。真实模型推理、全量 pytest、全量 Playwright 和生产构建均未运行。旧浏览器用例曾等待不带参数的成员目录。基线聊天页实际请求含归档身份的目录。用例现等待该精确请求和成功状态，继续断言关闭后草稿、URL 与已发布版本，并增加读取原会话 v1 的断言。卡片和共享规范出现同一正文时，定向用例还核验两个原小节标题均保留，正文在规范下只出现一次。去重单位是去除首尾空白后的完整正文，保留自由 Markdown 中的段落和顺序。
+C0–C6 复用了部分场景，计数按运行批次记录。真实模型推理、全量 pytest、全量 Playwright 和生产构建均未运行。旧浏览器用例曾等待不带参数的成员目录。基线聊天页实际请求含归档身份的目录。用例现等待该精确请求和成功状态，继续断言关闭后草稿、URL 与已发布版本，并增加读取原会话 v1 的断言。卡片和共享规范出现同一正文时，定向用例还核验两个原小节标题均保留，正文在规范下只出现一次。去重单位是去除首尾空白后的完整正文，保留自由 Markdown 中的段落和顺序。
 
 最终只读复核了开发库 27 个 Bot 的正式版本列表。68 个版本全部通过 BotProfile 校验，65 个 Conversation 及 10 个 Agent Session 的固定引用均可解析。迁移前后 15 张业务表的行数及全行指纹相同，含 286 条 Message、20 条 Thread、129 条 Chat Invocation、19 个 Artifact 和 644 条命令回执。另逐项核对了 24 份草稿。5 个已登记的 Workspace 均可通过现行 resolver 以只读方式打开。原始配置、消息正文、业务文件和指纹明细只留在开发机。SQL 历史仅新增 100、101。另从 main 基线和本分支分别初始化空库，逐项比对六个种子版本的原始 Profile、历史副本和两个已生成的 AGENTS.md，结果一致。
 
@@ -150,8 +150,16 @@ PAO_STABILITY_LOCAL=1 PAO_E2E_BASE_URL=http://127.0.0.1:18975 \
 
 以上接口均已存在。本里程碑的实现范围止于 Bot、Chat、Workspace 与 Agent Session 基础层。
 
-## 本地交付
+## 最终复核 · 必需上下文
 
-审计、Profile、Chat、Workspace/Session、后端、前端和最终兼容性复核的提交依次为 `f64dfbf`、`3636f25`、`2beb291`、`27067c7`、`d481fce`、`eb8ffe3`、`e7138fb`。交付保留在本地分支 `codex/bot-chat-foundation-cleanup`，main 指向 `708e074`。
+生效角色卡和行为规范固定加载，当前用户消息始终发送。`context_sections` 控制可选项目上下文、最近消息及 DSH 授权引用，支持空列表。Local Text 系统消息和 DSH 的 `AGENTS.md` 共用固定 Profile 指令。两项补充指令按变量展开后的完整正文去重，历史 DSH 指令文件按已固定的字节恢复。[Profile 配置说明](../../docs/phase-1-bot-chat/spec/03_bot_profile_schema.md#7-context)
+
+24 项 Context Builder、Profile Schema 和固定快照定向测试通过。覆盖默认及空列表、单独选择授权引用、可选历史、两项补充指令去重、旧分区标记归一化和草稿回执重放。开发库迁移号 101，68 份版本和 24 份草稿均通过只读校验。FastAPI、OpenAPI 快照和独立 JSON Schema 的分区定义一致。
+
+Chrome 通过 3 项受控角色卡页面用例及 1 项真实本地 FastAPI 和隔离 PostgreSQL 用例。操作覆盖键盘切换、分区保存、刷新、全关后校验和 390 px 窄屏。全量测试和真实 DSH 推理本轮未运行。[上下文页面截图](studio-required-context.png)
+
+## Git 交付
+
+审计、Profile、Chat、Workspace/Session、后端、前端和最终兼容性复核的提交依次为 `f64dfbf`、`3636f25`、`2beb291`、`27067c7`、`d481fce`、`eb8ffe3`、`e7138fb`。分支 `codex/bot-chat-foundation-cleanup` 已推送，2026-12-03 读回远端 `origin` 的提交为 `9b27e75`。本次必需上下文复核作为同一分支的本地提交交付。main 基线为 `708e074`。
 
 私有开发库已升级到 101，启动时应配套本分支的 API 和 Worker。复现 99 号契约可使用单独的旧版数据库。验收结束后已移除本轮的隔离测试库结构和临时 Workspace，关闭测试栈，并将私有数据库恢复到审计前的停机状态。

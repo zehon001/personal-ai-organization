@@ -117,16 +117,21 @@ export const sections = [
     id: "context",
     name: "上下文",
     english: "Context",
-    description: "控制模型能看到的对话内容、顺序和预算。",
+    description:
+      "生效角色卡和行为规范是必需上下文，随固定版本加载。当前消息每轮发送。",
     fields: [
       {
         ...f("system_instruction", "系统指令", "multiline"),
-        hint: "额外指令，支持 {{bot_name}}、{{project_id}} 和 {{language}}。",
+        hint: "补充角色卡和行为规范。支持 {{bot_name}}、{{project_id}} 和 {{language}}。",
       },
-      {
-        ...f("context_sections", "上下文分区顺序", "lines"),
-        hint: "role_card、behavior_norms、project_context、knowledge、skills、memory、conversation_summary、recent_messages、current_user_message。角色卡和行为规范始终随固定版本加载。",
-      },
+      f("context_sections", "可选上下文", "multi", [
+        ["project_context", "项目上下文"],
+        ["knowledge", "授权知识引用（DSH）"],
+        ["skills", "授权 Skill 引用（DSH）"],
+        ["memory", "授权记忆引用（DSH）"],
+        ["conversation_summary", "对话摘要偏好（尚未接入）"],
+        ["recent_messages", "最近消息"],
+      ]),
       f("history_strategy", "历史策略", "choice", [
         ["last_n", "最近消息"],
         ["token_budget", "按预算裁剪"],
@@ -293,7 +298,7 @@ export const sections = [
     fields: [
       {
         ...f("custom_prompt_appendix", "提示词附录", "multiline"),
-        hint: "在角色卡与行为规范之后追加的指令。",
+        hint: "在角色卡与行为规范之后补充指令。重复的完整正文只加载一次。",
       },
       f("debug_context_preview", "显示沙盒输入预览", "flag"),
       f("experimental_flags", "实验标记 · 保存偏好", "lines"),

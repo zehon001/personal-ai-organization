@@ -1,3 +1,5 @@
+import copy
+import hashlib
 import json
 from pathlib import Path
 from uuid import uuid5
@@ -7,7 +9,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from apps.api import bot_studio, db, dsh_agent
-from apps.api.profile_schema import BotProfile, profile_for, schema_issues
+from apps.api.profile_schema import BotProfile, Context, profile_for, schema_issues
 from scripts.migrations import profile_cards
 
 EXAMPLE = (
@@ -78,6 +80,24 @@ def test_profile_example_and_strict_sections():
         }
     )
     assert empty.role_card.active_card is None and empty.behavior_norms.sections == []
+
+
+def test_profile_schema_exposes_only_optional_context_sections():
+    sample = json.loads(EXAMPLE.read_text())
+    assert Context().context_sections == ["recent_messages"]
+    sample["context"]["context_sections"] = []
+    assert not schema_issues(sample)
+    sample["context"]["context_sections"] = [
+        "role_card",
+        "skills",
+        "behavior_norms",
+        "recent_messages",
+        "current_user_message",
+    ]
+    assert schema_issues(sample)
+    canonical = BotProfile.model_validate(sample).model_dump(mode="json")
+    assert canonical["context"]["context_sections"] == ["skills", "recent_messages"]
+    assert not schema_issues(canonical)
 
 
 @pytest.mark.parametrize(
@@ -166,6 +186,49 @@ def make_bot(client, slug="acceptance-bot"):
             },
         },
     )
+
+
+@pytest.mark.parametrize("explicit_sections", [False, True])
+def test_legacy_context_sections_keep_draft_receipts_replayable(
+    client, explicit_sections
+):
+    bot_id = make_bot(client).json()["id"]
+    path = f"bots/{bot_id}/profile/draft"
+    draft = client.get("/api/v1/" + path).json()
+    selected = ["project_context"] if explicit_sections else ["recent_messages"]
+    legacy_profile = copy.deepcopy(draft["profile"])
+    legacy_profile["context"]["context_sections"] = [
+        "role_card",
+        "behavior_norms",
+        *selected,
+        "current_user_message",
+    ]
+    legacy_body = {"expected_revision": draft["revision"], "profile": legacy_profile}
+    receipt = {**draft, "revision": draft["revision"] + 1, "profile": legacy_profile}
+    route = f"profile_draft/{bot_id}"
+    signature = hashlib.sha256(
+        json.dumps([route, legacy_body], ensure_ascii=False, sort_keys=True).encode()
+    ).hexdigest()
+    key = "legacy-context-draft"
+    with db.transaction() as c:
+        c.execute(
+            "UPDATE profile_drafts SET profile=%s,revision=%s WHERE bot_id=%s",
+            (Jsonb(legacy_profile), receipt["revision"], bot_id),
+        )
+        c.execute(
+            "INSERT INTO command_receipts(key,signature,response) VALUES (%s,%s,%s)",
+            (key, signature, Jsonb(receipt)),
+        )
+    body = copy.deepcopy(legacy_body)
+    if not explicit_sections:
+        del body["profile"]["context"]["context_sections"]
+    for result in (
+        client.get("/api/v1/" + path),
+        command(client, path, body, key=key, method="PUT"),
+    ):
+        assert result.is_success, result.text
+        assert result.json()["revision"] == receipt["revision"]
+        assert result.json()["profile"]["context"]["context_sections"] == selected
 
 
 def test_profile_active_card_metadata_and_stable_slug(client, desktop_dsh):

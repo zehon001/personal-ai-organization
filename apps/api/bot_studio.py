@@ -495,8 +495,6 @@ def validate(conn, bot, value, revision):
     sections = value.context.context_sections
     if len(set(sections)) != len(sections):
         issue("context.context_sections", "上下文分区不能重复")
-    if "current_user_message" not in sections:
-        issue("context.context_sections", "上下文必须包含当前用户消息")
     for path, text in (
         ("context.system_instruction", value.context.system_instruction),
         ("advanced.custom_prompt_appendix", value.advanced.custom_prompt_appendix),

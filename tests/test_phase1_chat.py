@@ -165,7 +165,7 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
             {"id": "receipt", "title": "回执写法", "text": "先核验，再下结论"},
         ],
     )
-    profile["context"]["context_sections"] = ["recent_messages", "current_user_message"]
+    profile["context"]["context_sections"] = ["recent_messages"]
     current = publish_profile(save_profile(draft))
 
     assert run_chat(chat) == original_prompt
@@ -250,6 +250,7 @@ def test_old_v2_context_keeps_selected_sections_in_order():
             },
         }
     )
+    assert profile.context.context_sections == ["project_context"]
     text = chat_prompt.agents_markdown(profile)
     assert "旧职责内容" in text and "旧表达风格" in text
     assert "## 角色卡" in text and "## 行为规范" in text

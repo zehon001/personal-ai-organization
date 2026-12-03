@@ -1,6 +1,8 @@
 # 需求追踪
 
-**Foundation Cleanup 1.0 · C6** REQ-02/03/04/05/13/14 · 开发库迁移 101，68 份版本、24 份草稿和 15 张业务表指纹核对通过。真实本地 API 浏览器 2 项通过，C6 后端两组 25 项和 20 项通过。交付在独立本地分支。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+**Foundation Cleanup 1.0 · 必需上下文复核** REQ-02/03/04/14 · Profile Schema 和 Studio 的开关只列出可选来源。验证 Local Text 与 DSH 固定角色及行为规范、可选上下文过滤、补充指令去重、历史回执重放，以及关闭全部可选项后保存、刷新和校验。[用例与截图](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)
+
+**Foundation Cleanup 1.0 · C6** REQ-02/03/04/05/13/14 · 开发库迁移 101，68 份版本、24 份草稿和 15 张业务表指纹核对通过。真实本地 API 浏览器 2 项通过，C6 后端两组 25 项和 20 项通过。[阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **Foundation Cleanup 1.0 · C5** REQ-03/04 · 正式 Chat 页面、主线及分支消息、成员菜单各有入口。13 项浏览器定向、TypeScript 与 ESLint 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 

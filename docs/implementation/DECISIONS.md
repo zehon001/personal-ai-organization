@@ -1,5 +1,7 @@
 # 实施决策
 
+**Foundation Cleanup 1.0 · 必需上下文** Local Text 系统消息和 DSH 指令文件共用生效角色卡与行为规范。补充指令按展开后的完整正文去重，DSH 已固化的历史指令按原文恢复。`context_sections` 选择可选来源，执行所需的授权范围仍由服务端提供。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)
+
 **Foundation Cleanup 1.0 · C6** 旧 090/092 的原始数据和历史指令渲染封存在迁移路径。新上下文按完整正文去重，共享内容保留在行为规范下。后续能力使用项目 ACL、版本引用和 Session 快照。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **Foundation Cleanup 1.0 · C5** 主线与 Thread 共享消息行、分页与 Composer。成员展示和 Profile 模型选择跨页复用，保留独立的文件回执、Artifact 和迁移界面。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)

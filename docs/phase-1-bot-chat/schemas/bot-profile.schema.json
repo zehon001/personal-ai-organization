@@ -163,17 +163,15 @@
           "type": "string"
         },
         "context_sections": {
+          "description": "可选上下文来源。角色卡、行为规范和当前用户消息始终加载。",
           "items": {
             "enum": [
-              "role_card",
-              "behavior_norms",
               "project_context",
               "knowledge",
               "skills",
               "memory",
               "conversation_summary",
-              "recent_messages",
-              "current_user_message"
+              "recent_messages"
             ],
             "type": "string"
           },

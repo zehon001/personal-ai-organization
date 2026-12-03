@@ -15,6 +15,59 @@ from tests.test_pilot_browser import local_site
 @pytest.mark.skipif(
     not os.environ.get("PAO_UI_SMOKE"), reason="Build apps/web and set PAO_UI_SMOKE"
 )
+def test_studio_required_context_browser(client, desktop_dsh, tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    bot_id = registry(client)["personal-assistant"]["id"]
+    base = f"bots/{bot_id}"
+    dest = Path(os.environ.get("PAO_STUDIO_SCREENSHOTS", tmp_path))
+    dest.mkdir(parents=True, exist_ok=True)
+    with local_site() as url, sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome")
+        page = browser.new_page(
+            locale="zh-CN", viewport={"width": 1440, "height": 1080}
+        )
+        page.goto(url + "/#/" + base + "/studio?section=context")
+        required = page.get_by_text("生效角色卡和行为规范是必需上下文", exact=False)
+        expect(required).to_be_visible()
+        optional = page.get_by_role("group", name="可选上下文")
+        expect(optional.get_by_role("checkbox")).to_have_count(6)
+        expect(
+            optional.get_by_role(
+                "checkbox", name=re.compile("角色卡|行为规范|当前消息")
+            )
+        ).to_have_count(0)
+        recent = optional.get_by_role("checkbox", name="最近消息")
+        project = optional.get_by_role("checkbox", name="项目上下文")
+        expect(recent).to_be_checked()
+        recent.press("Space")
+        project.check()
+        save = page.get_by_role("button", name="保存本分区")
+        save.click()
+        expect(page.get_by_text("已保存本分区", exact=True)).to_be_visible()
+        page.reload()
+        expect(project).to_be_checked()
+        expect(recent).not_to_be_checked()
+        project.uncheck()
+        save.click()
+        expect(page.get_by_text("已保存本分区", exact=True)).to_be_visible()
+        saved = client.get("/api/v1/" + base + "/profile/draft").json()
+        assert saved["profile"]["context"]["context_sections"] == []
+        page.get_by_role("button", name="校验", exact=True).click()
+        expect(page.locator(".studio-feedback")).to_have_text("校验通过")
+        required.scroll_into_view_if_needed()
+        page.screenshot(
+            path=dest / "studio-required-context.png", animations="disabled"
+        )
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(optional).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth") == 390
+        browser.close()
+
+
+@pytest.mark.skipif(
+    not os.environ.get("PAO_UI_SMOKE"), reason="Build apps/web and set PAO_UI_SMOKE"
+)
 def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
     from playwright.sync_api import expect, sync_playwright
 

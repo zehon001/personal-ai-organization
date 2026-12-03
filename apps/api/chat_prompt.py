@@ -6,10 +6,10 @@ import re
 from fastapi import HTTPException
 
 TEMPLATE = re.compile(r"\{\{\s*(bot_name|project_id|language)\s*\}\}")
-REFERENCE_LABELS = {
-    "memory_refs": "记忆",
-    "knowledge_refs": "知识",
-    "skill_version_ids": "Skill",
+REFERENCE_SECTIONS = {
+    "memory": ("memory_refs", "记忆"),
+    "knowledge": ("knowledge_refs", "知识"),
+    "skills": ("skill_version_ids", "Skill"),
 }
 
 
@@ -21,6 +21,7 @@ def document_blocks(document, level, source):
 
 
 def profile_blocks(profile, project):
+    """Render the fixed identity, active role card and norms, then any supplements."""
     name = profile.identity.display_name
     language = profile.identity.language
     values = {"bot_name": name, "language": language, "project_id": project}
@@ -52,6 +53,7 @@ def profile_blocks(profile, project):
 
 
 def profile_lines(profile, project):
+    """Deduplicate full rendered bodies, giving shared norms precedence."""
     blocks = list(profile_blocks(profile, project))
     norms = {
         body.strip()
@@ -87,22 +89,23 @@ def agents_markdown(profile):
 
 
 def context_lines(profile, project, project_context, include_project, authorized_refs):
+    sections = profile.context.context_sections
+    show_project = "project_context" in sections
     if project is None:
-        if include_project or "project_context" in profile.context.context_sections:
+        if include_project or show_project:
             yield "## 当前范围"
             yield "组织会话。查询报表、排查和 SDK 项目记录须进入有授权的项目会话。"
         return
-    if include_project or "project_context" in profile.context.context_sections:
-        data = project_context or {"id": project}
+    if include_project or show_project:
         yield "## 当前项目"
-        yield "- 标识：" + data["id"]
-        if title := data.get("title"):
+        yield "- 标识：" + project
+        if show_project and project_context and (title := project_context.get("title")):
             yield "- 名称：" + title
     if authorized_refs:
         refs = [
             f"- {label}：" + "、".join(map(str, authorized_refs[key][:8]))
-            for key, label in REFERENCE_LABELS.items()
-            if authorized_refs.get(key)
+            for section, (key, label) in REFERENCE_SECTIONS.items()
+            if section in sections and authorized_refs.get(key)
         ]
         if refs:
             yield "## 组织授权的固定版本引用"
@@ -166,7 +169,9 @@ def prompt(
         attachment_text(current, attachments),
         system,
         quoted=quoted,
-        history=history,
+        history=history
+        if "recent_messages" in profile.context.context_sections
+        else (),
         images=images,
     )
 

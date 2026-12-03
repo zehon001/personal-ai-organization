@@ -846,7 +846,7 @@ def save_profile_draft(
         conn,
         key,
         f"profile_draft/{bot_id}",
-        body,
+        body.model_dump(mode="json", context={"command_signature": True}),
         lambda: studio.save_draft(
             conn,
             bot,
@@ -1568,7 +1568,7 @@ def draft_bot(body: studio.CreateBot, conn: Conn, key: RequiredKey):
         conn,
         key,
         "bot_draft",
-        body,
+        body.model_dump(mode="json", context={"command_signature": True}),
         lambda: studio.new_bot(conn, body),
     )
 
