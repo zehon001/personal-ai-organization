@@ -165,8 +165,8 @@
         "context_sections": {
           "items": {
             "enum": [
-              "role",
-              "persona",
+              "role_card",
+              "behavior_norms",
               "project_context",
               "knowledge",
               "skills",

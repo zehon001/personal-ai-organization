@@ -92,7 +92,9 @@ def initialize():
                 )
 
         if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=90").fetchone():
-            studio.upgrade_service_seed(
+            from scripts.migrations.service_chat import upgrade_service_seed
+
+            upgrade_service_seed(
                 conn,
                 "dolphin-investigator",
                 "BWC：自由对话使用 DSH，报表调查沿用取证服务",
@@ -104,7 +106,9 @@ def initialize():
             )
             conn.execute("INSERT INTO pao_migrations(version) VALUES(91)")
         if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=92").fetchone():
-            studio.upgrade_reporter_chat(conn)
+            from scripts.migrations.service_chat import upgrade_reporter_chat
+
+            upgrade_reporter_chat(conn)
             conn.execute("INSERT INTO pao_migrations(version) VALUES(92)")
         for version, name in (
             (93, "canonical_workspace"),
@@ -124,6 +128,21 @@ def initialize():
                 conn.execute(
                     "INSERT INTO pao_migrations(version) VALUES(%s)", (version,)
                 )
+
+        if not conn.execute(
+            "SELECT 1 FROM pao_migrations WHERE version=100"
+        ).fetchone():
+            from scripts.migrations.profile_cards import migrate
+
+            migrate(conn)
+        if not conn.execute(
+            "SELECT 1 FROM pao_migrations WHERE version=101"
+        ).fetchone():
+            from scripts.migrations.profile_instructions import (
+                migrate as freeze_instructions,
+            )
+
+            freeze_instructions(conn)
 
 
 @asynccontextmanager
@@ -417,11 +436,6 @@ def mention_picker(conversation_id: UUID, conn: Conn, thread_id: UUID | None = N
 @router.get("/bots/{bot_id}", response_model=m.Bot)
 def bot(bot_id: UUID, conn: Conn):
     return studio.registry_bot(conn, bot_id)
-
-
-@router.patch("/bots/{bot_id}", response_model=studio.DraftView)
-def bot_metadata(bot_id: UUID, body: studio.EditMetadata, conn: Conn):
-    return studio.metadata(conn, core.row(conn, "bots", bot_id, lock=True), body)
 
 
 @router.post(
@@ -788,36 +802,6 @@ def verify_workspace(bot_id: UUID, conn: Conn, key: RequiredKey):
     )
 
 
-@router.get(
-    "/bots/{bot_id}/profile-versions",
-    response_model=list[m.ProfileVersion],
-    deprecated=True,
-)
-def versions(bot_id: UUID, conn: Conn):
-    bot = core.row(conn, "bots", bot_id)
-    rows = conn.execute(
-        "SELECT * FROM bot_profile_versions WHERE bot_id=%s ORDER BY version_number DESC",
-        (bot_id,),
-    )
-    return [{**v, "profile": studio.to_legacy(bot, v)} for v in rows]
-
-
-@router.patch(
-    "/bots/{bot_id}/profile", response_model=m.ProfileVersion, deprecated=True
-)
-def profile(bot_id: UUID, body: m.ProfileEdit, conn: Conn, key: Key = None):
-    bot = core.row(conn, "bots", bot_id, lock=True)
-    return db.once(
-        conn,
-        key,
-        f"profile/{bot_id}",
-        body,
-        lambda: studio.legacy_write(
-            conn, bot, body.expected_version, body.change_reason, value=body.profile
-        ),
-    )
-
-
 @router.get("/bots/{bot_id}/profile", response_model=studio.VersionView)
 def published_profile(bot_id: UUID, conn: Conn, version_id: UUID | None = None):
     bot = core.row(conn, "bots", bot_id)
@@ -842,7 +826,7 @@ def published_versions(bot_id: UUID, conn: Conn):
     return [
         studio.version_view(bot, v, default_conversation_id=default_chat)
         for v in conn.execute(
-            "SELECT * FROM bot_profile_versions WHERE bot_id=%s ORDER BY version_number DESC",
+            "SELECT * FROM effective_profile_versions WHERE bot_id=%s ORDER BY version_number DESC",
             (bot_id,),
         )
     ]
@@ -862,7 +846,7 @@ def save_profile_draft(
         conn,
         key,
         f"profile_draft/{bot_id}",
-        studio.profile_receipt_body(body),
+        body,
         lambda: studio.save_draft(
             conn,
             bot,
@@ -973,8 +957,8 @@ def profile_diff(
     right: Annotated[UUID, Query(alias="to")],
 ):
     bot = core.row(conn, "bots", bot_id)
-    a = studio.profile_for(bot, studio.lookup_version(conn, bot, left))
-    b = studio.profile_for(bot, studio.lookup_version(conn, bot, right))
+    a = studio.profile_for(studio.lookup_version(conn, bot, left))
+    b = studio.profile_for(studio.lookup_version(conn, bot, right))
     derived = {"role_card": {"identity": {"description", "tags"}}}
     return studio.diff(
         a.model_dump(mode="json", exclude=derived),
@@ -1039,7 +1023,7 @@ def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
         version = studio.current(conn, bot)
         if not version:
             raise HTTPException(409, "Bot 尚未发布 Profile")
-        profile = studio.profile_for(bot, version)
+        profile = studio.profile_for(version)
         if not chat_delivery.profile_allowed(profile, body.project_id):
             raise HTTPException(403, "此会话未获 Bot Profile 授权")
         ident = uuid5(db.OWNER, f"dsh-chat:{key}:{body.bot_id}:{body.project_id}")
@@ -1102,14 +1086,14 @@ def change_chat_session(conn, chat_id, *, reset):
     version = studio.lookup_version(conn, bot, chat["profile_version_id"])
     published = studio.current(conn, bot)
     if not all(
-        chat_delivery.profile_allowed(studio.profile_for(bot, v), chat["project_id"])
+        chat_delivery.profile_allowed(studio.profile_for(v), chat["project_id"])
         for v in (version, published)
     ):
         raise HTTPException(403, "聊天授权已变更")
     selected = published if reset else version
     try:
         row = agent_sessions.chat_anchor(
-            conn, chat, bot, selected, studio.profile_for(bot, selected), reset=reset
+            conn, chat, bot, selected, studio.profile_for(selected), reset=reset
         )
     except dsh_agent.DSHErr:
         previous = agent_sessions.latest_external(conn, chat_id, bot["id"])
@@ -1301,9 +1285,7 @@ def reset_thread_session(
         version = studio.current(conn, bot)
         pinned = studio.lookup_version(conn, bot, previous["profile_version_id"])
         if not all(
-            chat_delivery.profile_allowed(
-                studio.profile_for(bot, v), chat["project_id"]
-            )
+            chat_delivery.profile_allowed(studio.profile_for(v), chat["project_id"])
             for v in (version, pinned)
         ):
             raise HTTPException(403, "分支 Bot 的聊天授权已变化")
@@ -1312,7 +1294,7 @@ def reset_thread_session(
             chat,
             bot,
             version,
-            studio.profile_for(bot, version),
+            studio.profile_for(version),
             reset=True,
             key=f"thread:{thread_id}",
         )
@@ -1697,7 +1679,7 @@ def draft_bot(body: studio.CreateBot, conn: Conn, key: RequiredKey):
         conn,
         key,
         "bot_draft",
-        studio.profile_receipt_body(body),
+        body,
         lambda: studio.new_bot(conn, body),
     )
 
@@ -1711,22 +1693,6 @@ def copy_bot(bot_id: UUID, body: studio.CopyBot, conn: Conn, key: RequiredKey):
         f"bot_duplicate/{bot_id}",
         body,
         lambda: studio.duplicate(conn, bot, body),
-    )
-
-
-@router.post(
-    "/bots/{bot_id}/profile-rollback", response_model=m.ProfileVersion, deprecated=True
-)
-def rollback(bot_id: UUID, body: m.Rollback, conn: Conn, key: RequiredKey):
-    bot = core.row(conn, "bots", bot_id, lock=True)
-    return db.once(
-        conn,
-        key,
-        f"rollback/{bot_id}",
-        body,
-        lambda: studio.legacy_write(
-            conn, bot, body.expected_version, body.reason, restore_id=body.version_id
-        ),
     )
 
 

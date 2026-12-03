@@ -127,10 +127,10 @@ def start_thread(conn, chat, msg):
     if bot["lifecycle"] in ("retired", "archived"):
         raise HTTPException(409, "该会话已只读")
     latest = bot_studio.current(conn, bot)
-    if not latest or not profile_allowed(profile_for(bot, latest), chat["project_id"]):
+    if not latest or not profile_allowed(profile_for(latest), chat["project_id"]):
         raise HTTPException(403, "项目或聊天动作已被 Bot Profile 禁止")
     pinned = bot_studio.lookup_version(conn, bot, chat["profile_version_id"])
-    if profile_for(bot, pinned).runtime.session_policy == "per_thread":
+    if profile_for(pinned).runtime.session_policy == "per_thread":
         pinned = latest
     created = conn.execute(
         """INSERT INTO chat_threads(conversation_id,root_message_id,profile_version_id)
@@ -222,7 +222,7 @@ def recipient(
     latest = bot_studio.current(conn, bot)
     if not latest:
         raise HTTPException(409, "Bot 尚未发布 Profile")
-    policy = profile_for(bot, latest)
+    policy = profile_for(latest)
     if not profile_allowed(policy, chat["project_id"]):
         raise HTTPException(403, "项目或聊天动作已被 Bot Profile 禁止")
     if existing_version:
@@ -258,7 +258,7 @@ def recipient(
                 (chat["id"], bot_id, session_id, pinned),
             )
     version = bot_studio.lookup_version(conn, bot, pinned)
-    profile = profile_for(bot, version)
+    profile = profile_for(version)
     if not profile_allowed(profile, chat["project_id"]):
         raise HTTPException(403, "项目不在当前会话的固定版本授权范围")
     # New native sessions use the current permission even when chat content pins an older Profile.

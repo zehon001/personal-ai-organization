@@ -1,5 +1,7 @@
 # 实施状态
 
+**Foundation Cleanup 1.0 · C1** 100/101 已应用，68 个版本与 24 份草稿逐项核对通过。Profile 定向 26 项、契约 192 个子检查和 Chrome 3 项通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **Foundation Cleanup 1.0 · C0** 已核对 68 个版本、24 份草稿、两条聊天路径及 Workspace/Session 调用。3 项基线测试通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **Bot／聊天／Workspace 稳定性修复已合入 main。** `12b7cd2`、`d953e97`、`168c712` 已快进合并，功能树与已验收分支一致；功能分支的本地和远端清理随本次 main 交付完成。沿用各轮定向验证与已知限制。[Git 交付记录](../../reports/bot-chat-stability/acceptance.md#git-合并交付)

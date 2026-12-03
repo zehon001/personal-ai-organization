@@ -47,3 +47,17 @@ def client(monkeypatch, tmp_path, request):
             admin.execute(
                 sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema))
             )
+
+
+@pytest.fixture
+def pre_cards_client(monkeypatch, request):
+    """Open an isolated revision-99 database so historical rows precede migration 100."""
+    from scripts.migrations import (
+        profile_cards,
+        profile_instructions as instruction_migration,
+    )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(profile_cards, "migrate", lambda conn: None)
+        patch.setattr(instruction_migration, "migrate", lambda conn: None)
+        return request.getfixturevalue("client")

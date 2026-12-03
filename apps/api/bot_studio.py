@@ -22,13 +22,8 @@ from .profile_schema import (
     Permissions,
     Runtime,
     Slug,
-    from_legacy,
-    merge_split_profile,
     profile_for,
-    read_saved_profile,
     schema_issues,
-    set_role_lead,
-    to_legacy,
     with_dsh_model,
 )
 
@@ -55,7 +50,7 @@ def require_danger_confirmation(value, confirmed, previous=None):
 
 class CreateBot(m.Input):
     slug: Slug
-    profile: BotProfile | m.Profile
+    profile: BotProfile
     change_reason: m.Text
     confirm_danger_full_access: DangerConfirmation = False
 
@@ -78,7 +73,7 @@ class DraftView(m.Input):
 
 def current(conn, bot):
     version = bot["current_profile_version_id"]
-    return core.row(conn, "bot_profile_versions", version) if version else None
+    return core.row(conn, "effective_profile_versions", version) if version else None
 
 
 def registry_metadata(profile):
@@ -92,10 +87,10 @@ def registry_metadata(profile):
 
 def registry(conn, bot_id=None, *, include_archived=False):
     rows = conn.execute(
-        """SELECT b.*,v.profile_schema_version,v.profile,v.legacy_profile,d.profile AS draft_profile,
+        """SELECT b.*,v.profile,d.profile AS draft_profile,
                   c.id AS default_conversation_id
            FROM bots b
-           LEFT JOIN bot_profile_versions v ON v.id=b.current_profile_version_id
+           LEFT JOIN effective_profile_versions v ON v.id=b.current_profile_version_id
            LEFT JOIN profile_drafts d ON d.bot_id=b.id
            LEFT JOIN conversations c ON c.bot_id=b.id AND c.owner_id=%s AND c.is_default
            WHERE (%s::uuid IS NULL OR b.id=%s) AND (%s OR b.lifecycle<>'archived')
@@ -106,17 +101,15 @@ def registry(conn, bot_id=None, *, include_archived=False):
     for row in rows:
         profile = None
         if row["profile"] is not None:
-            profile = profile_for(row, row)
+            profile = profile_for(row)
         elif row["draft_profile"] is not None:
-            profile = read_saved_profile(row["draft_profile"])
+            profile = BotProfile.model_validate(row["draft_profile"])
         public = {
             key: value
             for key, value in row.items()
             if key
             not in {
-                "profile_schema_version",
                 "profile",
-                "legacy_profile",
                 "draft_profile",
             }
         }
@@ -138,17 +131,6 @@ def draft(conn, bot):
         "SELECT * FROM profile_drafts WHERE bot_id=%s", (bot["id"],)
     ).fetchone()
     if saved:
-        if "role_card" not in saved["profile"]:
-            base_id = saved["base_published_version_id"]
-            original = None
-            if base_id:
-                base = core.row(conn, "bot_profile_versions", base_id)
-                original = (
-                    base["profile"]
-                    if base["profile_schema_version"] == 1
-                    else base["legacy_profile"]
-                )
-            return {**saved, "profile": read_saved_profile(saved["profile"], original)}
         return saved
     version = current(conn, bot)
     if not version:
@@ -156,7 +138,7 @@ def draft(conn, bot):
     return {
         "bot_id": bot["id"],
         "base_published_version_id": version["id"],
-        "profile": profile_for(bot, version),
+        "profile": profile_for(version),
         "revision": 0,
         "dirty": False,
         "updated_at": version["created_at"],
@@ -214,9 +196,7 @@ def create(conn, slug, value, reason, source=None):
 
 def new_bot(conn, body):
     value = body.profile
-    if isinstance(value, m.Profile):
-        value = from_legacy(body.slug, value.model_dump(mode="json"))
-    elif not value._legacy_prompt_sections and value.identity.avatar_asset_id:
+    if value.identity.avatar_asset_id:
         raise HTTPException(422, "请先创建成员，再上传头像")
     require_danger_confirmation(value, body.confirm_danger_full_access)
     return create(conn, body.slug, value, body.change_reason)
@@ -225,7 +205,7 @@ def new_bot(conn, body):
 def duplicate(conn, bot, body):
     version = current(conn, bot)
     value = (
-        profile_for(bot, version)
+        profile_for(version)
         if version
         else BotProfile.model_validate(draft(conn, bot)["profile"])
     ).model_copy(deep=True)
@@ -256,7 +236,7 @@ def change_lifecycle(conn, bot, body):
         published = current(conn, bot)
         if not published:
             raise HTTPException(409, "需要先发布有效的 Bot Profile")
-        profile = profile_for(bot, published)
+        profile = profile_for(published)
         errors, _ = validate(conn, bot, profile, 0)
         if errors["errors"]:
             raise HTTPException(422, errors["errors"])
@@ -317,13 +297,7 @@ def provision_default_conversation(chat_id):
         if bot["lifecycle"] != "active":
             return
         version = lookup_version(conn, bot, chat["profile_version_id"])
-        core.provision_conversation(conn, chat, bot, version, profile_for(bot, version))
-
-
-class EditMetadata(m.Input):
-    expected_revision: int = Field(ge=0)
-    display_name: Name | None = None
-    description: str | None = Field(default=None, max_length=160)
+        core.provision_conversation(conn, chat, bot, version, profile_for(version))
 
 
 class DraftRevision(m.Input):
@@ -333,19 +307,6 @@ class DraftRevision(m.Input):
 class SaveDraft(DraftRevision):
     profile: BotProfile
     confirm_danger_full_access: DangerConfirmation = False
-
-
-def profile_receipt_body(body: CreateBot | SaveDraft):
-    profile = body.profile
-    if not isinstance(profile, BotProfile) or not profile._legacy_prompt_sections:
-        return body
-    # Receipts from before the role card use the normalized split request shape.
-    payload = body.model_dump(mode="json")
-    fields = payload["profile"]
-    fields["identity"] = fields.pop("role_card")["identity"]
-    fields.pop("behavior_norms")
-    fields.update(profile._legacy_prompt_sections)
-    return payload
 
 
 class Publish(DraftRevision):
@@ -439,8 +400,6 @@ def save_draft(conn, bot, expected, value, *, confirm_danger_full_access=False):
     require_danger_confirmation(value, confirm_danger_full_access, previous)
     if value.identity.slug != bot["slug"]:
         raise HTTPException(422, "成员创建后不可修改稳定标识")
-    if value._legacy_prompt_sections:
-        merge_split_profile(value, **value._legacy_prompt_sections, previous=previous)
     value.role_card.sync_identity()
     avatar = value.identity.avatar_asset_id
     if (
@@ -477,16 +436,6 @@ def save_draft(conn, bot, expected, value, *, confirm_danger_full_access=False):
     )
 
 
-def metadata(conn, bot, body):
-    saved = check_revision(conn, bot, body.expected_revision)
-    value = BotProfile.model_validate(saved["profile"])
-    if body.display_name is not None:
-        value.identity.display_name = body.display_name
-    if body.description is not None:
-        set_role_lead(value, body.description)
-    return save_draft(conn, bot, body.expected_revision, value)
-
-
 def project_changes(conn, bot, value):
     current_projects = {
         row["project_id"]
@@ -497,7 +446,7 @@ def project_changes(conn, bot, value):
     }
     published = current(conn, bot)
     previous = (
-        set(profile_for(bot, published).permissions.project_allowlist)
+        set(profile_for(published).permissions.project_allowlist)
         if published
         else set()
     )
@@ -721,7 +670,7 @@ def version_view(bot, version, *, current_id=None, default_conversation_id=None)
     return {
         **version,
         "default_conversation_id": default_conversation_id,
-        "profile": profile_for(bot, version),
+        "profile": profile_for(version),
         "status": "published"
         if version["id"] == (current_id or bot["current_profile_version_id"])
         else "superseded",
@@ -729,7 +678,7 @@ def version_view(bot, version, *, current_id=None, default_conversation_id=None)
 
 
 def lookup_version(conn, bot, ident):
-    version = core.row(conn, "bot_profile_versions", ident)
+    version = core.row(conn, "effective_profile_versions", ident)
     if version["bot_id"] != bot["id"]:
         raise HTTPException(404, "此成员没有该版本")
     return version
@@ -740,10 +689,9 @@ def confirm_publication(conn, bot, body, restore_id=None):
     saved = check_revision(conn, bot, body.expected_revision)
     if not saved["dirty"] and not restore_id:
         raise HTTPException(409, "暂无待发布的草稿改动")
-    previous = current(conn, bot)
     restored = lookup_version(conn, bot, restore_id) if restore_id else None
     value = with_dsh_model(
-        profile_for(bot, restored)
+        profile_for(restored)
         if restored
         else BotProfile.model_validate(saved["profile"])
     )
@@ -766,22 +714,11 @@ def confirm_publication(conn, bot, body, restore_id=None):
             "UPDATE bot_memberships SET valid_until=GREATEST(now(),valid_from+interval '1 microsecond') WHERE bot_id=%s AND project_id=%s",
             (bot["id"], project),
         )
-    source = restored or previous
-    old_json = (
-        (
-            source["legacy_profile"]
-            if source["profile_schema_version"] == 2
-            else source["profile"]
-        )
-        if source
-        else None
-    )
     version = append_version(
         conn,
         bot,
         value,
         body.change_reason,
-        legacy=old_json,
         restored=restore_id,
         confirm_danger=value.model.dsh_permission == dsh_agent.DANGER_PERMISSION,
     )
@@ -794,45 +731,6 @@ def confirm_publication(conn, bot, body, restore_id=None):
         current_id=version["id"],
         default_conversation_id=default_conversation_id(conn, bot["id"]),
     )
-
-
-def legacy_write(conn, bot, expected_version, reason, *, value=None, restore_id=None):
-    editable(bot)
-    previous = current(conn, bot)
-    if not previous or previous["version_number"] != expected_version:
-        raise HTTPException(409, "Profile 版本已变更")
-    saved = draft(conn, bot)
-    if saved["dirty"]:
-        raise HTTPException(409, "有独立草稿正在编辑，请使用 Bot Studio 发布")
-    legacy_data = None
-    if restore_id:
-        version = lookup_version(conn, bot, restore_id)
-        value = with_dsh_model(profile_for(bot, version))
-        require_danger_confirmation(value, False, profile_for(bot, previous))
-        legacy_data = to_legacy(bot, version)
-    else:
-        legacy_data = value.model_dump(mode="json")
-        for project in value.expertise.project_ids:
-            db.authorize_project(conn, project, bot["id"])
-        value = from_legacy(
-            bot["slug"],
-            legacy_data,
-            base=profile_for(bot, previous),
-            prior=to_legacy(bot, previous),
-        )
-    from apps.extensions.assets import inspect_content
-
-    inspect_content(legacy_data)
-    validation, _ = validate(conn, bot, value, saved["revision"])
-    if validation["errors"]:
-        raise HTTPException(422, validation["errors"])
-    if restore_id and any(project_changes(conn, bot, value)):
-        raise HTTPException(409, "回滚涉及项目授权变更，请在 Bot Studio 确认")
-    result = append_version(
-        conn, bot, value, reason, legacy=legacy_data, restored=restore_id
-    )
-    put_draft(conn, bot["id"], result["id"], saved["revision"] + 1, value, dirty=False)
-    return {**result, "profile": legacy_data}
 
 
 def diff(before, after, path=""):
@@ -953,77 +851,3 @@ def enqueue_sandbox(conn, bot, body):
             status,
         ),
     ).fetchone()
-
-
-def upgrade_service_seed(conn, slug, reason):
-    """Publish a hybrid version for a built-in service that still uses the legacy profile."""
-    bot = conn.execute(
-        "SELECT * FROM bots WHERE slug=%s FOR UPDATE", (slug,)
-    ).fetchone()
-    if not bot or SERVICE_BOTS.get(bot["id"]) != slug or bot["lifecycle"] != "active":
-        return
-    old = current(conn, bot)
-    if not old or old["profile_schema_version"] != 1 or old["version_number"] != 1:
-        return
-    profile = profile_for(bot, old)
-    profile.runtime.response_mode = "hybrid"
-    profile = with_dsh_model(profile)
-    new = append_version(conn, bot, profile, reason, legacy=old["profile"])
-    conn.execute(
-        """UPDATE profile_drafts SET base_published_version_id=%s,profile=%s,
-                  revision=revision+1,updated_at=now()
-           WHERE bot_id=%s AND NOT dirty AND base_published_version_id=%s""",
-        (new["id"], Jsonb(profile.model_dump(mode="json")), bot["id"], old["id"]),
-    )
-    return bot, old, new
-
-
-def upgrade_reporter_chat(conn):
-    from . import agent_sessions
-
-    upgraded = upgrade_service_seed(
-        conn, "dolphin-reporter", "报表成员的普通对话使用 DSH，报表命令查询项目数据"
-    )
-    if not upgraded:
-        return
-    bot, old, new = upgraded
-    # These native-enabled conversations only used the seed's fixed service. Allocate the
-    # first model turn on demand. Preserve model history, explicit closes and custom profiles.
-    chats = conn.execute(
-        """SELECT c.* FROM conversations c
-           WHERE c.bot_id=%s AND c.profile_version_id=%s AND c.status='open'
-             AND (c.dsh_session_id IS NOT NULL OR c.agent_state IS NOT NULL)
-             AND (c.agent_state IS NULL OR c.agent_state IN ('provisioning','ready','runtime_unavailable'))
-             AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.sender_id=c.bot_id
-                 AND (m.content->>'runtime'='dsh' OR lower(m.content->>'source') IN ('demo','local_model')))
-             AND NOT EXISTS (SELECT 1 FROM chat_invocations i WHERE i.conversation_id=c.id
-                 AND i.bot_id=c.bot_id AND i.status IN ('queued','running'))
-             AND NOT EXISTS (SELECT 1 FROM agent_sessions s JOIN agent_invocations i ON i.agent_session_id=s.id
-                 WHERE s.bot_id=c.bot_id AND s.conversation_id=c.id)
-           FOR UPDATE""",
-        (bot["id"], old["id"]),
-    ).fetchall()
-    for chat in chats:
-        for row in conn.execute(
-            "SELECT * FROM agent_sessions WHERE conversation_id=%s AND bot_id=%s AND closed_at IS NULL FOR UPDATE",
-            (chat["id"], bot["id"]),
-        ).fetchall():
-            agent_sessions.close(conn, row)
-        conn.execute(
-            """UPDATE conversations SET profile_version_id=%s,agent_state='provisioning',
-               dsh_workspace_id=NULL,dsh_session_id=NULL,dsh_selection=NULL WHERE id=%s""",
-            (new["id"], chat["id"]),
-        )
-        db.emit(
-            conn,
-            "conversation.profile.upgraded",
-            "conversation",
-            chat["id"],
-            project=chat["project_id"],
-            payload={
-                "previous_profile_version_id": old["id"],
-                "profile_version_id": new["id"],
-                "previous_native_session_id": chat["dsh_session_id"],
-                "previous_native_workspace_id": chat["dsh_workspace_id"],
-            },
-        )

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from apps.api import (
     agent_sessions,
+    bot_studio,
     chat_prompt,
     db,
     dsh_agent,
@@ -20,8 +21,9 @@ from apps.api import (
     worker,
 )
 from apps.api.agent_adapter import desktop
-from apps.api.profile_schema import BotProfile, profile_for
+from apps.api.profile_schema import profile_for
 from apps.extensions import text_runtime
+from scripts.migrations.profile_cards import from_v2
 from tests.fixtures.desktop_workspaces import temporary_registrations
 from tests.test_bot_profiles import command
 
@@ -124,12 +126,12 @@ def test_markdown_versions_and_runtime_boundaries(client):
             (bot["id"],),
         ).fetchone()
         original = copy.deepcopy(raw["profile"])
-        profile = profile_for(stored_bot, raw)
+        profile = profile_for(bot_studio.lookup_version(conn, stored_bot, raw["id"]))
         legacy_v1 = chat_prompt.agents_markdown(profile)
         assert raw["profile"] == original
     assert "## 角色卡" in legacy_v1 and "## 行为规范" in legacy_v1
     assert profile.role_card.active_card.lead in legacy_v1
-    split = BotProfile.model_validate(
+    split = from_v2(
         {
             "identity": {"display_name": "旧版验收", "slug": "legacy-fixture"},
             "role": {
@@ -426,3 +428,71 @@ def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path
             (target / "native-requests.json").write_text(serialized + "\n")
         desktop.close_session(row["runtime_config"])
         desktop.close_session(fresh_row["runtime_config"])
+
+
+def test_migration_preserves_published_instruction_bytes_and_receipt(pre_cards_client):
+    from psycopg.types.json import Jsonb
+
+    from scripts.migrations import profile_cards
+    from scripts.migrations import profile_instructions as instruction_migration
+
+    with db.transaction() as conn:
+        bot = conn.execute(
+            "SELECT * FROM bots WHERE slug='personal-assistant'"
+        ).fetchone()
+        seed = conn.execute(
+            "SELECT profile FROM bot_profile_versions WHERE id=%s",
+            (bot["current_profile_version_id"],),
+        ).fetchone()
+        profile = profile_cards.from_v1(bot, seed["profile"])
+        marker = "去重验收专用正文"
+        profile.behavior_norms.lead = marker
+        profile.context.system_instruction = marker
+        profile.advanced.custom_prompt_appendix = marker
+        historical = profile.model_dump(mode="json")
+        historical["context"]["context_sections"] = [
+            "role",
+            "persona",
+            "current_user_message",
+        ]
+        version = conn.execute(
+            """INSERT INTO bot_profile_versions
+            (bot_id,version_number,profile_schema_version,profile,change_reason,created_by)
+            VALUES (%s,2,2,%s,'重复指令历史',%s) RETURNING id""",
+            (bot["id"], Jsonb(historical), db.OWNER),
+        ).fetchone()
+        key = "historical-profile-receipt"
+        route = f"profile_publish/{bot['id']}"
+        body = {"expected_revision": 4, "change_reason": "重复指令历史"}
+        signature = hashlib.sha256(
+            json.dumps([route, body], ensure_ascii=False, sort_keys=True).encode()
+        ).hexdigest()
+        response = {"id": str(version["id"]), "profile": historical}
+        conn.execute(
+            "INSERT INTO command_receipts(key,signature,response) VALUES (%s,%s,%s)",
+            (key, signature, Jsonb(response)),
+        )
+        profile_cards.migrate(conn)
+        instruction_migration.migrate(conn)
+        pinned = bot_studio.lookup_version(conn, bot, version["id"])
+        assert profile_instructions.published(bot, pinned).decode().count(marker) == 3
+
+        def unexpected_dispatch():
+            pytest.fail("不能重放已提交命令")
+
+        replay = db.once(conn, key, route, body, unexpected_dispatch)
+        assert replay["id"] == response["id"]
+        assert replay["profile"]["context"]["context_sections"] == [
+            "role_card",
+            "behavior_norms",
+            "current_user_message",
+        ]
+        assert (
+            conn.execute(
+                "SELECT response FROM command_receipts WHERE key=%s", (key,)
+            ).fetchone()["response"]
+            == response
+        )
+        assert chat_prompt.agents_markdown(profile).count(marker) == 1
+        assert chat_prompt.system_message(profile)["content"].count(marker) == 1
+        assert marker not in str(chat_prompt.dsh_prompt(profile, "消息"))

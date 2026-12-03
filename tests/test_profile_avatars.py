@@ -104,28 +104,36 @@ def test_avatar_upload_binding_and_profile_version(client, monkeypatch, tmp_path
 
 
 def test_opaque_legacy_avatar_survives_modern_profile_save(
-    client, monkeypatch, tmp_path
+    pre_cards_client, monkeypatch, tmp_path
 ):
+    client = pre_cards_client
     monkeypatch.setattr(profile_avatars, "ROOT", tmp_path / "profile-assets")
-    bot = next(
-        bot
-        for bot in client.get("/api/v1/bots").json()
-        if bot["slug"] == "personal-assistant"
-    )
+    from psycopg.types.json import Jsonb
+
+    from apps.api import db
+    from scripts.migrations.profile_cards import migrate
+
+    with db.transaction() as conn:
+        bot = conn.execute(
+            "SELECT * FROM bots WHERE slug='personal-assistant'"
+        ).fetchone()
+        legacy = conn.execute(
+            "SELECT * FROM bot_profile_versions WHERE id=%s",
+            (bot["current_profile_version_id"],),
+        ).fetchone()
+        raw = legacy["profile"]
+        raw["identity"]["avatar"] = "old-opaque-avatar"
+        imported = conn.execute(
+            """INSERT INTO bot_profile_versions(bot_id,version_number,profile,change_reason,created_by)
+                                VALUES (%s,2,%s,'历史头像',%s) RETURNING id""",
+            (bot["id"], Jsonb(raw), db.OWNER),
+        ).fetchone()
+        conn.execute(
+            "UPDATE bots SET current_profile_version_id=%s WHERE id=%s",
+            (imported["id"], bot["id"]),
+        )
+        migrate(conn)
     base = f"bots/{bot['id']}"
-    legacy = client.get(f"/api/v1/{base}/profile-versions").json()[0]
-    legacy["profile"]["identity"]["avatar"] = "old-opaque-avatar"
-    imported = command(
-        client,
-        base + "/profile",
-        {
-            "expected_version": legacy["version_number"],
-            "change_reason": "兼容旧头像引用",
-            "profile": legacy["profile"],
-        },
-        method="PATCH",
-    )
-    assert imported.status_code == 200, imported.text
     draft = client.get(f"/api/v1/{base}/profile/draft").json()
     draft["profile"]["behavior_norms"]["lead"] = "保留原头像"
     saved = command(

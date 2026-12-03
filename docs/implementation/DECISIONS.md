@@ -1,5 +1,7 @@
 # 实施决策
 
+**Foundation Cleanup 1.0 · C1** 正式输入只接受卡片和共享规范。历史版本用原 ID 的只读投影，存在重复正文的旧指令按原文固化，Session 仍按固定 SHA 恢复。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **Foundation Cleanup 1.0 · C0** 采用逐版本的只读投影保存历史版本 ID 与不可变原文；以转换前的有效配置、指令及业务数据指纹核验迁移。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **D39 · 稳定性收尾的异步身份与历史归属** 聊天重试前先持久标记待确认，执行期间 UI 与处理函数均不能解除原请求；附件恢复按仍存在的 ID 合并，尊重用户删除。文件草稿换代先核验界面存活与代次，再直接保存完整新记录，成功后删除旧记录。文件操作按代次独立保存，历史记录经当前 ACL 查询原数据库回执，不跨代次重放。文件版本核验依据迁移与回滚时间线定位原代次根，同时检查迁移复制的祖先回执。Future 保存原调用与 attempt，异常执行单独对账；未知结果持久标记并持续只读查询，数据库异常时保留恢复责任，不影响其他 Future。sandbox 以原请求与派发标记核验，未知时释放 running 配额并保留 `outcome_uncertain`。领取跳过等待权限同步的 Session，同步优先有排队工作的 Session；Thread 创建事件按根 sequence 刷新已加载记录。[收尾验收](../../reports/bot-chat-stability/acceptance.md#稳定性收尾审查基线-12b7cd2)

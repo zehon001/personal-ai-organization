@@ -74,12 +74,18 @@ def test_chat_worker_recovery_snapshot_and_history(api):
     task = create_task(api, chat)
     assert worker.claim_one()
     assert api.get("/api/v1/tasks/" + task["id"]).json()["status"] == "running"
-    version = api.get("/api/v1/bots/" + chat["bot_id"] + "/profile-versions").json()[0]
-    profile = version["profile"]
-    profile["persona"]["tone"] = "严谨"
-    response = api.patch(
-        "/api/v1/bots/" + chat["bot_id"] + "/profile",
-        json={"profile": profile, "change_reason": "校对人设", "expected_version": 1},
+    path = "/bots/" + chat["bot_id"] + "/profile"
+    version = api.get("/api/v1" + path).json()
+    draft = api.get("/api/v1" + path + "/draft").json()
+    draft["profile"]["behavior_norms"]["lead"] = "严谨"
+    saved = api.put(
+        "/api/v1" + path + "/draft",
+        json={"profile": draft["profile"], "expected_revision": draft["revision"]},
+    )
+    response = post(
+        api,
+        path + "/publish",
+        {"expected_revision": saved.json()["revision"], "change_reason": "校对人设"},
     )
     assert response.status_code == 200, response.text
     assert worker.finish_one()
@@ -435,24 +441,30 @@ def test_verified_receipt_recovers_only_the_matching_readonly_run(api):
 def test_profile_rollback_draft_isolation_and_atomic_decomposition(api):
     chat = seeded_chat(api)
     bot_path = "/bots/" + chat["bot_id"]
-    original = api.get("/api/v1" + bot_path + "/profile-versions").json()[0]
-    edited = {
-        **original["profile"],
-        "persona": {**original["profile"]["persona"], "tone": "精简"},
-    }
-    patch = {"profile": edited, "change_reason": "试用修订", "expected_version": 1}
-    update = api.patch("/api/v1" + bot_path + "/profile", json=patch)
+    path = bot_path + "/profile"
+    original = api.get("/api/v1" + path).json()
+    draft = api.get("/api/v1" + path + "/draft").json()
+    edited = draft["profile"]
+    edited["behavior_norms"]["lead"] = "精简"
+    patch = {"profile": edited, "expected_revision": draft["revision"]}
+    saved = api.put("/api/v1" + path + "/draft", json=patch).json()
+    update = post(
+        api,
+        path + "/publish",
+        {"expected_revision": saved["revision"], "change_reason": "试用修订"},
+    )
     assert update.json()["version_number"] == 2
-    assert api.patch("/api/v1" + bot_path + "/profile", json=patch).status_code == 409
+    assert api.put("/api/v1" + path + "/draft", json=patch).status_code == 409
     reverted = post(
         api,
-        bot_path + "/profile-rollback",
-        {"version_id": original["id"], "expected_version": 2, "reason": "恢复旧版"},
+        path + "/rollback/" + original["id"],
+        {"expected_revision": saved["revision"] + 1, "change_reason": "恢复旧版"},
     )
     assert (
         reverted.json()["version_number"] == 3
         and reverted.json()["profile"] == original["profile"]
     )
+    edited["role_card"]["identity"]["slug"] = "draft-fixture"
     draft = post(
         api,
         "/bots",

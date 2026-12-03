@@ -24,7 +24,7 @@ class Output(BaseModel):
 
 def plan(c, task, bot, envelope, run_id):
     version = bot_studio.current(c, bot)
-    profile = bot_studio.profile_for(bot, version)
+    profile = bot_studio.profile_for(version)
     if task["project_id"] not in profile.permissions.project_allowlist:
         raise HTTPException(403, "任务项目授权已变更")
     config = dsh_agent.session_configuration(
@@ -150,7 +150,7 @@ def acquire_job():
             if question and question["input_answer"]:
                 text += "\n所有者补充\n" + question["input_answer"][:1000]
             prompt = chat_prompt.dsh_prompt(
-                bot_studio.profile_for(bot, version),
+                bot_studio.profile_for(version),
                 text,
                 project=row["project_id"],
                 authorized_refs=row["context_snapshot"],

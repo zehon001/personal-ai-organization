@@ -4,7 +4,6 @@ import pytest
 
 from apps.api import (
     agent_sessions,
-    bot_studio,
     chat_delivery,
     db,
     dsh_agent,
@@ -268,7 +267,9 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
                VALUES(%s,%s,'早期演示','dolphin',%s) RETURNING id""",
             (bot["id"], db.OWNER, old),
         ).fetchone()["id"]
-        bot_studio.upgrade_reporter_chat(c)
+        from scripts.migrations.service_chat import upgrade_reporter_chat
+
+        upgrade_reporter_chat(c)
         updated = c.execute(
             "SELECT profile_version_id,agent_state,dsh_session_id FROM conversations WHERE id=%s",
             (chat["id"],),

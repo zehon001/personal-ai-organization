@@ -201,7 +201,7 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
     with db.transaction() as conn:
         stored = conn.execute("SELECT * FROM bots WHERE id=%s", (bot["id"],)).fetchone()
         version = bot_studio.lookup_version(conn, stored, chat["profile_version_id"])
-        profile = profile_for(stored, version)
+        profile = profile_for(version)
         pinned = conn.execute(
             "SELECT context_snapshot FROM agent_sessions WHERE conversation_id=%s",
             (chat["id"],),

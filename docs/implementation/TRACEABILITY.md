@@ -1,5 +1,7 @@
 # 需求追踪
 
+**Foundation Cleanup 1.0 · C1** REQ-03/04/05/13/14 · 100/101 已应用，68 个版本与 24 份草稿逐项核对通过。Profile 定向 26 项、契约 192 个子检查和 Chrome 3 项通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **Foundation Cleanup 1.0 · C0** REQ-03/04/05/13/14 · 已核对 68 个版本、24 份草稿、两条聊天路径及 Workspace/Session 调用。3 项基线测试通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
 
 **REQ-03/04/13/14 · 稳定性 Git 交付** `12b7cd2`、`d953e97`、`168c712` 通过快进合入 main；合并前后功能树一致，沿用各轮已记录的验证，不新增功能范围。功能分支清理与 main 同步交付。[提交与清理记录](../../reports/bot-chat-stability/acceptance.md#git-合并交付)

@@ -16,3 +16,14 @@
 开发库迁移号 99。68 个版本含 4 个 V1、63 个 split V2、1 个角色卡 V2。23 份旧草稿含 2 份 dirty，另有 1 份角色卡草稿。3 名活跃 Bot 的已发布版本仍需历史转换。启动前 Web/API 未监听，本轮用 scripts/db.sh 启动私有 PostgreSQL。已在 Git 外记录 68 份有效配置和 AGENTS.md 指纹、24 份草稿的修订及指纹，并记录历史业务表指纹。65 条 Conversation、286 条 Message、20 条 Thread、10 条 Agent Session、19 个 Artifact。基线定向验证 3 项通过，覆盖种子 Profile 权限、指令边界与 Workspace 代次隔离。
 
 V2 只读规格中的旧 Profile 传输形态和当前 Blueprint 卡片发布契约有差异。保留稳定身份、追加版本、Session 固定、项目授权和历史可读等验收行为，按本里程碑收敛写入契约。
+
+## C1 · Profile、版本与上下文
+
+正式 Profile 保留 `schema_version: 2`，顶层字段为 `role_card`、`behavior_norms`、`model`、`runtime`、`context`、`memory_policy`、`knowledge_policy`、`skill_refs`、`tools`、`permissions`、`behavior`、`notifications`、`appearance`、`advanced`。[JSON Schema](../../docs/phase-1-bot-chat/schemas/bot-profile.schema.json) 和 [样例](../../docs/phase-1-bot-chat/schemas/bot-profile.example.json) 使用同一组上下文分区名。
+
+- `role_card.identity` 固定 slug、显示名、头像、语言和时区。简介和标签由 `active_card_id` 选中的卡片投影；身份中保留的简介与标签供读取，服务端从卡片重新计算。各卡独立保存有序小节。共享的 `behavior_norms` 保存前言和全部有序小节。创建、草稿、润色、发布、Diff、Rollback 只接受或返回这套结构。
+- 迁移 100 以原版本 ID 登记规范化投影。新发布直接读写版本表；历史与新版本共用 `effective_profile_versions`。草稿就地转换前保留完整原行，base、修订、dirty 和时间不变。待执行沙盒按快照转换，已结束的 22 条继续保留原文。266 条历史 Profile 命令回执有独立读取投影，原签名和原响应保留。新 Profile 不再携带旧 JSON 副本。
+- 迁移 101 为确有重复正文的旧发布版本保存原始指令文本，开发库命中 0 条。新指令从当前卡和共享规范各读取一次，按完整正文去重；系统指令与提示词附录只作追加。Local Text 的系统消息与 DSH 的 AGENTS.md 共用渲染器，DSH 单轮消息继续只带本轮和授权引用。原生权限、工具授权和既有 Session 的 SHA 校验仍由原模块负责。
+- 删除运行时 Role/Persona、双向 Markdown 拆解与回写、旧请求签名重构，以及旧 Profile 三条路由和独立 metadata PATCH。历史数据转换仅在迁移中执行，早期 090/092 种子升级保留在迁移目录。旧的 Studio 分区书签仍可定位正式角色卡编辑器。
+- 数据核验覆盖 68 份发布快照、24 份草稿及相应指令，转换前后只规范化分区名称，全部指纹一致。15 张历史/业务表的行数和全行指纹一致。隔离库另外验证了旧头像、长文本、草稿嵌套小节、重复命令、权限确认、旧版回滚、DSH 新旧 Session 以及具有重复正文的历史指令。
+- Python 定向集合 26 项、OpenAPI 192 个子检查通过。Chrome 3 项通过，覆盖新增/切卡、规范保存、头像、固定 slug 和发布。[角色卡操作实拍（合成数据）](profile-cards.png)

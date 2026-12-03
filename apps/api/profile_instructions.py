@@ -21,7 +21,10 @@ def immutable_file(fd, content):
 
 
 def published(bot, version):
-    content = chat_prompt.agents_markdown(profile_for(bot, version)).encode("utf-8")
+    markdown = version.get("archived_instructions") or chat_prompt.agents_markdown(
+        profile_for(version)
+    )
+    content = markdown.encode("utf-8")
     if len(content) > 1_000_000:
         raise dsh_agent.DSHErr(
             "Profile 指令超过 DSH 的 AGENTS.md 加载上限",

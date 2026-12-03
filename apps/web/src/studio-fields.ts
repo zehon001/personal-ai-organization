@@ -121,11 +121,11 @@ export const sections = [
     fields: [
       {
         ...f("system_instruction", "系统指令", "multiline"),
-        hint: "变量支持 {{bot_name}}、{{project_id}} 和 {{language}}。",
+        hint: "额外指令，支持 {{bot_name}}、{{project_id}} 和 {{language}}。",
       },
       {
         ...f("context_sections", "上下文分区顺序", "lines"),
-        hint: "project_context、knowledge、skills、memory、conversation_summary、recent_messages、current_user_message。role 和 persona 可读作历史顺序标记，DSH 始终读取角色卡与行为规范。",
+        hint: "role_card、behavior_norms、project_context、knowledge、skills、memory、conversation_summary、recent_messages、current_user_message。角色卡和行为规范始终随固定版本加载。",
       },
       f("history_strategy", "历史策略", "choice", [
         ["last_n", "最近消息"],
@@ -291,7 +291,10 @@ export const sections = [
     english: "Advanced",
     description: "调整提示词附录和调试偏好。平台权限规则照常生效。",
     fields: [
-      f("custom_prompt_appendix", "提示词附录", "multiline"),
+      {
+        ...f("custom_prompt_appendix", "提示词附录", "multiline"),
+        hint: "在角色卡与行为规范之后追加的指令。",
+      },
       f("debug_context_preview", "显示沙盒输入预览", "flag"),
       f("experimental_flags", "实验标记 · 保存偏好", "lines"),
       f("notes", "备注", "multiline"),
