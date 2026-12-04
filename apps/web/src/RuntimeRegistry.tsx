@@ -26,6 +26,7 @@ type RuntimeInstance = {
     expires_at: string | null;
     observed_capabilities: Record<string, boolean>;
     observed_permission_modes: string[] | null;
+    error: { code: string; message: string } | null;
   };
 };
 
@@ -40,6 +41,14 @@ const reasons: Record<string, string> = {
   probe_failed: "未能读取运行器状态，请重试。",
 };
 const capabilityNames: Record<string, string> = {
+  turn_based: "逐轮执行",
+  native_session: "原生会话",
+  native_workspace: "原生工作区",
+  session_inspection: "核验原生会话",
+  session_close: "关闭原生会话",
+  reconcile: "查询原调用回执",
+  permission_update: "原地更新权限",
+  native_attachments: "原生附件",
   streaming: "流式输出",
   resume: "续接原生会话",
   interrupt: "中断运行",
@@ -90,6 +99,7 @@ function InstanceCard({
   }, [expiry, health.status]);
   const expired = health.reason === "expired" || expiry === expiredAt;
   const permissionModes = expired ? null : health.observed_permission_modes;
+  const probeError = expired ? null : health.error;
   const status = expired ? "unknown" : health.status;
   const reason = expired ? "expired" : health.reason;
   const statusText = !instance.enabled
@@ -128,7 +138,13 @@ function InstanceCard({
             >
               {statusText}
             </Tag>
-            {reason && reasons[reason] && <span>{reasons[reason]}</span>}
+            {probeError ? (
+              <span>
+                {probeError.message} <code>{probeError.code}</code>
+              </span>
+            ) : reason && reasons[reason] ? (
+              <span>{reasons[reason]}</span>
+            ) : null}
           </div>
         </div>
         <button
@@ -162,9 +178,11 @@ function InstanceCard({
           )}
         </Info>
         <Info label="可选原生权限模式">
-          {permissionModes
-            ? permissionModes.join("、") || "无可选模式"
-            : "未观测"}
+          {instance.declared_capabilities.permission_mode === false
+            ? "不支持"
+            : permissionModes
+              ? permissionModes.join("、") || "无可选模式"
+              : "未观测"}
         </Info>
       </dl>
       <table className="runtime-capabilities" aria-label="实例能力">

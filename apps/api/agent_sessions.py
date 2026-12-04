@@ -17,11 +17,10 @@ from . import bot_studio, core, db, dsh_agent, profile_instructions
 from . import managed_workspaces as work
 from . import workspace_domain as domain
 from .agent_adapter import desktop
+from .runtime_budget import MAX_DAILY_INVOCATIONS, MAX_DAILY_OUTPUT_TOKENS, daily_usage
 
 MAX_BOT_RUNNING = 4
 MAX_OWNER_RUNNING = 12
-MAX_DAILY_INVOCATIONS = 240
-MAX_DAILY_OUTPUT_TOKENS = 240_000
 LEASE_SECONDS = 45
 
 
@@ -702,12 +701,7 @@ def acquire(conn, item):
     conn.execute("SELECT pg_advisory_xact_lock(71387)")
     if os.environ.get("PAO_DSH_MAX_COST"):
         raise HTTPException(409, "桌面 DSH 不提供货币限额控制，已阻止有费用上限的派发")
-    spending = conn.execute(
-        """SELECT count(*) AS requests,coalesce(sum((i.usage_json->>'output_tokens')::bigint),0) AS tokens
-        FROM agent_invocations i JOIN agent_sessions s ON i.agent_session_id=s.id WHERE s.owner_id=%s
-        AND i.started_at>=now()-interval '24 hours'""",
-        (db.OWNER,),
-    ).fetchone()
+    spending = daily_usage(conn, db.OWNER)
     if (
         spending["requests"] >= MAX_DAILY_INVOCATIONS
         or spending["tokens"] >= MAX_DAILY_OUTPUT_TOKENS

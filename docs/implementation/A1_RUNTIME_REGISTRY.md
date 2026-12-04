@@ -1,6 +1,6 @@
 # A1 Runtime Registry 实施方案
 
-Owner 已批准 A1 开工。A1.1 已验收并在 `3c912b8` 合入 main。2026-12-04，A1.2 从该合并提交实施，定向验收通过并等待 Owner 审查。A1.1 的审计基线为 `f87269d`，包含 Foundation Cleanup 和 Context Builder 最终修正。 [A1.2 验收](../../reports/agent-agnostic/A1.2-acceptance.md) · [基线与提交覆盖](../architecture/AGENT_AGNOSTIC_AUDIT.md#a1-实施基线) · [正式决策](DECISIONS.md#开工前补充决策)
+Owner 已批准 A1 开工。A1.1 在 `3c912b8` 合入 main，A1.2 主体审查通过。2026-12-04，A1.3 从该 main 建立分支，并在分支内纳入 A1.2 `aac0cc7` 后完成定向验收，等待 Owner 审查。A1.1 的审计基线为 `f87269d`，包含 Foundation Cleanup 和 Context Builder 最终修正。 [A1.3 验收](../../reports/agent-agnostic/A1.3-acceptance.md) · [基线与提交覆盖](../architecture/AGENT_AGNOSTIC_AUDIT.md#a1-实施基线) · [正式决策](DECISIONS.md#开工前补充决策)
 
 ## 实施范围与保护条件
 
@@ -65,7 +65,7 @@ A1.1 交付可查询的运行目录，A1.2 交付独立的 Bot Binding 容器、
 |A1.1|Registry、Instance 查询及健康|`test_a1_runtime_registry.py` 已通过。验证实例可见性、迁移幂等、健康 ready/unknown/unavailable、独立超时和能力状态收窄。只读请求无 Workspace 或 Session 创建副作用。 [实际执行记录](../../reports/agent-agnostic/A1.1-acceptance.md#定向验证)|
 |A1.2|多 Binding，默认/备用与历史版本|`test_a1_runtime_bindings.py` 已验证多条绑定共存、指针与修订、幂等命令、版本追加和历史不可变。 [定向验收](../../reports/agent-agnostic/A1.2-acceptance.md#定向验证)|
 |A1.2|越权拒绝、共享实例隔离、备用决策|同一 Instance 两个 Bot 分别预检，跨 Bot 绑定、项目撤权和未获批准用途先拒绝。对七类错误逐个验证默认不可用或缺必需能力才有备用机会。显式指定、已派发、`unknown_outcome` 时断言备用和重复派发计数为零。|
-|A1.3|Adapter 最小集成及逐轮差异|拟新增 `test_a1_agent_adapter_contract.py`。沿 Registry、Binding Service、`prepare` 和 `invoke` 完成合成轮次。让 DSH socket 和目录不可用，并对误触 DSH 接口设失败断言。无原生 ID、Resume、Interrupt 或 Workspace 投影时仍按能力正常处理。|
+|A1.3|Adapter 最小集成及逐轮差异|`test_a1_agent_adapter_contract.py` 已沿 Registry、Binding、`prepare` 和 `invoke` 完成两次逐轮调用。在 DSH Socket 缺席且 DSH 探测槽被占用时，逐轮实现仍正常运行。原生 Session、原生 Workspace、Resume 和 Interrupt 的限制分别验证。 [定向验收](../../reports/agent-agnostic/A1.3-acceptance.md#定向验证)|
 |A1.3|DSH 声明、现有会话及权限|用受控原生接口验证声明及健康中的读回限制。复用下表用例核对实际 cwd、固定与生效权限、旧映射、原 request ID 及历史保真。桌面可用且已获本机验收授权时，使用隔离测试会话单列实机结果。|
 |各单元|迁移与浏览器操作|对照 101 恢复副本逐项核对历史表及 payload 指纹、约束和幂等。界面验证运行目录健康状态、Binding 版本及默认/备用更改、缺能力提示，按该单元提交截图。|
 

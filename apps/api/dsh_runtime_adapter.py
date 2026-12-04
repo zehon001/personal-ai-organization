@@ -1,0 +1,453 @@
+"""Present the scoped Desktop implementation through the PAO execution contract."""
+
+import os
+from collections.abc import Callable
+
+from pydantic import ValidationError
+
+from . import dsh_agent, profile_instructions
+from .agent_adapter import desktop
+from .profile_schema import Model, Runtime
+from .runtime_contract import (
+    AdapterError,
+    AgentRuntimeAdapter,
+    DispatchState,
+    EventSink,
+    ExecutionTarget,
+    Preparation,
+    PreparedRuntime,
+    PrepareRequest,
+    RuntimeEvent,
+    RuntimeHealth,
+    RuntimeInvocation,
+    RuntimeResult,
+    RuntimeSession,
+)
+
+
+def native_error(
+    error: dsh_agent.DSHErr,
+    *,
+    dispatch: DispatchState = "not_dispatched",
+    configuration=False,
+):
+    if error.code == "turn-failed":
+        return AdapterError(
+            "execution_failed",
+            "原生轮次已返回失败终态",
+            dispatch="terminal",
+            output_tokens=error.output_tokens,
+        )
+    if dispatch != "not_dispatched":
+        return AdapterError(
+            "unknown_outcome", "请按原调用标识核验 DSH 结果", dispatch=dispatch
+        )
+    if error.code in ("bridge/unsupported-operation", "attachments-unsupported"):
+        return AdapterError("capability_unsupported", "当前 DSH 桥接不支持所需操作")
+    if error.code in (
+        "scope-changed",
+        "bridge/session-scope",
+        "bridge/workspace-scope",
+        "bridge/private-directory",
+        "bridge/permission-unavailable",
+        "attachment-mismatch",
+        "unsafe-input",
+    ) or error.status_code in (401, 403):
+        return AdapterError(
+            "permission_denied", "DSH 原生权限、附件或会话范围核验未通过"
+        )
+    if error.status_code == 429:
+        return AdapterError("rate_limited", "DSH 达到调用限制")
+    if error.code in ("archived", "missing", "timeout", "bridge/unavailable"):
+        return AdapterError("runtime_unavailable", "原生会话或运行实例当前不可用")
+    if (
+        configuration
+        or error.status_code in (400, 422)
+        or error.code
+        in (
+            "bridge/model-unavailable",
+            "bridge/default-model-changed",
+            "reasoning-unavailable",
+        )
+    ):
+        return AdapterError("configuration_error", "无法应用 DSH 原生配置")
+    if error.status_code == 503:
+        return AdapterError("runtime_unavailable", "DSH 当前不可连接")
+    return AdapterError("execution_failed", "DSH 原生操作失败")
+
+
+class DshRuntimeAdapter(AgentRuntimeAdapter):
+    adapter_id = "dsh-desktop"
+
+    def describe(self):
+        capabilities = desktop.capabilities()
+        return {
+            "native_session": True,
+            "native_workspace": True,
+            "session_inspection": True,
+            "session_close": True,
+            "reconcile": True,
+            "permission_update": capabilities.supports_permission_mode,
+            "native_attachments": True,
+            "streaming": capabilities.supports_streaming,
+            "resume": capabilities.supports_resume,
+            "interrupt": capabilities.supports_interrupt,
+            "working_directory": capabilities.supports_working_directory,
+            "model_override": capabilities.supports_model_override,
+            "permission_mode": capabilities.supports_permission_mode,
+            "file_tools": capabilities.agent_file_tools != "unsupported",
+            "tool_events": capabilities.supports_tool_events,
+            "structured_output": capabilities.supports_structured_output,
+            "approval_policy": capabilities.supports_approval_policy,
+        }
+
+    def health(self):
+        try:
+            result = desktop.health_check()
+        except dsh_agent.DSHErr as error:
+            raise native_error(error) from error
+        if not result.enabled or not result.connected:
+            error = AdapterError("runtime_unavailable", "无法连接桌面 DSH")
+            return RuntimeHealth(
+                enabled=True,
+                status="unavailable",
+                reason="disconnected",
+                error=error.error,
+            )
+        has_models = bool(result.models)
+        return RuntimeHealth(
+            enabled=True,
+            status="ready" if has_models else "unavailable",
+            reason=None if has_models else "no_models",
+            observed_capabilities={
+                "model_override": has_models,
+                "permission_mode": True,
+            },
+            observed_permission_modes=result.permissions,
+            error=None
+            if has_models
+            else AdapterError("runtime_unavailable", "桌面 DSH 当前没有可用模型").error,
+        )
+
+    def prepare(self, request: PrepareRequest, health: RuntimeHealth):
+        if (
+            request.scope.adapter_id != self.adapter_id
+            or request.configuration_source != "profile"
+        ):
+            raise AdapterError(
+                "configuration_error", "运行绑定缺少可解析的 DSH 配置来源"
+            )
+        if os.environ.get("PAO_DSH_MAX_COST"):
+            raise AdapterError(
+                "configuration_error", "桌面 DSH 无法满足已配置的货币限额"
+            )
+        try:
+            fixed = Model.model_validate(request.fixed_profile.get("model", {}))
+            current = Model.model_validate(request.current_profile.get("model", {}))
+            modes = {
+                Runtime.model_validate(profile.get("runtime", {})).response_mode
+                for profile in (request.fixed_profile, request.current_profile)
+            }
+        except ValidationError as error:
+            raise AdapterError(
+                "configuration_error", "无法读取 DSH 模型或原生权限配置"
+            ) from error
+        if request.scope.purpose == "chat" and "deterministic_service" in modes:
+            raise AdapterError(
+                "configuration_error", "当前或固定 Profile 配置为固定服务聊天"
+            )
+        if fixed.provider_connection_id not in (None, dsh_agent.PROVIDER):
+            raise AdapterError(
+                "configuration_error", "固定 Profile 的模型来源与 DSH 不兼容"
+            )
+
+        permission = (
+            (fixed.dsh_permission or dsh_agent.PERMISSION)
+            if request.scope.purpose == "chat"
+            else dsh_agent.PERMISSION
+        )
+        published = current.dsh_permission or dsh_agent.PERMISSION
+        if dsh_agent.PERMISSION_MODES.index(
+            permission
+        ) > dsh_agent.PERMISSION_MODES.index(published):
+            raise AdapterError("permission_denied", "当前 Profile 已收窄原生权限")
+        if (
+            permission == dsh_agent.DANGER_PERMISSION
+            and request.publication_evidence.get("confirm_danger_full_access")
+            is not True
+        ):
+            raise AdapterError(
+                "permission_denied", "此 Profile 版本缺少原生完全访问确认"
+            )
+        if health.status != "ready":
+            if health.error:
+                raise AdapterError(
+                    health.error.code,
+                    health.error.message,
+                    dispatch=health.error.dispatch,
+                )
+            if health.reason == "probe_failed":
+                raise AdapterError("configuration_error", "无法校验 DSH 运行实例目录")
+            raise AdapterError("runtime_unavailable", "DSH 运行实例当前不可用")
+        if permission not in (health.observed_permission_modes or []):
+            raise AdapterError(
+                "permission_denied", "运行实例没有提供所需的原生权限模式"
+            )
+        if fixed.vision_enabled:
+            raise AdapterError(
+                "capability_unsupported", "DSH Desktop 暂不支持此配置的图片输入"
+            )
+
+        try:
+            status = desktop.health_check()
+            if not status.enabled or not status.connected:
+                raise AdapterError("runtime_unavailable", "桌面 DSH 已断开")
+            config = dsh_agent.session_configuration(
+                status, fixed.model_copy(update={"dsh_permission": permission})
+            )
+        except dsh_agent.DSHErr as error:
+            raise native_error(error, configuration=True) from error
+        return Preparation(
+            permission_snapshot={
+                "preset": dsh_agent.PRESET,
+                "permission": permission,
+                "allowed_tools": [],
+            },
+            native_configuration=config,
+        )
+
+    def session_config(self, target, *, creating=False):
+        prepared, session = target.prepared, target.session
+        workspace = session.workspace
+        if prepared.adapter_id != self.adapter_id:
+            raise AdapterError("configuration_error", "执行计划与 DSH 实例不匹配")
+        if workspace is None or not os.path.isabs(workspace.directory):
+            raise AdapterError("configuration_error", "DSH 会话需要 PAO 授权的工作目录")
+        if workspace.binding_id != prepared.workspace_binding_id:
+            raise AdapterError("permission_denied", "DSH 工作目录不属于当前绑定范围")
+        expected = f"session-pao-{session.pao_session_id}"
+        if session.native_session_id not in (None, expected):
+            raise AdapterError("permission_denied", "DSH 原生会话与 PAO 会话映射不一致")
+        if not creating and (
+            not session.native_session_id or not workspace.native_workspace_id
+        ):
+            raise AdapterError("configuration_error", "DSH 原生会话或工作区映射缺失")
+        permission = prepared.permission_snapshot.get("permission")
+        selection = prepared.native_configuration.get("selection")
+        if permission not in dsh_agent.PERMISSION_MODES or not selection:
+            raise AdapterError("configuration_error", "DSH 模型或权限快照不完整")
+        if (
+            prepared.native_configuration.get("permission") != permission
+            or prepared.permission_snapshot.get("preset") != dsh_agent.PRESET
+        ):
+            raise AdapterError("permission_denied", "DSH 原生配置与固定权限快照不一致")
+        return {
+            "selection": selection,
+            "session_id": expected,
+            "workspace_id": workspace.native_workspace_id,
+            "workspace_path": workspace.directory,
+            "project_id": prepared.project_id,
+            "title": session.title,
+            "permission": permission,
+            "managed": True,
+            "follow_default": False,
+            "follow_default_reasoning": False,
+            profile_instructions.SNAPSHOT_KEY: workspace.instructions_sha256,
+        }
+
+    def checked_session_config(self, target, *, creating=False):
+        config = self.session_config(target, creating=creating)
+        try:
+            profile_instructions.verify_file(
+                config["workspace_path"], config[profile_instructions.SNAPSHOT_KEY]
+            )
+        except dsh_agent.DSHErr as error:
+            raise native_error(error) from error
+        return config
+
+    def create_session(self, target: ExecutionTarget) -> RuntimeSession:
+        config = self.checked_session_config(target, creating=True)
+        try:
+            workspace_id = desktop.create_session(config)
+        except dsh_agent.DSHErr as error:
+            raise native_error(error) from error
+        if not isinstance(workspace_id, str) or not workspace_id:
+            raise AdapterError("execution_failed", "DSH 未返回原生工作区映射")
+        workspace = target.session.workspace.model_copy(
+            update={"native_workspace_id": workspace_id}
+        )
+        return target.session.model_copy(
+            update={"native_session_id": config["session_id"], "workspace": workspace}
+        )
+
+    def inspect_session(self, target: ExecutionTarget) -> str:
+        config = self.checked_session_config(target)
+        try:
+            return desktop.get_status(config)
+        except dsh_agent.DSHErr as error:
+            raise native_error(error) from error
+
+    def resume_session(self, target: ExecutionTarget) -> str:
+        config = self.checked_session_config(target)
+        try:
+            return desktop.resume(config)
+        except dsh_agent.DSHErr as error:
+            raise native_error(error) from error
+
+    def close_session(self, target: ExecutionTarget) -> None:
+        config = self.session_config(target)
+        try:
+            desktop.close_session(config)
+        except dsh_agent.DSHErr as error:
+            raise native_error(error) from error
+
+    def update_permissions(
+        self, target: ExecutionTarget, next_policy: PreparedRuntime
+    ) -> str:
+        config = self.checked_session_config(target)
+        current = target.prepared
+        scope_keys = (
+            "owner_id",
+            "bot_id",
+            "adapter_id",
+            "runtime_instance_id",
+            "binding_id",
+            "workspace_binding_id",
+            "purpose",
+            "project_id",
+        )
+        if any(
+            getattr(current, key) != getattr(next_policy, key) for key in scope_keys
+        ):
+            raise AdapterError("permission_denied", "更新权限必须沿用原会话范围")
+        next_config = self.session_config(
+            ExecutionTarget(prepared=next_policy, session=target.session)
+        )
+        try:
+            return desktop.set_permission(config, next_config["permission"])
+        except dsh_agent.DSHErr as error:
+            raise native_error(error) from error
+
+    def prompt(self, invocation):
+        prompt = [
+            {"role": "user", "content": text}
+            for text in (*invocation.context, invocation.text)
+        ]
+        if invocation.attachments:
+            if invocation.message_id is None:
+                raise AdapterError("configuration_error", "原生附件缺少所属消息标识")
+            prompt[-1]["attachment_files"] = [
+                {
+                    "attachmentId": str(item.id),
+                    "name": item.name,
+                    "mimeType": item.mime_type,
+                    "bytes": item.byte_size,
+                    "sha256": item.sha256,
+                    "path": f"input/{invocation.message_id}/{item.id}{'.md' if item.mime_type == 'text/markdown' else '.txt'}",
+                }
+                for item in invocation.attachments
+            ]
+        return prompt
+
+    def invoke(
+        self,
+        invocation: RuntimeInvocation,
+        sink: EventSink,
+        *,
+        active: Callable[[], bool] | None = None,
+    ) -> RuntimeResult:
+        config = self.session_config(invocation.target)
+        prompt = self.prompt(invocation)
+        dispatch: DispatchState = "not_dispatched"
+
+        def observe(event):
+            nonlocal dispatch
+            if event == "accepted":
+                dispatch = "accepted"
+            sink(
+                RuntimeEvent(
+                    invocation_id=invocation.id,
+                    attempt=invocation.attempt,
+                    kind="started" if event == "turn.started" else event,
+                )
+            )
+            if event == "dispatching":
+                dispatch = "possibly_dispatched"
+
+        config.update(
+            observe=observe,
+            timeout=invocation.timeout_seconds,
+            message_id=str(invocation.message_id) if invocation.message_id else None,
+        )
+        try:
+            answer = desktop.invoke(
+                config, invocation.idempotency_key, prompt, active or (lambda: True)
+            )
+        except dsh_agent.DSHErr as error:
+            raise native_error(error, dispatch=dispatch) from error
+        except Exception as error:
+            if dispatch != "not_dispatched":
+                raise AdapterError(
+                    "unknown_outcome", "DSH 接收后的状态未能确认", dispatch=dispatch
+                ) from error
+            raise AdapterError("execution_failed", "DSH 调用在派发前结束") from error
+        if answer is None:
+            if dispatch != "not_dispatched":
+                raise AdapterError(
+                    "unknown_outcome", "需要核验已派发的 DSH 调用", dispatch=dispatch
+                )
+            raise AdapterError("execution_failed", "DSH 调用在派发前结束")
+        return self.result(invocation, answer)
+
+    def interrupt(self, invocation: RuntimeInvocation):
+        config = self.checked_session_config(invocation.target)
+        try:
+            desktop.get_status(config)
+        except dsh_agent.DSHErr as error:
+            raise native_error(error) from error
+        try:
+            desktop.interrupt(config)
+        except dsh_agent.DSHErr as error:
+            raise native_error(error, dispatch="possibly_dispatched") from error
+        except (OSError, TypeError, ValueError, KeyError, AttributeError) as error:
+            raise AdapterError(
+                "unknown_outcome", "DSH 未确认中断请求", dispatch="possibly_dispatched"
+            ) from error
+        return "requested"
+
+    def reconcile(self, invocation: RuntimeInvocation) -> RuntimeResult:
+        config = self.session_config(invocation.target)
+        try:
+            answer = desktop.result(config, invocation.idempotency_key)
+        except dsh_agent.DSHErr as error:
+            raise native_error(error, dispatch="possibly_dispatched") from error
+        except (OSError, TypeError, ValueError, KeyError, AttributeError) as error:
+            raise AdapterError(
+                "unknown_outcome",
+                "DSH 未返回可核验回执",
+                dispatch="possibly_dispatched",
+            ) from error
+        if answer is None:
+            raise AdapterError(
+                "unknown_outcome",
+                "DSH 尚无可核验的原调用终态",
+                dispatch="possibly_dispatched",
+            )
+        return self.result(invocation, answer)
+
+    def result(self, invocation, answer):
+        try:
+            text, tokens = answer
+            return RuntimeResult(
+                invocation_id=invocation.id,
+                attempt=invocation.attempt,
+                text=text,
+                output_tokens=tokens,
+            )
+        except (TypeError, ValueError) as error:
+            raise AdapterError(
+                "execution_failed", "DSH 终态回执无法转为标准结果", dispatch="terminal"
+            ) from error
+
+
+dsh_runtime = DshRuntimeAdapter()

@@ -51,6 +51,7 @@ def test_registry_resolves_static_provider_type_and_instance_without_probing(
         "expires_at": None,
         "observed_capabilities": {},
         "observed_permission_modes": None,
+        "error": None,
     }
     assert read(client, f"/instances/{item['id']}") == item
     assert {"owner_id", "connection_ref"}.isdisjoint(item)
@@ -66,7 +67,10 @@ def test_migration_and_legacy_registration_are_idempotent(client, monkeypatch):
     monkeypatch.setattr(dsh_agent, "rpc", probe)
 
     with db.transaction() as conn:
-        conn.execute("DELETE FROM pao_migrations WHERE version IN (102, 103)")
+        conn.execute("DELETE FROM pao_migrations WHERE version IN (102, 103, 104)")
+        conn.execute(
+            "DROP TABLE bot_agent_runtime_preferences, agent_runtime_binding_versions, agent_runtime_bindings"
+        )
         conn.execute("DROP TABLE runtime_instances, runtime_adapter_registrations")
         conn.execute(
             Path(main.__file__).with_name("102_runtime_registry.sql").read_text()
@@ -83,7 +87,7 @@ def test_migration_and_legacy_registration_are_idempotent(client, monkeypatch):
         versions = conn.execute(
             "SELECT version FROM pao_migrations WHERE version >= 102 ORDER BY version"
         ).fetchall()
-        assert versions == [{"version": 102}, {"version": 103}]
+        assert versions == [{"version": 102}, {"version": 103}, {"version": 104}]
         assert (
             conn.execute(
                 "SELECT count(*) AS count FROM runtime_adapter_registrations"
@@ -158,7 +162,7 @@ def test_new_static_registration_works_without_a_schema_change(client, monkeypat
             conn.execute(
                 "SELECT max(version) AS version FROM pao_migrations"
             ).fetchone()["version"]
-            == 103
+            == 104
         )
 
     path = f"/instances/{row['id']}"
@@ -360,8 +364,9 @@ def test_probe_timeout_drops_late_result_and_does_not_queue_more_native_reads(
         probe.assert_called_once()
     finally:
         unblock.set()
-        assert registry.probe_slot.acquire(timeout=2)
-        registry.probe_slot.release()
+        slot = registry.ADAPTERS[registry.DSH_ADAPTER].probe_slot
+        assert slot.acquire(timeout=2)
+        slot.release()
     assert read(client, path)["health"] == health
 
 
