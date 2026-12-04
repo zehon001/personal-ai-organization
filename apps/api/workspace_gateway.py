@@ -87,7 +87,7 @@ class Scope:
 
 
 def authorize(conn, bot, project, session=None, generation=None):
-    work.lock(conn, bot)
+    domain.lock(conn, bot)
     if project is not None:
         db.authorize_project(conn, project, bot)
     member = core.row(conn, "bots", bot)
@@ -147,7 +147,7 @@ def physical(scope, path):
     if head == "quarantine":
         return (".pao", "quarantine", namespace, *rest)
     if head in AREAS and scope.run_id and not scope.session:
-        return ("sessions", "task", str(scope.run_id), head, *rest)
+        return (*work.session_parts("task", scope.run_id), head, *rest)
     if head in AREAS and scope.session:
         cwd = Path(scope.session["working_directory"])
         root = domain.location(scope.row)

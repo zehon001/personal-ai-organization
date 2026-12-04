@@ -15,6 +15,7 @@ from apps.extensions.assets import pins, read_memories
 
 from . import bot_studio, core, db, dsh_agent, profile_instructions
 from . import managed_workspaces as work
+from . import workspace_domain as domain
 from .agent_adapter import desktop
 
 MAX_BOT_RUNNING = 4
@@ -232,13 +233,14 @@ def allocate(
     context=None,
     context_id=None,
     runtime_binding_id=None,
+    workspace_binding=None,
     archive=False,
     context_start_sequence=None,
 ):
     kind, parent = ("chat", chat_id) if chat_id else ("task", run_id)
     if bool(chat_id) == bool(run_id):
         raise ValueError("Session requires one primary binding")
-    work.lock(conn, bot["id"])
+    domain.lock(conn, bot["id"])
     if bot["lifecycle"] != "active":
         raise HTTPException(409, "成员未启用")
     prior = current(conn, chat_id, bot["id"], key) if chat_id else None
@@ -256,7 +258,13 @@ def allocate(
         ).fetchone()["count"]
         ident = uuid5(chat_id, f"{bot['id']}:{key}:{epoch}")
     workspace, path = work.execution_directory(
-        conn, bot["id"], project, kind, parent, ident if chat_id else None
+        conn,
+        bot["id"],
+        project,
+        kind,
+        parent,
+        ident if chat_id else None,
+        binding=workspace_binding,
     )
     instructions = profile_instructions.write_file(
         path, profile_instructions.published(bot, version)
@@ -286,7 +294,7 @@ def allocate(
         }
     if snapshot is None:
         snapshot = pins(conn, bot["id"], project)
-        policy = bot_studio.profile_for(bot, version).memory_policy
+        policy = bot_studio.profile_for(version).memory_policy
         snapshot["memory_refs"] = (
             [
                 str(m["id"])
@@ -413,7 +421,7 @@ def sync_chat_permission(conn):
         """SELECT s.*, v.id AS current_version_id, v.profile AS current_profile
            FROM agent_sessions s JOIN conversations c ON c.id=s.conversation_id
            JOIN bots b ON b.id=s.bot_id
-           JOIN bot_profile_versions v ON v.id=b.current_profile_version_id
+           JOIN effective_profile_versions v ON v.id=b.current_profile_version_id
            LEFT JOIN current_owner_projects o ON o.owner_id=s.owner_id AND o.project_id=s.project_id
            LEFT JOIN current_bot_memberships m ON m.bot_id=s.bot_id AND m.project_id=s.project_id
            LEFT JOIN current_bot_memberships cm ON cm.bot_id=c.bot_id AND cm.project_id=s.project_id
@@ -849,7 +857,7 @@ def runnable(conn, row, *, invocation=None):
         raise HTTPException(409, "原会话目录或权限已变化，请显式重置上下文")
     bot = core.authorized_bot(conn, row["bot_id"], row["project_id"])
     pinned = bot_studio.profile_for(
-        bot, bot_studio.lookup_version(conn, bot, row["profile_version_id"])
+        bot_studio.lookup_version(conn, bot, row["profile_version_id"])
     )
     continuing = (
         invocation
@@ -864,13 +872,13 @@ def runnable(conn, row, *, invocation=None):
     )
     if bot["lifecycle"] != "active" and not (finishing_paused):
         raise HTTPException(409, "成员目前不接收新工作或已要求中断")
-    profile = bot_studio.profile_for(bot, bot_studio.current(conn, bot))
+    profile = bot_studio.profile_for(bot_studio.current(conn, bot))
     if (
         row["project_id"] is not None
         and row["project_id"] not in profile.permissions.project_allowlist
     ):
         raise HTTPException(403, "项目授权已变更")
-    binding = work.binding(conn, row["bot_id"])
+    binding = domain.resolve_binding(conn, row["bot_id"])
     if not binding or not (
         binding["status"] == "ready"
         or (finishing_paused and binding["status"] == "suspended")
@@ -953,7 +961,11 @@ def chat_anchor(conn, chat, bot, version, profile, *, reset=False, key="main"):
             close(conn, session(conn, previous["id"], lock=True))
     elif key == "main" and chat["agent_state"] is None and not reset:
         raise HTTPException(409, "历史会话保留在原工作区，请显式重置 Agent 上下文")
-    published = bot_studio.profile_for(bot, bot_studio.current(conn, bot))
+    published = (
+        profile
+        if version["id"] == bot["current_profile_version_id"]
+        else bot_studio.profile_for(bot_studio.current(conn, bot))
+    )
     config = dsh_agent.session_configuration(
         desktop.health_check(),
         profile.model.model_copy(

@@ -1,0 +1,50 @@
+.runtime-registry {
+  max-width: 950px;
+}
+.runtime-registry .button {
+  min-height: 44px;
+}
+.runtime-instance + .runtime-instance {
+  margin-top: 14px;
+}
+.runtime-instance-header,
+.runtime-health {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.runtime-instance-header {
+  justify-content: space-between;
+  gap: 16px;
+}
+.runtime-health {
+  margin-top: 6px;
+  color: var(--muted);
+}
+.runtime-health-error {
+  color: var(--danger);
+}
+.runtime-instance-info {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  gap: 12px;
+  margin: 18px 0;
+}
+.runtime-capabilities {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.runtime-capabilities th,
+.runtime-capabilities td {
+  padding: 8px 4px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.runtime-capabilities thead {
+  color: var(--muted);
+}
+.runtime-capabilities th[scope="row"] {
+  font-weight: 500;
+}

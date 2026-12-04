@@ -117,14 +117,11 @@
   "context": {
     "system_instruction": "遵守组织策略；所有判断必须区分事实、推测和未知。",
     "context_sections": [
-      "role",
-      "persona",
       "project_context",
       "knowledge",
       "memory",
       "conversation_summary",
-      "recent_messages",
-      "current_user_message"
+      "recent_messages"
     ],
     "history_strategy": "summary_plus_recent",
     "max_history_messages": 30,

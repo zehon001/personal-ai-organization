@@ -1,5 +1,48 @@
 # 需求追踪
 
+## A0 架构决策与验收追踪
+
+A0 的证据为源码审计、既有验收对照及本轮文档复核。下表沿用 V2 需求编号，验收列列出 A1～A6 应补充的证据。历史阶段的通过记录适用于当时验收范围。 [A0 报告](../architecture/AGENT_AGNOSTIC_AUDIT.md) · [68 项耦合](../architecture/COUPLING_INVENTORY.md) · [正式路线](PLAN.md#a1a6-正式实施路线)
+
+|要求|V2 需求与 ADR|实施阶段|验收证据要求|
+|---|---|---|---|
+|多 Agent Binding、共享实例、默认和备用、Task 显式选用|REQ-02/04/05/14 · [ADR-A0-01](DECISIONS.md#adr-a0-01--bot-与-agent-分离)|A1 运行目录与绑定，A2 执行选择|默认及备用按预设顺序生效，Task 只可选当前 Bot 的获授权 Binding。同实例两个 Bot 的 Session、文件及权限分别核验。|
+|原请求对账和确定性回退|REQ-05/14 · [ADR-A0-08](DECISIONS.md#adr-a0-08--adapter-错误分类) · [ADR-A0-09](DECISIONS.md#adr-a0-09--错误与备用-agent-选择)|A1.2 选路预检，A1.3 错误映射，A2 执行接入|默认实例预检不可用或缺必需能力时，符合规则的新计划可用备用。覆盖七类错误、显式选择及派发阶段。`unknown_outcome` 只核验原调用，重复派发次数为零。|
+|固定 Profile、Binding 与有效权限，切换保留组织资产|REQ-02/04/08/09/13/14 · [ADR-A0-01](DECISIONS.md#adr-a0-01--bot-与-agent-分离) · [ADR-A0-02](DECISIONS.md#adr-a0-02--profile-与-adapter-原生配置分离)|A2 Session 及代次，A3 配置分离|读取同一 Bot Identity、Profile Version、Memory、Knowledge、Artifact 和来源。对比旧 Session 快照、权限同步审计与撤权行为，验证新 Profile 拒绝厂商字段。|
+|Domain Extension 静态登记与可信调用|REQ-06/07/10/11/12 · [ADR-A0-03](DECISIONS.md#adr-a0-03--静态注册-domain-capability) · [ADR-A0-10](DECISIONS.md#adr-a0-10--domain-extension-可信调用上下文)|A4 Domain Capability|验证 PAO 注入主体、Capability Version、Project ACL 与 Invocation。越权、撤权、伪造主体或审批作用域在检索前拒绝。获授权的普通 Bot 可使用原领域能力。|
+|空白引导、Demo Pack 生命周期与通用 UI|REQ-02/03/04/05/13 · [ADR-A0-04](DECISIONS.md#adr-a0-04--空白引导与可选-demo-pack) · [ADR-A0-06](DECISIONS.md#adr-a0-06--以逐轮-adapter-和空白安装验收边界) · [ADR-A0-11](DECISIONS.md#adr-a0-11--demo-pack-生命周期与数据保全)|A5 空白安装与 UI|从全新 PostgreSQL 核对默认空组织并创建 Bot、项目、Conversation、Task、Workspace。单列 Pack 装配、重放、升级、停用及卸载，核对历史数据和 Owner 修改。 [验收步骤](PLAN.md#空白数据库验收)|
+|存量升级保真|REQ-02/04/05/06/07/08/10/13/14 · [ADR-A0-04](DECISIONS.md#adr-a0-04--空白引导与可选-demo-pack)|A1～A5 按阶段校验，A5 联合复核|比对迁移清单、已执行 Migration 原文、原始 Bot、项目、Profile、ACL、消息、业务证据及引用指纹。保留旧 Session、Run、队列与未知结果的核验路径。|
+|受控逐轮 Adapter 集成验收|REQ-02/04/05/13/14 · [ADR-A0-06](DECISIONS.md#adr-a0-06--以逐轮-adapter-和空白安装验收边界)|A1.3 最小集成，A2 端到端回归|两阶段都验证无原生 ID、无 DSH Workspace、无 Resume/Interrupt 和能力限制。A2 另经正式 PAO Session、Conversation、Task Run 与 Artifact 验收。 [A1 定向验证](A1_RUNTIME_REGISTRY.md#定向验证清单) · [A2 验收步骤](PLAN.md#逐轮-adapter-验收)|
+|A1～A6 阶段门槛与 Codex 作为第二个真实 Agent|REQ-02/04/05/14 · [ADR-A0-05](DECISIONS.md#adr-a0-05--冻结-a1a6-与第二个真实-agent)|A1～A6 顺序实施，A6 实机验收|验证 A1～A5 的阶段报告。DSH 与 Codex 在同一组织并存，各自有实机能力与限制证据。Codex 通过通用 Chat/Task 契约产生可核验的结果与产物。|
+
+## A1 开工与验收追踪
+
+Owner 已通过 A1.1 主体审查，两项修正已定向验收。A1.2 待 Owner 确认。 [A1 方案](A1_RUNTIME_REGISTRY.md) · [基线核对](../architecture/AGENT_AGNOSTIC_AUDIT.md#a1-实施基线)
+
+|工作单元|需求与决策|定向验收与保留条件|
+|---|---|---|
+|[A1.1](A1_RUNTIME_REGISTRY.md#a11-providertypeinstance-和-registry)|REQ-02/03/14 · ADR-A0-01、ADR-A0-05、[ADR-A1.1-01](DECISIONS.md#adr-a11-01--静态运行目录与实例健康)|已通过定向验收。102→103 保留 94 张已有表的数据及 DSH 实例 UUID。第二种受控 Adapter 通过静态注册进入目录，未获准组合及撤出代码的登记均被拒绝。覆盖 Owner 隔离、探测有效期、只有 `read-only`、多个权限模式及旧 DSH 聊天和权限回归。 [A1.1 验收](../../reports/agent-agnostic/A1.1-acceptance.md)|
+|[A1.2](A1_RUNTIME_REGISTRY.md#a12-binding-版本与授权)|REQ-02/04/05/13/14 · ADR-A0-01、[ADR-A0-07](DECISIONS.md#adr-a0-07--a1-binding-容器与-a3-配置所有权)、ADR-A0-09|同 Bot 多 Binding，默认/备用、版本快照、越权拒绝和 Instance 共享隔离。计划迁移 104 保留旧 `bot_runtime_bindings` 和历史实体指纹。原生配置所有权在 A3 切换。|
+|[A1.3](A1_RUNTIME_REGISTRY.md#a13-adapter-契约dsh-兼容和逐轮验证)|REQ-02/04/05/14 · ADR-A0-06、ADR-A0-08、ADR-A0-09|Registry→Binding→Adapter 最小集成，七类错误与逐轮能力反馈。保留 DSH 原生 Session、权限读回、Context Builder、历史指令和原请求恢复回归。正式 Chat/Task 切换归 A2。|
+
+## 历史需求与验收记录
+
+**Foundation Cleanup 1.0 · 必需上下文复核** REQ-02/03/04/14 · Profile Schema 和 Studio 的开关只列出可选来源。验证 Local Text 与 DSH 固定角色及行为规范、可选上下文过滤、补充指令去重、历史回执重放，以及关闭全部可选项后保存、刷新和校验。[用例与截图](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)
+
+**Foundation Cleanup 1.0 · C6** REQ-02/03/04/05/13/14 · 开发库迁移 101，68 份版本、24 份草稿和 15 张业务表指纹核对通过。真实本地 API 浏览器 2 项通过，C6 后端两组 25 项和 20 项通过。[阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C5** REQ-03/04 · 正式 Chat 页面、主线及分支消息、成员菜单各有入口。13 项浏览器定向、TypeScript 与 ESLint 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C4** REQ-02/04/05/14 · 会话授权、重置与 Diff 已回到服务层，同版本重复读取已清理。16 项定向测试和 192 个契约子检查通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C3** REQ-04/05/13/14 · 根解析、旧目录与代次目标统一。Chat/Task 共用安全分配。25 项 Workspace、Artifact、权限及恢复用例通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C2** REQ-03/04 · 正式 Chat 保留 API 路径，演示变为只读。14 项后端和 8 项 Chrome 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C1** REQ-02/03/04/14 · 100/101 已应用，68 个版本与 24 份草稿逐项核对通过。Profile 定向 26 项、契约 192 个子检查和 Chrome 3 项通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C0** REQ-01/02/04/13 · 已核对 68 个版本、24 份草稿、两条聊天路径及 Workspace/Session 调用。3 项基线测试通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **REQ-03/04/13/14 · 稳定性 Git 交付** `12b7cd2`、`d953e97`、`168c712` 通过快进合入 main；合并前后功能树一致，沿用各轮已记录的验证，不新增功能范围。功能分支清理与 main 同步交付。[提交与清理记录](../../reports/bot-chat-stability/acceptance.md#git-合并交付)
 
 **REQ-03/04/13 · 两项局部前端收尾** `d953e97` 后仅修 `WorkspaceFiles` 的失败重试 pending/原 ID 更新保护和连续新操作登记，以及 `ChatComposer` 的引用恢复 ID 绑定。受控 Chrome 5 项覆盖重试解除、迟到回执、连续保存和引用取消/更换/保留，静态检查与构建通过。领取 COMMIT 确认丢失保持后置。[逐项证据与边界](../../reports/bot-chat-stability/acceptance.md#局部前端收尾基线-d953e97)

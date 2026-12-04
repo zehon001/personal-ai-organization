@@ -42,49 +42,9 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Identity(Input):
-    display_name: Short
-    description: Text
-    avatar: str | None = None
-
-
-class Role(Input):
-    responsibilities: list[Text] = Field(min_length=1, max_length=20)
-    non_responsibilities: list[Text]
-    quality_bar: list[Text]
-    escalation_rules: list[Text]
-
-
-class Persona(Input):
-    tone: Short
-    style_rules: list[Text]
-
-
 class Expertise(Input):
     domain_ids: list[Short]
     project_ids: list[Project]
-
-
-class Behavior(Input):
-    proactivity: Short
-    clarify_when_ambiguous: bool
-
-
-class MemoryPolicy(Input):
-    read: list[Short]
-    write: list[Short]
-
-
-class Profile(Input):
-    identity: Identity
-    role: Role
-    persona: Persona
-    expertise: Expertise
-    behavior: Behavior
-    memory_policy: MemoryPolicy
-    capability_refs: list[Short]
-    model_policy: dict[str, Short]
-    reporting: dict[str, Short]
 
 
 class Bot(BaseModel):
@@ -99,22 +59,6 @@ class Bot(BaseModel):
     default_conversation_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
-
-
-class ProfileVersion(BaseModel):
-    id: UUID
-    bot_id: UUID
-    version_number: int
-    profile: Profile
-    change_reason: str
-    created_by: UUID
-    created_at: datetime
-
-
-class ProfileEdit(Input):
-    expected_version: int = Field(ge=1)
-    change_reason: Text
-    profile: Profile
 
 
 class Lifecycle(Input):
@@ -518,12 +462,6 @@ class ProjectView(BaseModel):
     title: str
 
 
-class DraftBot(Input):
-    slug: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{2,63}$")]
-    profile: Profile
-    change_reason: Text
-
-
 class DecomposedTask(Input):
     input_question: Text | None = None
     approval_id: UUID | None = None
@@ -536,11 +474,6 @@ class DecomposedTask(Input):
 
 class Decompose(Input):
     tasks: list[DecomposedTask] = Field(min_length=1, max_length=20)
-
-
-class Rollback(Action):
-    version_id: UUID
-    expected_version: int = Field(ge=1)
 
 
 class DomainError(BaseModel):

@@ -1500,6 +1500,198 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-runtime/providers:
+    get:
+      tags:
+      - 运行目录
+      summary: Providers
+      operationId: providers_api_v1_agent_runtime_providers_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/AgentProvider'
+                type: array
+                title: Response Providers Api V1 Agent Runtime Providers Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/agent-runtime/types:
+    get:
+      tags:
+      - 运行目录
+      summary: Agent Types
+      operationId: agent_types_api_v1_agent_runtime_types_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/AgentType'
+                type: array
+                title: Response Agent Types Api V1 Agent Runtime Types Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/agent-runtime/instances:
+    get:
+      tags:
+      - 运行目录
+      summary: Instances
+      operationId: instances_api_v1_agent_runtime_instances_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/RuntimeInstance'
+                type: array
+                title: Response Instances Api V1 Agent Runtime Instances Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/agent-runtime/instances/{instance_id}:
+    get:
+      tags:
+      - 运行目录
+      summary: Instance
+      operationId: instance_api_v1_agent_runtime_instances__instance_id__get
+      parameters:
+      - name: instance_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Instance Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuntimeInstance'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-runtime/instances/{instance_id}/health:
+    get:
+      tags:
+      - 运行目录
+      summary: Health
+      operationId: health_api_v1_agent_runtime_instances__instance_id__health_get
+      parameters:
+      - name: instance_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Instance Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuntimeHealth'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/health:
     get:
       summary: Health
@@ -2414,54 +2606,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Bot'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-    patch:
-      summary: Bot Metadata
-      operationId: bot_metadata_api_v1_bots__bot_id__patch
-      parameters:
-      - name: bot_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Bot Id
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/EditMetadata'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DraftView'
         '403':
           description: 本机或项目访问限制
           content:
@@ -3936,113 +4080,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/bots/{bot_id}/profile-versions:
-    get:
-      summary: Versions
-      operationId: versions_api_v1_bots__bot_id__profile_versions_get
-      deprecated: true
-      parameters:
-      - name: bot_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Bot Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/ProfileVersion'
-                title: Response Versions Api V1 Bots  Bot Id  Profile Versions Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/bots/{bot_id}/profile:
-    patch:
-      summary: Profile
-      operationId: profile_api_v1_bots__bot_id__profile_patch
-      deprecated: true
-      parameters:
-      - name: bot_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Bot Id
-      - name: Idempotency-Key
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-            minLength: 1
-            maxLength: 160
-          - type: 'null'
-          title: Idempotency-Key
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProfileEdit'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProfileVersion'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
     get:
       summary: Published Profile
       operationId: published_profile_api_v1_bots__bot_id__profile_get
@@ -6619,64 +6657,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Bot'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/bots/{bot_id}/profile-rollback:
-    post:
-      summary: Rollback
-      operationId: rollback_api_v1_bots__bot_id__profile_rollback_post
-      deprecated: true
-      parameters:
-      - name: bot_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Bot Id
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 160
-          title: Idempotency-Key
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Rollback'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProfileVersion'
         '403':
           description: 本机或项目访问限制
           content:
@@ -10531,6 +10511,50 @@ components:
       additionalProperties: false
       type: object
       title: Advanced
+    AgentProvider:
+      properties:
+        id:
+          type: string
+          title: Id
+        display_name:
+          type: string
+          title: Display Name
+      type: object
+      required:
+      - id
+      - display_name
+      title: AgentProvider
+    AgentType:
+      properties:
+        id:
+          type: string
+          title: Id
+        provider_id:
+          type: string
+          title: Provider Id
+        display_name:
+          type: string
+          title: Display Name
+        adapter_id:
+          type: string
+          title: Adapter Id
+        contract_version:
+          type: integer
+          title: Contract Version
+        declared_capabilities:
+          additionalProperties:
+            type: boolean
+          type: object
+          title: Declared Capabilities
+      type: object
+      required:
+      - id
+      - provider_id
+      - display_name
+      - adapter_id
+      - contract_version
+      - declared_capabilities
+      title: AgentType
     Answer:
       properties:
         project_id:
@@ -10940,6 +10964,47 @@ components:
       required:
       - avatar_asset_id
       title: AvatarUpload
+    Behavior:
+      properties:
+        proactive_mode:
+          type: string
+          enum:
+          - disabled
+          - user_requested
+          title: Proactive Mode
+          default: disabled
+        clarify_when_ambiguous:
+          type: boolean
+          title: Clarify When Ambiguous
+          default: true
+        report_progress:
+          type: boolean
+          title: Report Progress
+          default: true
+        summarize_on_completion:
+          type: boolean
+          title: Summarize On Completion
+          default: false
+        failure_escalation:
+          type: string
+          maxLength: 4000
+          title: Failure Escalation
+          default: owner
+        max_autonomous_steps:
+          type: integer
+          const: 1
+          title: Max Autonomous Steps
+          default: 1
+        interruption_policy:
+          type: string
+          enum:
+          - owner_can_interrupt
+          - finish_running
+          title: Interruption Policy
+          default: owner_can_interrupt
+      additionalProperties: false
+      type: object
+      title: Behavior
     Binding:
       properties:
         id:
@@ -11152,7 +11217,7 @@ components:
         context:
           $ref: '#/components/schemas/Context'
         memory_policy:
-          $ref: '#/components/schemas/apps__api__profile_schema__MemoryPolicy'
+          $ref: '#/components/schemas/MemoryPolicy'
         knowledge_policy:
           $ref: '#/components/schemas/KnowledgePolicy'
         skill_refs:
@@ -11170,7 +11235,7 @@ components:
         permissions:
           $ref: '#/components/schemas/Permissions'
         behavior:
-          $ref: '#/components/schemas/apps__api__profile_schema__Behavior'
+          $ref: '#/components/schemas/Behavior'
         notifications:
           $ref: '#/components/schemas/Notifications'
         appearance:
@@ -11733,18 +11798,16 @@ components:
           items:
             type: string
             enum:
-            - role
-            - persona
             - project_context
             - knowledge
             - skills
             - memory
             - conversation_summary
             - recent_messages
-            - current_user_message
           type: array
           maxItems: 9
           title: Context Sections
+          description: 可选上下文来源。角色卡、行为规范和当前用户消息始终加载。
         history_strategy:
           type: string
           enum:
@@ -11982,10 +12045,7 @@ components:
           pattern: ^[a-z0-9]+(?:-[a-z0-9]+)*$
           title: Slug
         profile:
-          anyOf:
-          - $ref: '#/components/schemas/BotProfile'
-          - $ref: '#/components/schemas/Profile'
-          title: Profile
+          $ref: '#/components/schemas/BotProfile'
         change_reason:
           type: string
           maxLength: 12000
@@ -12280,30 +12340,6 @@ components:
       - dirty
       - updated_at
       title: DraftView
-    EditMetadata:
-      properties:
-        expected_revision:
-          type: integer
-          minimum: 0.0
-          title: Expected Revision
-        display_name:
-          anyOf:
-          - type: string
-            maxLength: 40
-            minLength: 1
-          - type: 'null'
-          title: Display Name
-        description:
-          anyOf:
-          - type: string
-            maxLength: 160
-          - type: 'null'
-          title: Description
-      additionalProperties: false
-      type: object
-      required:
-      - expected_revision
-      title: EditMetadata
     Eval:
       properties:
         project_id:
@@ -13258,6 +13294,56 @@ components:
       - attachment_id
       - checksum
       title: HistoricalAttachmentRef
+    Identity:
+      properties:
+        display_name:
+          type: string
+          maxLength: 40
+          minLength: 1
+          title: Display Name
+        slug:
+          type: string
+          maxLength: 64
+          pattern: ^[a-z0-9]+(?:-[a-z0-9]+)*$
+          title: Slug
+        description:
+          type: string
+          title: Description
+          default: ''
+        avatar_asset_id:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Avatar Asset Id
+        tags:
+          items:
+            type: string
+            maxLength: 200
+            minLength: 1
+          type: array
+          maxItems: 80
+          title: Tags
+        language:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Language
+          default: zh-CN
+        timezone:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Timezone
+      additionalProperties: false
+      type: object
+      required:
+      - display_name
+      - slug
+      title: Identity
     ImageBlock:
       properties:
         type:
@@ -13744,6 +13830,71 @@ components:
       - statement
       - source_ref
       title: MemoryInput
+    MemoryPolicy:
+      properties:
+        enabled:
+          type: boolean
+          title: Enabled
+          default: false
+        allowed_types:
+          items:
+            type: string
+            enum:
+            - working
+            - episodic
+            - semantic
+            - procedural
+            - relationship
+          type: array
+          title: Allowed Types
+        read_scope_refs:
+          items:
+            type: string
+            maxLength: 200
+            minLength: 1
+          type: array
+          maxItems: 80
+          title: Read Scope Refs
+        write_scope_refs:
+          items:
+            type: string
+            maxLength: 200
+            minLength: 1
+          type: array
+          maxItems: 80
+          title: Write Scope Refs
+        auto_capture:
+          type: string
+          enum:
+          - 'off'
+          - important_events
+          - task_end
+          title: Auto Capture
+          default: 'off'
+        confirmation_required_for:
+          items:
+            type: string
+            maxLength: 200
+            minLength: 1
+          type: array
+          maxItems: 80
+          title: Confirmation Required For
+        retrieval_top_k:
+          type: integer
+          maximum: 50.0
+          minimum: 0.0
+          title: Retrieval Top K
+          default: 5
+        retention_policy_ref:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Retention Policy Ref
+      additionalProperties: false
+      type: object
+      title: MemoryPolicy
     MemorySearch:
       properties:
         bot_id:
@@ -14453,26 +14604,6 @@ components:
       additionalProperties: false
       type: object
       title: Permissions
-    Persona:
-      properties:
-        tone:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Tone
-        style_rules:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          title: Style Rules
-      additionalProperties: false
-      type: object
-      required:
-      - tone
-      - style_rules
-      title: Persona
     PlanInput:
       properties:
         directory:
@@ -14544,110 +14675,6 @@ components:
       - text
       - sha256
       title: Preview
-    Profile:
-      properties:
-        identity:
-          $ref: '#/components/schemas/apps__api__models__Identity'
-        role:
-          $ref: '#/components/schemas/Role'
-        persona:
-          $ref: '#/components/schemas/Persona'
-        expertise:
-          $ref: '#/components/schemas/Expertise'
-        behavior:
-          $ref: '#/components/schemas/apps__api__models__Behavior'
-        memory_policy:
-          $ref: '#/components/schemas/apps__api__models__MemoryPolicy'
-        capability_refs:
-          items:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: array
-          title: Capability Refs
-        model_policy:
-          additionalProperties:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: object
-          title: Model Policy
-        reporting:
-          additionalProperties:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: object
-          title: Reporting
-      additionalProperties: false
-      type: object
-      required:
-      - identity
-      - role
-      - persona
-      - expertise
-      - behavior
-      - memory_policy
-      - capability_refs
-      - model_policy
-      - reporting
-      title: Profile
-    ProfileEdit:
-      properties:
-        expected_version:
-          type: integer
-          minimum: 1.0
-          title: Expected Version
-        change_reason:
-          type: string
-          maxLength: 12000
-          minLength: 1
-          title: Change Reason
-        profile:
-          $ref: '#/components/schemas/Profile'
-      additionalProperties: false
-      type: object
-      required:
-      - expected_version
-      - change_reason
-      - profile
-      title: ProfileEdit
-    ProfileVersion:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        bot_id:
-          type: string
-          format: uuid
-          title: Bot Id
-        version_number:
-          type: integer
-          title: Version Number
-        profile:
-          $ref: '#/components/schemas/Profile'
-        change_reason:
-          type: string
-          title: Change Reason
-        created_by:
-          type: string
-          format: uuid
-          title: Created By
-        created_at:
-          type: string
-          format: date-time
-          title: Created At
-      type: object
-      required:
-      - id
-      - bot_id
-      - version_number
-      - profile
-      - change_reason
-      - created_by
-      - created_at
-      title: ProfileVersion
     ProjectView:
       properties:
         id:
@@ -15640,46 +15667,6 @@ components:
       - detail
       - created_at
       title: ReviewView
-    Role:
-      properties:
-        responsibilities:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          maxItems: 20
-          minItems: 1
-          title: Responsibilities
-        non_responsibilities:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          title: Non Responsibilities
-        quality_bar:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          title: Quality Bar
-        escalation_rules:
-          items:
-            type: string
-            maxLength: 12000
-            minLength: 1
-          type: array
-          title: Escalation Rules
-      additionalProperties: false
-      type: object
-      required:
-      - responsibilities
-      - non_responsibilities
-      - quality_bar
-      - escalation_rules
-      title: Role
     RoleCard:
       properties:
         lead:
@@ -15717,7 +15704,7 @@ components:
     RoleCards:
       properties:
         identity:
-          $ref: '#/components/schemas/apps__api__profile_schema__Identity'
+          $ref: '#/components/schemas/Identity'
         active_card_id:
           anyOf:
           - type: string
@@ -15739,28 +15726,6 @@ components:
       required:
       - identity
       title: RoleCards
-    Rollback:
-      properties:
-        reason:
-          type: string
-          maxLength: 12000
-          minLength: 1
-          title: Reason
-        version_id:
-          type: string
-          format: uuid
-          title: Version Id
-        expected_version:
-          type: integer
-          minimum: 1.0
-          title: Expected Version
-      additionalProperties: false
-      type: object
-      required:
-      - reason
-      - version_id
-      - expected_version
-      title: Rollback
     Run:
       properties:
         cost_metadata:
@@ -15955,6 +15920,62 @@ components:
       - permission_snapshot
       - created_at
       title: RuntimeBindingView
+    RuntimeHealth:
+      properties:
+        enabled:
+          type: boolean
+          title: Enabled
+        status:
+          type: string
+          enum:
+          - ready
+          - unavailable
+          - unknown
+          title: Status
+        reason:
+          anyOf:
+          - type: string
+            enum:
+            - not_checked
+            - disabled
+            - expired
+            - disconnected
+            - no_models
+            - timeout
+            - probe_failed
+          - type: 'null'
+          title: Reason
+        observed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Observed At
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Expires At
+        observed_capabilities:
+          additionalProperties:
+            type: boolean
+          type: object
+          title: Observed Capabilities
+          description: permission_mode 表示支持配置原生权限模式。具体模式见 observed_permission_modes。
+        observed_permission_modes:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Observed Permission Modes
+          description: 当前观测到的可选原生权限模式。null 表示无有效观测，空数组表示观测到没有可选模式。
+      type: object
+      required:
+      - enabled
+      - status
+      title: RuntimeHealth
     RuntimeInfo:
       properties:
         model:
@@ -15976,6 +15997,53 @@ components:
       - max_output_tokens
       - tool_access
       title: RuntimeInfo
+    RuntimeInstance:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        agent_type_id:
+          type: string
+          title: Agent Type Id
+        adapter_id:
+          type: string
+          title: Adapter Id
+        instance_key:
+          type: string
+          title: Instance Key
+        display_name:
+          type: string
+          title: Display Name
+        enabled:
+          type: boolean
+          title: Enabled
+        health:
+          $ref: '#/components/schemas/RuntimeHealth'
+        declared_capabilities:
+          additionalProperties:
+            type: boolean
+          type: object
+          title: Declared Capabilities
+        effective_capabilities:
+          additionalProperties:
+            anyOf:
+            - type: boolean
+            - type: 'null'
+          type: object
+          title: Effective Capabilities
+      type: object
+      required:
+      - id
+      - agent_type_id
+      - adapter_id
+      - instance_key
+      - display_name
+      - enabled
+      - health
+      - declared_capabilities
+      - effective_capabilities
+      title: RuntimeInstance
     RuntimeView:
       properties:
         id:
@@ -18050,45 +18118,6 @@ components:
       - project_id
       - created_at
       title: Artifact
-    apps__api__models__Behavior:
-      properties:
-        proactivity:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Proactivity
-        clarify_when_ambiguous:
-          type: boolean
-          title: Clarify When Ambiguous
-      additionalProperties: false
-      type: object
-      required:
-      - proactivity
-      - clarify_when_ambiguous
-      title: Behavior
-    apps__api__models__Identity:
-      properties:
-        display_name:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Display Name
-        description:
-          type: string
-          maxLength: 12000
-          minLength: 1
-          title: Description
-        avatar:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Avatar
-      additionalProperties: false
-      type: object
-      required:
-      - display_name
-      - description
-      title: Identity
     apps__api__models__InvocationView:
       properties:
         agent_invocation_id:
@@ -18137,28 +18166,6 @@ components:
       - status
       - attempt
       title: InvocationView
-    apps__api__models__MemoryPolicy:
-      properties:
-        read:
-          items:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: array
-          title: Read
-        write:
-          items:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: array
-          title: Write
-      additionalProperties: false
-      type: object
-      required:
-      - read
-      - write
-      title: MemoryPolicy
     apps__api__plugins__Entry:
       properties:
         name:
@@ -18184,162 +18191,6 @@ components:
       - version
       - spec
       title: Entry
-    apps__api__profile_schema__Behavior:
-      properties:
-        proactive_mode:
-          type: string
-          enum:
-          - disabled
-          - user_requested
-          title: Proactive Mode
-          default: disabled
-        clarify_when_ambiguous:
-          type: boolean
-          title: Clarify When Ambiguous
-          default: true
-        report_progress:
-          type: boolean
-          title: Report Progress
-          default: true
-        summarize_on_completion:
-          type: boolean
-          title: Summarize On Completion
-          default: false
-        failure_escalation:
-          type: string
-          maxLength: 4000
-          title: Failure Escalation
-          default: owner
-        max_autonomous_steps:
-          type: integer
-          const: 1
-          title: Max Autonomous Steps
-          default: 1
-        interruption_policy:
-          type: string
-          enum:
-          - owner_can_interrupt
-          - finish_running
-          title: Interruption Policy
-          default: owner_can_interrupt
-      additionalProperties: false
-      type: object
-      title: Behavior
-    apps__api__profile_schema__Identity:
-      properties:
-        display_name:
-          type: string
-          maxLength: 40
-          minLength: 1
-          title: Display Name
-        slug:
-          type: string
-          maxLength: 64
-          pattern: ^[a-z0-9]+(?:-[a-z0-9]+)*$
-          title: Slug
-        description:
-          type: string
-          title: Description
-          default: ''
-        avatar_asset_id:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Avatar Asset Id
-        tags:
-          items:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Tags
-        language:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Language
-          default: zh-CN
-        timezone:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Timezone
-      additionalProperties: false
-      type: object
-      required:
-      - display_name
-      - slug
-      title: Identity
-    apps__api__profile_schema__MemoryPolicy:
-      properties:
-        enabled:
-          type: boolean
-          title: Enabled
-          default: false
-        allowed_types:
-          items:
-            type: string
-            enum:
-            - working
-            - episodic
-            - semantic
-            - procedural
-            - relationship
-          type: array
-          title: Allowed Types
-        read_scope_refs:
-          items:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Read Scope Refs
-        write_scope_refs:
-          items:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Write Scope Refs
-        auto_capture:
-          type: string
-          enum:
-          - 'off'
-          - important_events
-          - task_end
-          title: Auto Capture
-          default: 'off'
-        confirmation_required_for:
-          items:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Confirmation Required For
-        retrieval_top_k:
-          type: integer
-          maximum: 50.0
-          minimum: 0.0
-          title: Retrieval Top K
-          default: 5
-        retention_policy_ref:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Retention Policy Ref
-      additionalProperties: false
-      type: object
-      title: MemoryPolicy
     apps__api__workspace_models__Artifact:
       properties:
         id:

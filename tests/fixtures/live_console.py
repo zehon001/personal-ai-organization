@@ -13,12 +13,12 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from apps.api import bot_workspaces, db, dsh_agent
+from apps.api import db, dsh_agent, workspace_domain
 from tests.fixtures.desktop_workspaces import temporary_registrations
 
 
 def serve(role, root, port):
-    bot_workspaces.ROOT = root / "studio"
+    workspace_domain.LEGACY_STUDIO_ROOT = root / "studio"
     if role == "task":
         from apps.api.worker import main
 

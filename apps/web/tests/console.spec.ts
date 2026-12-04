@@ -23,14 +23,27 @@ test("查看任务、知识证据，浏览器返回恢复导航", async ({ page 
   ).toBeVisible();
 });
 
-test("聊天消息保留，会话上下文可以切换", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("org-mode", "demo"));
+test("DEMO 历史只读且可刷新，发送入口只在本地聊天出现", async ({ page }) => {
+  const archived = JSON.stringify([
+    { role: "owner", text: "查询过滤条件", time: "09:15" },
+  ]);
+  await page.addInitScript((history) => {
+    localStorage.setItem("org-mode", "demo");
+    if (!localStorage.getItem("org-demo-chat-pa"))
+      localStorage.setItem("org-demo-chat-pa", history);
+  }, archived);
   await page.goto("/#/chat/pa");
-  await page.getByRole("textbox", { name: "消息" }).fill("查询过滤条件");
-  await page.getByRole("button", { name: "发送消息" }).click();
+  await expect(
+    page.getByRole("heading", { name: "演示会话记录" }),
+  ).toBeVisible();
   await expect(page.getByText("查询过滤条件", { exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "消息" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "发送消息" })).toHaveCount(0);
   await page.reload();
   await expect(page.getByText("查询过滤条件", { exact: true })).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.getItem("org-demo-chat-pa")),
+  ).toBe(archived);
   await page.getByRole("button", { name: "收起上下文" }).click();
   await expect(page.getByRole("button", { name: "展开上下文" })).toBeVisible();
 });
@@ -115,7 +128,9 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
   await page.goto("/#/settings");
   await page.getByRole("button", { name: /本地服务/ }).click();
   await page.getByRole("link", { name: "聊天", exact: true }).click();
-  await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
+  await page
+    .getByRole("button", { name: "新建 Bot 或会话", exact: true })
+    .click();
   await page.getByRole("button", { name: "新建会话" }).click();
   await page
     .getByRole("combobox", { name: "成员", exact: true })

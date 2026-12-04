@@ -11,9 +11,6 @@ from pathlib import Path
 from psycopg.rows import dict_row
 
 from apps.api import (
-    managed_workspaces as work,
-)
-from apps.api import (
     workspace_domain as domain,
 )
 from apps.api import (
@@ -28,7 +25,7 @@ def freeze(conn):
     for (bot,) in conn.execute(
         "SELECT bot_id FROM bot_workspace_bindings ORDER BY bot_id"
     ):
-        work.lock(conn, bot)
+        domain.lock(conn, bot)
     yield
 
 
@@ -43,12 +40,8 @@ def locations(conn, row):
         for name, source in p["sources"].items():
             if p["manifest"][name] is not None:
                 paths.setdefault(source, prefix + name)
-        parent = (
-            Path(p["target_parent"])
-            if p["target_parent"]
-            else domain.configured_root() / "bots"
-        )
-        paths.setdefault(str(parent / p["target_name"]), prefix + "copy")
+        target = domain.migration_target(row, p)
+        paths.setdefault(target["absolute_path"], prefix + "copy")
     if row["schema_version"] == 1 or not row["absolute_path"]:
         for name, source in domain.legacy_studio(conn, row["bot_id"]).items():
             if os.path.lexists(source):

@@ -11,7 +11,7 @@ async function screenshot(page: Page, name: string) {
 test("Studio 保存 DSH 原生权限并二次确认完全访问", async ({ page }) => {
   const botId = "permission-fixture";
   const profile = {
-    identity: { display_name: "权限验收 Bot" },
+    role_card: { identity: { display_name: "权限验收 Bot" } },
     model: { model_profile_id: "dsh-default", dsh_permission: "read-only" },
     permissions: { project_allowlist: [] },
   };
@@ -146,7 +146,7 @@ test("Studio 保存 DSH 原生权限并二次确认完全访问", async ({ page 
     base_published_version_id: "published-danger",
     profile: {
       ...draft.profile,
-      identity: { display_name: "权限验收 Bot（更新）" },
+      role_card: { identity: { display_name: "权限验收 Bot（更新）" } },
     },
   };
   await page.reload();
@@ -199,7 +199,9 @@ test("开放聊天刷新已生效的 DSH 权限并显示建立时权限", async 
       [`/bots/${bot.id}`]: bot,
       [`/bots/${bot.id}/profile/draft`]: {
         revision: 1,
-        profile: { identity: { display_name: bot.display_name } },
+        profile: {
+          role_card: { identity: { display_name: bot.display_name } },
+        },
       },
       [`/bots/${bot.id}/sessions`]: [session],
       "/conversations": [conv],

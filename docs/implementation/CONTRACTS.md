@@ -130,7 +130,11 @@ DSHAgent 在 Provider 目录使用 `dsh-agent`，在 Runtime 目录使用 `dsh-a
 
 聊天、组织、总览和任务的完整注册表只用于历史显示，日常列表仍排除 archived。私有记忆、知识共享、成长、复制向导和自动化采用对应的日常候选；当已选成员不再存在时，选择回退到当前可用成员或空态，不保留失效提交目标。公共读取在窗口恢复焦点/可见时重新校验服务端数据。[跨页验收](../../reports/bot-directory/acceptance.md)
 
-旧 Profile 写入、历史和回滚 API 继续支持 V1 客户端。Studio 通过版本化 Profile、独立 Draft、字段级校验和发布接口保存 V2。旧 `{text}` 仍可发送；消息新增 `content_json`、客户端消息 ID、引用与 Thread 指针，以及调用状态。图片走独立 multipart 和授权下载。路由和载荷以本目录 OpenAPI 快照为准，历史兼容与 ACL 见 [Phase 1 决策](../phase-1-bot-chat/DECISIONS.md)。
+Foundation Cleanup 1.0 统一了 Profile 写入与历史读取。创建使用 `POST /bots`，编辑使用 `GET/PUT /bots/{id}/profile/draft`、`POST /bots/{id}/profile/publish`。已发布内容、列表、差异与回滚使用 `/profile`、`/profile/versions`、`/profile/diff` 和 `POST /bots/{id}/profile/rollback/{version_id}`。路径前缀为 `/api/v1`。稳定 slug、头像、当前角色卡与共享规范均由同一 BotProfile 管理。草稿以修订号控制并发，回滚追加版本。迁移 100/101 保留旧版本 ID、原始 JSON、回执及必要的原始指令。[基础模块验收](../../reports/foundation-cleanup/acceptance.md)
+
+生效角色卡、共享行为规范和当前用户消息固定加载。`context_sections` 只记录可选来源，允许空列表。旧草稿、版本和回执在 API 读取时归一化。角色卡格式下的既有创建和草稿请求保留原幂等签名。[配置说明](../phase-1-bot-chat/spec/03_bot_profile_schema.md#7-context)
+
+简单文本消息仍可发送 `{text}`，消息支持 `content_json`、客户端消息 ID、引用与 Thread 指针，以及调用状态。图片走独立 multipart 和授权下载。路由和载荷以本目录 OpenAPI 快照为准，历史兼容与 ACL 见 [Phase 1 决策](../phase-1-bot-chat/DECISIONS.md)。
 
 Chat 控制台用 `scope=main` 读取主时间线，旧的组合查询保留。Thread 详情和 SSE 可绑定 `conversation_id`，按分支分页和续传。根消息提供 `thread_summary`，详情提供 `runtime_state` 及 Agent Session 状态。`thread_id` 与显式 `reply_to_message_id` 分别验证，重复创建通过现有根消息唯一约束返回同一个分支。[消息与 Thread 契约](../phase-1-bot-chat/spec/05_chat_messages_images_mentions_threads.md#4-引用回复thread-与独立会话)
 
@@ -141,7 +145,7 @@ Chat 控制台用 `scope=main` 读取主时间线，旧的组合查询保留。T
 |传输与权限|桌面 DSH 通过私有 Unix socket，Agent 预设固定为 `pao-chat`，工具白名单为空。新 Chat 使用当前发布的 DSH 权限，开放 Chat 同步已发布的权限，PAO 正在执行的轮次结束后生效。R0 Task 使用自己的只读快照。工作区可写的边界由实际登记给 DSH 的 Session 目录和 DSH 允许的临时目录决定，工作区外写入受 DSH 审批及沙箱约束。CLI 兼容性按 D18 单列。|
 |工作区|迁移 086 保存成员、Owner、逻辑根、规范绝对路径、配额与状态。文件浏览使用服务端限定的逻辑根。归档保留数据；临时清理默认预览，仅清理结束保留期且无会话、任务、产物引用的 `tmp` 文件。|
 |会话|迁移 087 保存 Chat 或 Task Run 的单一主绑定、固定模型、cwd 和创建权限快照。开放 Chat 在权限同步后返回 `effective_permission`，正在同步时返回 `pending_permission`，失败可返回 `permission_sync_error`。恢复核对原生 cwd 及当前有效权限投影，发生外部漂移须显式重置。关闭先提交组织记录，Worker 幂等执行原生归档，失败时重试。归档后的新会话采用独立原生 ID。|
-|角色指令与连续历史|已发布 Profile 按版本生成 Markdown `AGENTS.md`，Session 实际 cwd 保存固定版本副本，现有 `runtime_config.agents_md_sha256` 固定文件哈希。原生指令组件读取单份 cwd 文件，DSH 用户请求不再拼入 Profile 或整份历史。每轮保留当前消息与必要的授权动态上下文。旧版 Profile 兼容转换，历史版本与消息不重写。详见 D32 与 [实测](../../reports/dsh-agents-md/acceptance.md)。|
+|角色指令与连续历史|已发布 Profile 按版本生成 Markdown `AGENTS.md`，Session 实际 cwd 保存固定版本副本，现有 `runtime_config.agents_md_sha256` 固定文件哈希。原生指令组件读取单份 cwd 文件，DSH 用户请求不再拼入 Profile 或整份历史。每轮保留当前消息与必要的授权动态上下文。旧版 Profile 经迁移生成按原版本 ID 查询的只读投影，历史版本与消息保留原文。详见 D32 与 [实测](../../reports/dsh-agents-md/acceptance.md)。|
 |消息与游标|POST 消息返回用户消息、`assistant_message_ids` 和 `invocation_ids`。消息序列用于分页，Outbox cursor 用于断线续传。桌面交付轮次事件、最终文本和输出 token 数。|
 |报表聊天|内置 `dolphin-reporter` 的混合策略把「最近报表」「最新报表」交给当前项目的报表服务，Invocation 记录 `builtin.service`。普通提问由桌面 DSH 生成，消息记录 `runtime=dsh` 并关联 Agent Invocation。模型不可用时保留失败状态。|
 |上下文重置|`POST /conversations/{id}/reset-agent-context` 校验固定版本和当前发布版本的项目授权。新的 Agent 上下文使用当前发布版本，已有消息保留原始内容与来源。|

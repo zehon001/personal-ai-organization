@@ -8,7 +8,6 @@ from PIL import Image, PngImagePlugin
 
 from apps.api import chat_prompt, db, dsh_agent, profile_polish
 from apps.api.main import read_events
-from apps.api.profile_schema import profile_for
 from apps.extensions import text_runtime
 from tests.test_bot_profiles import command
 
@@ -166,7 +165,7 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
             {"id": "receipt", "title": "回执写法", "text": "先核验，再下结论"},
         ],
     )
-    profile["context"]["context_sections"] = ["recent_messages", "current_user_message"]
+    profile["context"]["context_sections"] = ["recent_messages"]
     current = publish_profile(save_profile(draft))
 
     assert run_chat(chat) == original_prompt
@@ -235,25 +234,23 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
 
 
 def test_old_v2_context_keeps_selected_sections_in_order():
-    profile = profile_for(
-        {"slug": "context-fixture"},
+    from scripts.migrations.profile_cards import from_v2
+
+    profile = from_v2(
         {
-            "profile_schema_version": 2,
-            "legacy_profile": None,
-            "profile": {
-                "identity": {"display_name": "测试成员", "slug": "context-fixture"},
-                "role": {"mission": "旧职责内容", "responsibilities": ["回答"]},
-                "persona": {"tone": "旧表达风格"},
-                "context": {
-                    "context_sections": [
-                        "project_context",
-                        "persona",
-                        "current_user_message",
-                    ],
-                },
+            "identity": {"display_name": "测试成员", "slug": "context-fixture"},
+            "role": {"mission": "旧职责内容", "responsibilities": ["回答"]},
+            "persona": {"tone": "旧表达风格"},
+            "context": {
+                "context_sections": [
+                    "project_context",
+                    "persona",
+                    "current_user_message",
+                ],
             },
-        },
+        }
     )
+    assert profile.context.context_sections == ["project_context"]
     text = chat_prompt.agents_markdown(profile)
     assert "旧职责内容" in text and "旧表达风格" in text
     assert "## 角色卡" in text and "## 行为规范" in text

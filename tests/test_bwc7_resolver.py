@@ -30,7 +30,7 @@ def test_authoritative_root_and_epoch_isolation(client):
 def test_existing_foreign_directory_refuses_even_repair(client):
     bot = client.get("/api/v1/bots").json()[0]["id"]
     with db.transaction() as c:
-        row = work.require_binding(c, bot)
+        row = domain.require_binding(c, bot)
         path = domain.location(row)
         path.mkdir(parents=True, mode=0o700)
         sentinel = path / "user.txt"

@@ -53,12 +53,10 @@ def fingerprint(value):
     ).hexdigest()
 
 
-def source_paths(conn, row):
+def source_paths(row):
     roots = {"organization": str(domain.location(row))}
     if row["schema_version"] == 1:
-        for label, path in domain.resolve_binding(conn, row["bot_id"])[
-            "legacy_paths"
-        ].items():
+        for label, path in row["legacy_paths"].items():
             if path not in roots.values():
                 roots[label] = path
     return roots
@@ -241,7 +239,7 @@ def receipt(plan):
 
 def locked(conn, bot):
     studio.require_idle(conn, core.row(conn, "bots", bot))
-    row = work.require_binding(conn, bot)
+    row = domain.require_binding(conn, bot)
     if (
         row["status"] in ("suspended", "archived")
         or conn.execute(
@@ -274,7 +272,7 @@ def plan(conn, bot, parent):
         ):
             if chosen.is_relative_to(bound["absolute_path"]):
                 raise HTTPException(422, "父目录不能位于现有工作区内")
-    sources = source_paths(conn, row)
+    sources = source_paths(row)
     manifest = capture(sources, row["quota_bytes"])
     if manifest["organization"] is None and (
         row["absolute_path"] is not None
@@ -332,21 +330,13 @@ def get(conn, bot, ident):
 
 
 @contextmanager
-def target_parent(plan):
-    if plan["target_parent"]:
-        parent = Path(plan["target_parent"])
-        with fs.absolute_directory(parent) as fd:
+def target_parent(target):
+    with domain.parent_directory(target, create=True) as fd:
+        if target["configured_parent"]:
             meta = os.fstat(fd)
             if meta.st_uid != os.getuid() or meta.st_mode & 0o022:
                 raise ValueError("迁移父目录权限异常")
-            yield fd, parent
-    else:
-        root = domain.configured_root()
-        with (
-            fs.absolute_directory(root.parent) as base,
-            fs.directory(base, (root.name, "bots"), create=True) as fd,
-        ):
-            yield fd, root / "bots"
+        yield fd
 
 
 def copy_entries(root, plan, targets):
@@ -400,7 +390,8 @@ def apply(conn, bot, ident):
     if row["generation"] != p["base_generation"] or p["state"] != "planned":
         raise HTTPException(409, "迁移代次已过期")
     targets = mapped(p["manifest"], row["schema_version"] == 2)
-    with target_parent(p) as (parent, location):
+    target = domain.migration_target(row, p)
+    with target_parent(target) as parent:
         name = p["target_name"]
         stage = ".pao-stage-" + str(ident)
         marker_name = ".pao-copy-" + str(ident)
@@ -469,7 +460,7 @@ def apply(conn, bot, ident):
             (
                 p["target_parent"],
                 name,
-                str(location / name),
+                target["absolute_path"],
                 ident,
                 p["source_hash"],
                 row["id"],
@@ -528,18 +519,7 @@ def historical_roots(row, plans):
     transitions = []
     for p in plans:
         previous = {**row, **p["previous"]}
-        parent = (
-            Path(p["target_parent"])
-            if p["target_parent"]
-            else domain.configured_root() / "bots"
-        )
-        target = {
-            **row,
-            "configured_parent": p["target_parent"],
-            "storage_name": p["target_name"],
-            "absolute_path": str(parent / p["target_name"]),
-            "schema_version": 2,
-        }
+        target = domain.migration_target(row, p)
         if p["applied_at"]:
             roots[p["base_generation"]] = previous
             transitions.append(
@@ -559,7 +539,7 @@ def historical_roots(row, plans):
 
 
 def verify(conn, bot):
-    row = work.require_binding(conn, bot)
+    row = domain.require_binding(conn, bot)
     plans = conn.execute(
         """SELECT * FROM workspace_migrations WHERE binding_id=%s
            AND (applied_at IS NOT NULL OR state IN ('applied','rolled_back') OR id=%s)""",

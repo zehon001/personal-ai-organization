@@ -67,9 +67,9 @@ def claim_one():
                 )
             ]
         try:
-            config = None
+            plan = None
             if task["execution_mode"] == "dsh_agent":
-                config = task_agent.plan(conn, task, bot, envelope, run_id)
+                plan = task_agent.plan(conn, task, bot, envelope, run_id)
                 binding = ("dsh-desktop", f"session-pao-{run_id}")
             else:
                 binding = automation.bind_snapshot(conn, task, envelope)
@@ -95,8 +95,8 @@ def claim_one():
             ),
         )
         conn.execute("UPDATE tasks SET attempt=%s WHERE id=%s", (attempt, task["id"]))
-        if config:
-            task_agent.register(conn, task, bot, envelope, run_id, config, attempt)
+        if plan:
+            task_agent.register(conn, task, bot, envelope, run_id, plan, attempt)
         running = core.change_status(conn, task, "running", "worker")
         gates.refresh(conn, running)
         return True

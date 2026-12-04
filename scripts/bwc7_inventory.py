@@ -6,8 +6,8 @@ from pathlib import Path
 
 import httpx
 
-from apps.api import bot_workspaces as studio
 from apps.api import db, dsh_agent
+from apps.api import workspace_domain as domain
 from apps.api import workspace_files as files
 from apps.api.workspace_migration import category
 
@@ -30,20 +30,13 @@ def inventory():
                 "SELECT b.id,w.id binding,w.absolute_path,w.status,w.quota_bytes FROM bots b JOIN bot_workspace_bindings w ON b.id=w.bot_id WHERE b.slug=%s",
                 (slug,),
             ).fetchone()
-            pref = studio.stored(conn, bot["id"])
-            default = studio.ROOT / str(bot["id"])
-            active = (
-                Path(pref["directory"]) / (".pao-bot-" + str(bot["id"]))
-                if pref["directory"]
-                else default
-            )
             locations = {
                 "organization": Path(bot["absolute_path"]),
-                "studio-default": default,
-                "studio-active": active,
+                **{
+                    name: Path(path)
+                    for name, path in domain.legacy_studio(conn, bot["id"]).items()
+                },
             }
-            if pref["built_directory"]:
-                locations["studio-built"] = Path(pref["built_directory"])
             roots = {}
             for k, path in locations.items():
                 alias = next((key for key in roots if locations[key] == path), None)
@@ -109,7 +102,9 @@ def inventory():
             records[slug] = {
                 "binding": str(bot["binding"]),
                 "status": bot["status"],
-                "configured_parent": "selected" if pref["directory"] else "default",
+                "configured_parent": "selected"
+                if locations["studio-active"] != locations["studio-default"]
+                else "default",
                 "stored_preferences": bool(
                     conn.execute(
                         "SELECT 1 FROM bot_workspaces WHERE bot_id=%s", (bot["id"],)

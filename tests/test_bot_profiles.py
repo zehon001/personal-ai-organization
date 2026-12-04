@@ -1,3 +1,5 @@
+import copy
+import hashlib
 import json
 from pathlib import Path
 from uuid import uuid5
@@ -7,7 +9,8 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from apps.api import bot_studio, db, dsh_agent
-from apps.api.profile_schema import BotProfile, profile_for, schema_issues
+from apps.api.profile_schema import BotProfile, Context, profile_for, schema_issues
+from scripts.migrations import profile_cards
 
 EXAMPLE = (
     Path(__file__).resolve().parents[1]
@@ -79,6 +82,24 @@ def test_profile_example_and_strict_sections():
     assert empty.role_card.active_card is None and empty.behavior_norms.sections == []
 
 
+def test_profile_schema_exposes_only_optional_context_sections():
+    sample = json.loads(EXAMPLE.read_text())
+    assert Context().context_sections == ["recent_messages"]
+    sample["context"]["context_sections"] = []
+    assert not schema_issues(sample)
+    sample["context"]["context_sections"] = [
+        "role_card",
+        "skills",
+        "behavior_norms",
+        "recent_messages",
+        "current_user_message",
+    ]
+    assert schema_issues(sample)
+    canonical = BotProfile.model_validate(sample).model_dump(mode="json")
+    assert canonical["context"]["context_sections"] == ["skills", "recent_messages"]
+    assert not schema_issues(canonical)
+
+
 @pytest.mark.parametrize(
     "permission", [None, "read-only", "workspace-write", "danger-full-access"]
 )
@@ -100,7 +121,7 @@ def test_seed_profile_projection_preserves_source_and_scope(client):
         v1 = c.execute(
             "SELECT * FROM bot_profile_versions WHERE bot_id=%s", (ident,)
         ).fetchone()
-        projected = profile_for(bot, v1)
+        projected = profile_for(bot_studio.lookup_version(c, bot, v1["id"]))
         assert v1["version_number"] == v1["profile_schema_version"] == 1
         assert v1["profile"]["model_policy"] == {"runtime": "demo-local"}
         quality = next(
@@ -126,7 +147,7 @@ def test_seed_profile_projection_preserves_source_and_scope(client):
         assert projected.model.model_profile_id == dsh_agent.DEFAULT_MODEL
         assert not schema_issues(projected.model_dump(mode="json"))
         v1["profile"]["role"]["quality_bar"] = ["补充质量要求"] * 81
-        projected = profile_for(bot, v1)
+        projected = profile_cards.from_v1(bot, v1["profile"])
         quality = next(
             section
             for section in projected.behavior_norms.sections
@@ -165,6 +186,49 @@ def make_bot(client, slug="acceptance-bot"):
             },
         },
     )
+
+
+@pytest.mark.parametrize("explicit_sections", [False, True])
+def test_legacy_context_sections_keep_draft_receipts_replayable(
+    client, explicit_sections
+):
+    bot_id = make_bot(client).json()["id"]
+    path = f"bots/{bot_id}/profile/draft"
+    draft = client.get("/api/v1/" + path).json()
+    selected = ["project_context"] if explicit_sections else ["recent_messages"]
+    legacy_profile = copy.deepcopy(draft["profile"])
+    legacy_profile["context"]["context_sections"] = [
+        "role_card",
+        "behavior_norms",
+        *selected,
+        "current_user_message",
+    ]
+    legacy_body = {"expected_revision": draft["revision"], "profile": legacy_profile}
+    receipt = {**draft, "revision": draft["revision"] + 1, "profile": legacy_profile}
+    route = f"profile_draft/{bot_id}"
+    signature = hashlib.sha256(
+        json.dumps([route, legacy_body], ensure_ascii=False, sort_keys=True).encode()
+    ).hexdigest()
+    key = "legacy-context-draft"
+    with db.transaction() as c:
+        c.execute(
+            "UPDATE profile_drafts SET profile=%s,revision=%s WHERE bot_id=%s",
+            (Jsonb(legacy_profile), receipt["revision"], bot_id),
+        )
+        c.execute(
+            "INSERT INTO command_receipts(key,signature,response) VALUES (%s,%s,%s)",
+            (key, signature, Jsonb(receipt)),
+        )
+    body = copy.deepcopy(legacy_body)
+    if not explicit_sections:
+        del body["profile"]["context"]["context_sections"]
+    for result in (
+        client.get("/api/v1/" + path),
+        command(client, path, body, key=key, method="PUT"),
+    ):
+        assert result.is_success, result.text
+        assert result.json()["revision"] == receipt["revision"]
+        assert result.json()["profile"]["context"]["context_sections"] == selected
 
 
 def test_profile_active_card_metadata_and_stable_slug(client, desktop_dsh):
@@ -230,9 +294,9 @@ def test_profile_active_card_metadata_and_stable_slug(client, desktop_dsh):
     assert published.json()["profile"]["role_card"]["identity"] == identity
     with db.transaction() as conn:
         assert bot_studio.core.row(conn, "bots", bot["id"])["description"] == lead
-    legacy = client.get(api + "/profile-versions")
-    assert legacy.status_code == 200, legacy.text
-    assert legacy.json()[0]["profile"]["identity"]["description"] == lead[:12000]
+    history = client.get(api + "/profile/versions")
+    assert history.status_code == 200, history.text
+    assert history.json()[0]["profile"]["role_card"]["identity"]["description"] == lead
 
     role["identity"]["slug"] = "second-rename"
     assert save(3).status_code == 422
@@ -249,13 +313,18 @@ def test_profile_active_card_metadata_and_stable_slug(client, desktop_dsh):
     assert client.get(api).json()["tags"] == []
 
 
-def test_old_split_profile_read_save_and_publish_preserves_history(client, desktop_dsh):
+def test_old_split_profile_read_save_and_publish_preserves_history(
+    pre_cards_client, desktop_dsh
+):
+    client = pre_cards_client
     ident = uuid5(db.OWNER, "sdk-qa")
     path = f"bots/{ident}/profile"
     api = "/api/v1/" + path
     with db.transaction() as c:
         bot = bot_studio.core.row(c, "bots", ident)
-        v1 = bot_studio.current(c, bot)
+        v1 = bot_studio.core.row(
+            c, "bot_profile_versions", bot["current_profile_version_id"]
+        )
         original = v1["profile"]
         original["expertise"] = {
             "domain_ids": ["sdk-definitions"],
@@ -297,7 +366,7 @@ def test_old_split_profile_read_save_and_publish_preserves_history(client, deskt
                 "emoji_policy": "off",
             },
         }
-        source = profile_for(bot, v1).model_dump(mode="json")
+        source = profile_cards.from_v1(bot, original).model_dump(mode="json")
         split.update(
             {
                 name: source[name]
@@ -320,9 +389,45 @@ def test_old_split_profile_read_save_and_publish_preserves_history(client, deskt
                VALUES (%s,%s,%s,5,true)""",
             (ident, old_id, Jsonb(split)),
         )
+        jobs = c.execute(
+            """INSERT INTO profile_sandbox_tests
+                 (bot_id,draft_revision,runtime_profile_id,profile,runtime_snapshot,input_text,status)
+               SELECT %s,5,%s,%s,'{}','合成历史沙盒',s
+               FROM unnest(ARRAY['queued','running','completed','failed']) s
+               RETURNING id,to_jsonb(profile_sandbox_tests) AS original""",
+            (ident, source["runtime"]["runtime_profile_id"], Jsonb(split)),
+        ).fetchall()
+
+        profile_cards.migrate(c)
+        profile_cards.migrate(c)
+        for job in jobs:
+            saved = c.execute(
+                """SELECT to_jsonb(t) AS row, a.original FROM profile_sandbox_tests t
+                   LEFT JOIN profile_migration_originals a ON a.source='sandbox' AND a.id=t.id
+                   WHERE t.id=%s""",
+                (job["id"],),
+            ).fetchone()
+            if job["original"]["status"] in ("queued", "running"):
+                assert saved["original"] == job["original"]
+                assert {**saved["row"], "profile": split} == job["original"]
+                migrated = BotProfile.model_validate(saved["row"]["profile"])
+                assert (
+                    migrated.role_card.active_card.lead
+                    == split["identity"]["description"]
+                )
+            else:
+                assert saved == {"row": job["original"], "original": None}
+        archived = c.execute(
+            "SELECT original FROM profile_migration_originals WHERE id=%s AND source='draft'",
+            (ident,),
+        ).fetchone()
+        assert archived["original"]["profile"] == split
+        assert archived["original"]["dirty"] and archived["original"]["revision"] == 5
 
     draft = client.get(api + "/draft").json()
-    doc = draft["profile"]
+    from copy import deepcopy
+
+    doc = deepcopy(draft["profile"])
     assert draft["revision"] == 5
     assert doc == client.get(api).json()["profile"]
     assert not {"identity", "role", "persona"} & doc.keys()
@@ -390,33 +495,27 @@ def test_old_split_profile_read_save_and_publish_preserves_history(client, deskt
     assert response.json()["profile"] == doc
     assert client.get(api + "/draft").json()["profile"] == doc
 
-    split_for_edit = {**split, "persona": {**split["persona"], "tone": "直接"}}
-    response = command(
+    # Retired input cannot overwrite the new draft or resurrect a deleted section.
+    rejected = command(
         client,
         path + "/draft",
-        {"expected_revision": 6, "profile": split_for_edit},
-        key="split-profile-receipt",
+        {"expected_revision": 6, "profile": split},
         method="PUT",
     )
-    assert response.status_code == 200, response.text
+    assert rejected.status_code == 422
+    assert client.get(api + "/draft").json()["profile"] == doc
     expression["text"] = expression["text"].replace(
         "### 沟通风格\n平实", "### 沟通风格\n直接"
     )
-    card["sections"].append(
-        {
-            "id": "personality",
-            "title": "性格与人设",
-            "text": "### 人设摘要\n审慎回答\n\n### 性格特征\n- 专业",
-        }
+    body = {"expected_revision": 6, "profile": doc}
+    response = command(
+        client, path + "/draft", body, key="card-profile-receipt", method="PUT"
     )
+    assert response.status_code == 200, response.text
     assert response.json()["profile"] == doc
     assert (
         command(
-            client,
-            path + "/draft",
-            {"expected_revision": 6, "profile": split_for_edit},
-            key="split-profile-receipt",
-            method="PUT",
+            client, path + "/draft", body, key="card-profile-receipt", method="PUT"
         ).json()
         == response.json()
     )
@@ -436,25 +535,17 @@ def test_old_split_profile_read_save_and_publish_preserves_history(client, deskt
         stored = bot_studio.current(c, bot_studio.core.row(c, "bots", ident))
         assert stored["profile"] == doc
 
-    projected = client.get(api + "-versions").json()[0]["profile"]
-    assert projected["expertise"] == original["expertise"]
-    assert projected["reporting"]["language"] == "en-US"
-    projected["persona"]["tone"] = "平和"
-    patched = command(
-        client,
-        path,
-        {
-            "expected_version": 3,
-            "profile": projected,
-            "change_reason": "旧接口更新语气",
-        },
-        method="PATCH",
-    )
-    assert patched.status_code == 200, patched.text
-    expression["text"] = expression["text"].replace(
-        "### 沟通风格\n直接", "### 沟通风格\n平和"
-    )
+    assert client.get(api + "-versions").status_code == 404
+    assert command(client, path, {"profile": split}, method="PATCH").status_code == 405
     assert client.get(api).json()["profile"] == doc
+    restored = command(
+        client,
+        path + "/rollback/" + str(old_id),
+        {"expected_revision": 8, "change_reason": "恢复历史角色卡"},
+    )
+    assert restored.is_success, restored.text
+    assert restored.json()["profile"] == draft["profile"]
+    assert restored.json()["restored_from_id"] == str(old_id)
 
 
 def test_registry_create_duplicate_and_archive(client):
@@ -526,8 +617,14 @@ def test_profile_permission_owner_confirmation(client, monkeypatch):
         "slug": "explicit-permission-bot",
         "change_reason": "验收新建权限",
         "profile": {
-            "identity": {"slug": "explicit-permission-bot", "display_name": "验收成员"},
-            "role": {"mission": "验证权限", "responsibilities": ["回答验收问题"]},
+            "role_card": {
+                "identity": {
+                    "slug": "explicit-permission-bot",
+                    "display_name": "验收成员",
+                },
+                "active_card_id": "default",
+                "cards": [{"id": "default", "lead": "验证权限"}],
+            },
             "model": {"dsh_permission": danger},
         },
     }
@@ -646,15 +743,9 @@ def test_profile_permission_owner_confirmation(client, monkeypatch):
     assert command(client, f"{base}/rollback/{version}", rollback).status_code == 409
     assert (
         command(
-            client,
-            f"bots/{ident}/profile-rollback",
-            {
-                "expected_version": 3,
-                "version_id": version,
-                "reason": "兼容接口验收",
-            },
+            client, f"bots/{ident}/profile-rollback", {"version_id": version}
         ).status_code
-        == 409
+        == 404
     )
     restored = command(
         client,
@@ -810,7 +901,7 @@ def test_dsh_cutover_rebases_current_config_and_keeps_chat_history(client):
         bot_id = uuid5(db.OWNER, "personal-assistant")
         bot = c.execute("SELECT * FROM bots WHERE id=%s", (bot_id,)).fetchone()
         initial = bot_studio.current(c, bot)
-        old = profile_for(bot, initial)
+        old = profile_for(initial)
         old.model.provider_connection_id = "local-llama"
         old.model.model_profile_id = "local-qwen"
         old.runtime.runtime_adapter_id = "llama.cpp"

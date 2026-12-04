@@ -1,5 +1,25 @@
 # 实施状态
 
+**A1.1 · Owner 主体审查通过，两项修正已定向验收。** 2026-12-04，分支为 `codex/a1-1-runtime-registry`。迁移 103 用组合外键引用静态注册记录，隔离升级保留 94 张已有表的数据及 DSH 实例 UUID，原开发库仍为 101。目录独立展示权限配置能力和观测到的模式，只有 `read-only` 时仍显示支持配置。26 项定向用例、Chrome 操作和真实 Desktop 只读权限目录核对通过。A1.2 待 Owner 确认。 [A1.1 验收、API 样例和截图](../../reports/agent-agnostic/A1.1-acceptance.md)
+
+**A0 · Owner 已审阅架构决策并批准 A1 开工。** 2026-12-04，审计基线为 `f87269d`。正式决策纳入可配置 Agent Binding、Profile 与原生配置分离、静态 Capability、空白安装及可选 Demo Pack。逐轮 Adapter 的隔离集成和端到端验收分别归 A1.3 与 A2，空白库验收归 A5，A6 接入 Codex。 [A0 阶段报告](../architecture/AGENT_AGNOSTIC_AUDIT.md) · [架构决策](DECISIONS.md#a0-架构决策) · [正式路线](PLAN.md#a1a6-正式实施路线) · [需求追踪](TRACEABILITY.md#a0-架构决策与验收追踪)
+
+**Foundation Cleanup 1.0 · 必需上下文复核** 角色卡和行为规范固定加载。Studio 可将所有可选来源关闭并保存。后端定向 24 项、相关 Chrome 4 项通过。远端分支已回读确认，本次复核在同一分支本地提交。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)
+
+**Foundation Cleanup 1.0 · C6** 开发库迁移 101，68 份版本、24 份草稿和 15 张业务表指纹核对通过。真实本地 API 浏览器 2 项通过，C6 后端两组 25 项和 20 项通过。[阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C5** 正式 Chat 页面、主线及分支消息、成员菜单各有入口。13 项浏览器定向、TypeScript 与 ESLint 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C4** 会话授权、重置与 Diff 已回到服务层，同版本重复读取已清理。16 项定向测试和 192 个契约子检查通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C3** 根解析、旧目录与代次目标统一。Chat/Task 共用安全分配。25 项 Workspace、Artifact、权限及恢复用例通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C2** 正式 Chat 保留 API 路径，演示变为只读。14 项后端和 8 项 Chrome 通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C1** 100/101 已应用，68 个版本与 24 份草稿逐项核对通过。Profile 定向 26 项、契约 192 个子检查和 Chrome 3 项通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C0** 已核对 68 个版本、24 份草稿、两条聊天路径及 Workspace/Session 调用。3 项基线测试通过。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **Bot／聊天／Workspace 稳定性修复已合入 main。** `12b7cd2`、`d953e97`、`168c712` 已快进合并，功能树与已验收分支一致；功能分支的本地和远端清理随本次 main 交付完成。沿用各轮定向验证与已知限制。[Git 交付记录](../../reports/bot-chat-stability/acceptance.md#git-合并交付)
 
 **局部前端收尾两项已完成。** 基线 `d953e97`，仅修改 Workspace 失败重试的 pending/身份保护与引用恢复的 ID 校验。5 项受控 Chrome、相关 ESLint、TypeScript 和生产构建通过；领取事务 COMMIT 确认丢失按要求列为已知限制，保留现有启动恢复途径，本轮不改调度。[改动、验证与后置事项](../../reports/bot-chat-stability/acceptance.md#局部前端收尾基线-d953e97)

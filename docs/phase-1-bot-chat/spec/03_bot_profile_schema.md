@@ -62,8 +62,8 @@ Provider Connection 保存 Secret Reference；Bot Profile 不存密钥。
 Runtime Profile 是独立资源，Bot 只引用。Runtime 可用性和模型能力必须在发布前校验。
 
 ## 7. Context
-- system_instruction
-- context_sections[] 有序枚举：role/persona/project_context/knowledge/skills/memory/conversation_summary/recent_messages/current_user_message
+- `system_instruction` 追加指令，支持 `{{bot_name}}`、`{{project_id}}` 和 `{{language}}`。
+- `context_sections[]` 选择可选来源，默认 `recent_messages`，允许空列表。取值为 `project_context`、`knowledge`、`skills`、`memory`、`conversation_summary`、`recent_messages`。
 - history_strategy：last_n / token_budget / summary_plus_recent
 - max_history_messages
 - context_token_budget
@@ -71,7 +71,11 @@ Runtime Profile 是独立资源，Bot 只引用。Runtime 可用性和模型能�
 - include_tool_results
 - include_images
 
-Context Builder 负责拼装并记录 Snapshot。UI 不能用 Prompt 文本控制权限。
+生效角色卡和共享行为规范是必需上下文，始终随固定 Profile 加载。当前用户消息随每轮发送。旧 Profile 中的 `role_card`、`behavior_norms` 和 `current_user_message` 分区标记在读取时归一化。
+
+`project_context` 控制可选项目上下文，执行所需的已授权范围标识仍可随请求提供。`recent_messages` 控制 Local Text 的历史消息和 DSH 主线的原生历史复用。DSH 分支继续使用独立原生会话。`knowledge`、`skills` 和 `memory` 控制 DSH 是否带上对应的授权版本引用。`conversation_summary` 仅保存偏好。项目、知识和其他资产仍须通过服务端授权。
+
+Local Text 系统消息和 DSH 的 `AGENTS.md` 共用固定 Profile 的渲染。`system_instruction` 和 `custom_prompt_appendix` 按变量展开、去除首尾空白后的完整正文去重，和必需上下文重复时保留角色卡或行为规范中的正文。历史 DSH 指令文件按原快照恢复。
 
 ## 8. Memory Policy
 - enabled

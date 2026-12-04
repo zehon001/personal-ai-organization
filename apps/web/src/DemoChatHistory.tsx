@@ -1,19 +1,17 @@
 import {
-  ArrowUp,
   ChevronRight,
   ListChecks,
   PanelRightClose,
   PanelRightOpen,
-  Paperclip,
   ShieldCheck,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState } from "react";
 import RichText from "./RichText";
 import { bots, botFor, href } from "./data";
 import { Avatar, Heading, Info, Tag } from "./ui";
 
-type Message = { role: "owner" | "bot"; text: string; time: string };
-const first: Record<string, Message[]> = {
+type DemoEntry = { role: "owner" | "bot"; text: string; time: string };
+const first: Record<string, DemoEntry[]> = {
   pa: [
     {
       role: "owner",
@@ -48,63 +46,37 @@ const first: Record<string, Message[]> = {
     },
   ],
 };
-function read(id: string): Message[] {
+function read(id: string): DemoEntry[] {
   try {
-    return (
-      JSON.parse(localStorage.getItem("org-demo-chat-" + id) || "null") ??
-      first[id] ??
-      []
+    const saved: unknown = JSON.parse(
+      localStorage.getItem("org-demo-chat-" + id) ?? "null",
     );
+    if (
+      Array.isArray(saved) &&
+      saved.every(
+        (entry) =>
+          entry &&
+          ["owner", "bot"].includes(entry.role) &&
+          typeof entry.text === "string" &&
+          typeof entry.time === "string",
+      )
+    )
+      return saved;
+    return first[id] ?? [];
   } catch {
     return first[id] ?? [];
   }
 }
-export default function Chat({ detail }: { detail: string }) {
-  const bot = botFor(detail),
-    id = bot.id;
-  const [msgs, setMsgs] = useState<Message[]>(() => read(id));
-  const [input, setInput] = useState(""),
-    [context, setContext] = useState(() => window.innerWidth > 1100),
-    [persistError, setPersistError] = useState(false);
-  const log = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    setMsgs(read(id));
-    setInput("");
-  }, [id]);
-  useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [msgs]);
-  function send(e: FormEvent) {
-    e.preventDefault();
-    const value = input.trim();
-    if (!value) return;
-    const time = new Intl.DateTimeFormat("zh-CN", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).format(new Date());
-    const next: Message[] = [
-      ...msgs,
-      { role: "owner", text: value, time },
-      {
-        role: "bot",
-        text: "已记录这条演示消息。切换到本地服务可持久保存会话并创建关联任务。",
-        time,
-      },
-    ];
-    try {
-      localStorage.setItem("org-demo-chat-" + id, JSON.stringify(next));
-    } catch {
-      setPersistError(true);
-    }
-    setMsgs(next);
-    setInput("");
-  }
+export default function DemoChatHistory({ detail }: { detail: string }) {
+  const bot = botFor(detail);
+  const id = bot.id;
+  const msgs = read(id);
+  const [context, setContext] = useState(() => window.innerWidth > 1100);
   return (
     <>
       <Heading
-        title="聊天"
-        sub="与总助手和专业成员对话，跟踪关联任务与证据。"
+        title="演示会话记录"
+        sub="只读演示。发送消息请切换到本地服务。"
       />
       <div className={"chat-layout " + (context ? "with-context" : "")}>
         <aside className="conversation-list">
@@ -146,7 +118,7 @@ export default function Chat({ detail }: { detail: string }) {
               )}
             </button>
           </div>
-          <div ref={log} className="messages" role="log">
+          <div className="messages" role="log">
             <div className="day-separator">演示会话记录</div>
             {msgs.map((m, i) => (
               <div key={i} className={"message " + m.role}>
@@ -165,42 +137,11 @@ export default function Chat({ detail }: { detail: string }) {
               </div>
             ))}
           </div>
-          <form className="composer" onSubmit={send}>
-            <textarea
-              aria-label="消息"
-              value={input}
-              maxLength={8000}
-              placeholder={"给" + bot.short + "发消息…"}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing
-                ) {
-                  e.preventDefault();
-                  send(e);
-                }
-              }}
-            />
-            <div>
-              <span>
-                <Paperclip size={14} />
-                演示会话仅支持文本
-              </span>
-              <button
-                className="send"
-                type="submit"
-                aria-label="发送消息"
-                disabled={!input.trim()}
-              >
-                <ArrowUp size={17} />
-              </button>
-            </div>
-          </form>
-          {persistError && (
-            <p role="alert">浏览器存储空间不足，本次消息仅在本页保留。</p>
-          )}
+          <div className="actions">
+            <a className="button" href={href("settings")}>
+              打开数据模式设置
+            </a>
+          </div>
         </section>
         {context && (
           <aside className="context">

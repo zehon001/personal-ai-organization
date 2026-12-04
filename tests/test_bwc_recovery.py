@@ -4,7 +4,6 @@ import pytest
 
 from apps.api import (
     agent_sessions,
-    bot_studio,
     chat_delivery,
     db,
     dsh_agent,
@@ -26,6 +25,10 @@ def test_task_worker_loss_and_no_duplicate_delivery(client, desktop_dsh, monkeyp
         for b in client.get("/api/v1/bots").json()
         if b["slug"] == "personal-assistant"
     )
+    from unittest.mock import patch
+
+    from apps.api import managed_workspaces
+
     for confirmed in (False, True):
         req = post(
             "requests", {"project_id": "dolphin", "title": "核验", "objective": "验证"}
@@ -40,7 +43,14 @@ def test_task_worker_loss_and_no_duplicate_delivery(client, desktop_dsh, monkeyp
                 "execution_mode": "dsh_agent",
             },
         ).json()
-        assert worker.claim_one()
+        with patch.object(
+            managed_workspaces,
+            "execution_directory",
+            wraps=managed_workspaces.execution_directory,
+        ) as allocate:
+            assert worker.claim_one()
+            allocate.assert_called_once()
+        assert allocate.call_args.args[3] == "task"
         _, _, row, item, _ = task_agent.acquire_job()
         with db.transaction() as c:
             agent_sessions.observe(c, item, "dispatching")
@@ -242,8 +252,11 @@ def test_legacy_chat_requires_explicit_reset_and_keeps_demo_message(
 
 
 def test_reporter_migrates_open_native_chat_and_routes_each_message(
-    client, desktop_dsh
+    pre_cards_client, desktop_dsh
 ):
+    from scripts.migrations import profile_cards, profile_instructions
+
+    client = pre_cards_client
     with db.command() as c:
         bot = c.execute("SELECT * FROM bots WHERE slug='dolphin-reporter'").fetchone()
         old = c.execute(
@@ -268,7 +281,16 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
                VALUES(%s,%s,'早期演示','dolphin',%s) RETURNING id""",
             (bot["id"], db.OWNER, old),
         ).fetchone()["id"]
-        bot_studio.upgrade_reporter_chat(c)
+        from scripts.migrations.service_chat import upgrade_reporter_chat
+
+        upgrade_reporter_chat(c)
+        raw = c.execute(
+            "SELECT profile FROM bot_profile_versions WHERE bot_id=%s ORDER BY version_number DESC LIMIT 1",
+            (bot["id"],),
+        ).fetchone()["profile"]
+        assert raw["context"]["context_sections"][:2] == ["role", "persona"]
+        profile_cards.migrate(c)
+        profile_instructions.migrate(c)
         updated = c.execute(
             "SELECT profile_version_id,agent_state,dsh_session_id FROM conversations WHERE id=%s",
             (chat["id"],),

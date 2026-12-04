@@ -54,6 +54,7 @@ import {
   lifeNames,
   profileAvatarSrc,
   profileIdentity,
+  profileModelSelection,
   type Version,
 } from "./bot-profile";
 import { ProfileCardsEditor } from "./ProfileCardsEditor";
@@ -95,7 +96,7 @@ const sectionGroups = [
   },
 ];
 const requiredCards = {
-  context: ["system_instruction", "context_sections"],
+  context: ["system_instruction"],
 } as Record<string, string[] | undefined>;
 const avatarImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const reasoningNames: Record<string, string> = {
@@ -631,12 +632,7 @@ function StudioEditor({
   const waitingForModels = selected.id === "model" && !dsh.data && !dsh.error;
   const defaultModel = dsh.data?.effective_selection;
   const catalog = dsh.data?.models ?? [];
-  const modelRef = String(
-    asValues(shown.model).model_profile_id ?? DSH_DEFAULT_MODEL,
-  );
-  const permissionMode = String(
-    asValues(shown.model).dsh_permission ?? DSH_DEFAULT_PERMISSION,
-  );
+  const { modelRef, permissionMode } = profileModelSelection(shown);
   const selectedModel = catalog.find((model) => model.profile_id === modelRef);
   const defaultOption = catalog.find(
     (model) =>

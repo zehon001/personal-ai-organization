@@ -1,5 +1,127 @@
 # 实施决策
 
+## A0 架构决策
+
+2026-12-04。Owner 已审阅 A0.1 架构设计并批准 A1 开工。实施证据按 A1～A6 逐阶段登记。 [A0 审计](../architecture/AGENT_AGNOSTIC_AUDIT.md) · [实施路线](PLAN.md#a1a6-正式实施路线) · [需求追踪](TRACEABILITY.md#a0-架构决策与验收追踪)
+
+### ADR-A0-01 · Bot 与 Agent 分离
+
+**背景** 当前默认模型和单一启用的 Runtime Binding 将 Bot 与 DSH 绑定。
+
+**决策** 一个 Bot 可以配置多个 Agent Runtime Binding。已配置 Agent 的 Bot 有一个默认 Binding，可另设一个备用 Binding。一个 Runtime Instance 可以通过各自的 Binding 服务多个 Bot，按 Bot 和执行范围隔离上下文、文件与权限。Task 可显式指定该负责 Bot 在当前任务范围内获准使用的 Binding。自动选择只执行预先配置的确定性规则。
+
+**影响** 已有 Session 使用固定 Binding Version。显式切换 Agent 启动新的 PAO Session 代次，沿用同一 Bot Identity、Profile Version、Memory、Knowledge 与 Artifact 的身份、版本和原有归属。`unknown_outcome` 将原调用留给原实例核验，冻结自动换 Agent 和重复派发。 [绑定选择与会话模型](../architecture/AGENT_DOMAIN_MODEL.md#多个-agent-与选择规则) · [A1](PLAN.md#a1-运行目录绑定和-adapter-契约) · [A2](PLAN.md#a2-sessionchat-与-task-执行解耦)
+
+### ADR-A0-02 · Profile 与 Adapter 原生配置分离
+
+**背景** 当前 Profile 同时保存组织内容和 `dsh_permission` 等 DSH 原生值。
+
+**决策** Role Card、Behavior Norms、组织上下文与记忆策略属于 Bot Profile。原生模型 ID、原生 Provider、Thinking Level、权限预设、工具和 Session 参数由 Adapter 定义，通过版本化 Binding 管理。Session 创建时固定 Profile Version、Binding Version 和有效权限快照。Profile 写入拒绝新增 DSH、Codex、Claude 等厂商专属字段。
+
+**影响** PAO 继续决定项目、工具和风险授权。原生权限兼容同步以审计记录更新生效视图，保留 Session 初始快照并在每轮重新核验。旧 Profile、命令签名和指令文件通过原文与兼容投影读取。 [配置与权限归属](../architecture/AGENT_DOMAIN_MODEL.md#配置与权限决策) · [A3](PLAN.md#a3-profile-与-adapter-原生配置分离)
+
+### ADR-A0-03 · 静态注册 Domain Capability
+
+**背景** 固定业务分派依赖试点 Bot、项目和 slug，测试样例演变成组织级约束。
+
+**决策** Domain Extension 通过仓库内受控注册表登记稳定的 Capability ID 和 Version。Bot 必须经明确授权的 Capability Binding 执行。Dolphin、SDK QA、文档摘录各自拥有业务实现、数据及证据规则。Chat、Task 和 Approval 只读取通用契约及服务端解析的执行主体、动作和作用域。首期交付范围为静态注册。
+
+**影响** 项目 ACL 先于领域检索。现有试点 API、治理证据和历史来源由扩展及兼容入口承接。扩展启用、能力绑定与项目授权各有可验证的状态。 [业务扩展模型](../architecture/DOMAIN_EXTENSION_MODEL.md#扩展依赖与注册) · [A4](PLAN.md#a4-domain-capability-插件化)
+
+### ADR-A0-04 · 空白引导与可选 Demo Pack
+
+**背景** 当前迁移与启动同时初始化组织核心、业务扩展和试点示例，无法独立验证核心安装。
+
+**决策** 全新安装默认只初始化 Owner 和 PAO 组织核心。Dolphin、SDK 项目、首批四个 Bot 与示例数据由 Owner 显式安装 Demo Pack。业务扩展显式启用。已有库保留所有原始 Bot、项目、Profile、ACL、消息与业务证据，同时保留来源引用和原始版本。
+
+**影响** 新库引导与既有库增量升级分别验证。已执行的 Migration 保持原文、编号及兼容语义，新增结构及关联通过前向迁移或兼容视图交付。Demo Pack 重复安装须可核验且幂等。 [示例安装与历史](../architecture/DOMAIN_EXTENSION_MODEL.md#可选-demo-pack-与历史迁移) · [A5](PLAN.md#a5-空白安装可选-demo-pack-与通用-ui)
+
+### ADR-A0-05 · 冻结 A1～A6 与第二个真实 Agent
+
+**背景** A0 初稿的运行绑定、执行解耦、原生设置、领域与种子混在几个里程碑中，缺少独立切换点。
+
+**决策** 按 A1 运行目录与契约、A2 执行解耦、A3 Profile 分离、A4 Domain Capability、A5 空白安装与通用 UI、A6 Codex 的顺序实施。DSH 作为第一个真实 Adapter，Codex 是第二个。具体 Codex 接入方式和能力在 A6 根据协议和实测确定。
+
+**影响** 进入下一阶段前核验当前阶段验收、兼容回读及可回退路径。DSH 的既有验收行为和历史数据作为迁移基线。 [正式路线](PLAN.md#a1a6-正式实施路线)
+
+### ADR-A0-06 · 以逐轮 Adapter 和空白安装验收边界
+
+**背景** 现有受控测试主要重现 DSH 协议和试点种子，无法验证核心的独立运行。
+
+**决策** A1 准备一个无原生 Session 的受控逐轮 Adapter，通过目录、Binding 选择和 Adapter 契约做最小集成。A2 通过 PAO 的 Chat 和 Task 入口新增一条端到端回归，验证无原生 ID、无 DSH Workspace、无 Resume、无 Interrupt 时的正常结果或能力反馈，并核对 DSH 隔离。A5 从全新隔离 PostgreSQL 走默认引导，验证无 Demo Pack 时可创建 Bot、项目、Conversation、Task 和 Workspace。
+
+**影响** 受控数据、已有 DSH 验收记录与新增真实运行证据分别登记。以上用例是实施门槛，A0 阶段完成用例设计。 [逐轮验收](PLAN.md#逐轮-adapter-验收) · [空白库验收](PLAN.md#空白数据库验收)
+
+## 开工前补充决策
+
+2026-12-04，以下五项与既有 ADR 共同生效。各工作单元按已核准基线和阶段验收继续。 [基线核对](../architecture/AGENT_AGNOSTIC_AUDIT.md#a1-实施基线) · [A1 工作单元](A1_RUNTIME_REGISTRY.md)
+
+### ADR-A0-07 · A1 Binding 容器与 A3 配置所有权
+
+**背景** 现有 `bot_runtime_bindings` 同时保存 DSH 已解析的模型和权限快照，历史 Session 持有该表外键。过早切换配置来源会改变旧会话与发布语义。
+
+**决策** A1 增加独立的 Binding 容器、不可变版本及默认/备用指针。版本保存 Instance、用途、授权约束和配置来源。DSH 原生模型、权限、工具及 Session 配置继续从既有 Profile 和运行快照读取。A2 接入新执行快照，A3 完成原生配置所有权切换和 Profile 写入口收敛。
+
+**影响** A1 以增量结构承接数据，既有 DSH `bot_runtime_bindings`、历史版本、外键和会话投影继续提供原契约。新增默认/备用只供新目录的选路预检。 [A1.2](A1_RUNTIME_REGISTRY.md#a12-binding-版本与授权) · [配置边界](../architecture/AGENT_DOMAIN_MODEL.md#binding-版本与配置所有权)
+
+### ADR-A0-08 · Adapter 错误分类
+
+**决策** 统一七类错误。不可用 `runtime_unavailable`、能力不足 `capability_unsupported`、配置错误 `configuration_error`、权限拒绝 `permission_denied`、限流 `rate_limited`、执行失败 `execution_failed`、结果未知 `unknown_outcome`。Adapter 提供稳定错误码、脱敏说明和可核验的派发或回执证据，限流可附退避时间。PAO 依据账本决定执行状态。
+
+**影响** 实例探测、派发前检查、已派发失败和接收未明有不同语义。回执缺失时保持待核验。DSH 旧接口的错误和状态按兼容契约响应。 [Adapter 错误与备用规则](../architecture/AGENT_ADAPTER_CONTRACT.md#错误分类与备用选择)
+
+### ADR-A0-09 · 错误与备用 Agent 选择
+
+**决策** 对未显式指定 Binding 且明确尚未派发的新计划，只有默认 Binding 在预检报不可用或缺必需能力，才可评估已授权且满足约束的备用。配置错误、权限拒绝、限流、执行失败和结果未知沿各自状态处理，阻止自动换 Agent。已有 Session 保持本代次的 Binding。
+
+**影响** `unknown_outcome` 永远只按原 Instance、原调用 ID 和 attempt 对账。重试、重置、改默认和 Worker 重启都不得触发原请求再次派发。已有请求以证据确认未生效后，可按现有授权登记独立新尝试。 [七类错误与处置](../architecture/AGENT_ADAPTER_CONTRACT.md#错误分类与备用选择)
+
+### ADR-A0-10 · Domain Extension 可信调用上下文
+
+**决策** PAO 在调用前解析真实调用主体、Bot、已授权的 Capability ID/Version、当前 Project ACL、允许动作及 Invocation ID/attempt。可信上下文由 PAO 统一注入，客户端字段、Agent 输入和扩展内部标识不能替代。领域处理器依该范围查询和提交数据。异步领取和实际敏感操作复核当前授权，越权时在检索或写入前拒绝。
+
+**影响** 间接委派、旧业务 URL 和审批入口同样走组织授权。Approval 绑定获准动作及资源版本。领域模块禁止凭固定 slug、Bot UUID、项目 ID、客户端自报身份或自有连接绕过组织授权，审批也不扩大项目可见范围。该边界在 A4 接入并验收。 [域能力实现](../architecture/DOMAIN_EXTENSION_MODEL.md#chattask-和治理执行) · [当前项目授权](../../apps/api/db.py#L68)
+
+### ADR-A0-11 · Demo Pack 生命周期与数据保全
+
+**决策** Demo Pack 由 Owner 显式操作，安装记录持有 Pack ID/Version、稳定条目键与资源关联、状态、审计事件和幂等回执。Pack 生效状态与组织业务对象的生命周期独立。
+
+|操作|约定的状态及副作用|
+|---|---|
+|安装|从未安装或已卸载开始。预检名称和归属，创建缺失的选定示例条目，登记资源关联与回执。现有同名资源冲突需要 Owner 处理。实例、项目 ACL 与扩展启用仍按各自授权。|
+|重复安装|已安装的同 Pack/同版本回读原回执。保留标识、记录和 Owner 改动，避免重复创建。|
+|升级|按目标版本预览差异，并在明确批准后追加 Pack 修订和允许新增的条目。已有资源保留原值，需变更时通过独立 Owner 编辑或采纳。升级保留当前启用或停用状态。|
+|停用及恢复|停用停止 Pack 自有入口与新增调度，保留安装关系和组织资源。恢复须核验当前授权。已派发工作沿原请求处理。|
+|卸载|终止 Pack 自身的启用和调度关系，保留安装及来源历史。已有 Bot、项目、Profile、ACL、消息、Artifact 和业务证据继续按原归属可读。重新安装先核对存量关联，继续保护 Owner 修改。|
+
+**影响** 迁移、重放、升级、停用和卸载均禁止删除历史业务数据或覆盖 Owner 修改。原始值和来源可凭指纹与受权记录核验。A5 验证完整生命周期及空白库默认引导。 [A5 计划](PLAN.md#a5-空白安装可选-demo-pack-与通用-ui)
+
+## A1 实施决策
+
+### ADR-A1.1-01 · 静态运行目录与实例健康
+
+**目录与归属** Provider 与 Agent Type 由服务端静态登记。PostgreSQL 为 Owner 保存独立 Runtime Instance，按 Owner 与实例键唯一。迁移 102 从旧 DSH Runtime Profile 登记本机实例。增量迁移 103 用组合外键引用已获准的 Type、Adapter 和连接标识。应用启动从静态 Registry 同步新登记，探测前再次按当前代码校验，已撤出代码的登记即使仍被历史实例引用，也会被拒绝。公共接口只接收实例 UUID。DSH 的配置、权限和正式执行继续由既有路径处理。 [迁移 103](../../apps/api/103_runtime_adapter_registrations.sql) · [Registry 实现](../../apps/api/runtime_registry.py)
+
+**健康与能力** 上次观测仅保存在服务进程内，时效为 30 秒，重启后回到未检测。显式检测最多等候 2 秒，同一桥接同时只执行一次探测，超时后的迟到结果舍弃。列表与详情读取有效观测，过期返回 `unknown` 并保留最近观测时间。`permission_mode` 表示支持配置原生权限模式，只有 `read-only` 时仍支持配置。`observed_permission_modes` 单独返回当前观察到的可选模式，`null` 表示无有效观测。生效权限继续由原配置和调用路径核验。 [API 契约](openapi.yaml) · [验收证据](../../reports/agent-agnostic/A1.1-acceptance.md)
+
+## 历史实施决策
+
+**Foundation Cleanup 1.0 · 必需上下文** Local Text 系统消息和 DSH 指令文件共用生效角色卡与行为规范。补充指令按展开后的完整正文去重，DSH 已固化的历史指令按原文恢复。`context_sections` 选择可选来源，执行所需的授权范围仍由服务端提供。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)
+
+**Foundation Cleanup 1.0 · C6** 旧 090/092 的原始数据和历史指令渲染封存在迁移路径。新上下文按完整正文去重，共享内容保留在行为规范下。后续能力使用项目 ACL、版本引用和 Session 快照。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C5** 主线与 Thread 共享消息行、分页与 Composer。成员展示和 Profile 模型选择跨页复用，保留独立的文件回执、Artifact 和迁移界面。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C4** 路由保留幂等和授权入口。Worker 复用当前/固定 Profile 读取。不同版本须分别核验。原生对账后重新查询开放 Session 有独立职责。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C3** Binding 与物理根定位归 workspace_domain。Task 规划只传递同一事务中已固定的版本和 Binding，执行目录统一由 Workspace 服务验证与分配。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C2** DEMO 只读历史演示记录。主线最近活动只取主线消息，Thread 活动由根消息摘要承载，两处均使用持久化数据。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C1** 正式输入只接受卡片和共享规范。历史版本用原 ID 的只读投影，存在重复正文的旧指令按原文固化，Session 仍按固定 SHA 恢复。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
+**Foundation Cleanup 1.0 · C0** 采用逐版本的只读投影保存历史版本 ID 与不可变原文。以转换前的有效配置、指令及业务数据指纹核验迁移。 [阶段验收](../../reports/foundation-cleanup/acceptance.md)
+
 **D39 · 稳定性收尾的异步身份与历史归属** 聊天重试前先持久标记待确认，执行期间 UI 与处理函数均不能解除原请求；附件恢复按仍存在的 ID 合并，尊重用户删除。文件草稿换代先核验界面存活与代次，再直接保存完整新记录，成功后删除旧记录。文件操作按代次独立保存，历史记录经当前 ACL 查询原数据库回执，不跨代次重放。文件版本核验依据迁移与回滚时间线定位原代次根，同时检查迁移复制的祖先回执。Future 保存原调用与 attempt，异常执行单独对账；未知结果持久标记并持续只读查询，数据库异常时保留恢复责任，不影响其他 Future。sandbox 以原请求与派发标记核验，未知时释放 running 配额并保留 `outcome_uncertain`。领取跳过等待权限同步的 Session，同步优先有排队工作的 Session；Thread 创建事件按根 sequence 刷新已加载记录。[收尾验收](../../reports/bot-chat-stability/acceptance.md#稳定性收尾审查基线-12b7cd2)
 
 **D38 · 聊天与文件草稿、原请求恢复及连续使用** 本浏览器草稿元数据按会话/分支或 Bot/范围/Session/代次/路径隔离，Blob 使用 IndexedDB，不把图片 Base64 写入 sessionStorage。已提交请求与后续草稿分离，原 UUID、完整 body、文件操作键和 stage 保留到确认；异步回执只清理匹配修订。Thread 重置只针对指定 Bot/原 Session，采用当前发布版本；unknown_outcome 先核验原请求，不能重置绕过。上下文分界取持久创建事件的 sequence 和 Profile 版本。暂停的 finish_running 仅允许持当前运行租约的固定策略轮次完成，当前 ACL 继续有效。Worker 使用可配置小执行池与交替领取，原 Session 独占、配额和 Task Worker 保留。历史/Workspace 附件通过新消息的来源引用重新校验、投影和授予局部读取；Workspace 固定代次/SHA，不改原消息，不追加长期资产。日常迁移核验分别检查封存源/回执与活跃树/版本历史。主线与 Thread 首次读取最近页，旧引用按需补页，滚动按可见消息锚点保位。[本轮验收](../../reports/bot-chat-stability/acceptance.md)

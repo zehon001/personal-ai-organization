@@ -95,11 +95,14 @@ def test_global_bot_default_and_chat(client, desktop_dsh, monkeypatch):
     )
     assert extra.status_code == 201, extra.text
     assert extra.json()["scope"] == "organization" and not extra.json()["is_default"]
+    path = f"bots/{bot['id']}/profile/draft"
+    draft = client.get(API + path).json()
+    draft["profile"]["role_card"]["identity"]["display_name"] = "验收成员的新版本"
     renamed = command(
         client,
-        f"bots/{bot['id']}",
-        {"expected_revision": 2, "display_name": "验收成员的新版本"},
-        method="PATCH",
+        path,
+        {"expected_revision": draft["revision"], "profile": draft["profile"]},
+        method="PUT",
     )
     assert renamed.is_success, renamed.text
     second = publish(client, bot, revision=renamed.json()["revision"])
