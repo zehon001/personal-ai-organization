@@ -2,7 +2,7 @@
 
 ## A3～A6 最终实施决策
 
-2026-12-05，基于已合入 A2 的远端 `main@1653f106f117f8b89bacd014b3cb799b45146c82` 完成源码审计，待 Owner 审阅。A3～A6 的在线配置来源、兼容入口和迁移基线以本节及最终路线图为准。此前的 ADR-A0-02、03、04、07、08、10 及其架构文档中的兼容方案保留为阶段背景，A1/A2 的报告和 D27/D28 记录当时的验收事实。 [最终路线图](A3_A6_FINAL_ROADMAP.md) · [阶段顺序](PLAN.md#a1a6-正式实施路线) · [验收追踪](TRACEABILITY.md#a3a6-最终验收追踪)
+2026-12-05，Owner 授权从核验后的远端 `main@cc5d40e68054d8810a62b5f04b1f921795182b92` 实施 A3～A6，并澄清 A4 组织成员与扩展的边界。当前实施以本节及最终路线图为准。A0 决策与 A1/A2 报告保留各阶段设计和验收事实。 [最终路线图](A3_A6_FINAL_ROADMAP.md) · [阶段顺序](PLAN.md#a1a6-正式实施路线) · [验收追踪](TRACEABILITY.md#a3a6-最终验收追踪)
 
 ### ADR-A3-01 · Profile 和 Binding 的配置所有权
 
@@ -14,7 +14,9 @@ Profile 只保存角色卡、行为规范、组织上下文、记忆策略和组
 
 API、Worker 和 Web 通过静态登记装配。Capability ID／Version 唯一标识 Handler、输入输出和证据契约。PAO 从实际主体、范围、当前 Project ACL、有效 Capability Binding 和已核验审批派生 Invocation 上下文，权限复核先于领域数据访问。Task Gate 使用通用审批票据。域提案、根因、修复决策、执行／回滚和发布有各自证据。
 
-Dolphin 报表、调查、SDK QA 和文档处理由独立扩展接管，业务页经授权入口装配。除去固定业务 slug、Bot UUID、项目 ID、旧 `/pilot/*` 及旧派发分支。已交付的结果沿现有消息、Artifact、Evidence 和迁移后的领域记录核验。 [A4 现状与交付](A3_A6_FINAL_ROADMAP.md#a4-领域能力扩展)
+Owner 澄清后，以可复用外部集成或业务服务划定可选 Extension。Dolphin 报表、Dolphin 问题调查及 SDK QA 继续作为普通 Bot，保留各自身份、Profile、职责、Conversation、Memory、Knowledge、Workspace 与 Agent Binding。Skill 是可采用的版本化组织资产。Tool 是获准调用的具体工具。Capability 是管理用途、输入输出、作用域、授权和结果的执行契约。Extension 提供特定实现。共享 Skill、Tool 或 Capability 的成员仍分别授权和审计。
+
+通用 Skill 采用、Tool 授权和 Capability Binding 先于可选实现接入。移除固定业务 slug、Bot UUID、项目 ID、旧 `/pilot/*` 及旧派发分支。已交付结果沿原消息、Artifact、Evidence 和业务记录核验。A4 阶段报告记录本次修正和普通 Bot 创建、共享、隔离与撤权的验收。 [A4 现状与交付](A3_A6_FINAL_ROADMAP.md#a4-领域能力扩展) · [成员、资产和扩展模型](../architecture/DOMAIN_EXTENSION_MODEL.md)
 
 ### ADR-A5-01 · 空白基线、离线导入和 Demo Pack
 

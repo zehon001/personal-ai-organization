@@ -2,7 +2,7 @@
 
 ## A1～A6 正式实施路线
 
-阶段顺序在 2026-12-04 冻结。A0 审计参考 `f87269dc3b470d4089b965499a62f265273161d8`，A2.0 从 `main@1fcbbb16dad1a4ef3f2a4f9553cd6a770ea39742` 开始。2026-12-05 核对远端 `main@1653f106f117f8b89bacd014b3cb799b45146c82`，确认 A2 已合并。A3～A6 待 Owner 审阅最终实施规格。每阶段验收后更新状态、需求追踪和阶段报告。前端经实际浏览器操作并截图，分别标注 DEMO、受控执行、真实本地资产和实时 Agent。 [最终路线图](A3_A6_FINAL_ROADMAP.md) · [最终决策](DECISIONS.md#a3a6-最终实施决策) · [验收追踪](TRACEABILITY.md#a3a6-最终验收追踪)
+阶段顺序在 2026-12-04 冻结。A0 审计参考 `f87269dc3b470d4089b965499a62f265273161d8`，A2.0 从 `main@1fcbbb16dad1a4ef3f2a4f9553cd6a770ea39742` 开始。2026-12-05 从远端 `main@cc5d40e68054d8810a62b5f04b1f921795182b92` 开始实施 A3～A6。每阶段验收后更新状态、需求追踪和阶段报告。前端经实际浏览器操作并截图，分别标注 DEMO、受控执行、真实本地资产和实时 Agent。 [最终路线图](A3_A6_FINAL_ROADMAP.md) · [最终决策](DECISIONS.md#a3a6-最终实施决策) · [验收追踪](TRACEABILITY.md#a3a6-最终验收追踪)
 
 A1、A2 的增量迁移及历史行为以各自报告为准。A3 和 A4 在各自切换点统一配置与执行入口。A5 整理单一开发基线，用显式离线导入保留真实数据。切换前核验隔离副本和可恢复备份。已派发的待核验调用保留原身份并只读核验。 [数据保留方案](A3_A6_FINAL_ROADMAP.md#a5-空白安装与-demo-pack)
 
@@ -31,8 +31,9 @@ A2.0 基线已审查。A2.1～A2.6 完成统一执行服务、会话治理、正
 
 ### A4 Domain Capability 插件化
 
-- 静态 Capability Registry 登记 ID、Version、Handler、统一输入输出和 UI 入口。PAO 从有效 Binding 与 Project ACL 解析可信主体并登记 Invocation／Evidence。Dolphin 报表与调查、SDK QA 和文档处理迁入独立扩展，Task Gate 使用通用审批票据。 [执行边界](DECISIONS.md#adr-a4-01--capability-与通用审批边界)
-- 删除 Core、Worker 和通用 UI 的试点分支、旧 `/pilot/*` 和领域执行入口。在任意实际项目和普通 Bot 上验证授权先于检索，SDK 未知只登记缺口，报表、调查、修复、执行与发布证据保留。 [A4 最终规格](A3_A6_FINAL_ROADMAP.md#a4-领域能力扩展)
+- 普通 Bot 通过发布 Profile、采用共享的版本化 Skill 和显式 Tool／Capability 授权形成专业能力。保留 Dolphin 报表、调查及 SDK QA 成员的身份、职责和组织资产，用同一流程配置新成员。 [成员与扩展边界](DECISIONS.md#adr-a4-01--capability-与通用审批边界)
+- 静态 Registry 登记通用能力及可复用集成的实现、版本、输入输出、证据和 UI 入口。PAO 在检索和派发前核验真实主体、Tool Grant、Capability Binding 与 Project ACL。Task Gate 使用通用审批票据，Agent 沿用 A2 执行基础。 [A4 最终规格](A3_A6_FINAL_ROADMAP.md#a4-领域能力扩展)
+- 删除试点分支及旧 `/pilot/*`，保全报表、调查、修复、运行与发布证据。验收共享、跨项目隔离、独立撤权以及新增普通 Bot 的配置流程，记录原有设计的修正。 [A4 验收](TRACEABILITY.md#a3a6-最终验收追踪)
 
 ### A5 空白安装、可选 Demo Pack 与通用 UI
 

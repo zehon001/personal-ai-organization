@@ -1,6 +1,6 @@
 # PAO A3～A6 最终实施路线图
 
-2026-12-05，Asia/Shanghai。规格审计完成，待 Owner 审阅。A3～A6 的实施和验收状态以阶段报告为准。
+2026-12-05，Asia/Shanghai。Owner 已授权实施，并澄清 A4 的成员、组织资产和可选扩展边界。A3～A6 的实施和验收状态以阶段报告为准。
 
 ## 审计基线
 
@@ -35,7 +35,9 @@ flowchart TB
     Registry --> DSH[DSH Adapter]
     Registry --> Codex[Codex Adapter]
     Caps --> Catalog[静态 Capability Registry]
-    Catalog --> Domains[Dolphin 报表、Dolphin 调查、SDK QA、文档处理]
+    Catalog --> Services[通用业务服务和可选外部集成]
+    Core --> Assets[普通 Bot 采用共享 Skill，获得 Tool 和 Capability 授权]
+    Assets --> Caps
     Owner --> Pack[显式安装 Demo Pack]
     Pack --> API
     Context --> Profile[PAO Profile Version]
@@ -101,6 +103,18 @@ Profile 中的组织工具授权、ACL、文件范围、风险与审批是 PAO �
 
 ## A4 领域能力扩展
 
+### 成员、资产和执行契约
+
+|概念|归属和职责|
+|---|---|
+|Bot|拥有稳定身份、Profile、Conversation、Memory、Knowledge、Workspace、Agent Binding 和工作职责的普通数字成员。Dolphin 报表、Dolphin 问题调查和 SDK 客服 QA 均按普通成员设置和验收。|
+|Skill|组织内可学习、采用、迭代和共享的专业方法及知识资产。复用现有资产版本和采用记录。|
+|Tool|可由 Bot 在授权范围内调用的具体工具。需要组织执行的工具关联已登记的 Capability 和动作，沿统一调用入口执行。|
+|Capability|PAO 管理的版本化执行契约，定义输入、输出、作用域、授权、风险和结果证据。多个 Bot 或项目可获准使用同一契约。|
+|Extension|提供可选集成、具体 Tool 或 Capability 实现的静态模块。以外部集成或可复用业务服务为拆分依据。|
+
+普通 Bot 的专业职责由 Profile、采用的 Skill 和当前授权表达。共享 Skill 或 Capability 时，Bot 各自持有身份、记忆、工作区和项目权限。金融、厨艺、文档及生活类 Bot 走相同创建与配置流程。通用 Agent 和组织能力即可支撑没有专用集成的成员。 [业务扩展模型](../architecture/DOMAIN_EXTENSION_MODEL.md) · [Owner 决策](DECISIONS.md#adr-a4-01--capability-与通用审批边界)
+
 ### 源码核对
 
 |位置|当前耦合|
@@ -114,7 +128,8 @@ Profile 中的组织工具授权、ACL、文件范围、风险与审批是 PAO �
 
 |记录|最终职责与约束|
 |---|---|
-|静态注册、扩展启用|Registry 按 `(capability_id, version)` 注册扩展归属、动作、适用范围、输入输出、风险、证据类型和可选 UI key。可同步最小关系登记以建立 FK 和历史引用，只有当前代码注册项能执行。Owner 的 `domain_extension_states` 保存启用状态和修订，缺省停用。启停及审计同事务。|
+|静态注册、扩展启用|Registry 按 `(capability_id, version)` 注册组织服务或可选扩展的实现、动作、适用范围、输入输出、风险、证据类型和可选 UI key，关联可调用该动作的 Tool。可同步最小关系登记以建立 FK 和历史引用，只有当前代码注册项能执行。Owner 的 `domain_extension_states` 保存可选扩展启用状态和修订，缺省停用。启停及审计同事务。|
+|Skill 版本与采用|沿用组织资产、不可变版本和采用记录，按真实 Bot、Skill Version、当前项目 ACL 与有效采用范围提供上下文。多个 Bot 可各自采用同一版本。Profile 引用表达配置意图，当前授权可撤销。|
 |`capability_bindings`|保存 Owner、实际 Bot、Capability ID／Version、项目或显式组织范围、允许动作与授予／撤权证据。同一 Bot、能力和范围最多一条有效授权。换版写新授权，历史仍可查。Profile 的能力引用只表达使用意图，实际执行取当前 Binding 和 Project ACL 的交集。|
 |`capability_invocations`、业务归属及证据|按调用 ID、attempt 和幂等键记录可信主体、授权范围、固定能力和 Binding、输入摘要、状态、确认回执与 Evidence／Artifact 引用。Chat 投递、Task Run 或 Owner 操作均关联实际 Invocation。Capability 使用自己的调用明细和同一组织状态机、Outbox、审批与证据服务，确定性执行无需 Agent Session。每次交付只归属一种执行目标。Agent 仍使用 A2 账本。|
 |`approvals`、`task_requirements` 和领域记录|将审批票据收归通用组织服务，保存范围、主体、动作、资源及版本、参数摘要、风险、决策、执行窗口和有效期。`task_requirements.approval_id` 引用通用票据，Task Gate 校验这些约束。领域提案、执行验证、回滚与发布各自关联原票据和 Evidence，保留原 ID 和历史事实。报表、Finding、日志证据、QA 确认与缺口、文档及专属业务记录由各扩展管理。|
@@ -123,30 +138,33 @@ Profile 中的组织工具授权、ACL、文件范围、风险与审批是 PAO �
 
 - `CapabilityHandler.execute(context, input) -> CapabilityResult` 使用注册版本的输入／输出 Schema。`context` 由 PAO 注入 Owner／Actor、实际 Bot、范围、动作、Capability 与 Binding 标识、Invocation ID／attempt 和已核验的审批、预算。脱敏结果含状态、文本或结构化值、来源及经验证的 Evidence／Artifact 引用。已入队的调用固定版本和输入，复核授权后再执行。`dry_run` 仅在登记并验证无副作用时启用。
 - 流程统一为解析可信主体 → 检查扩展已启用、Owner／Bot 的当前项目 ACL、动作与 Binding → 验证输入、门槛与预算 → 匹配或派发 → 验证输出与来源 → 事务提交结果和 Outbox。用户字段只表达选择意图。Owner 的管理动作须由注册契约明确允许。代表 Bot 的请求、自动化和评估沿已授权的真实 Bot 执行。委派如有调用，逐次校验双方范围并保留父 Invocation。领域服务使用带作用域的查询和写入服务，查找、计数、缺口写入与回执回读均在 ACL 之后。
+- Tool Grant 将具体工具及允许动作授予实际 Bot。通过 Tool 调用组织能力时，同时核验 Tool Grant、Capability Binding、Profile 权限上限和当前 Project ACL。Skill 采用和工具描述仅为 Agent 提供采用内容与可选择的动作，运行时输入不能授予权限。
 - Chat 在授权候选上运行无副作用匹配器，可显式选择能力。缺项目或有多个候选时返回 `needs_input` 并展示已授权选项。结果状态使用 `handled`、`needs_input`、`not_applicable`、`blocked`、`failed`，可能已受理却缺回执时保留原调用 `unknown_outcome`。仅在 `not_applicable` 且通用路由允许时考虑 Agent。已经匹配的业务拒绝、失败、未命中或未知结果保持原语义。
 - `GET /domain-extensions` 列出扩展，`PUT /domain-extensions/{id}/enabled` 由 Owner 启停。`GET /capabilities` 提供可见目录和 UI 元数据，`/bots/{bot_id}/capability-bindings` 管理授予与撤权，`/capability-invocations` 承接显式调用与详情。`/approvals` 提供通用票据，取代旧试点提案 DTO。沿用正式 Conversation、Task、Worker、SSE 和 Gateway，Task 目标可为 Agent 或 Capability。专属资源读写位于 `/extensions/{extension_id}/…`，专属 UI 的动作走同一授权和调用服务。扩展停用阻止新执行，已有证据和来源在当前 ACL 下继续回读。
 
 ### 迁移与前端
 
-|扩展或通用服务|接管的功能与保留事实|
+|可复用服务|功能与保留事实|
 |---|---|
-|Dolphin 报表扩展|登记 `dolphin.reports.latest` 和 `dolphin.reports.snapshot`。处理应用、平台、来源时间窗、分类、计数一致性和来源摘要，采集／导入工具走扩展授权入口。按项目和来源去重，保留原报告 ID 与模式。基于已授权 Capability 的「最近报表」回复标明来源。普通对话按配置进入 Agent。|
-|Dolphin 问题调查扩展|登记 `dolphin.investigations.from_report` 及同范围日志取证，通过带作用域的 Evidence 引用消费报表。保留报表、Finding、原日志定位、根因判断、修复决策、审批、执行窗口、验证、回滚和独立发布的逐项证据。证据不足保持未知。治理和发布试演的领域规则及页面归扩展，通用审批服务负责授权边界。|
-|SDK QA 扩展|登记 `sdk.qa.lookup` 及 Owner 确认／修订动作。按真实授权项目、平台、SDK 版本、有效期和来源读取。缺项目先澄清。未命中只按项目、规范化问题、平台、版本登记幂等知识缺口，保留确认历史与证据。|
-|文档处理扩展|登记 `document.excerpt` 和文档保存入口。存储及读取按实际项目授权。固定文档版本、输入和摘要，生成可核验的摘录 Artifact。保留文档事件触发、预算、全局停止和历史运行，数据表去除 `project_id='documents'` 限制。|
+|Dolphin 数据接入与报表服务|登记 `dolphin.reports.latest` 和 `dolphin.reports.snapshot`，与同一数据来源下的采集／导入工具一并管理。处理应用、平台、来源时间窗、分类、计数一致性和来源摘要。按项目和来源去重，保留原报告 ID 与模式。有数据授权的不同 Bot 可共享报表能力，回复标明来源。|
+|报表调查与日志取证|登记可供不同成员使用的报表调查操作，例如 `dolphin.investigations.from_report`，通过带作用域的 Evidence 引用消费报表。保留报表、Finding、原日志定位、根因判断、修复决策、审批、执行窗口、验证、回滚和独立发布的逐项证据。证据不足保持未知。可复用的 Dolphin 日志解析随数据接入装配，通用审批服务负责授权。|
+|项目问答与知识缺口|为有权限的任意成员登记查询、Owner 确认和修订动作。使用实际授权项目、平台、SDK 版本、有效期与来源，项目范围不明确时先澄清。未命中按项目、规范化问题、平台和版本去重登记知识缺口。保留确认历史与证据。|
+|文档摘录|共享的 `document.excerpt` 能力和文档存取使用实际项目授权。固定文档版本、输入和摘要，生成可核验的 Artifact。保留事件触发、预算、全局停止和历史运行，数据表按项目 ACL 判定范围。|
 |总助手、自动化、评估和共享|总助手用通用项目进度能力，通过显式绑定取得获准的领域能力。通用调度从登记读取事件、目标及参数 Schema，评估读取已登记评估器，共享检查产物范围、输出契约及证据。迁移保留事件身份、消费游标、预算、规则归属、评估结果和采用关联。|
 
 Web 由构建时 UI 注册表解析服务端已授权的 `ui_key`。报表及调查、QA 确认、文档、变更与发布表单留在扩展页。全局总览、Chat、Task、审批、知识和活动只消费通用资源、能力状态、来源和证据。按实际 ACL 选择项目与 Bot，通用历史详情展示已保存的来源及当前可访问的扩展入口。
 
-在 A3 已验收的隔离副本上，把原有授权和使用记录映射到实际 Owner／Bot／项目及能力版本，由 Owner 核对启用和授权清单。迁移历史 Task／Run、事件、证据和审批关联，保留原状态、原 ID、来源与摘要，无法证明授权或执行结果的条目保留相应待核验状态。领域表可原名迁入扩展所有权或一次改名，Core 只读通用证据引用。`main.py` 和 Worker 只装配静态清单，旧种子和 090/092 业务迁移移出正常启动，供一次性历史导入使用。
+在 A3 已验收的隔离副本上，沿同一 Bot ID 保留成员、Profile、职责及各自组织资产。把原有授权和使用记录映射到实际 Owner／Bot／项目、采用的 Skill、Tool 和能力版本，由 Owner 核对启用和授权清单。迁移历史 Task／Run、事件、证据和审批关联，保留原状态、原 ID、来源与摘要，无法证明授权或执行结果的条目保留相应待核验状态。Core 读取通用证据引用。`main.py` 和 Worker 装配静态清单，旧种子和 090/092 业务迁移移出正常启动，供一次性历史导入使用。
 
 切换后删除 `core.chat_reply`、`organization_service_request`、固定 `builtin.*` 派发／核验分支、按种子 UUID 的 `pilot.check` 和业务 SQL、`/pilot/*` 及旧专属变更／发布入口。用通用审批与扩展资源路由接管实际调用方。删除正式链路中的 `demo_receipt` 和旧本机文本派发。它们的消息、交付及用量作为历史来源保留。`text_runtime.py` 内为 A2 服务的上下文构造、领取和结果投影迁回通用 Chat/Worker。Capability 和 Agent 各经其登记的执行端口。同一工作无旧路由可再次派发。
 
 ### 验收与完成条件
 
-在 PostgreSQL 隔离环境用任意项目和自建 Bot 验证通用授权、注册版本冻结、重放、停用与撤权、伪造主体、越权审批及跨项目拒绝。断言拒绝先于检索和写入，未匹配才按配置尝试 Agent。通过指定工件和 Chrome 实操分别核验 Dolphin 报表窗口、调查与审批证据链、SDK 问答和缺口去重、文档事件与摘录 Artifact。真实本地证据使用受控的脱敏档案。实时采集仅在获准范围内走只读链路并单列证据。替换或移除领域注册项后，通用 Chat／Task 与项目权限继续可用。
+在 PostgreSQL 隔离环境和 Chrome 中创建普通 Bot、发布 Profile、绑定 Skill、授予 Tool／Capability。使用现有 Dolphin 和 SDK QA Bot 与新成员共享 Skill 或 Capability，逐个核对身份、记忆、工作区及权限。验证撤销某成员的采用或授权后，其他成员的授权持续生效。增加专业 Bot 时只操作组织配置，验证无须更改 Core 或登记专属 Extension。
 
-完成条件是 Core 源码、Task Gate、Worker 和通用 UI 无领域 slug、固定 Bot UUID、试点 Project ID、领域表查询或领域执行分支，所有业务端口归注册扩展且旧路由已移除。A4 范围之外包括扩展市场、远程动态加载、通用 Agent 自行安装工具、未上线的上游调查编排及真实生产执行或发布。
+验证注册版本冻结、重放、能力停用、伪造主体、越权审批及跨项目拒绝。断言权限拒绝发生在检索和写入前，未匹配才按配置尝试 Agent。用受控脱敏档案和 Chrome 分别核验报表窗口、调查与审批证据链、SDK 问答和缺口去重、文档事件与摘录 Artifact。获准的实时只读采集单列证据。移除可选登记后验证普通 Bot、通用 Chat／Task 及项目授权继续可用。阶段报告逐项列出原设计修正及对应证据。
+
+完成条件是 Core 源码、Task Gate、Worker 和通用 UI 通过授权与登记契约执行，旧路由已移除，普通 Bot 的创建和专业化只依赖组织配置。A4 范围之外包括扩展市场、远程动态加载、通用 Agent 自行安装工具、未上线的上游调查编排及真实生产执行或发布。
 
 ## A5 空白安装与 Demo Pack
 
@@ -220,7 +238,7 @@ Web 由构建时 UI 注册表解析服务端已授权的 `ui_key`。报表及调
 |3. A5 后空白安装是否完全独立于 Demo？|目标为是。空库两次启动只有核心结构和 Owner，从通用 API 和 UI 创建完整业务链。Pack 的安装及历史导入在其他库独立验收。|
 |4. A6 后能否证明同一个 Core 支持 DSH 和 Codex？|可以用同组织、同版本 Core 和同一 Bot 交替换代实测。每个 Adapter 的 Chat、Task、Worker、Artifact 与能力证据齐备才记为通过。当前只有 DSH 和受控逐轮的联合证据。|
 |5. 第三个 Agent 是否只需 Adapter 和注册配置？|对现有契约覆盖的能力，是。新增 Adapter、静态登记、配置 Schema 与实例／Binding 配置即可。需要以后扩展的通用能力单独评审。用 Codex 的变更范围和回归验证这一点。|
-|6. 第三个领域是否只需 Capability Extension？|是。新增扩展、静态登记、扩展自有 schema 和必要的 UI 入口，再由 Owner 启用及授予。用四项迁移、移除登记和一个最小受控扩展验证无需修改 Core。|
+|6. 怎样增加新的专业成员或外部集成？|普通成员通过发布 Profile、采用 Skill 和授权 Tool／Capability 即可工作。需要新外部集成或共享业务服务时，再登记实现、契约和适用的 UI。分别验证只配置成员与替换可选登记两条路径。|
 |7. 是否还有旧 API、旧数据模型、旧业务路由或双轨执行？|当前仍有 Profile／目录兼容面、固定业务入口和带种子的启动链。最终目标为全部退出在线路径。A2 已删除 087 的旧运行绑定及旧会话投影，A3～A5 验收须证实其余旧接口、视图和执行器已移除。历史归档、纯浏览器 DEMO 和原生运行事实继续按各自来源展示。|
 
 ## A3 开工建议
