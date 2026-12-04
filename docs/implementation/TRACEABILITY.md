@@ -2,16 +2,16 @@
 
 ## A0 架构决策与验收追踪
 
-A0 的证据为源码审计、既有验收对照及本轮文档复核。下表沿用 V2 需求编号，验收列列出 A1～A6 应补充的证据。历史阶段的通过记录适用于当时验收范围。 [A0 报告](../architecture/AGENT_AGNOSTIC_AUDIT.md) · [68 项耦合](../architecture/COUPLING_INVENTORY.md) · [正式路线](PLAN.md#a1a6-正式实施路线)
+A0 的证据为源码审计和当时的验收对照。下表沿用 V2 需求编号。已验收阶段的记录适用于当时范围，A3～A6 的完成条件见本页最终验收追踪。 [A0 报告](../architecture/AGENT_AGNOSTIC_AUDIT.md) · [68 项耦合](../architecture/COUPLING_INVENTORY.md) · [最终验收追踪](#a3a6-最终验收追踪)
 
 |要求|V2 需求与 ADR|实施阶段|验收证据要求|
 |---|---|---|---|
 |多 Agent Binding、共享实例、默认和备用、Task 显式选用|REQ-02/04/05/14 · [ADR-A0-01](DECISIONS.md#adr-a0-01--bot-与-agent-分离)|A1 运行目录与绑定，A2 执行选择|默认及备用按预设顺序生效，Task 只可选当前 Bot 的获授权 Binding。同实例两个 Bot 的 Session、文件及权限分别核验。|
 |原请求对账和确定性回退|REQ-05/14 · [ADR-A0-08](DECISIONS.md#adr-a0-08--adapter-错误分类) · [ADR-A0-09](DECISIONS.md#adr-a0-09--错误与备用-agent-选择)|A1.2 选路预检，A1.3 错误映射，A2 执行接入|默认实例预检不可用或缺必需能力时，符合规则的新计划可用备用。覆盖七类错误、显式选择及派发阶段。`unknown_outcome` 只核验原调用，重复派发次数为零。|
-|固定 Profile、Binding 与有效权限，切换保留组织资产|REQ-02/04/08/09/13/14 · [ADR-A0-01](DECISIONS.md#adr-a0-01--bot-与-agent-分离) · [ADR-A0-02](DECISIONS.md#adr-a0-02--profile-与-adapter-原生配置分离)|A2 Session 及代次，A3 配置分离|读取同一 Bot Identity、Profile Version、Memory、Knowledge、Artifact 和来源。对比旧 Session 快照、权限同步审计与撤权行为，验证新 Profile 拒绝厂商字段。|
+|固定 Profile、Binding 与有效权限，切换保留组织资产|REQ-02/04/08/09/13/14 · [ADR-A0-01](DECISIONS.md#adr-a0-01--bot-与-agent-分离) · [ADR-A3-01](DECISIONS.md#adr-a3-01--profile-和-binding-的配置所有权)|A2 Session 及代次，A3 配置分离|读取同一 Bot Identity、固定 Profile Version、Memory、Knowledge、Artifact 和来源。对比旧 Session 快照、原权限变更审计与撤权行为，验证新 Profile 拒绝厂商字段。|
 |Domain Extension 静态登记与可信调用|REQ-06/07/10/11/12 · [ADR-A0-03](DECISIONS.md#adr-a0-03--静态注册-domain-capability) · [ADR-A0-10](DECISIONS.md#adr-a0-10--domain-extension-可信调用上下文)|A4 Domain Capability|验证 PAO 注入主体、Capability Version、Project ACL 与 Invocation。越权、撤权、伪造主体或审批作用域在检索前拒绝。获授权的普通 Bot 可使用原领域能力。|
 |空白引导、Demo Pack 生命周期与通用 UI|REQ-02/03/04/05/13 · [ADR-A0-04](DECISIONS.md#adr-a0-04--空白引导与可选-demo-pack) · [ADR-A0-06](DECISIONS.md#adr-a0-06--以逐轮-adapter-和空白安装验收边界) · [ADR-A0-11](DECISIONS.md#adr-a0-11--demo-pack-生命周期与数据保全)|A5 空白安装与 UI|从全新 PostgreSQL 核对默认空组织并创建 Bot、项目、Conversation、Task、Workspace。单列 Pack 装配、重放、升级、停用及卸载，核对历史数据和 Owner 修改。 [验收步骤](PLAN.md#空白数据库验收)|
-|存量升级保真|REQ-02/04/05/06/07/08/10/13/14 · [ADR-A0-04](DECISIONS.md#adr-a0-04--空白引导与可选-demo-pack)|A1～A5 按阶段校验，A5 联合复核|比对迁移清单、已执行 Migration 原文、原始 Bot、项目、Profile、ACL、消息、业务证据及引用指纹。保留旧 Session、Run、队列与未知结果的核验路径。|
+|存量数据保真|REQ-02/04/05/06/07/08/10/13/14 · [ADR-A5-01](DECISIONS.md#adr-a5-01--空白基线离线导入和-demo-pack)|A1/A2 历史增量核验，A3/A4 切换，A5 离线导入|比对原身份、Profile、ACL、消息、资产、证据和文件指纹。原迁移账本归档，保留旧 Session、Run、队列及未知结果的原身份。|
 |受控逐轮 Adapter 集成验收|REQ-02/04/05/13/14 · [ADR-A0-06](DECISIONS.md#adr-a0-06--以逐轮-adapter-和空白安装验收边界)|A1.3 最小集成，A2 端到端回归|两阶段都验证无原生 ID、无 DSH Workspace、无 Resume/Interrupt 和能力限制。A2 另经正式 PAO Session、Conversation、Task Run 与 Artifact 验收。 [A1 定向验证](A1_RUNTIME_REGISTRY.md#定向验证清单) · [A2 验收步骤](PLAN.md#逐轮-adapter-验收)|
 |A1～A6 阶段门槛与 Codex 作为第二个真实 Agent|REQ-02/04/05/14 · [ADR-A0-05](DECISIONS.md#adr-a0-05--冻结-a1a6-与第二个真实-agent)|A1～A6 顺序实施，A6 实机验收|验证 A1～A5 的阶段报告。DSH 与 Codex 在同一组织并存，各自有实机能力与限制证据。Codex 通过通用 Chat/Task 契约产生可核验的结果与产物。|
 
@@ -27,7 +27,7 @@ A1.1、A1.2、A1.3 已依次通过 `3c912b8`、`7220744`、`1fcbbb1` 合入 `mai
 
 ## A2 执行链路接入与验收追踪
 
-A2.0 已通过 Owner 主体审查。A2.1～A2.6 在同一分支完成。统一账本、原生复用、Prompt、缓存及权限约束均有真实或受控证据，并在 107 上完成联合验收。 [详细规格](A2_AGENT_EXECUTION_INTEGRATION.md) · [基线](../../reports/agent-agnostic/A2.0-acceptance.md) · [联合验收](../../reports/agent-agnostic/A2.6-acceptance.md)
+A2.0 已通过 Owner 主体审查。A2.1～A2.6 在 107 上完成联合验收，统一账本、原生复用、Prompt、缓存及权限约束均有真实或受控证据。2026-12-05 核对远端 `main@1653f106f117f8b89bacd014b3cb799b45146c82`，确认联合验收与 Task 风险收尾均已合入。 [详细规格](A2_AGENT_EXECUTION_INTEGRATION.md) · [联合验收](../../reports/agent-agnostic/A2.6-acceptance.md)
 
 |阶段|需求与决策|证据和验收|
 |---|---|---|
@@ -38,6 +38,21 @@ A2.0 已通过 Owner 主体审查。A2.1～A2.6 在同一分支完成。统一�
 |A2.4 · 正式 Task|REQ-05/10/13/14 · ADR-A2-01/02/03|真实 DSH 和受控逐轮分别通过正式 Worker、显式 Binding、独立 Run/Session 和 Chrome 交付。验证 Gate、Workspace 校验及原 Invocation 回执、Artifact/Evidence 原地恢复。 [验收与实拍](../../reports/agent-agnostic/A2.4-acceptance.md)|
 |A2.5 · 事件和状态|REQ-03/04/05/13 · ADR-A2-02/03|107 验收 Session/Invocation 归属、来源去重、迟到保护、Outbox 授权、SSE 游标、Chat 和 Task 状态及能力动作。真实 DSH 工具事件与受控片段分别验证，缓存缺失显示未知。 [验收与实拍](../../reports/agent-agnostic/A2.5-acceptance.md)|
 |A2.6 · 联合验收|REQ-02/03/04/05/10/13/14 · ADR-A0-06、ADR-A2-01/02/03|13 项通过。真实 DSH 三轮及原生权限和缓存，受控逐轮和能力限制，Workspace 及 101→107 历史迁移均有单独证据。收尾定向核验 R0 只读任务的审批等待与获批执行，以及已获批 R1 在创建 Run 前阻塞。 [逐项结果](../../reports/agent-agnostic/A2.6-acceptance.md#13-项联合验收) · [收尾核验](../../reports/agent-agnostic/A2.6-acceptance.md#task-风险与审批收尾)|
+
+## A3～A6 最终验收追踪
+
+以下各项已完成规格与源码基线核对，待 Owner 审阅。阶段实现、迁移、测试和实机验收待执行。证据应记录基线提交、数据来源、操作及结果，附实际浏览器截图和数据核验。 [实施规格](A3_A6_FINAL_ROADMAP.md) · [当前实施决策](DECISIONS.md#a3a6-最终实施决策)
+
+|阶段和验收项|V2 需求|完成所需证据|
+|---|---|---|
+|[A3 · 双版本配置](A3_A6_FINAL_ROADMAP.md#a3-分离-profile-与-agent-binding)|REQ-02/03/04/14|以 API、DB 和 Chrome 验证两套配置各自发布、差异、回滚、撤权与并发。有更新的发布版时，换绑沿用固定 Profile，重置可采用新版。无 Agent 可发布 Profile，厂商配置请求被 Profile Schema 拒绝。|
+|A3 · 编辑、预览与删除|REQ-02/03/04/13/14|真实 DSH 验证角色卡、规范、必需指令、只读沙盒、润色候选、Chat／Thread、权限与 R0 回归。对比历史 Profile、指令字节、旧权限快照及原请求指纹。确认旧配置来源、兼容 DTO 和目录路由已下线。|
+|[A4 · 静态能力与授权](A3_A6_FINAL_ROADMAP.md#a4-领域能力扩展)|REQ-02/04/05/06/07/10/12|用任意项目、普通 Bot 验证版本与调用主体，越权、撤权和伪造请求在检索前拒绝。核对 Invocation、Evidence、幂等、Outbox、通用审批和能力失效。装配最小新扩展并移除领域登记验证 Core 的依赖。|
+|A4 · 领域迁移与旧路由删除|REQ-03/06/07/08/10/11/12/15|Chrome 和本地数据分别核验报表窗、未知根因、修复与执行及发布证据、SDK 缺口去重、文档摘录、自动化与评估。源码与路由核对 Core／Worker／通用 UI 无固定业务分支。上游正式调查编排仍按 REQ-15 跟踪。|
+|[A5 · 空白与可选 Pack](A3_A6_FINAL_ROADMAP.md#a5-空白安装与-demo-pack)|REQ-02/03/04/05/12/13|从空库和空根两次启动，只存在组织基础。实际操作创建 Project、Bot、Profile、ACL、Chat、Task 和 Workspace，使用显式受控绑定交付。另库验证 Pack 安装、重放、升级、停用、恢复及卸载，历史和 Owner 编辑受保护。|
+|A5 · 存量离线导入|REQ-04/05/06/07/08/09/10/11/12/13/14|隔离副本导入同一最终基线，核对组织、知识经验、聊天、Artifact、Evidence、指令、Workspace 文件和审计关联指纹。逐项核验原派发身份、未知状态、Outbox 和恢复证据。|
+|[A6 · 同 Core 双真实 Agent](A3_A6_FINAL_ROADMAP.md#a6-接入真实-codex)|REQ-02/03/04/05/08/13/14|同组织实际运行 DSH 与 Codex 的 Chat、Thread、Task、Worker、Artifact 及事件。显式换代保留同一 Bot、固定 Profile、Memory、Knowledge、Artifact。变更范围显示 Codex 通过新增 Adapter 和登记接入。|
+|A6 · 真实能力与边界|REQ-04/05/10/14|按真实版本提供 Session、Resume、Interrupt、Workspace、权限和用量矩阵。区分未派发、停止请求、确认终态和原结果待核验。证据覆盖隔离、撤权、R0 Gate、无能力及断连后的回执保护。|
 
 ## 历史需求与验收记录
 

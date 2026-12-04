@@ -1,5 +1,31 @@
 # 实施决策
 
+## A3～A6 最终实施决策
+
+2026-12-05，基于已合入 A2 的远端 `main@1653f106f117f8b89bacd014b3cb799b45146c82` 完成源码审计，待 Owner 审阅。A3～A6 的在线配置来源、兼容入口和迁移基线以本节及最终路线图为准。此前的 ADR-A0-02、03、04、07、08、10 及其架构文档中的兼容方案保留为阶段背景，A1/A2 的报告和 D27/D28 记录当时的验收事实。 [最终路线图](A3_A6_FINAL_ROADMAP.md) · [阶段顺序](PLAN.md#a1a6-正式实施路线) · [验收追踪](TRACEABILITY.md#a3a6-最终验收追踪)
+
+### ADR-A3-01 · Profile 和 Binding 的配置所有权
+
+Profile 只保存角色卡、行为规范、组织上下文、记忆策略和组织权限。A1 Binding Version 保存一份经 Adapter Schema 校验的原生 Provider、Model、Thinking Level、Native Permission、Tools、Session Parameters 和 Adapter Configuration。分别修改、发布、回滚和审计。A2 Session 固定两版及有效权限。显式换绑沿用仍获授权的固定 Profile，单独重置可应用当前发布 Profile。当前 ACL、组织策略及 Binding 权限收窄立即约束新派发，旧代次原生权限越界时要求显式重置。沙盒和润色固定预览 Profile 快照与显式 Binding Version，使用只读隔离 Session。
+
+一次迁移历史配置、草稿、已固定指令和回执。原文、原签名及已发生的权限变更进入受保护历史，删除在线兼容 DTO、投影和 `configuration_source`／`source_profile_version_id`。DSH 的原生设置、指令投影及诊断由 Adapter 承担。 [A3 现状与交付](A3_A6_FINAL_ROADMAP.md#a3-分离-profile-与-agent-binding)
+
+### ADR-A4-01 · Capability 与通用审批边界
+
+API、Worker 和 Web 通过静态登记装配。Capability ID／Version 唯一标识 Handler、输入输出和证据契约。PAO 从实际主体、范围、当前 Project ACL、有效 Capability Binding 和已核验审批派生 Invocation 上下文，权限复核先于领域数据访问。Task Gate 使用通用审批票据。域提案、根因、修复决策、执行／回滚和发布有各自证据。
+
+Dolphin 报表、调查、SDK QA 和文档处理由独立扩展接管，业务页经授权入口装配。除去固定业务 slug、Bot UUID、项目 ID、旧 `/pilot/*` 及旧派发分支。已交付的结果沿现有消息、Artifact、Evidence 和迁移后的领域记录核验。 [A4 现状与交付](A3_A6_FINAL_ROADMAP.md#a4-领域能力扩展)
+
+### ADR-A5-01 · 空白基线、离线导入和 Demo Pack
+
+开发库采用一套最终迁移基线。默认引导只创建 Owner 与组织基础。扩展启用、运行实例登记和 Pack 安装各自显式授权。Pack 按 ADR-A0-11 保留幂等、来源、历史与 Owner 修改。Web 以当前受权数据驱动项目、Bot、配置、聊天、任务和工作区。
+
+旧库从受控快照导入最终结构，验证 ID、原文、版本、归属、ACL、证据、文件和事件。历史迁移原文和账本保留在源码及审计归档。已派发未知结果只沿原身份核验，禁止重放。应用启动删除旧种子链及旧库兼容分支。 [A5 现状与交付](A3_A6_FINAL_ROADMAP.md#a5-空白安装与-demo-pack)
+
+### ADR-A6-01 · 第二个真实 Agent 的验收边界
+
+Codex 通过版本受控的本机 App Server 接入 A1 Registry、Binding 和 Adapter Contract，所有真实 Chat 与 Task 经 A2 执行服务、Session Registry、Invocation Ledger 和 Runtime Events。保持 Chat、Task、Session、Workspace 和 Artifact 的通用契约。Codex 与 DSH 在同一组织实测、在同一 Bot 显式换代，组织身份、Profile 和授权资产保留。原生能力逐项核实才能宣称可用。不确定的终态沿原 Invocation 核验。 [A6 验收边界](A3_A6_FINAL_ROADMAP.md#a6-接入真实-codex)
+
 ## A0 架构决策
 
 2026-12-04。Owner 已审阅 A0.1 架构设计并批准 A1 开工。实施证据按 A1～A6 逐阶段登记。 [A0 审计](../architecture/AGENT_AGNOSTIC_AUDIT.md) · [实施路线](PLAN.md#a1a6-正式实施路线) · [需求追踪](TRACEABILITY.md#a0-架构决策与验收追踪)
