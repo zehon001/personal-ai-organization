@@ -1,6 +1,8 @@
 # 实施状态
 
-**A1.1 · Owner 主体审查通过，两项修正已定向验收。** 2026-12-04，分支为 `codex/a1-1-runtime-registry`。迁移 103 用组合外键引用静态注册记录，隔离升级保留 94 张已有表的数据及 DSH 实例 UUID，原开发库仍为 101。目录独立展示权限配置能力和观测到的模式，只有 `read-only` 时仍显示支持配置。26 项定向用例、Chrome 操作和真实 Desktop 只读权限目录核对通过。A1.2 待 Owner 确认。 [A1.1 验收、API 样例和截图](../../reports/agent-agnostic/A1.1-acceptance.md)
+**A1.2 · 运行绑定、版本与授权已定向验收，待 Owner 审查。** 2026-12-04，从 `main@3c912b8` 实施。迁移 104 保留 95 张既有表的数据，在隔离副本登记 3 条兼容 Binding 和首版，默认与备用由 Owner 选择。五个管理操作和只读授权预检已通过 19 项定向用例及 Chrome 实操。正式 Chat、Task 与存量 Session 继续使用原派发及快照。原开发库保持 101。 [A1.2 验收、迁移指纹与截图](../../reports/agent-agnostic/A1.2-acceptance.md)
+
+**A1.1 · 已验收并合入 main。** 合并提交 `3c912b8`。迁移 103 用组合外键引用静态注册记录，隔离升级保留 94 张已有表的数据及 DSH 实例 UUID。目录独立展示权限配置能力和观测到的模式，只有 `read-only` 时仍显示支持配置。26 项定向用例、Chrome 操作和真实 Desktop 只读权限目录核对通过。 [A1.1 验收](../../reports/agent-agnostic/A1.1-acceptance.md) · [PR #3](https://github.com/zehon001/personal-ai-organization/pull/3)
 
 **A0 · Owner 已审阅架构决策并批准 A1 开工。** 2026-12-04，审计基线为 `f87269d`。正式决策纳入可配置 Agent Binding、Profile 与原生配置分离、静态 Capability、空白安装及可选 Demo Pack。逐轮 Adapter 的隔离集成和端到端验收分别归 A1.3 与 A2，空白库验收归 A5，A6 接入 Codex。 [A0 阶段报告](../architecture/AGENT_AGNOSTIC_AUDIT.md) · [架构决策](DECISIONS.md#a0-架构决策) · [正式路线](PLAN.md#a1a6-正式实施路线) · [需求追踪](TRACEABILITY.md#a0-架构决策与验收追踪)
 

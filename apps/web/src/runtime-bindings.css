@@ -1,0 +1,65 @@
+.studio-runtime-bindings :is(.binding-selects, .binding-editor) {
+  display: grid;
+  gap: 12px;
+}
+
+.studio-runtime-bindings .binding-selects {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  margin: 12px 0;
+}
+
+.binding-metadata {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 6px 16px;
+}
+
+.studio-runtime-bindings label:not(.binding-check) {
+  display: grid;
+  gap: 6px;
+}
+
+.studio-runtime-bindings :is(select, input:not([type="checkbox"])) {
+  min-width: 0;
+  min-height: 44px;
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--paper);
+  color: inherit;
+  font: inherit;
+}
+
+.studio-runtime-bindings fieldset {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 0;
+  padding: 4px 12px;
+}
+
+.studio-runtime-bindings .binding-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  margin-right: 16px;
+}
+
+.studio-runtime-bindings :is(.button, summary) {
+  min-height: 44px;
+}
+
+.studio-runtime-bindings [role="alert"] {
+  color: var(--danger);
+}
+
+.binding-history > li {
+  margin-bottom: 10px;
+}
+
+.binding-history time {
+  color: var(--muted);
+  margin-inline: 8px;
+}

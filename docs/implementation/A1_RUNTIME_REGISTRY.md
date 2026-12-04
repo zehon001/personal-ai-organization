@@ -1,6 +1,6 @@
 # A1 Runtime Registry 实施方案
 
-Owner 已批准 A1 开工。A1.1 定向验收通过，A1.2 待 Owner 确认。代码基线为 **`f87269dc3b470d4089b965499a62f265273161d8`**，包含 Foundation Cleanup 和 Context Builder 最终修正。2026-12-04 开工前读回的远端 `main` 为 `708e0742739fa465f3f6ee3a25e0249fe1e178ac`，Foundation 分支仍为核准基线。后续开工有新增差异时先补充审计。 [A1.1 验收](../../reports/agent-agnostic/A1.1-acceptance.md) · [基线与提交覆盖](../architecture/AGENT_AGNOSTIC_AUDIT.md#a1-实施基线) · [正式决策](DECISIONS.md#开工前补充决策)
+Owner 已批准 A1 开工。A1.1 已验收并在 `3c912b8` 合入 main。2026-12-04，A1.2 从该合并提交实施，定向验收通过并等待 Owner 审查。A1.1 的审计基线为 `f87269d`，包含 Foundation Cleanup 和 Context Builder 最终修正。 [A1.2 验收](../../reports/agent-agnostic/A1.2-acceptance.md) · [基线与提交覆盖](../architecture/AGENT_AGNOSTIC_AUDIT.md#a1-实施基线) · [正式决策](DECISIONS.md#开工前补充决策)
 
 ## 实施范围与保护条件
 
@@ -31,14 +31,14 @@ A1.1 交付可查询的运行目录，A1.2 交付独立的 Bot Binding 容器、
 |项目|实施与验收契约|
 |---|---|
 |数据模型|新增 `agent_runtime_bindings`（稳定 Binding ID、Owner、Bot、Runtime Instance、启用状态及生效版本指针）、`agent_runtime_binding_versions`（版本 ID、序号、用途、范围限制、配置来源及审计元数据）与 `bot_agent_runtime_preferences`（同一 Bot 的默认/备用指针和修订）。Binding Version 追加写入，默认与备用需属同一 Bot、合法且彼此不同。一个 Instance 可供不同 Bot 的 Binding 引用。默认未选时新目录显示待配置。|
-|数据库迁移|在 103 后追加计划中的 `104_agent_runtime_bindings.sql`。按同 Owner、同 Bot、同 Binding 的外键或事务校验约束归属，版本序号按 Binding 唯一。只从能明确识别为 DSH 的现行发布配置或运行绑定登记兼容关联。归属不明确的成员保留原执行路径，在迁移结果中列明。回填只写新增结构，既有 Session 外键继续指向旧 `bot_runtime_bindings`。|
+|数据库迁移|103 后追加 `104_agent_runtime_bindings.sql`。按同 Owner、同 Bot、同 Binding 的外键或事务校验约束归属，版本序号按 Binding 唯一。只从能明确识别为 DSH 的现行发布配置或运行绑定登记兼容关联。归属不明确的成员保留原执行路径。回填只写新增结构，既有 Session 外键继续指向旧 `bot_runtime_bindings`。|
 |API|新增 `GET/POST /api/v1/bots/{bot_id}/agent-runtime-bindings` 及其 `/{binding_id}/versions` 的 GET 和 POST。`PUT /api/v1/bots/{bot_id}/agent-runtime-preferences` 接受 `default_binding_id`、`backup_binding_id` 与 `expected_revision`。列表返回指针、修订和版本摘要。写命令复用幂等回执和修订冲突检查，两条选择在同一事务中更新。旧 `/bots/{bot_id}/runtime-bindings` 继续返回旧记录。Task 的 Binding 入参和生产选路归 A2。|
 |Service|Binding Service 校验当前 Owner、目标 Bot、实例、用途及有效范围。基于服务端的执行请求和固定 Profile 生成可校验的选择快照，包含 Bot、Instance、Binding Version、Profile Version、配置来源及本次组织授权。快照的有效值用当前策略和既有配置解析。A1 通过服务验收核对固定版本，A2 才将快照接入新 Session/Invocation。|
 |Adapter 接口|绑定预检从 Registry 读取实例能力和健康。可评估默认与备用，按七类错误决定是否允许备用。DSH 所用原生模型、权限、工具和 Session 参数仍来自旧 Profile 或运行快照。新版本登记兼容来源及约束，A3 才接管原生字段。 [配置归属](../architecture/AGENT_DOMAIN_MODEL.md#binding-版本与配置所有权)|
 |前端入口|在 Bot 管理的「运行绑定」区展示新增 Binding、独立版本及默认/备用配置，保留既有运行绑定历史入口。管理员只操作允许的实例和组织用途。旧模型、权限、角色卡与 Studio 发布仍使用原入口。|
 |安全边界|Binding 只收窄既有授权。预检同时检查 Owner、Bot 生命周期、项目 ACL、Profile 限制、允许用途和实例归属。先授权再读取幂等回执。共享 Instance 时本次快照、组织主体及作用域相互隔离。组织作用域的 Binding 执行也须按组织范围提供上下文。界面选择和外部 ID 只表达意图，服务端决定可用范围。|
 |定向测试|覆盖一 Bot 多 Binding、共享 Instance 的两个 Bot、并发改默认/备用和旧修订拒绝、不可变版本、重复提交及越权。验证显式选择、权限拒绝、配置错误、限流及未知结果的预检决策。断言改新默认、发布新 Binding Version 后原 Session 仍回读旧绑定及权限快照。 [测试清单](#定向验证清单)|
-|迁移与回滚策略|先做 101→102→103 的隔离升级及重放。以旧表逐行指纹核对保护范围，检查跨 Owner/Bot 外键和历史读回。撤回新版入口时让原装配继续用旧绑定。需要撤销 A1 配置选择时恢复指针或追加版本，保留原审计和兼容关系。|
+|迁移与回滚策略|验证 101→102→103→104 的隔离升级及重放。以旧表逐行指纹核对保护范围，检查跨 Owner/Bot 外键和历史读回。撤回新版入口时让原装配继续用旧绑定。需要撤销 A1 配置选择时恢复指针或追加版本，保留原审计和兼容关系。|
 |Definition of Done|一个 Bot 可有多条 Binding。两个 Bot 可共享 Instance 且无法互选 Binding。默认/备用及组织授权由服务端校验，固定版本可回读。当前 Chat/Task 和历史实体均沿既有路径运行。API 定向结果、迁移指纹和管理界面截图已收录。|
 
 ## A1.3 Adapter 契约、DSH 兼容和逐轮验证
@@ -63,7 +63,7 @@ A1.1 交付可查询的运行目录，A1.2 交付独立的 Bot Binding 容器、
 |阶段|验证范围|关键断言和可复用入口|
 |---|---|---|
 |A1.1|Registry、Instance 查询及健康|`test_a1_runtime_registry.py` 已通过。验证实例可见性、迁移幂等、健康 ready/unknown/unavailable、独立超时和能力状态收窄。只读请求无 Workspace 或 Session 创建副作用。 [实际执行记录](../../reports/agent-agnostic/A1.1-acceptance.md#定向验证)|
-|A1.2|多 Binding，默认/备用与历史版本|拟新增 `test_a1_runtime_bindings.py`。两条绑定同存，默认/备用指针一致。发布新版本、重复提交或回退后原版本仍可取，历史表行与外键不变。|
+|A1.2|多 Binding，默认/备用与历史版本|`test_a1_runtime_bindings.py` 已验证多条绑定共存、指针与修订、幂等命令、版本追加和历史不可变。 [定向验收](../../reports/agent-agnostic/A1.2-acceptance.md#定向验证)|
 |A1.2|越权拒绝、共享实例隔离、备用决策|同一 Instance 两个 Bot 分别预检，跨 Bot 绑定、项目撤权和未获批准用途先拒绝。对七类错误逐个验证默认不可用或缺必需能力才有备用机会。显式指定、已派发、`unknown_outcome` 时断言备用和重复派发计数为零。|
 |A1.3|Adapter 最小集成及逐轮差异|拟新增 `test_a1_agent_adapter_contract.py`。沿 Registry、Binding Service、`prepare` 和 `invoke` 完成合成轮次。让 DSH socket 和目录不可用，并对误触 DSH 接口设失败断言。无原生 ID、Resume、Interrupt 或 Workspace 投影时仍按能力正常处理。|
 |A1.3|DSH 声明、现有会话及权限|用受控原生接口验证声明及健康中的读回限制。复用下表用例核对实际 cwd、固定与生效权限、旧映射、原 request ID 及历史保真。桌面可用且已获本机验收授权时，使用隔离测试会话单列实机结果。|

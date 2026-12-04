@@ -60,7 +60,8 @@ import {
 import { ProfileCardsEditor } from "./ProfileCardsEditor";
 import { formatTextCards, parseTextCards } from "./studio-text";
 import { StudioSelect, type StudioOption } from "./StudioSelect";
-import { BindingsPanel, SessionsPanel } from "./AgentPanels";
+import { SessionsPanel } from "./AgentPanels";
+import { RuntimeBindingPanel } from "./RuntimeBindingPanel";
 import { readSaved, savedKeys } from "./draft-storage";
 import { WorkspacePanel } from "./WorkspacePanel";
 import "./bot-studio.css";
@@ -1238,7 +1239,7 @@ function StudioEditor({
                     </button>
                   </div>
                 )}
-                {selected.id !== "history" && selected.id !== "model" && (
+                {!["history", "model", "bindings"].includes(selected.id) && (
                   <Tag
                     tone={
                       selected.future
@@ -1282,7 +1283,11 @@ function StudioEditor({
             ) : selected.id === "sessions" ? (
               <SessionsPanel botId={bot.id} readOnly={readOnly} />
             ) : selected.id === "bindings" ? (
-              <BindingsPanel botId={bot.id} />
+              <RuntimeBindingPanel
+                key={bot.id}
+                botId={bot.id}
+                readOnly={readOnly}
+              />
             ) : selected.id === "history" ? (
               <div className="studio-history">
                 {versions.error && (

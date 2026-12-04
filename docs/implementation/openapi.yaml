@@ -1692,6 +1692,289 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/agent-runtime-bindings:
+    get:
+      tags:
+      - 运行绑定
+      summary: List Bindings
+      operationId: list_bindings_api_v1_bots__bot_id__agent_runtime_bindings_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BindingDirectory'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - 运行绑定
+      summary: Create Binding
+      operationId: create_binding_api_v1_bots__bot_id__agent_runtime_bindings_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBinding'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BindingView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/agent-runtime-bindings/{binding_id}/versions:
+    get:
+      tags:
+      - 运行绑定
+      summary: List Versions
+      operationId: list_versions_api_v1_bots__bot_id__agent_runtime_bindings__binding_id__versions_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: binding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Binding Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BindingVersion'
+                title: Response List Versions Api V1 Bots  Bot Id  Agent Runtime Bindings  Binding Id  Versions
+                  Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - 运行绑定
+      summary: Publish Version
+      operationId: publish_version_api_v1_bots__bot_id__agent_runtime_bindings__binding_id__versions_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: binding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Binding Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishVersion'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BindingView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/agent-runtime-preferences:
+    put:
+      tags:
+      - 运行绑定
+      summary: Set Preferences
+      operationId: set_preferences_api_v1_bots__bot_id__agent_runtime_preferences_put
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetPreferences'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BindingPreferences'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/health:
     get:
       summary: Health
@@ -10555,6 +10838,20 @@ components:
       - contract_version
       - declared_capabilities
       title: AgentType
+    AllowedProject:
+      properties:
+        id:
+          type: string
+          title: Id
+        title:
+          type: string
+          title: Title
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - title
+      title: AllowedProject
     Answer:
       properties:
         project_id:
@@ -11087,6 +11384,162 @@ components:
       - last_verified_at
       - failure_summary
       title: Binding
+    BindingDirectory:
+      properties:
+        bindings:
+          items:
+            $ref: '#/components/schemas/BindingView'
+          type: array
+          title: Bindings
+        preferences:
+          $ref: '#/components/schemas/BindingPreferences'
+        projects:
+          items:
+            $ref: '#/components/schemas/AllowedProject'
+          type: array
+          title: Projects
+        editable:
+          type: boolean
+          title: Editable
+      additionalProperties: false
+      type: object
+      required:
+      - bindings
+      - preferences
+      - projects
+      - editable
+      title: BindingDirectory
+    BindingPreferences:
+      properties:
+        default_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Default Binding Id
+        backup_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Backup Binding Id
+        revision:
+          type: integer
+          title: Revision
+          default: 0
+      additionalProperties: false
+      type: object
+      title: BindingPreferences
+    BindingVersion:
+      properties:
+        display_name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Display Name
+        purposes:
+          items:
+            type: string
+            enum:
+            - chat
+            - task
+          type: array
+          maxItems: 2
+          minItems: 1
+          title: Purposes
+        allow_organization:
+          type: boolean
+          title: Allow Organization
+        project_ids:
+          items:
+            type: string
+            maxLength: 100
+            minLength: 1
+          type: array
+          maxItems: 80
+          title: Project Ids
+        change_reason:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Change Reason
+        id:
+          type: string
+          format: uuid
+          title: Id
+        binding_id:
+          type: string
+          format: uuid
+          title: Binding Id
+        version_number:
+          type: integer
+          title: Version Number
+        configuration_source:
+          type: string
+          title: Configuration Source
+        source_profile_version_id:
+          type: string
+          format: uuid
+          title: Source Profile Version Id
+        legacy_runtime_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Legacy Runtime Binding Id
+        created_by:
+          type: string
+          format: uuid
+          title: Created By
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      additionalProperties: false
+      type: object
+      required:
+      - display_name
+      - purposes
+      - allow_organization
+      - project_ids
+      - change_reason
+      - id
+      - binding_id
+      - version_number
+      - configuration_source
+      - source_profile_version_id
+      - legacy_runtime_binding_id
+      - created_by
+      - created_at
+      title: BindingVersion
+    BindingView:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        runtime_instance_id:
+          type: string
+          format: uuid
+          title: Runtime Instance Id
+        enabled:
+          type: boolean
+          title: Enabled
+        version:
+          $ref: '#/components/schemas/BindingVersion'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - bot_id
+      - runtime_instance_id
+      - enabled
+      - version
+      title: BindingView
     Body_add_image_api_v1_attachments_images_post:
       properties:
         conversation_id:
@@ -12037,6 +12490,53 @@ components:
       - display_name
       - change_reason
       title: CopyBot
+    CreateBinding:
+      properties:
+        display_name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Display Name
+        purposes:
+          items:
+            type: string
+            enum:
+            - chat
+            - task
+          type: array
+          maxItems: 2
+          minItems: 1
+          title: Purposes
+        allow_organization:
+          type: boolean
+          title: Allow Organization
+        project_ids:
+          items:
+            type: string
+            maxLength: 100
+            minLength: 1
+          type: array
+          maxItems: 80
+          title: Project Ids
+        change_reason:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Change Reason
+        runtime_instance_id:
+          type: string
+          format: uuid
+          title: Runtime Instance Id
+      additionalProperties: false
+      type: object
+      required:
+      - display_name
+      - purposes
+      - allow_organization
+      - project_ids
+      - change_reason
+      - runtime_instance_id
+      title: CreateBinding
     CreateBot:
       properties:
         slug:
@@ -15034,6 +15534,54 @@ components:
       - expected_revision
       - change_reason
       title: Publish
+    PublishVersion:
+      properties:
+        display_name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Display Name
+        purposes:
+          items:
+            type: string
+            enum:
+            - chat
+            - task
+          type: array
+          maxItems: 2
+          minItems: 1
+          title: Purposes
+        allow_organization:
+          type: boolean
+          title: Allow Organization
+        project_ids:
+          items:
+            type: string
+            maxLength: 100
+            minLength: 1
+          type: array
+          maxItems: 80
+          title: Project Ids
+        change_reason:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Change Reason
+        expected_revision:
+          type: integer
+          maximum: 2147483646.0
+          minimum: 0.0
+          title: Expected Revision
+      additionalProperties: false
+      type: object
+      required:
+      - display_name
+      - purposes
+      - allow_organization
+      - project_ids
+      - change_reason
+      - expected_revision
+      title: PublishVersion
     Question:
       properties:
         project_id:
@@ -16419,6 +16967,32 @@ components:
       - last_resume_verified_at
       - failure_summary
       title: SessionView
+    SetPreferences:
+      properties:
+        default_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Default Binding Id
+        backup_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Backup Binding Id
+        expected_revision:
+          type: integer
+          maximum: 2147483646.0
+          minimum: 0.0
+          title: Expected Revision
+      additionalProperties: false
+      type: object
+      required:
+      - default_binding_id
+      - backup_binding_id
+      - expected_revision
+      title: SetPreferences
     Settings:
       properties:
         enabled:

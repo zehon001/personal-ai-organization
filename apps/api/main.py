@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from apps.extensions import router as extensions
 
 from . import (
+    agent_runtime_bindings,
     agent_sessions,
     bot_workspaces,
     chat_attachments,
@@ -163,6 +164,14 @@ def initialize():
             )
             conn.execute("INSERT INTO pao_migrations(version) VALUES(103)")
         runtime_registry.register_adapters(conn)
+        if not conn.execute(
+            "SELECT 1 FROM pao_migrations WHERE version=104"
+        ).fetchone():
+            conn.execute(
+                Path(__file__).with_name("104_agent_runtime_bindings.sql").read_text()
+            )
+            agent_runtime_bindings.register_legacy(conn)
+            conn.execute("INSERT INTO pao_migrations(version) VALUES(104)")
 
 
 @asynccontextmanager
@@ -260,6 +269,7 @@ async def redact_studio_input(request: Request, error: RequestValidationError):
 
 router.include_router(file_router)
 router.include_router(runtime_registry.router)
+router.include_router(agent_runtime_bindings.router)
 
 
 @router.get("/health", response_model=m.Health)

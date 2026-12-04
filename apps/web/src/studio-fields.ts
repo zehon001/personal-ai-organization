@@ -87,7 +87,7 @@ export const sections = [
     id: "bindings",
     name: "运行绑定",
     english: "Runtime Bindings",
-    description: "每次会话固定建立时的模型与权限版本。",
+    description: "为成员管理运行实例、用途范围、默认和备用选择。",
     fields: [],
   },
   {
