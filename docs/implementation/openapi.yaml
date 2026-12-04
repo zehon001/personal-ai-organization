@@ -1500,6 +1500,198 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-runtime/providers:
+    get:
+      tags:
+      - 运行目录
+      summary: Providers
+      operationId: providers_api_v1_agent_runtime_providers_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/AgentProvider'
+                type: array
+                title: Response Providers Api V1 Agent Runtime Providers Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/agent-runtime/types:
+    get:
+      tags:
+      - 运行目录
+      summary: Agent Types
+      operationId: agent_types_api_v1_agent_runtime_types_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/AgentType'
+                type: array
+                title: Response Agent Types Api V1 Agent Runtime Types Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/agent-runtime/instances:
+    get:
+      tags:
+      - 运行目录
+      summary: Instances
+      operationId: instances_api_v1_agent_runtime_instances_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/RuntimeInstance'
+                type: array
+                title: Response Instances Api V1 Agent Runtime Instances Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/agent-runtime/instances/{instance_id}:
+    get:
+      tags:
+      - 运行目录
+      summary: Instance
+      operationId: instance_api_v1_agent_runtime_instances__instance_id__get
+      parameters:
+      - name: instance_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Instance Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuntimeInstance'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-runtime/instances/{instance_id}/health:
+    get:
+      tags:
+      - 运行目录
+      summary: Health
+      operationId: health_api_v1_agent_runtime_instances__instance_id__health_get
+      parameters:
+      - name: instance_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Instance Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuntimeHealth'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/health:
     get:
       summary: Health
@@ -10319,6 +10511,50 @@ components:
       additionalProperties: false
       type: object
       title: Advanced
+    AgentProvider:
+      properties:
+        id:
+          type: string
+          title: Id
+        display_name:
+          type: string
+          title: Display Name
+      type: object
+      required:
+      - id
+      - display_name
+      title: AgentProvider
+    AgentType:
+      properties:
+        id:
+          type: string
+          title: Id
+        provider_id:
+          type: string
+          title: Provider Id
+        display_name:
+          type: string
+          title: Display Name
+        adapter_id:
+          type: string
+          title: Adapter Id
+        contract_version:
+          type: integer
+          title: Contract Version
+        declared_capabilities:
+          additionalProperties:
+            type: boolean
+          type: object
+          title: Declared Capabilities
+      type: object
+      required:
+      - id
+      - provider_id
+      - display_name
+      - adapter_id
+      - contract_version
+      - declared_capabilities
+      title: AgentType
     Answer:
       properties:
         project_id:
@@ -15684,6 +15920,53 @@ components:
       - permission_snapshot
       - created_at
       title: RuntimeBindingView
+    RuntimeHealth:
+      properties:
+        enabled:
+          type: boolean
+          title: Enabled
+        status:
+          type: string
+          enum:
+          - ready
+          - unavailable
+          - unknown
+          title: Status
+        reason:
+          anyOf:
+          - type: string
+            enum:
+            - not_checked
+            - disabled
+            - expired
+            - disconnected
+            - no_models
+            - timeout
+            - probe_failed
+          - type: 'null'
+          title: Reason
+        observed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Observed At
+        expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Expires At
+        observed_capabilities:
+          additionalProperties:
+            type: boolean
+          type: object
+          title: Observed Capabilities
+      type: object
+      required:
+      - enabled
+      - status
+      title: RuntimeHealth
     RuntimeInfo:
       properties:
         model:
@@ -15705,6 +15988,53 @@ components:
       - max_output_tokens
       - tool_access
       title: RuntimeInfo
+    RuntimeInstance:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        agent_type_id:
+          type: string
+          title: Agent Type Id
+        adapter_id:
+          type: string
+          title: Adapter Id
+        instance_key:
+          type: string
+          title: Instance Key
+        display_name:
+          type: string
+          title: Display Name
+        enabled:
+          type: boolean
+          title: Enabled
+        health:
+          $ref: '#/components/schemas/RuntimeHealth'
+        declared_capabilities:
+          additionalProperties:
+            type: boolean
+          type: object
+          title: Declared Capabilities
+        effective_capabilities:
+          additionalProperties:
+            anyOf:
+            - type: boolean
+            - type: 'null'
+          type: object
+          title: Effective Capabilities
+      type: object
+      required:
+      - id
+      - agent_type_id
+      - adapter_id
+      - instance_key
+      - display_name
+      - enabled
+      - health
+      - declared_capabilities
+      - effective_capabilities
+      title: RuntimeInstance
     RuntimeView:
       properties:
         id:

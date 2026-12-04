@@ -33,6 +33,7 @@ import "./workbench.css";
 const LocalChat = lazy(() => import("./LocalChat"));
 const BotStudio = lazy(() => import("./BotStudio"));
 const Plugins = lazy(() => import("./Plugins"));
+const RuntimeRegistry = lazy(() => import("./RuntimeRegistry"));
 const NewBot = lazy(() =>
   import("./BotStudio").then((module) => ({ default: module.NewBot })),
 );
@@ -68,6 +69,7 @@ function App() {
   const lastLocation = useRef(location.href);
   const { page, detail, subpage, query } = route,
     studio = page === "bots" && subpage === "studio",
+    runtimeRegistry = page === "plugins" && detail === "runtime-registry",
     current = nav.find((n) => n.id === page);
   const menuItems = nav.filter(
     (item) => mode === "local" || item.id !== "plugins",
@@ -89,9 +91,12 @@ function App() {
   }, []);
   useEffect(() => {
     document.title =
-      (studio ? "Bot Studio" : (current?.label ?? "页面不存在")) +
-      " · 个人 AI 组织";
-  }, [current, studio]);
+      (studio
+        ? "Bot Studio"
+        : runtimeRegistry
+          ? "运行目录"
+          : (current?.label ?? "页面不存在")) + " · 个人 AI 组织";
+  }, [current, studio, runtimeRegistry]);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener("online", update);
@@ -208,7 +213,8 @@ function App() {
     else if (page === "tasks")
       content = <LocalTasks detail={detail} query={query} />;
     else if (page === "activity") content = <LocalActivity />;
-    else if (page === "plugins") content = <Plugins />;
+    else if (page === "plugins")
+      content = runtimeRegistry ? <RuntimeRegistry /> : <Plugins />;
     else content = <Modules page={page} detail={detail} query={query} />;
   } else if (page === "overview") content = <Overview />;
   else if (page === "organization")

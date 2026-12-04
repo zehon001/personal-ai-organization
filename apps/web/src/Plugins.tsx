@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { api, dshReady, useData, type DshSettings } from "./core-client";
-import { Heading, State, Tag } from "./ui";
+import { Action, Heading, State, Tag } from "./ui";
 import "./plugins.css";
 
 const reference = "https://github.com/kadaliao/dsh-bots";
@@ -131,6 +131,7 @@ export default function Plugins() {
         sub="配置 DSHAgent，管理本机 DSH 插件和 GitHub 来源。"
       >
         <div className="actions">
+          <Action to="plugins/runtime-registry">运行目录</Action>
           <button
             className="button"
             type="button"

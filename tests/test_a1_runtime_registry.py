@@ -1,0 +1,311 @@
+from dataclasses import replace
+from datetime import datetime
+from threading import Event
+from time import monotonic
+from unittest.mock import Mock
+from uuid import uuid4
+
+import psycopg
+import pytest
+from psycopg import sql
+
+from apps.api import db, dsh_agent, main
+from apps.api import runtime_registry as registry
+
+API = "/api/v1/agent-runtime"
+
+
+def read(client, path):
+    response = client.get(API + path)
+    assert response.is_success, response.text
+    return response.json()
+
+
+def instance_path(client):
+    (item,) = read(client, "/instances")
+    return f"/instances/{item['id']}"
+
+
+def test_registry_resolves_static_provider_type_and_instance_without_probing(
+    client, monkeypatch
+):
+    probe = Mock(side_effect=AssertionError("directory reads must not probe DSH"))
+    monkeypatch.setattr(dsh_agent, "rpc", probe)
+
+    (provider,) = read(client, "/providers")
+    (kind,) = read(client, "/types")
+    (item,) = read(client, "/instances")
+    assert provider["id"] == kind["provider_id"] == "dsh"
+    assert kind["id"] == item["agent_type_id"] == "dsh.desktop"
+    assert kind["adapter_id"] == item["adapter_id"] == "dsh-desktop"
+    assert kind["contract_version"] == 1
+    assert kind["declared_capabilities"] == item["declared_capabilities"]
+    assert item["declared_capabilities"]["resume"] is True
+    assert item["effective_capabilities"]["resume"] is None
+    assert item["health"] == {
+        "enabled": True,
+        "status": "unknown",
+        "reason": "not_checked",
+        "observed_at": None,
+        "expires_at": None,
+        "observed_capabilities": {},
+    }
+    assert read(client, f"/instances/{item['id']}") == item
+    assert {"owner_id", "connection_ref"}.isdisjoint(item)
+    assert (
+        client.post(API + "/instances", json={"connection_ref": "ignored"}).status_code
+        == 405
+    )
+    probe.assert_not_called()
+
+
+def test_migration_and_legacy_registration_are_idempotent(client, monkeypatch):
+    before = read(client, "/instances")
+    probe = Mock(side_effect=AssertionError("migration must not probe DSH"))
+    monkeypatch.setattr(dsh_agent, "rpc", probe)
+
+    main.initialize()
+    with db.transaction() as conn:
+        conn.execute("DELETE FROM pao_migrations WHERE version=102")
+        conn.execute("DROP TABLE runtime_instances")
+    main.initialize()
+    migrated = read(client, "/instances")
+    assert len(migrated) == 1
+    assert migrated[0]["instance_key"] == before[0]["instance_key"]
+    main.initialize()
+    with db.transaction() as conn:
+        registry.register_legacy(conn)
+        assert (
+            conn.execute(
+                "SELECT count(*) AS count FROM pao_migrations WHERE version=102"
+            ).fetchone()["count"]
+            == 1
+        )
+    assert read(client, "/instances") == migrated
+    probe.assert_not_called()
+
+
+def test_instance_is_unique_per_owner_and_foreign_ids_are_hidden(client, monkeypatch):
+    owner = uuid4()
+    probe = Mock(side_effect=AssertionError("a foreign instance cannot be probed"))
+    monkeypatch.setattr(dsh_agent, "rpc", probe)
+    add_instance = """INSERT INTO runtime_instances(owner_id,agent_type_id,adapter_id,
+                         instance_key,display_name,connection_ref)
+                      VALUES(%s,'dsh.desktop','dsh-desktop','dsh-desktop','其他记录','dsh.desktop.local')
+                      RETURNING id"""
+    with db.transaction() as conn:
+        conn.execute("INSERT INTO owners VALUES(%s,'验收身份')", (owner,))
+        foreign = conn.execute(add_instance, (owner,)).fetchone()["id"]
+    with pytest.raises(psycopg.errors.UniqueViolation), db.transaction() as conn:
+        conn.execute(add_instance, (db.OWNER,))
+
+    assert f"/instances/{foreign}" != instance_path(client)
+    for identity in (foreign, uuid4()):
+        for suffix in ("", "/health"):
+            result = client.get(f"{API}/instances/{identity}{suffix}")
+            assert result.status_code == 404
+            assert result.json() == {"detail": "未找到运行实例"}
+    probe.assert_not_called()
+
+
+@pytest.mark.parametrize("column", ["agent_type_id", "adapter_id", "connection_ref"])
+def test_storage_rejects_unregistered_implementation_or_connection(client, column):
+    with pytest.raises(psycopg.errors.CheckViolation), db.transaction() as conn:
+        conn.execute(
+            sql.SQL("UPDATE runtime_instances SET {}=%s").format(
+                sql.Identifier(column)
+            ),
+            ("not.registered",),
+        )
+
+
+def fingerprints(conn):
+    result = {}
+    for table in (
+        "runtime_instances",
+        "dsh_agent_settings",
+        "agent_sessions",
+        "agent_invocations",
+        "bot_runtime_bindings",
+        "conversations",
+        "messages",
+        "task_runs",
+        "artifacts",
+        "bot_workspaces",
+        "bot_workspace_bindings",
+    ):
+        result[table] = conn.execute(
+            sql.SQL(
+                "SELECT count(*) AS n,md5(string_agg(x.row_text,'' ORDER BY x.row_text)) AS digest "
+                "FROM (SELECT to_jsonb(t)::text AS row_text FROM {} t) x"
+            ).format(sql.Identifier(table))
+        ).fetchone()
+    return result
+
+
+def test_probe_narrows_declared_capabilities_and_has_no_native_or_database_side_effects(
+    client, monkeypatch, tmp_path
+):
+    model_catalog = {
+        "routableProviders": ["unit"],
+        "groups": [{"id": "unit", "models": [{"id": "text"}]}],
+        "default": {"provider": "unit", "model": "text"},
+    }
+    permission_catalog = {"options": [{"value": "read-only"}]}
+    replies = {
+        "session/modelCatalog": model_catalog,
+        "permissionPresets/catalog": permission_catalog,
+    }
+    rpc = Mock(side_effect=replies.__getitem__)
+    monkeypatch.setattr(dsh_agent, "rpc", rpc)
+    forbidden = Mock(
+        side_effect=AssertionError("registry cannot allocate native resources")
+    )
+    monkeypatch.setattr(dsh_agent, "ensure_session", forbidden)
+    monkeypatch.setattr(dsh_agent, "workspace", forbidden)
+    path = instance_path(client)
+    with db.transaction() as conn:
+        before = fingerprints(conn)
+    files = sorted(tmp_path.rglob("*"))
+
+    response = client.get(
+        f"{API}{path}/health", params={"url": "ignored", "path": "ignored"}
+    )
+    assert response.is_success and response.headers["cache-control"] == "no-store"
+    health = response.json()
+    assert health["status"] == "ready"
+    assert datetime.fromisoformat(health["observed_at"]).tzinfo is not None
+    assert datetime.fromisoformat(health["expires_at"]) > datetime.fromisoformat(
+        health["observed_at"]
+    )
+    assert health["observed_capabilities"] == {
+        "model_override": True,
+        "permission_mode": False,
+    }
+    item = read(client, path)
+    assert item["health"] == health
+    assert item["declared_capabilities"]["permission_mode"] is True
+    assert item["effective_capabilities"]["permission_mode"] is False
+    assert item["effective_capabilities"]["model_override"] is True
+    assert item["effective_capabilities"]["interrupt"] is None
+    assert [call.args[0] for call in rpc.call_args_list] == list(replies)
+    forbidden.assert_not_called()
+    with db.transaction() as conn:
+        assert fingerprints(conn) == before
+    assert sorted(tmp_path.rglob("*")) == files
+
+
+def test_undeclared_capability_cannot_be_enabled_by_observation(client, monkeypatch):
+    observation = registry.RuntimeHealth(
+        enabled=True, status="ready", observed_capabilities={"file_tools": True}
+    )
+    adapter = registry.ADAPTERS[registry.DSH_ADAPTER]
+    monkeypatch.setitem(
+        registry.ADAPTERS,
+        registry.DSH_ADAPTER,
+        replace(adapter, health=lambda: observation),
+    )
+    path = instance_path(client)
+
+    assert read(client, path + "/health")["observed_capabilities"]["file_tools"] is True
+    item = read(client, path)
+    assert item["declared_capabilities"]["file_tools"] is False
+    assert item["effective_capabilities"]["file_tools"] is False
+
+
+def test_disconnection_is_redacted_and_does_not_remove_the_instance(
+    client, monkeypatch
+):
+    monkeypatch.setattr(
+        dsh_agent,
+        "rpc",
+        Mock(side_effect=dsh_agent.DSHErr("sensitive transport detail")),
+    )
+    path = instance_path(client)
+
+    health = read(client, path + "/health")
+    assert health["status"] == "unavailable" and health["reason"] == "disconnected"
+    assert health["observed_at"] is not None and health["observed_capabilities"] == {}
+    assert "sensitive" not in str(health)
+    assert read(client, path)["enabled"] is True
+
+
+def test_disabled_instance_is_registered_without_spawning_a_probe(client, monkeypatch):
+    probe = Mock(side_effect=AssertionError("disabled instance cannot be probed"))
+    monkeypatch.setattr(dsh_agent, "rpc", probe)
+    path = instance_path(client)
+    with db.transaction() as conn:
+        conn.execute("UPDATE runtime_instances SET enabled=false")
+    health = read(client, path + "/health")
+    assert not health["enabled"] and health["reason"] == "disabled"
+    assert health["status"] == "unknown" and health["observed_at"] is None
+    assert read(client, path)["health"] == health
+    probe.assert_not_called()
+
+
+def test_ready_observation_expires_in_list_and_detail(client, desktop_dsh, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(registry, "monotonic", lambda: now[0])
+    path = instance_path(client)
+    health = read(client, path + "/health")
+    assert health["status"] == "ready"
+
+    now[0] += registry.OBSERVATION_SECONDS
+    item = read(client, path)
+    assert item["health"]["status"] == "unknown"
+    assert item["health"]["reason"] == "expired"
+    assert item["health"]["observed_at"] == health["observed_at"]
+    assert item["health"]["observed_capabilities"] == {}
+    assert item["effective_capabilities"]["model_override"] is None
+    assert read(client, "/instances") == [item]
+
+
+def test_probe_timeout_drops_late_result_and_does_not_queue_more_native_reads(
+    client, monkeypatch
+):
+    unblock = Event()
+    probe_started = Event()
+
+    def stalled_status(_conn):
+        probe_started.set()
+        assert unblock.wait(3)
+        return dsh_agent.Status(
+            enabled=True,
+            connected=True,
+            models=[
+                dsh_agent.ModelOption(
+                    provider="unit", model="text", label="Text", efforts=[]
+                )
+            ],
+        )
+
+    probe = Mock(side_effect=stalled_status)
+    monkeypatch.setattr(dsh_agent, "status", probe)
+    monkeypatch.setattr(registry, "PROBE_TIMEOUT_SECONDS", 0.04)
+    path = instance_path(client)
+    try:
+        started = monotonic()
+        health = read(client, path + "/health")
+        assert monotonic() - started < 1.5
+        assert probe_started.is_set()
+        assert health["status"] == "unavailable" and health["reason"] == "timeout"
+        assert health["observed_at"] is not None
+        assert read(client, path + "/health") == health
+        probe.assert_called_once()
+    finally:
+        unblock.set()
+        assert registry.probe_slot.acquire(timeout=2)
+        registry.probe_slot.release()
+    assert read(client, path)["health"] == health
+
+
+def test_legacy_dsh_routes_keep_their_contract(client, desktop_dsh):
+    capabilities = client.get("/api/v1/runtime/dsh/capabilities").json()
+    health = client.get("/api/v1/runtime/dsh/health").json()
+    legacy = client.get("/api/v1/plugins/dsh-agent").json()
+    assert health == legacy
+    assert health["connected"] is True and health["default_permission"] == "read-only"
+    assert (
+        capabilities["adapter"] == "dsh-desktop"
+        and capabilities["supports_resume"] is True
+    )

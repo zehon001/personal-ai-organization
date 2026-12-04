@@ -44,6 +44,7 @@ from . import (
     plugins,
     profile_avatars,
     profile_polish,
+    runtime_registry,
 )
 from . import bot_studio as studio
 from . import models as m
@@ -144,6 +145,13 @@ def initialize():
 
             freeze_instructions(conn)
 
+        if not conn.execute(
+            "SELECT 1 FROM pao_migrations WHERE version=102"
+        ).fetchone():
+            conn.execute(Path(__file__).with_name("102_runtime_registry.sql").read_text())
+            runtime_registry.register_legacy(conn)
+            conn.execute("INSERT INTO pao_migrations(version) VALUES(102)")
+
 
 @asynccontextmanager
 async def lifespan(app):
@@ -239,6 +247,7 @@ async def redact_studio_input(request: Request, error: RequestValidationError):
 
 
 router.include_router(file_router)
+router.include_router(runtime_registry.router)
 
 
 @router.get("/health", response_model=m.Health)

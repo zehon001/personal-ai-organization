@@ -1,5 +1,72 @@
 # 实施路线
 
+## A1～A6 正式实施路线
+
+2026-12-04 已冻结阶段顺序，Owner 已批准 A1 开工。代码基线为 `f87269dc3b470d4089b965499a62f265273161d8`，包含 Foundation Cleanup 和 Context Builder 修正。每阶段完成后更新状态、需求追踪和阶段报告。前端交付须经实际浏览器操作并截图，受控测试、真实本地资产及实时 Agent 各自标明。 [基线核对](../architecture/AGENT_AGNOSTIC_AUDIT.md#a1-实施基线) · [架构决策](DECISIONS.md#开工前补充决策) · [需求追踪](TRACEABILITY.md#a0-架构决策与验收追踪)
+
+迁移按追加结构、验证旧数据回读、启用新记录写入的顺序推进。每个切换点记录可恢复的兼容读取和新调用默认选择，保留已提交的历史。进行中或待核验调用继续沿原执行路径处理。A1 范围限于方案内的增量结构和定向验证。
+
+### A1 运行目录、绑定和 Adapter 契约
+
+|工作单元|交付与出口|
+|---|---|
+|[A1.1](A1_RUNTIME_REGISTRY.md#a11-providertypeinstance-和-registry)|已交付 Provider、Agent Type、Runtime Instance 与 Registry。只读目录、实例健康、能力数据和迁移幂等已通过定向验收。 [阶段报告](../../reports/agent-agnostic/A1.1-acceptance.md)|
+|[A1.2](A1_RUNTIME_REGISTRY.md#a12-binding-版本与授权)|建立 Bot Runtime Binding 容器和不可变版本，验证默认/备用、共享 Instance、授权及选择快照。DSH 原生值继续由兼容来源提供。|
+|[A1.3](A1_RUNTIME_REGISTRY.md#a13-adapter-契约dsh-兼容和逐轮验证)|完成 AgentRuntimeAdapter 契约、DSH 封装和无原生 Session 的受控逐轮实现。验证七类错误、原生能力差异、最小集成及 DSH 会话和权限回归。|
+
+A1 的切换限于新运行目录和绑定管理入口。正式 Chat/Task 的派发、历史行、旧 `bot_runtime_bindings` 及 DSH 原生会话继续走原路径。每单元的数据、迁移、API、Service、Adapter、UI、安全、测试、回滚和完成条件见 [A1 详细方案](A1_RUNTIME_REGISTRY.md)。
+
+### A2 Session、Chat 与 Task 执行解耦
+
+- 在正常的 Conversation、Thread、Task Run 和 Worker 入口接入中立执行计划。先保留兼容读取，再让新记录以 PAO Session ID 和可选原生映射写入。Workspace 保有自己的生命周期，Adapter 按需取得授权视图。现有 DSH cwd、Session ID、模型和回执都按原关联回读。
+- 执行前固定 Profile Version、Binding Version 和有效权限快照。Task 可显式选获授权的 Binding。新执行按错误分类和未派发证据决定是否可用备用。保留请求键、队列租约、attempt、输出和结果待核验语义。切换 Agent 开启新 PAO Session 代次，保留 Bot、固定 Profile 和既有组织资产。 [错误与备用](../architecture/AGENT_ADAPTER_CONTRACT.md#错误分类与备用选择)
+- 新增并通过 [逐轮 Adapter 验收](#逐轮-adapter-验收)。回归 DSH 的正式 Chat、Thread、引用到 Task、附件、原请求对账与 Artifact。用已派发且失去回执的样本验证跨 Agent 派发次数为零，且同一请求只走原 Instance 对账。 [会话模型](../architecture/AGENT_DOMAIN_MODEL.md#会话映射与上下文迁移) · [既有恢复契约](CONTRACTS.md#任务与恢复)
+
+### A3 Profile 与 Adapter 原生配置分离
+
+- 以 A1 的版本容器为基础迁移原生配置所有权。角色卡、行为规范、组织上下文、记忆策略和组织权限继续由 PAO 保存。原生模型、Provider、Thinking Level、权限、工具和 Session 参数移入由 Binding Version 管理的 Adapter 配置。 [阶段边界](DECISIONS.md#adr-a0-07--a1-binding-容器与-a3-配置所有权)
+- 为已有 Profile、草稿和待执行沙盒建立版本化映射。分离组织配置编辑及原生设置编辑的服务边界。支持旧 API 的读写兼容及签名校验，保留历史 Profile 原文、已固定指令文件及哈希。DSH 旧权限同步保存生效审计，固定的创建快照仍可查。
+- 验收独立修改或回滚 Profile 与 Binding，旧会话仍读取原版本。新 Profile 拒绝厂商专属字段。核查 DSH 沙盒、角色卡、行为规范、权限确认、旧回执和快照指纹，验证 Agent 切换沿用 Profile 和授权资产。 [配置与权限决策](../architecture/AGENT_DOMAIN_MODEL.md#配置与权限决策) · [Profile 基线](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)
+
+### A4 Domain Capability 插件化
+
+- 在 API 和 Worker 建立相同的静态注册清单，按 Capability ID 和 Version 管理处理器、作用域、输入/输出、证据类型和可选 UI 入口。PAO 从有效 Capability Binding 和 Project ACL 解析权限，向扩展注入可信调用主体、Capability Version 和 Invocation。将 Dolphin 报表/调查、SDK QA 和文档摘录迁到各自扩展。 [可信执行边界](DECISIONS.md#adr-a0-10--domain-extension-可信调用上下文)
+- 通用 Chat、Task 和 Approval 面向 Capability、可信调用主体、授权动作和证据契约。移出领域 slug、种子 Bot UUID 与固定项目 ID 分支。旧试点路径通过有授权的兼容入口承接，自动化、评估和共享以注册能力及证据契约为准。
+- 验收普通 Bot 在显式授权后可使用同一能力，未授权和已撤权必须在检索前拒绝。SDK 未命中仅登记可去重的知识缺口。Dolphin 混合回复、报告窗口、调查证据、修复决策、执行窗口、回滚及独立发布回执均按原关系可查。验证文档摘录与共享证据路径。 [能力及治理](../architecture/DOMAIN_EXTENSION_MODEL.md#chattask-和治理执行)
+
+### A5 空白安装、可选 Demo Pack 与通用 UI
+
+- 提供默认核心引导，只初始化 Owner 和 PAO 组织核心。扩展启用与 Demo Pack 安装由 Owner 显式选择。Pack 实现安装、重复安装、升级、停用、恢复及卸载的状态与回执。已有库沿前向升级，保存原始资源、历史业务数据及 Owner 修改。已执行迁移按原文和原语义保留。 [Pack 生命周期](DECISIONS.md#adr-a0-11--demo-pack-生命周期与数据保全)
+- 补齐从空库创建项目和授予项目成员权限的通用入口。Studio、Chat、Task、Workspace、首页和审批读取通用数据及能力可用性。界面基于当前授权的项目、成员与绑定展示空状态或操作。DSH 原生设置与领域界面仍从各自入口进入，旧 URL 与历史记录可读。
+- 通过 [空白数据库验收](#空白数据库验收)。在独立副本逐项对比已有库的 ID、原文、授权和证据指纹，并验证已排队或待核验调用。对 Pack 安装、重放、升级、停用及卸载验证历史不丢、Owner 修改不被覆盖。实际操作空白、已配置及已安装试点的页面并截图。 [空白引导与历史](../architecture/DOMAIN_EXTENSION_MODEL.md#可选-demo-pack-与历史迁移)
+
+### A6 Codex 作为第二种真实 Agent
+
+- 在 A1～A5 验收后登记 Codex Provider、Type、Instance 和 Adapter。按当阶段授权与实际协议选择接入方式，声明能力、限制、凭据引用与工具/权限映射。由 Owner 将 Codex 绑定到获准 Bot 或 Task。
+- 通过 A2 的通用入口实测 Codex Chat 与 Task 交付，同库验证 DSH 和 Codex 并存、显式切换、原资产与权限延续及各自的回执隔离。只将实测支持的原生操作标为可用，记录断连、取消能力限制、待核验与预算的真实边界。
+- 验收以 Adapter 和注册配置为集成入口。通用 Chat、Task、Profile 和 Approval 保持使用既有中立契约。分别保存 DSH 与 Codex 的运行证据。 [Adapter 能力契约](../architecture/AGENT_ADAPTER_CONTRACT.md#能力和限制)
+
+### 逐轮 Adapter 验收
+
+在 A1 准备一个独立于 DSH 的测试 Adapter，支持固定文本输入及输出，每轮由 PAO 注入当前上下文。它声明无原生 Session、Workspace 投影、Resume 和 Interrupt。A2 新增一条隔离 PostgreSQL 的端到端集成回归，使用实际 PAO API 与 Worker，按以下动作断言结果。
+
+|场景|可观察的验收结果|
+|---|---|
+|新建 Conversation 并发送两轮|PAO Session ID 与 Conversation 均存在。`native_session_id` 或等价原生引用为空或省略，无合成原生 ID。首轮确认终态后重启 Worker，第二轮在同一 PAO Session 使用已授权历史。|
+|断开并监测 DSH 依赖|使 DSH socket 与目录不可用，并将意外的 DSH RPC、Workspace 注册或目录访问视作用例失败。逐轮回复、Task 和产物仍正常完成。|
+|无 Resume|能力返回不支持。显式请求原生恢复得到可判别的能力限制，继续聊天仍能从 PAO 历史构造本轮输入。|
+|无 Interrupt|让受控调用保持运行，提交停止请求。返回可判别的能力限制，调用保持实际状态，后续按真实终态结算。排队任务仍可由 PAO 撤销。|
+|Task 与 Artifact|从 Conversation 发起 Task，指定已授权的逐轮 Binding。得到独立 PAO Session 和 Task Run，按输出契约保存可读 Artifact，其来源、权限、账本和证据均可核验。|
+|原请求与两条链路隔离|模拟派发后回执丢失，原请求进入 `unknown_outcome`，再次领取和编辑默认 Binding 均不会增加派发次数。在同一隔离组织另走 DSH 受控路径，核对原生字段、回执及恢复，两条路径的身份、文件授权和事件各自归属。|
+
+### 空白数据库验收
+
+1. 在 A5 从全新隔离 PostgreSQL 和空测试 Workspace 根启动核心引导，不提供 Demo Pack、业务扩展或 DSH 实例配置。检查默认生成一个 Owner 与核心结构。Bot、项目、Profile 和业务示例数据从空集合开始，业务扩展均未启用。再次启动仍符合该状态。
+2. 走公开入口创建任意新项目和普通 Bot，发布 Profile 并配置该项目 ACL，再创建 Conversation、Task 及 PAO Workspace。逐一回读真实 ID、项目归属、关联关系和权限。创建流程在无已配置 Adapter 时仍给出明确执行状态。需要执行 Task 时，仅显式登记受控逐轮 Binding，验证与 Demo Pack 无依赖。
+3. 另用隔离副本显式安装 Demo Pack，核对安装回执、示例数量和授权范围。修改示例 Profile 或 ACL，再验证重复安装、升级、停用及卸载都保留原资源和修改。对历史数据库副本走升级分支，核对迁移原文与版本、原始数据和证据指纹、待恢复请求与历史可读性。分别保存空白引导、Pack 生命周期和已有库升级的证据。
+
+## 历史实施记录
+
 **Bot & Chat Foundation Cleanup 1.0 已在独立分支完成。** C0 盘点历史快照，C1 统一角色卡和规范，C2 收敛正式聊天，C3 统一 Workspace/Session 分配，C4、C5 整理服务与界面职责，C6 在隔离栈和开发库分别核验。开发库已应用新增迁移 100、101。后续 Memory、Knowledge、Skill 可依赖固定版本与授权引用接口。[验收与依赖接口](../../reports/foundation-cleanup/acceptance.md)
 
 **稳定性修复与两项局部前端收尾已合入 main。** 功能末提交 `168c712`，快进合并保留全部实现和验收历史，清理 `codex/bot-chat-workspace-stability` 分支。本次只更新 Git 交付记录，领取 COMMIT 确认丢失仍按既定范围后置。[合并记录](../../reports/bot-chat-stability/acceptance.md#git-合并交付)
