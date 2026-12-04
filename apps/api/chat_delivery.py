@@ -19,7 +19,7 @@ from . import (
     execution_ledger,
 )
 from .agent_execution import execution
-from .profile_schema import SERVICE_ADAPTER, SERVICE_RUNTIME, profile_for
+from .profile_schema import profile_for
 from .runtime_binding_preflight import ExecutionRequest, select, validate_pinned
 from .runtime_contract import AdapterError
 
@@ -186,7 +186,7 @@ def start_thread(conn, chat, msg):
         if pinned_id == latest["id"]
         else profile_for(bot_studio.lookup_version(conn, bot, pinned_id))
     )
-    if parent.runtime.session_policy == "per_thread":
+    if parent.organization_context.session_policy == "per_thread":
         pinned_id = latest["id"]
     created = conn.execute(
         """INSERT INTO chat_threads(conversation_id,root_message_id,profile_version_id)
@@ -262,8 +262,8 @@ def thread_state(conn, chat, topic):
 
 def profile_allowed(profile, project):
     return (
-        project is None or project in profile.permissions.project_allowlist
-    ) and "chat.respond" not in profile.permissions.action_denylist
+        project is None or project in profile.organization_permissions.project_allowlist
+    ) and "chat.respond" not in profile.organization_permissions.action_denylist
 
 
 def session_profile(conn, bot, project, pinned_id, use_published, denial):
@@ -316,12 +316,17 @@ def reset_request(conn, chat, bot, scope, body):
         raise HTTPException(409, "Agent 会话已变化，请重新读取后选择目标")
     if previous and not previous["closed_at"]:
         agent_sessions.require_closable(conn, previous)
+    base = (
+        core.row(conn, "chat_threads", UUID(scope.removeprefix("thread:")))
+        if scope.startswith("thread:")
+        else chat
+    )
     version, _ = session_profile(
         conn,
         bot,
         chat["project_id"],
-        previous["profile_version_id"] if previous else chat["profile_version_id"],
-        True,
+        previous["profile_version_id"] if previous else base["profile_version_id"],
+        body.binding_id is None,
         "Bot 的聊天授权已变化",
     )
     return ExecutionRequest(
@@ -357,7 +362,7 @@ def reset_agent_context(key, body, *, chat_id=None, thread_id=None):
         with db.transaction() as conn:
             chat, bot = load(conn)
             replay = conn.execute(
-                "SELECT 1 FROM effective_command_receipts WHERE key=%s", (key,)
+                "SELECT 1 FROM command_receipts WHERE key=%s", (key,)
             ).fetchone()
             request = None if replay else reset_request(conn, chat, bot, scope, body)
         if request:
@@ -446,7 +451,7 @@ def recipient(conn, chat, bot_id, topic=None, *, mention=False, existing_version
         if not profile_allowed(profile, chat["project_id"]):
             raise HTTPException(403, "项目不在当前会话的固定版本授权范围")
     may_execute = (
-        profile.runtime.response_mode != "deterministic_service"
+        profile.organization_context.response_mode != "deterministic_service"
         or chat["project_id"] is None
     )
     preferences = agent_runtime_bindings.preferences(conn, bot_id)
@@ -471,7 +476,7 @@ def picker(conn, chat, topic=None):
         except HTTPException:
             continue
         available = routes
-        if available or profile.runtime.response_mode != "model_runtime":
+        if available or profile.organization_context.response_mode != "model_runtime":
             result.append(
                 {
                     "id": bot["id"],
@@ -549,7 +554,7 @@ def event(conn, chat, message, kind="message.created", invocation=None):
 
 def response(conn, chat, user, target):
     bot, version, profile, routes = target
-    mode = profile.runtime.response_mode
+    mode = profile.organization_context.response_mode
     text = user["content"]["text"]
     if mode != "model_runtime" and text and not user.get("attachments"):
         # Fixed services may persist existing business evidence. A failed response rolls back only that service.
@@ -569,8 +574,8 @@ def response(conn, chat, user, target):
             return (
                 reply,
                 {
-                    "runtime_adapter_id": SERVICE_ADAPTER,
-                    "runtime_profile_id": SERVICE_RUNTIME,
+                    "runtime_adapter_id": "builtin.service",
+                    "runtime_profile_id": "builtin-service-v1",
                     "strategy": mode,
                 },
                 "completed",
@@ -617,8 +622,7 @@ def response(conn, chat, user, target):
                 "runtime": "agent",
                 "generation_state": "queued",
                 "profile_version_id": str(version["id"]),
-                "show_model_badge": profile.appearance.show_model_badge,
-                "report_progress": profile.behavior.report_progress,
+                "report_progress": profile.behavior_norms.policy.report_progress,
             },
             {"runtime_adapter_id": "pao-agent", "agent_session_id": str(row["id"])},
             "queued",
@@ -673,7 +677,7 @@ def invoke(conn, chat, user, target, *, sequence=None, prior=None):
                 reply["id"],
                 status,
                 Jsonb(route),
-                profile.appearance.display_label or profile.identity.display_name,
+                profile.role_card.display_label or profile.identity.display_name,
                 error,
                 status,
             ),
@@ -779,7 +783,7 @@ def send(conn, chat, data):
         images
         and not data.allow_unread_images
         and any(
-            routes or profile.runtime.response_mode != "model_runtime"
+            routes or profile.organization_context.response_mode != "model_runtime"
             for _, _, profile, routes in targets
         )
     ):

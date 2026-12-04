@@ -438,7 +438,7 @@ def apply(conn, bot, ident):
                 (bot,),
             ).fetchone()
             if profile:
-                snapshot = f"identity/v{profile['version_number']}-{profile['id']}.json"
+                snapshot = "identity/" + work.profile_filename(profile)
                 extras.update((snapshot, snapshot + ".sha256"))
             verify_copy(root, targets, row["quota_bytes"], strict=True, extra=extras)
             if not sources_match(p, row["quota_bytes"], partial=True):

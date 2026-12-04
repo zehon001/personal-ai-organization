@@ -6,7 +6,8 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from apps.api import db
-from apps.api.profile_schema import (
+
+from .profile_before_a3 import (
     ASSISTANT_ID,
     SERVICE_BOTS,
     BotProfile,

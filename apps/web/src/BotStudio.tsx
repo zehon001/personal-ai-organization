@@ -18,24 +18,14 @@ import {
   Pencil,
   PanelRightClose,
   Plus,
-  RefreshCw,
   Save,
   ShieldCheck,
-  Wifi,
-  WifiOff,
   X,
 } from "lucide-react";
 import {
   api,
-  DSH_ADAPTER,
-  DSH_DANGER_PERMISSION,
-  DSH_DEFAULT_MODEL,
-  DSH_DEFAULT_PERMISSION,
-  DSH_PROVIDER,
-  dshPermissionNames,
   HttpError,
   useData,
-  type DshSettings,
   type LocalBot,
 } from "./core-client";
 import { href } from "./data";
@@ -54,14 +44,13 @@ import {
   lifeNames,
   profileAvatarSrc,
   profileIdentity,
-  profileModelSelection,
   type Version,
 } from "./bot-profile";
 import { ProfileCardsEditor } from "./ProfileCardsEditor";
 import { formatTextCards, parseTextCards } from "./studio-text";
-import { StudioSelect, type StudioOption } from "./StudioSelect";
+import { StudioSelect } from "./StudioSelect";
 import { SessionsPanel } from "./AgentPanels";
-import { RuntimeBindingPanel } from "./RuntimeBindingPanel";
+import { PreviewBindingSelect, RuntimeBindingPanel, type PreviewSelection } from "./RuntimeBindingPanel";
 import { readSaved, savedKeys } from "./draft-storage";
 import { WorkspacePanel } from "./WorkspacePanel";
 import "./bot-studio.css";
@@ -72,7 +61,6 @@ const sectionGroups = [
     name: "能力",
     icon: Component,
     sections: [
-      "model",
       "workspace",
       "sessions",
       "bindings",
@@ -100,22 +88,6 @@ const requiredCards = {
   context: ["system_instruction"],
 } as Record<string, string[] | undefined>;
 const avatarImageTypes = ["image/png", "image/jpeg", "image/webp"];
-const reasoningNames: Record<string, string> = {
-  off: "关闭",
-  minimal: "最低",
-  low: "低",
-  medium: "中",
-  high: "高",
-  max: "最高",
-};
-const dshPermissionDetails: Record<string, string> = {
-  [DSH_DEFAULT_PERMISSION]: "可读取文件，禁止写入",
-  "workspace-write": "可写入会话工作区与 DSH 允许的临时目录",
-  [DSH_DANGER_PERMISSION]: "高风险 · 无常规文件沙箱限制",
-};
-const dangerWarning =
-  "完全访问（danger-full-access）解除 DSH 常规文件沙箱限制。Agent 可访问、修改或删除当前用户能访问的文件，包括会话工作区外的文件。";
-
 type Draft = {
   profile: Values;
   revision: number;
@@ -130,20 +102,51 @@ type Trial = {
   status: string;
   result: string | null;
   created_at: string;
-  model_profile_id: string | null;
-  runtime_profile_id: string;
+  profile_version_id: string;
+  binding_version_id: string | null;
+  invocation_id: string | null;
   context_preview?: string[];
 };
 type Diff = { path: string; before: Value; after: Value };
 const equals = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
-const sectionFor = (path: string) => {
-  const [section] = path.split(".");
-  if (section === "skill_refs") return "knowledge_policy";
-  return ["identity", "role", "persona"].includes(section)
-    ? "role_card"
-    : section;
+const fieldsIn: Record<string, string[]> = {
+  appearance: ["role_card"],
+  behavior: ["behavior_norms", "policy"],
+  context: ["organization_context"],
+  runtime: ["organization_context"],
+  advanced: ["organization_context"],
+  knowledge_policy: ["organization_context", "knowledge_policy"],
+  notifications: ["organization_context", "notifications"],
+  permissions: ["organization_permissions"],
+  tools: ["organization_permissions"],
 };
+const sectionPath = (id: string) => fieldsIn[id] ?? [id];
+function sectionValues(profile: Values, id: string): Values {
+  return sectionPath(id).reduce((group, key) => asValues(group[key]), profile);
+}
+function writeSection(profile: Values, id: string, fields: Values): Values {
+  const [group, nested] = sectionPath(id);
+  const part = asValues(profile[group]);
+  return {
+    ...profile,
+    [group]: nested
+      ? { ...part, [nested]: { ...asValues(part[nested]), ...fields } }
+      : { ...part, ...fields },
+  };
+}
+const configPath = (id: string, key: string) => [...sectionPath(id), key].join(".");
+function sectionFor(path: string) {
+  const [group, child] = path.split(".");
+  if (group === "behavior_norms" && child === "policy") return "behavior";
+  if (group === "organization_permissions") return child === "tools" ? "tools" : "permissions";
+  if (group === "role_card" && ["accent_color", "display_label"].includes(child)) return "appearance";
+  if (group !== "organization_context") return group;
+  if (child === "skill_refs") return "knowledge_policy";
+  if (child === "custom_prompt_appendix") return "advanced";
+  if (["session_policy", "response_mode"].includes(child)) return "runtime";
+  return ["knowledge_policy", "notifications"].includes(child) ? child : "context";
+}
 const clean = (value: Value): Value =>
   Array.isArray(value)
     ? value.filter((item) => typeof item !== "string" || item.trim()).map(clean)
@@ -475,6 +478,7 @@ export default function BotStudio({
     );
   return (
     <StudioEditor
+      key={bot.data.id + ":" + (query.get("section") ?? "")}
       bot={bot.data}
       original={saved.data}
       base={base}
@@ -516,14 +520,16 @@ function StudioEditor({
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState(() => window.innerWidth > 760);
   const [modal, setModal] = useState<
-    "test" | "publish" | "restore" | "danger" | ""
+    "test" | "publish" | "restore" | ""
   >("");
   const [restore, setRestore] = useState<Version>();
   const [reason, setReason] = useState("");
   const [testText, setTestText] = useState("");
   const [testProject, setTestProject] = useState("");
   const [confirmGrants, setConfirmGrants] = useState(false);
-  const [confirmDanger, setConfirmDanger] = useState(false);
+  const [testBinding, setTestBinding] = useState<PreviewSelection>();
+  const [polishBinding, setPolishBinding] = useState<PreviewSelection>();
+  const [bindingDirty, setBindingDirty] = useState(false);
   const [view, setView] = useState("");
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("");
@@ -581,9 +587,6 @@ function StudioEditor({
   );
   const versions = useData<Version[]>(base + "/versions");
   const runs = useData<Trial[]>(base + "/tests", 1500);
-  const dsh = useData<DshSettings>(
-    selected.id === "model" ? "plugins/dsh-agent" : "",
-  );
   const projects = useData<{ id: string; title: string }[]>("projects");
   const current = versions.data?.find(
     (v) => v.id === saved.base_published_version_id,
@@ -605,65 +608,21 @@ function StudioEditor({
       : "",
   );
   const scopeChanged = !equals(
-    asValues((restore?.profile ?? value).permissions).project_allowlist,
-    asValues(current?.profile.permissions).project_allowlist ?? [],
+    asValues((restore?.profile ?? value).organization_permissions).project_allowlist,
+    asValues(current?.profile.organization_permissions).project_allowlist ?? [],
   );
-  const fixedService =
-    asValues(value.runtime).response_mode === "deterministic_service";
-  const pendingPermission =
-    asValues((restore?.profile ?? value).model).dsh_permission ??
-    DSH_DEFAULT_PERMISSION;
-  const usingDanger = pendingPermission === DSH_DANGER_PERMISSION;
-  const publishedPermission =
-    asValues(current?.profile.model).dsh_permission ?? DSH_DEFAULT_PERMISSION;
-  const permissionChanging = pendingPermission !== publishedPermission;
-  const confirmDangerAction =
-    !!modal &&
-    modal !== "danger" &&
-    usingDanger &&
-    (modal !== "test" || !fixedService);
   const activeRun = runs.data?.[0];
-  const shownFixedService =
-    asValues(shown.runtime).response_mode === "deterministic_service";
-  const scope = asList(asValues(value.permissions).project_allowlist);
-  const testScopes =
-    projects.data?.filter((project) => scope.includes(project.id)) ?? [];
+  const scope = asList(asValues(value.organization_permissions).project_allowlist);
+  const testScopes = saved.base_published_version_id
+    ? projects.data?.filter((project) => scope.includes(project.id)) ?? []
+    : [];
   const back = query.get("return") || "organization/" + bot.id;
-  const modelConnected = dsh.data?.connected;
-  const waitingForModels = selected.id === "model" && !dsh.data && !dsh.error;
-  const defaultModel = dsh.data?.effective_selection;
-  const catalog = dsh.data?.models ?? [];
-  const { modelRef, permissionMode } = profileModelSelection(shown);
-  const selectedModel = catalog.find((model) => model.profile_id === modelRef);
-  const defaultOption = catalog.find(
-    (model) =>
-      model.provider === defaultModel?.provider &&
-      model.model === defaultModel?.model,
-  );
-  const defaultName = defaultOption?.label;
-  let modelNote = "";
-  if (!waitingForModels) {
-    if (dsh.error || !modelConnected) {
-      modelNote =
-        dsh.error?.message || dsh.data?.message || "无法读取 DSH 模型目录。";
-    } else if (catalog.length === 0) {
-      modelNote = "DSH 暂无可用模型，请刷新模型目录。";
-    } else if (modelRef === DSH_DEFAULT_MODEL) {
-      modelNote = defaultModel
-        ? `当前 DSH 默认 · ${defaultName ?? defaultModel.model}`
-        : "DSH 默认模型暂不可用，可从下拉选择其他模型。";
-    } else {
-      modelNote = selectedModel
-        ? `模型 ID · ${selectedModel.model}`
-        : "已保存的模型暂不可用，请重新选择。";
-    }
-  }
 
   useEffect(() => {
-    if (!dirty && !fileDirty && !busy) return;
+    if (!dirty && !bindingDirty && !fileDirty && !busy) return;
     guard.current = () =>
       !busy &&
-      ((!dirty && !fileDirty) ||
+      ((!dirty && !bindingDirty && !fileDirty) ||
         window.confirm(
           fileDirty
             ? "有未提交的文件草稿或待确认操作，已在本浏览器保留。关闭工作台？"
@@ -678,7 +637,7 @@ function StudioEditor({
       guard.current = null;
       window.removeEventListener("beforeunload", unload);
     };
-  }, [guard, dirty, fileDirty, busy]);
+  }, [guard, dirty, bindingDirty, fileDirty, busy]);
 
   useEffect(() => {
     subnav.current
@@ -687,6 +646,8 @@ function StudioEditor({
   }, [index]);
 
   function choose(i: number) {
+    if (bindingDirty && sections[i].id !== "bindings" &&
+        !window.confirm("运行绑定有未发布的修改。离开当前分区？")) return;
     if (i === index || cardError) return;
     lastSection.current.set(group.name, selected.id);
     setWhole(null);
@@ -695,25 +656,9 @@ function StudioEditor({
   }
 
   function change(path: string, next: Value) {
-    if (selected.id === "tools" || path === "skill_refs") {
-      setValue((p) => ({ ...p, [path]: next }));
-    } else {
-      setValue((p) => {
-        const settings = { ...asValues(p[selected.id]), [path]: next };
-        if (
-          path === "model_profile_id" &&
-          typeof settings.reasoning_effort === "string"
-        ) {
-          const model =
-            next === DSH_DEFAULT_MODEL
-              ? defaultOption
-              : catalog.find((item) => item.profile_id === next);
-          if (!model?.efforts.includes(settings.reasoning_effort))
-            settings.reasoning_effort = null;
-        }
-        return { ...p, [selected.id]: settings };
-      });
-    }
+    setValue((profile) => writeSection(
+      profile, path === "skill_refs" ? "context" : selected.id, { [path]: next },
+    ));
     setValidation(undefined);
     setIssues([]);
     setFeedback("");
@@ -802,40 +747,32 @@ function StudioEditor({
     });
   }
 
+  function copySection(target: Values, source: Values, part: string) {
+    const active = sectionValues(source, part);
+    const keys = part === "role_card"
+      ? ["identity", "cards", "active_card_id", "expertise_references"]
+      : part === "behavior_norms"
+        ? ["lead", "sections"]
+        : part === "tools"
+          ? ["tools"]
+          : sections.find((section) => section.id === part)?.fields.map((field) => field.key) ?? [];
+    const edits = Object.fromEntries(keys.map((key) => [key, clean(active[key])]));
+    const updated = writeSection(target, part, edits);
+    return part === "knowledge_policy"
+      ? writeSection(updated, "context", { skill_refs: clean(asValues(source.organization_context).skill_refs) })
+      : updated;
+  }
+
   async function save(part?: string) {
-    const keys =
-      part === "knowledge_policy"
-        ? [part, "skill_refs"]
-        : part
-          ? [part]
-          : Object.keys(value);
-    const profile = {
-      ...saved.profile,
-      ...Object.fromEntries(keys.map((k) => [k, clean(value[k])])),
-    };
+    const profile = part ? copySection(saved.profile, value, part) : asValues(clean(value));
     if (equals(profile, saved.profile)) {
       if (part) setFeedback("已保存本分区");
       return saved;
     }
-    const enablingDanger =
-      asValues(profile.model).dsh_permission === DSH_DANGER_PERMISSION &&
-      asValues(saved.profile.model).dsh_permission !== DSH_DANGER_PERMISSION;
-    const request = {
-      expected_revision: saved.revision,
-      profile,
-      ...(enablingDanger ? { confirm_danger_full_access: true } : {}),
-    };
-    const next = await api<Draft>(
-      base + "/draft",
-      request,
-      receipt("draft", request),
-      "PUT",
-    );
+    const request = { expected_revision: saved.revision, profile };
+    const next = await api<Draft>(base + "/draft", request, receipt("draft", request), "PUT");
     setSaved(next);
-    setValue((prev) => ({
-      ...prev,
-      ...Object.fromEntries(keys.map((key) => [key, next.profile[key]])),
-    }));
+    setValue((previous) => part ? copySection(previous, next.profile, part) : next.profile);
     setValidation(undefined);
     setFeedback(part ? "已保存本分区" : "草稿已保存");
     return next;
@@ -847,33 +784,24 @@ function StudioEditor({
     setRestore(version);
     setReason("");
     setConfirmGrants(false);
-    setConfirmDanger(false);
     setError("");
     dialog.current?.showModal();
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (modal === "danger") {
-      change("dsh_permission", DSH_DANGER_PERMISSION);
-      dialog.current?.close();
-      return;
-    }
-    if (confirmDangerAction && !confirmDanger) return;
-    const dangerConfirmation = confirmDangerAction
-      ? { confirm_danger_full_access: true }
-      : {};
     await action(async () => {
       if (modal === "test") {
+        if (!testBinding) return;
         const r = await save();
         const request = {
           expected_revision: r.revision,
           text: testText,
           project_id: testProject || null,
-          attachment_ids: [],
-          ...dangerConfirmation,
+          ...testBinding,
         };
-        await api(base + "/test", request);
+        await api(base + "/test", request, receipt("test", request));
+        setSummary(true);
         runs.refresh();
         setFeedback("已提交本机沙盒测试");
       } else {
@@ -882,7 +810,6 @@ function StudioEditor({
           expected_revision: r.revision,
           change_reason: reason,
           confirm_project_grants: confirmGrants,
-          ...dangerConfirmation,
         };
         const route = restore ? "/rollback/" + restore.id : "/publish";
         const result = await api<Version>(
@@ -914,44 +841,10 @@ function StudioEditor({
     });
   }
 
-  const configuredValues: Record<string, string> = {
-    provider_connection_id: DSH_PROVIDER,
-    model_profile_id: modelRef,
-    dsh_permission: permissionMode,
-    runtime_adapter_id: shownFixedService ? "内置业务服务" : "DSHAgent",
-  };
-  const modelOptions: StudioOption[] = [
-    [DSH_DEFAULT_MODEL, "跟随 DSH 默认"],
-    ...catalog.map((model): StudioOption => [
-      model.profile_id,
-      model.label,
-      model.model,
-    ]),
-  ];
-  const efforts =
-    (modelRef === DSH_DEFAULT_MODEL ? defaultOption : selectedModel)?.efforts ??
-    [];
-  const reasoningOptions: StudioOption[] = [
-    ["", "跟随 DSH 默认"],
-    ...efforts.map((effort): StudioOption => [
-      effort,
-      reasoningNames[effort] ?? effort,
-    ]),
-  ];
-  const supportedModes = dsh.data?.permissions ?? [DSH_DEFAULT_PERMISSION];
-  const permissionOptions: StudioOption[] = [
-    ...new Set([...supportedModes, permissionMode]),
-  ].map((permission) => [
-    permission,
-    dshPermissionNames[permission] ?? permission,
-    supportedModes.includes(permission)
-      ? permission + (permission === DSH_DANGER_PERMISSION ? " · 高风险" : "")
-      : `${permission} · 当前 DSH 暂不可用`,
-  ]);
   const allIssues = [...issues, ...(validation?.errors ?? [])];
-  const partValue = asValues(shown[selected.id]);
+  const partValue = sectionValues(shown, selected.id);
   const visibleCards = textFields.filter((field) => {
-    const path = selected.id + "." + field.key;
+    const path = configPath(selected.id, field.key);
     return (
       requiredCards[selected.id]?.includes(field.key) ||
       openedCards.includes(path) ||
@@ -964,35 +857,15 @@ function StudioEditor({
   const sectionFields = selected.fields.filter(
     (field) => !textFields.includes(field),
   );
-  const fieldOptions: Record<string, StudioOption[] | undefined> = {
-    provider_connection_id: [[DSH_PROVIDER, "DSH（DeepSeek Harness）"]],
-    model_profile_id: modelOptions,
-    reasoning_effort: reasoningOptions,
-    dsh_permission: permissionOptions,
-    project_allowlist: projects.data?.map((p) => [p.id, p.title]),
-  };
   const editField = (field: FieldSpec) => (
     <Field
       key={field.key}
-      spec={
-        fieldOptions[field.key]
-          ? {
-              ...field,
-              options: fieldOptions[field.key],
-              hint:
-                field.key === "dsh_permission"
-                  ? `${field.hint} ${dshPermissionDetails[permissionMode] ?? ""}`
-                  : field.hint,
-            }
-          : field
-      }
-      value={configuredValues[field.key] ?? partValue[field.key]}
-      set={(v) => {
-        if (field.key === "dsh_permission" && v === DSH_DANGER_PERMISSION)
-          start("danger");
-        else change(field.key, v);
-      }}
-      path={selected.id + "." + field.key}
+      spec={field.key === "project_allowlist"
+        ? { ...field, options: projects.data?.map((p) => [p.id, p.title]) }
+        : field}
+      value={partValue[field.key]}
+      set={(next) => change(field.key, next)}
+      path={configPath(selected.id, field.key)}
       issues={allIssues}
     />
   );
@@ -1002,10 +875,7 @@ function StudioEditor({
     setWhole({ ...whole, text: next });
     try {
       const parsed = parseTextCards(whole.fields, next);
-      setValue((previous) => ({
-        ...previous,
-        [selected.id]: { ...asValues(previous[selected.id]), ...parsed },
-      }));
+      setValue((previous) => writeSection(previous, selected.id, parsed));
       setCardError("");
       setValidation(undefined);
       setIssues([]);
@@ -1206,40 +1076,7 @@ function StudioEditor({
                   <h2>{selected.name}</h2>
                   <p>{selected.description}</p>
                 </div>
-                {selected.id === "model" && (
-                  <div className="studio-title-actions">
-                    <span
-                      className={
-                        "studio-model-connection" +
-                        (modelConnected ? " connected" : "")
-                      }
-                      role="status"
-                    >
-                      {modelConnected ? (
-                        <Wifi size={13} aria-hidden="true" />
-                      ) : (
-                        <WifiOff size={13} aria-hidden="true" />
-                      )}
-                      {waitingForModels
-                        ? "正在读取模型"
-                        : dsh.error
-                          ? "模型目录读取失败"
-                          : modelConnected
-                            ? "DSHAgent 已连接"
-                            : "DSHAgent 暂未就绪"}
-                    </span>
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label="刷新模型目录"
-                      disabled={waitingForModels}
-                      onClick={dsh.refresh}
-                    >
-                      <RefreshCw size={13} aria-hidden="true" />
-                    </button>
-                  </div>
-                )}
-                {!["history", "model", "bindings"].includes(selected.id) && (
+                {!["history", "bindings"].includes(selected.id) && (
                   <Tag
                     tone={
                       selected.future
@@ -1287,6 +1124,7 @@ function StudioEditor({
                 key={bot.id}
                 botId={bot.id}
                 readOnly={readOnly}
+                onDirtyChange={setBindingDirty}
               />
             ) : selected.id === "history" ? (
               <div className="studio-history">
@@ -1379,12 +1217,22 @@ function StudioEditor({
                 )}
               </div>
             ) : profileCardsSection ? (
+              <>
+              {!readOnly && (
+                <PreviewBindingSelect
+                  label="润色运行版本"
+                  botId={bot.id}
+                  projectId={null}
+                  value={polishBinding}
+                  onChange={setPolishBinding}
+                />
+              )}
               <ProfileCardsEditor
                 key={`${selected.id}-${view}`}
                 kind={selected.id === "role_card" ? "card" : "norms"}
                 value={partValue}
                 slug={bot.slug}
-                dirty={!equals(partValue, asValues(saved.profile[selected.id]))}
+                dirty={!equals(partValue, sectionValues(saved.profile, selected.id))}
                 disabled={readOnly || busy}
                 issues={allIssues}
                 onSave={
@@ -1404,13 +1252,22 @@ function StudioEditor({
                   setIssues([]);
                   setFeedback("");
                 }}
-                onPolish={(request) =>
-                  api<{ text: string }>(base + "/polish", {
-                    ...request,
-                    expected_revision: saved.revision,
-                  })
-                }
+                onPolish={async (request) => {
+                  if (!polishBinding) throw new Error("请选择润色运行版本");
+                  const frozen = await save();
+                  const command = { ...request, ...polishBinding, expected_revision: frozen.revision };
+                  let preview = await api<Trial>(base + "/polish", command, receipt("polish", command));
+                  runs.refresh();
+                  for (let check = 0; check < 95 && ["queued", "running"].includes(preview.status); check++) {
+                    await new Promise((resolve) => setTimeout(resolve, 1500));
+                    preview = await api<Trial>(base + "/tests/" + preview.id);
+                  }
+                  runs.refresh();
+                  if (preview.status === "completed" && preview.result) return { text: preview.result };
+                  throw new Error(preview.result || "润色结果仍在预览历史中等待核验");
+                }}
               />
+              </>
             ) : (
               <>
                 <fieldset className="studio-fields" disabled={readOnly || busy}>
@@ -1446,7 +1303,7 @@ function StudioEditor({
                                 ...new Set([
                                   ...previous,
                                   ...visibleCards.map(
-                                    (field) => selected.id + "." + field.key,
+                                    (field) => configPath(selected.id, field.key),
                                   ),
                                 ]),
                               ]);
@@ -1504,7 +1361,7 @@ function StudioEditor({
                           key={field.key}
                           field={field}
                           value={partValue[field.key]}
-                          path={selected.id + "." + field.key}
+                          path={configPath(selected.id, field.key)}
                           issues={allIssues}
                           onChange={(next) => change(field.key, next)}
                         />
@@ -1520,7 +1377,7 @@ function StudioEditor({
                                 type="button"
                                 aria-label={"添加" + field.label}
                                 onClick={() => {
-                                  const path = selected.id + "." + field.key;
+                                  const path = configPath(selected.id, field.key);
                                   setOpenedCards((previous) => [
                                     ...previous,
                                     path,
@@ -1544,38 +1401,22 @@ function StudioEditor({
                   {selected.id === "knowledge_policy" && (
                     <Field
                       spec={skillField}
-                      value={shown.skill_refs}
+                      value={asValues(shown.organization_context).skill_refs}
                       set={(v) => change("skill_refs", v)}
-                      path="skill_refs"
+                      path="organization_context.skill_refs"
                       issues={allIssues}
                     />
                   )}
                   {selected.id === "tools" && (
                     <Field
                       spec={toolField}
-                      value={shown.tools}
+                      value={asValues(shown.organization_permissions).tools}
                       set={(v) => change("tools", v)}
-                      path="tools"
+                      path="organization_permissions.tools"
                       issues={allIssues}
                     />
                   )}
                 </fieldset>
-                {selected.id === "model" &&
-                  permissionMode === DSH_DANGER_PERMISSION && (
-                    <p className="studio-model-note field-error">
-                      {dangerWarning}
-                    </p>
-                  )}
-                {selected.id === "model" && modelNote && (
-                  <p className="studio-model-note" role="status">
-                    {modelNote}
-                  </p>
-                )}
-                {selected.id === "runtime" && !readOnly && (
-                  <RuntimeHealth
-                    adapter={fixedService ? "builtin.service" : DSH_ADAPTER}
-                  />
-                )}
                 {!readOnly && (
                   <button
                     type="button"
@@ -1614,7 +1455,7 @@ function StudioEditor({
               <div>
                 <dt>项目范围</dt>
                 <dd>
-                  {asList(asValues(value.permissions).project_allowlist).join(
+                  {asList(asValues(value.organization_permissions).project_allowlist).join(
                     "、",
                   ) || "未授权"}
                 </dd>
@@ -1653,7 +1494,7 @@ function StudioEditor({
               ))}
             </div>
             <div className="studio-summary-section">
-              <h3>最近沙盒测试</h3>
+              <h3>最近预览</h3>
               {activeRun ? (
                 <>
                   <Tag
@@ -1664,11 +1505,13 @@ function StudioEditor({
                       running: "生成中",
                       completed: "已完成",
                       failed: "失败",
+                      unknown_outcome: "结果待核验",
+                      interrupted: "已停止",
                     }[activeRun.status] ?? activeRun.status}
                   </Tag>
                   <p>
                     修订 {activeRun.draft_revision} ·{" "}
-                    {activeRun.model_profile_id || activeRun.runtime_profile_id}
+                    Profile {activeRun.profile_version_id.slice(0, 8)} · 绑定 {activeRun.binding_version_id?.slice(0, 8) ?? "历史记录"}
                   </p>
                   <p className="studio-test-result">{activeRun.result}</p>
                   {activeRun.context_preview && (
@@ -1773,13 +1616,11 @@ function StudioEditor({
         <form className="stack-form" onSubmit={(e) => void submit(e)}>
           <div className="studio-dialog-title">
             <h2 id="studio-dialog-title">
-              {modal === "danger"
-                ? "确认开启完全访问"
-                : modal === "test"
-                  ? "沙盒测试"
-                  : modal === "restore"
-                    ? "回滚到 v" + restore?.version_number
-                    : "发布 Bot Profile"}
+              {modal === "test"
+                ? "沙盒测试"
+                : modal === "restore"
+                  ? "回滚到 v" + restore?.version_number
+                  : "发布 Bot Profile"}
             </h2>
             <button
               type="button"
@@ -1790,11 +1631,9 @@ function StudioEditor({
               <X size={18} />
             </button>
           </div>
-          {modal === "danger" ? (
-            <p className="field-error">{dangerWarning}</p>
-          ) : modal === "test" ? (
+          {modal === "test" ? (
             <>
-              <p>使用当前草稿修订运行测试，结果保存在沙盒。</p>
+              <p>固定当前草稿和所选运行版本，在隔离会话中只读执行。</p>
               <label>
                 测试消息
                 <textarea
@@ -1803,15 +1642,17 @@ function StudioEditor({
                   onChange={(e) => setTestText(e.target.value)}
                 />
               </label>
-              {fixedService && (
+              {testScopes.length > 0 && (
                 <label>
                   沙盒项目
                   <select
                     value={testProject}
-                    required
-                    onChange={(e) => setTestProject(e.target.value)}
+                    onChange={(e) => {
+                      setTestProject(e.target.value);
+                      setTestBinding(undefined);
+                    }}
                   >
-                    <option value="">选择项目</option>
+                    <option value="">组织范围</option>
                     {testScopes.map((project) => (
                       <option key={project.id} value={project.id}>
                         {project.title}
@@ -1820,6 +1661,13 @@ function StudioEditor({
                   </select>
                 </label>
               )}
+              <PreviewBindingSelect
+                label="沙盒运行版本"
+                botId={bot.id}
+                projectId={testProject || null}
+                value={testBinding}
+                onChange={setTestBinding}
+              />
             </>
           ) : (
             <>
@@ -1830,9 +1678,6 @@ function StudioEditor({
                     ? "新会话将采用发布版本。"
                     : "发布后启用 Bot，并打开组织全局会话。"}
               </p>
-              {(permissionChanging || usingDanger) && (
-                <p>新会话采用发布后的文件权限。权限收窄时，已有会话须先重置 Agent 上下文。</p>
-              )}
               <label>
                 变更理由
                 <input
@@ -1851,21 +1696,6 @@ function StudioEditor({
               </label>
             </>
           )}
-          {confirmDangerAction && (
-            <>
-              <p className="field-error">{dangerWarning}</p>
-              <label className="studio-check">
-                <input
-                  type="checkbox"
-                  checked={confirmDanger}
-                  onChange={(e) => setConfirmDanger(e.target.checked)}
-                />
-                {modal === "test"
-                  ? "确认本次沙盒以完全访问权限运行"
-                  : "确认完全访问作为 Bot 的默认权限"}
-              </label>
-            </>
-          )}
           {error && (
             <p role="alert" className="field-error">
               {error}
@@ -1878,27 +1708,13 @@ function StudioEditor({
               ))}
             </ul>
           )}
-          {modal === "danger" ? (
-            <div className="actions">
-              <button
-                type="button"
-                className="button"
-                onClick={() => dialog.current?.close()}
-              >
-                取消
-              </button>
-              <button type="submit" className="button studio-workspace-danger">
-                确认开启
-              </button>
-            </div>
-          ) : (
             <button
               type="submit"
               className="button primary"
               disabled={
                 busy ||
                 (scopeChanged && modal !== "test" && !confirmGrants) ||
-                (confirmDangerAction && !confirmDanger)
+                (modal === "test" && !testBinding)
               }
             >
               {modal === "test"
@@ -1907,7 +1723,6 @@ function StudioEditor({
                   ? "确认回滚"
                   : "确认发布"}
             </button>
-          )}
         </form>
       </dialog>
     </div>
@@ -1941,7 +1756,7 @@ export function NewBot({ query }: { query: URLSearchParams }) {
             slug,
             profile: {
               role_card: {
-                identity: { slug, display_name: name },
+                identity: { display_name: name },
                 active_card_id: "default",
                 cards: [
                   {
@@ -1962,7 +1777,7 @@ export function NewBot({ query }: { query: URLSearchParams }) {
           "/studio?" +
           new URLSearchParams({
             return: back,
-            section: configure ? "model" : "role_card",
+            section: configure ? "bindings" : "role_card",
           }),
       );
     } catch (reason) {
@@ -2052,7 +1867,7 @@ export function NewBot({ query }: { query: URLSearchParams }) {
             <>
               <h2>{name}</h2>
               <p>{slug}</p>
-              <p>发布后可直接聊天。模型和项目授权可在 Studio 配置。</p>
+              <p>发布 Profile 后会创建组织会话。配置运行绑定即可发送。</p>
             </>
           )}
           {problem && (
@@ -2095,38 +1910,6 @@ export function NewBot({ query }: { query: URLSearchParams }) {
           </div>
         </form>
       </div>
-    </div>
-  );
-}
-
-function RuntimeHealth({ adapter }: { adapter: string }) {
-  const [result, setResult] = useState("");
-  async function check() {
-    try {
-      const rows = await api<{ health: string }[]>(
-        "runtime-adapters/" + encodeURIComponent(adapter) + "/health-check",
-        {},
-      );
-      setResult(
-        rows.some((row) => row.health === "ready")
-          ? "Runtime 已就绪"
-          : "Runtime 暂未就绪",
-      );
-    } catch (error) {
-      setResult((error as Error).message);
-    }
-  }
-  return (
-    <div className="studio-connection">
-      <button
-        type="button"
-        className="button"
-        disabled={!adapter}
-        onClick={() => void check()}
-      >
-        检查 Runtime
-      </button>
-      {result && <p role="status">{result}</p>}
     </div>
   );
 }

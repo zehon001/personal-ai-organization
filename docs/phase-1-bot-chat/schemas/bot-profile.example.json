@@ -1,17 +1,13 @@
 {
-  "schema_version": 2,
   "role_card": {
     "identity": {
       "display_name": "Dolphin 问题排查 Bot",
-      "slug": "dolphin-investigator",
       "description": "基于授权数据和可追溯证据分析 Dolphin 组件异常。",
       "avatar_asset_id": null,
       "tags": [
         "Dolphin",
         "问题排查"
-      ],
-      "language": "zh-CN",
-      "timezone": "Asia/Shanghai"
+      ]
     },
     "active_card_id": "default",
     "cards": [
@@ -57,7 +53,9 @@
         ]
       }
     ],
-    "expertise_references": null
+    "expertise_references": null,
+    "accent_color": "blue",
+    "display_label": "Dolphin 排查"
   },
   "behavior_norms": {
     "lead": "",
@@ -92,29 +90,18 @@
         "title": "工作方法指导",
         "text": "- 按时间顺序整理证据，再比较可能原因"
       }
-    ]
+    ],
+    "policy": {
+      "proactive_mode": "disabled",
+      "clarify_when_ambiguous": true,
+      "report_progress": true,
+      "summarize_on_completion": true,
+      "failure_escalation": "owner",
+      "max_autonomous_steps": 1,
+      "interruption_policy": "owner_can_interrupt"
+    }
   },
-  "model": {
-    "provider_connection_id": null,
-    "model_profile_id": null,
-    "reasoning_effort": null,
-    "dsh_permission": "read-only",
-    "temperature": 0.2,
-    "top_p": 1.0,
-    "max_output_tokens": 240,
-    "vision_enabled": false,
-    "fallback_model_profile_ids": []
-  },
-  "runtime": {
-    "runtime_adapter_id": "builtin.service",
-    "runtime_profile_id": "builtin-service-v1",
-    "session_policy": "per_conversation",
-    "resume_policy": "snapshot",
-    "timeout_policy": "bounded",
-    "tool_gateway_profile_id": null,
-    "response_mode": "deterministic_service"
-  },
-  "context": {
+  "organization_context": {
     "system_instruction": "遵守组织策略；所有判断必须区分事实、推测和未知。",
     "context_sections": [
       "project_context",
@@ -128,7 +115,39 @@
     "context_token_budget": 12000,
     "compression_enabled": true,
     "include_tool_results": true,
-    "include_images": false
+    "include_images": false,
+    "language": "zh-CN",
+    "timezone": "Asia/Shanghai",
+    "knowledge_policy": {
+      "knowledge_scope_refs": [
+        "project:dolphin"
+      ],
+      "knowledge_type_allowlist": [
+        "fact",
+        "reference",
+        "experience"
+      ],
+      "excluded_tags": [],
+      "discovery_enabled": false,
+      "adoption_requests_enabled": false,
+      "keep_unconnected_refs": false
+    },
+    "skill_refs": [],
+    "notifications": {
+      "in_app_enabled": true,
+      "events": [
+        "message_received",
+        "needs_owner_input"
+      ],
+      "quiet_hours": null,
+      "severity_filter": [
+        "warning",
+        "critical"
+      ]
+    },
+    "custom_prompt_appendix": "",
+    "session_policy": "per_conversation",
+    "response_mode": "deterministic_service"
   },
   "memory_policy": {
     "enabled": false,
@@ -150,22 +169,7 @@
     "retrieval_top_k": 5,
     "retention_policy_ref": null
   },
-  "knowledge_policy": {
-    "knowledge_scope_refs": [
-      "project:dolphin"
-    ],
-    "knowledge_type_allowlist": [
-      "fact",
-      "reference",
-      "experience"
-    ],
-    "excluded_tags": [],
-    "discovery_enabled": false,
-    "adoption_requests_enabled": false
-  },
-  "skill_refs": [],
-  "tools": [],
-  "permissions": {
+  "organization_permissions": {
     "project_allowlist": [
       "dolphin"
     ],
@@ -182,42 +186,10 @@
       "publish"
     ],
     "tool_grants": [],
+    "tools": [],
     "file_access_policy": "workspace_readonly",
     "network_policy_ref": null,
     "risk_policy_ref": "readonly",
     "approval_rules": []
-  },
-  "behavior": {
-    "proactive_mode": "disabled",
-    "clarify_when_ambiguous": true,
-    "report_progress": true,
-    "summarize_on_completion": true,
-    "failure_escalation": "owner",
-    "max_autonomous_steps": 1,
-    "interruption_policy": "owner_can_interrupt"
-  },
-  "notifications": {
-    "in_app_enabled": true,
-    "events": [
-      "message_received",
-      "needs_owner_input"
-    ],
-    "quiet_hours": null,
-    "severity_filter": [
-      "warning",
-      "critical"
-    ]
-  },
-  "appearance": {
-    "avatar_asset_id": null,
-    "accent_color": "blue",
-    "display_label": "Dolphin 排查",
-    "show_model_badge": true
-  },
-  "advanced": {
-    "custom_prompt_appendix": "",
-    "debug_context_preview": false,
-    "experimental_flags": [],
-    "notes": ""
   }
 }

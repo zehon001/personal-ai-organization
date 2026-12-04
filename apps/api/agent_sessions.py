@@ -34,6 +34,7 @@ class SessionView(BaseModel):
     context_start_sequence: int
     conversation_id: UUID | None
     task_run_id: UUID | None
+    preview_id: UUID | None = None
     native_session_id: str | None
     native_workspace_id: str | None
     runtime_instance_id: UUID | None
@@ -60,14 +61,11 @@ class SessionView(BaseModel):
         if "selection" not in row:
             return row
         selected = row.get("selection") or {}
-        model = (
-            selected.get("native_configuration", {}).get("selection", {}).get("model")
-        )
         return {
             **row,
             "runtime_adapter": selected.get("adapter_id"),
             "runtime_binding_id": selected.get("binding_id"),
-            "model": model,
+            "model": selected.get("model_label"),
             "resume_supported": selected.get("declared_capabilities", {}).get(
                 "resume", False
             ),
@@ -156,7 +154,15 @@ def event(conn, ident, kind, invocation=None, *, source_key=None, **summary):
             "UPDATE agent_invocations SET last_event_sequence=%s WHERE id=%s",
             (seq, invocation),
         )
-    aggregate = "conversation" if row["conversation_id"] else "task_run"
+    aggregate, resource_id = next(
+        (kind, row[column])
+        for kind, column in (
+            ("conversation", "conversation_id"),
+            ("task_run", "task_run_id"),
+            ("profile_preview", "preview_id"),
+        )
+        if row[column] is not None
+    )
     thread_scope = (
         row["scope_key"].removeprefix("thread:")
         if row["scope_key"].startswith("thread:")
@@ -166,7 +172,7 @@ def event(conn, ident, kind, invocation=None, *, source_key=None, **summary):
         conn,
         "agent." + kind,
         aggregate,
-        row["conversation_id"] or row["task_run_id"],
+        resource_id,
         project=row["project_id"],
         actor="worker",
         payload={
@@ -296,6 +302,7 @@ def create(
     title,
     key="main",
     run_id=None,
+    preview_id=None,
     context=None,
     context_id=None,
     boundary=None,
@@ -303,7 +310,7 @@ def create(
 ):
     _, fixed, _ = preflight.authorize(conn, request)
     chat_id = request.conversation_id
-    if bool(chat_id) == bool(run_id):
+    if sum(ident is not None for ident in (chat_id, run_id, preview_id)) != 1:
         raise ValueError("PAO Session needs exactly one primary scope")
     if (
         chat_id
@@ -320,10 +327,12 @@ def create(
     # Serialize the first generation even before a Session row exists.
     conn.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended(%s,25))",
-        (f"{chat_id or run_id}:{request.bot_id}:{key}",),
+        (f"{chat_id or run_id or preview_id}:{request.bot_id}:{key}",),
     )
     prior = (
-        latest(conn, chat_id, request.bot_id, key) if chat_id else for_run(conn, run_id)
+        latest(conn, chat_id, request.bot_id, key)
+        if chat_id
+        else (for_run(conn, run_id) if run_id else None)
     )
     if prior and not reset:
         return prior
@@ -347,9 +356,9 @@ def create(
     )
     row = conn.execute(
         """INSERT INTO agent_sessions(id,owner_id,bot_id,project_id,kind,scope_key,conversation_id,
-               task_run_id,profile_version_id,context_snapshot_id,context_snapshot,generation,
+               task_run_id,preview_id,profile_version_id,context_snapshot_id,context_snapshot,generation,
                context_start_sequence,title,status)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'provisioning') RETURNING *""",
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'provisioning') RETURNING *""",
         (
             uuid4(),
             request.owner_id,
@@ -359,6 +368,7 @@ def create(
             key,
             chat_id,
             run_id,
+            preview_id,
             request.profile_version_id,
             context_id or uuid4(),
             Jsonb(snapshot),
@@ -399,9 +409,15 @@ def require_closable(conn, row):
 
 def close(conn, session_id):
     row = session(conn, session_id, lock=True)
+    record_close(conn, row)
+    return session(conn, session_id)
+
+
+def record_close(conn, row):
     if row["closed_at"]:
-        return row
+        return
     require_closable(conn, row)
+    session_id = row["id"]
     if row["native_session_id"] and row["selection"]:
         conn.execute(
             "INSERT INTO agent_session_archives(agent_session_id) VALUES(%s) ON CONFLICT DO NOTHING",
@@ -412,7 +428,6 @@ def close(conn, session_id):
         (session_id,),
     )
     event(conn, session_id, "session.closed")
-    return session(conn, session_id)
 
 
 def require_open(row):
@@ -447,7 +462,7 @@ def prepare_workspace(conn, row, selection):
         row["bot_id"],
         row["project_id"],
         row["kind"],
-        row["conversation_id"] or row["task_run_id"],
+        row["conversation_id"] or row["task_run_id"] or row["preview_id"],
         row["id"] if row["conversation_id"] else None,
     )
     if (binding["id"], binding["generation"]) != (

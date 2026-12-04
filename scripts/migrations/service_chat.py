@@ -3,11 +3,9 @@
 from psycopg.types.json import Jsonb
 
 from apps.api import core, db
-from apps.api.bot_studio import activate_version
-from apps.api.profile_schema import SERVICE_BOTS, with_dsh_model
 
+from .profile_before_a3 import SERVICE_BOTS, with_dsh_model
 from .profile_cards import from_v1
-from .profile_instructions import historical_markdown
 
 
 def upgrade_service_seed(conn, slug, reason):
@@ -43,11 +41,16 @@ def upgrade_service_seed(conn, slug, reason):
            FROM bot_profile_versions WHERE bot_id=%s RETURNING *""",
         (bot["id"], Jsonb(raw), Jsonb(old["profile"]), reason, db.OWNER, bot["id"]),
     ).fetchone()
-    activate_version(
+    conn.execute(
+        "UPDATE bots SET current_profile_version_id=%s,updated_at=now() WHERE id=%s",
+        (new["id"], bot["id"]),
+    )
+    db.emit(
         conn,
-        bot,
-        {**new, "archived_instructions": historical_markdown(profile)},
-        profile,
+        "bot.profile.updated",
+        "bot",
+        bot["id"],
+        payload={"profile_version_id": new["id"], "restored_from_id": None},
     )
     conn.execute(
         """UPDATE profile_drafts SET base_published_version_id=%s,profile=%s,

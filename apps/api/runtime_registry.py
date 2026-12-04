@@ -45,13 +45,18 @@ class RuntimeInstance(BaseModel):
     effective_capabilities: dict[str, bool | None]
 
 
+class InstanceConfiguration(BaseModel):
+    configuration_schema: dict
+    choices: dict
+    high_permission_modes: tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class RegistryAdapter:
     connection_ref: str
     describe: Callable[[], dict[str, bool]]
     health: Callable[[], RuntimeHealth]
     runtime: AgentRuntimeAdapter | None = None
-    configuration_source: str = "profile"
     probe_slot: Lock = field(default_factory=Lock, compare=False, repr=False)
 
 
@@ -71,7 +76,6 @@ ADAPTERS = {
         turn_based.describe,
         turn_based.health,
         turn_based,
-        configuration_source="turn_input",
     ),
 }
 TYPES = {
@@ -306,3 +310,21 @@ def health(instance_id: UUID, response: Response):
         row = get_instance(conn, instance_id)
     response.headers["Cache-Control"] = "no-store"
     return refresh_health(row)
+
+
+@router.get(
+    "/instances/{instance_id}/configuration", response_model=InstanceConfiguration
+)
+def configuration(instance_id: UUID):
+    with db.transaction() as conn:
+        entry = registered_adapter(get_instance(conn, instance_id))
+    if entry.runtime is None:
+        raise HTTPException(409, "此运行实例没有已登记的配置契约")
+    try:
+        return InstanceConfiguration(
+            configuration_schema=entry.runtime.configuration_schema(),
+            choices=entry.runtime.configuration_choices(),
+            high_permission_modes=entry.runtime.high_permission_modes,
+        )
+    except AdapterError as error:
+        raise HTTPException(409, error.error.message) from error

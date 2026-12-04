@@ -16,12 +16,15 @@ from apps.api import (
     chat_prompt,
     db,
     dsh_agent,
-    profile_instructions,
     worker,
 )
+from apps.api import (
+    dsh_instructions as profile_instructions,
+)
 from apps.api.agent_adapter import desktop
-from apps.api.profile_schema import TextSection, profile_for
+from apps.api.profile_schema import BotProfile, TextSection, profile_for
 from apps.extensions import text_runtime
+from scripts.migrations.profile_binding_separation import organization_profile
 from scripts.migrations.profile_cards import from_v2
 from tests.fixtures.desktop_workspaces import temporary_registrations
 from tests.test_bot_profiles import command
@@ -147,6 +150,7 @@ def test_markdown_versions_and_runtime_boundaries(client):
             },
         }
     )
+    split = BotProfile.model_validate(organization_profile(split))
     markdown = chat_prompt.agents_markdown(split)
     for phrase in (
         "旧使命",
@@ -161,11 +165,12 @@ def test_markdown_versions_and_runtime_boundaries(client):
         assert phrase in markdown
     assert '"responsibilities"' not in markdown and '"tone"' not in markdown
     assert "不能调用工具" not in markdown
-    assert "按当前 DSH 会话提供的工具" in markdown
+    assert "运行实例提供的工具" in markdown
+    assert "DSH" not in markdown
     assert "不能调用工具" in chat_prompt.prompt(split, "本机消息")[0]["content"]
     current = chat_prompt.native_session_prompt(split, "本轮消息")
     assert current == [{"role": "user", "content": "本轮消息"}]
-    split.context.context_sections.append("knowledge")
+    split.organization_context.context_sections.append("knowledge")
     dynamic = chat_prompt.native_session_prompt(
         split,
         "本轮消息",
@@ -201,19 +206,20 @@ def test_published_file_and_session_snapshots(client, desktop_dsh, monkeypatch):
         return client.get("/api/v1/" + path).json()[-1]
 
     first = publish(client, bot)
-    archived = (
-        profile_instructions.ROOT
-        / "profile-instructions"
-        / bot["id"]
-        / first["id"]
-        / "AGENTS.md"
-    )
-    assert archived.is_file()
+    with db.transaction() as conn:
+        archived = (
+            conn.execute(
+                "SELECT instruction_markdown FROM bot_profile_versions WHERE id=%s",
+                (first["id"],),
+            )
+            .fetchone()["instruction_markdown"]
+            .encode()
+        )
     old = chat(client, bot)
     assert turn(old, "记录当前指令")["delivery_status"] == "completed"
     old_row = row_for(old)
     old_bytes = content(old_row)
-    assert old_bytes == archived.read_bytes()
+    assert old_bytes == archived
     assert "未启用卡专用指令" not in old_bytes.decode()
     assert old_bytes.decode().index("#### 工作方式") < old_bytes.decode().index(
         "#### 输出约定"
@@ -519,21 +525,41 @@ def test_migration_preserves_published_instruction_bytes_and_receipt(
         )
         profile_cards.migrate(conn)
         instruction_migration.migrate(conn)
-        pinned = bot_studio.lookup_version(conn, bot, version["id"])
-        assert profile_instructions.published(bot, pinned).decode().count(marker) == 3
+        pinned = conn.execute(
+            "SELECT archived_instructions FROM effective_profile_versions WHERE id=%s",
+            (version["id"],),
+        ).fetchone()
+        assert pinned["archived_instructions"].count(marker) == 3
+
+    from apps.api.main import initialize
+
+    initialize()
+    with db.transaction() as conn:
 
         def unexpected_dispatch():
             pytest.fail("不能重放已提交命令")
 
         replay = db.once(conn, key, route, body, unexpected_dispatch)
         assert replay["id"] == response["id"]
-        assert replay["profile"]["context"]["context_sections"] == []
+        assert replay["profile"]["organization_context"]["context_sections"] == []
         assert (
             conn.execute(
-                "SELECT response FROM command_receipts WHERE key=%s", (key,)
-            ).fetchone()["response"]
+                "SELECT original FROM configuration_migration_archive WHERE record_type='command_receipts' AND source_key=%s",
+                (key,),
+            ).fetchone()["original"]["response"]
             == response
         )
+        retained = conn.execute(
+            """SELECT original FROM configuration_migration_archive
+               WHERE record_type='published_instruction_bytes' AND source_key=%s""",
+            (str(version["id"]),),
+        ).fetchone()["original"]
+        assert retained["markdown"] == pinned["archived_instructions"]
+        assert (
+            retained["sha256"]
+            == hashlib.sha256(retained["markdown"].encode()).hexdigest()
+        )
+        profile = BotProfile.model_validate(replay["profile"])
         assert chat_prompt.agents_markdown(profile).count(marker) == 1
         assert chat_prompt.system_message(profile)["content"].count(marker) == 1
         for rendered in (

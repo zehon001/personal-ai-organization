@@ -7,10 +7,11 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import db, dsh_agent
+from . import db
 from . import workspace_files as fs
 
-LEGACY_STUDIO_ROOT = dsh_agent.ROOT / "bot-workspaces"
+LOCAL_ROOT = Path(__file__).resolve().parents[2] / ".local"
+LEGACY_STUDIO_ROOT = LOCAL_ROOT / "bot-workspaces"
 
 
 def lock(conn, bot_id):
@@ -67,7 +68,7 @@ def legacy_studio(conn, bot_id):
 
 
 def configured_root():
-    return Path(os.environ.get("PAO_WORKSPACE_ROOT", dsh_agent.ROOT / "workspaces"))
+    return Path(os.environ.get("PAO_WORKSPACE_ROOT", LOCAL_ROOT / "workspaces"))
 
 
 def location(row):

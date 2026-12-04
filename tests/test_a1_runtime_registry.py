@@ -367,13 +367,16 @@ def test_probe_timeout_drops_late_result_and_does_not_queue_more_native_reads(
     assert read(client, path)["health"] == health
 
 
-def test_legacy_dsh_routes_keep_their_contract(client, desktop_dsh):
-    capabilities = client.get("/api/v1/runtime/dsh/capabilities").json()
-    health = client.get("/api/v1/runtime/dsh/health").json()
-    legacy = client.get("/api/v1/plugins/dsh-agent").json()
-    assert health == legacy
-    assert health["connected"] is True and health["default_permission"] == "read-only"
-    assert (
-        capabilities["adapter"] == "dsh-desktop"
-        and capabilities["supports_resume"] is True
-    )
+def test_native_catalog_is_served_by_the_registered_instance(client, desktop_dsh):
+    path = instance_path(client)
+    instance = read(client, path)
+    health = read(client, path + "/health")
+    contract = read(client, path + "/configuration")
+    assert instance["adapter_id"] == "dsh-desktop"
+    assert instance["declared_capabilities"]["resume"] is True
+    assert health["status"] == "ready" and "read-only" in health["observed_permission_modes"]
+    assert "read-only" in contract["choices"]["native_permission"]
+    assert contract["high_permission_modes"] == ["danger-full-access"]
+    assert contract["configuration_schema"]["properties"]["model"]["default"] == "dsh-default"
+    for path in ("runtime/dsh/capabilities", "runtime/dsh/health", "plugins/dsh-agent"):
+        assert client.get("/api/v1/" + path).status_code == 404

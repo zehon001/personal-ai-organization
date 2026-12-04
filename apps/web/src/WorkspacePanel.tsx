@@ -17,8 +17,6 @@ import { href } from "./data";
 
 type WorkspaceSettings = {
   directory: string | null;
-  session_title: string;
-  archive_after_run: boolean;
 };
 type Workspace = WorkspaceSettings & {
   active_directory: string;
@@ -81,10 +79,6 @@ export function WorkspacePanel({
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
   const data = workspace.data;
-  const capabilities = useData<{
-    agent_file_tools: string;
-    allowed_tools: string[];
-  }>("runtime/dsh/capabilities");
   const projects = useData<{ id: string; title: string }[]>(
     "projects?bot_id=" + botId,
   );
@@ -187,13 +181,6 @@ export function WorkspacePanel({
     } finally {
       setPending(undefined);
     }
-  }
-
-  function save(settings: Partial<WorkspaceSettings>, message: string) {
-    return perform("save", async () => {
-      await api(path, settings, undefined, "PATCH");
-      return message;
-    });
   }
 
   async function createPlan(directory: string | null) {
@@ -383,18 +370,6 @@ export function WorkspacePanel({
             <dt>Owner 文件管理</dt>
             <dd>
               按组织或项目范围访问收件箱、参考目录和隔离区，会话文件需单独选择。
-            </dd>
-            <dt>PAO 工作区工具</dt>
-            <dd>
-              {capabilities.data?.agent_file_tools === "unsupported"
-                ? "未支持（unsupported）"
-                : "正在核验"}
-            </dd>
-            <dt>原生预设</dt>
-            <dd>
-              {capabilities.data
-                ? `pao-chat · ${capabilities.data.allowed_tools.length} 个已授权工具`
-                : "正在核验"}
             </dd>
             <dt>原生文件权限</dt>
             <dd>在「Agent 会话」查看当前权限。Task 使用独立的权限快照。</dd>
@@ -597,53 +572,6 @@ export function WorkspacePanel({
                         </button>
                       )}
                     </div>
-                  </WorkspaceRow>
-                  <WorkspaceRow
-                    id="workspace-session-title"
-                    label="沙盒会话标题"
-                    hint="留空使用 Bot 名称和沙盒测试标题"
-                  >
-                    <input
-                      id="workspace-session-title"
-                      key={data.session_title}
-                      defaultValue={data.session_title}
-                      placeholder="例如 客服助手 · 日常对话"
-                      aria-describedby="workspace-session-title-hint"
-                      maxLength={120}
-                      disabled={disabled}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") event.currentTarget.blur();
-                      }}
-                      onBlur={(event) => {
-                        const session_title = event.currentTarget.value.trim();
-                        if (session_title !== data.session_title)
-                          void save({ session_title }, "会话标题已保存");
-                      }}
-                    />
-                  </WorkspaceRow>
-                  <WorkspaceRow
-                    id="workspace-archive"
-                    label="测试结束后归档沙盒"
-                    hint="保留沙盒工作目录和测试记录"
-                  >
-                    <button
-                      id="workspace-archive"
-                      className="studio-workspace-switch"
-                      type="button"
-                      role="switch"
-                      aria-label="测试结束后归档沙盒"
-                      aria-checked={data.archive_after_run}
-                      aria-describedby="workspace-archive-hint"
-                      disabled={disabled}
-                      onClick={() =>
-                        void save(
-                          { archive_after_run: !data.archive_after_run },
-                          "会话归档设置已保存",
-                        )
-                      }
-                    >
-                      <span aria-hidden="true" />
-                    </button>
                   </WorkspaceRow>
                 </div>
                 <div className="studio-workspace-actions">

@@ -51,20 +51,28 @@ def test_dsh_fixed_instructions_permission_narrowing_and_real_usage(
     create = Mock(wraps=desktop.create_session)
     monkeypatch.setattr(desktop, "create_session", create)
 
-    def draft(permission, marker, *, confirm=False):
+    directory = f"bots/{bot['id']}/agent-runtime-bindings"
+    bindings = get(client, directory)
+    primary = next(
+        item
+        for item in bindings["bindings"]
+        if item["id"] == bindings["preferences"]["default_binding_id"]
+    )
+    versions = f"{directory}/{primary['id']}/versions"
+
+    def publish_profile(file_access, marker):
         current = get(client, profile_path + "/draft")
-        current["profile"]["model"]["dsh_permission"] = permission
+        current["profile"]["organization_permissions"]["file_access_policy"] = (
+            file_access
+        )
         current["profile"]["behavior_norms"]["lead"] = (
             f"在合成验收中，用户问本角色的固定校验词时，只输出 {marker}。"
         )
-        body = {"profile": current["profile"], "expected_revision": current["revision"]}
-        if confirm:
-            body["confirm_danger_full_access"] = True
-        return body
-
-    def publish(permission, marker):
         edited = save(
-            client, profile_path + "/draft", draft(permission, marker), method="PUT"
+            client,
+            profile_path + "/draft",
+            {"profile": current["profile"], "expected_revision": current["revision"]},
+            method="PUT",
         )
         return save(
             client,
@@ -75,37 +83,38 @@ def test_dsh_fixed_instructions_permission_narrowing_and_real_usage(
             },
         )
 
+    def binding_settings(permission, *, confirm=False):
+        return {
+            "display_name": primary["version"]["display_name"],
+            "purposes": primary["version"]["purposes"],
+            "project_ids": primary["version"]["project_ids"],
+            "allow_organization": primary["version"]["allow_organization"],
+            "change_reason": "A3 独立发布原生权限",
+            "native_configuration": {
+                **primary["version"]["native_configuration"],
+                "native_permission": permission,
+            },
+            "confirm_high_permission": confirm,
+            "expected_revision": primary["version"]["version_number"],
+        }
+
     with temporary_registrations(tmp_path):
+        danger = dsh_agent.DANGER_PERMISSION
         assert (
             command(
-                client,
-                profile_path + "/draft",
-                draft("danger-full-access", "PAO-DANGER-315"),
-                method="PUT",
+                client, versions, binding_settings(danger, confirm=True)
             ).status_code
-            == 409
+            == 403
         )
-        edited = save(
-            client,
-            profile_path + "/draft",
-            draft("danger-full-access", "PAO-DANGER-315", confirm=True),
-            method="PUT",
-        )
-        assert (
-            command(
-                client,
-                profile_path + "/publish",
-                {
-                    "expected_revision": edited["revision"],
-                    "change_reason": "验证二次确认",
-                },
-            ).status_code
-            == 409
-        )
+        publish_profile("unrestricted", "PAO-DANGER-315")
+        assert command(client, versions, binding_settings(danger)).status_code == 409
+        primary = save(client, versions, binding_settings(danger, confirm=True))
+        assert primary["version"]["confirmed_high_permission"]
         assert prompts == []
 
         marker = "PAO-STABLE-7315"
-        written = publish("workspace-write", marker)
+        written = publish_profile("workspace_write", marker)
+        primary = save(client, versions, binding_settings("workspace-write"))
         chat = conversation(client, bot["id"])
         path = f"conversations/{chat['id']}"
 
@@ -159,10 +168,11 @@ def test_dsh_fixed_instructions_permission_narrowing_and_real_usage(
         )
 
         next_marker = "PAO-READONLY-5137"
-        narrowed = publish("read-only", next_marker)
+        narrowed = publish_profile("workspace_readonly", next_marker)
+        primary = save(client, versions, binding_settings("read-only"))
         denied = turn("当前原会话是否仍能继续？")
         assert denied["delivery_status"] == "failed"
-        assert "收窄" in denied["content"]["text"]
+        assert "超出" in denied["content"]["text"]
         assert len(prompts) == 2
         assert actual_scope(prior)[0] == "workspace-write"
         new = save(client, path + "/reset-agent-context", {"session_id": prior["id"]})
@@ -183,10 +193,15 @@ def test_dsh_fixed_instructions_permission_narrowing_and_real_usage(
             and event["data"].get("turn") == native_turn_id
         ]
         assert native_cache and all(
-            type(value) is int and value >= 0 for value in native_cache
+            value is None or type(value) is int and value >= 0 for value in native_cache
         )
-        expected = sum(native_cache)
-        assert final["invocation"]["usage"]["cached_input_tokens"] == expected
+        samples = [value for value in native_cache if value is not None]
+        expected = sum(samples) if samples else None
+        usage = final["invocation"]["usage"]
+        if expected is None:
+            assert "cached_input_tokens" not in usage
+        else:
+            assert usage["cached_input_tokens"] == expected
         with db.transaction() as conn:
             item, row = execution_ledger.load(
                 conn, final["invocation"]["agent_invocation_id"]

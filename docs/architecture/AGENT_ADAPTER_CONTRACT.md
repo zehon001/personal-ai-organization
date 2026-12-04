@@ -13,7 +13,7 @@ A0 冻结契约，待 Owner 确认 A1 开工。DSH Desktop 是第一个真实 Ag
 |`reconcile(invocation_ref)`|按能力声明。按原调用标识确认结果、确认未提交、或报告证据不足。|与原生 Session 是否可继续分别判断。原生回执不可查询的已派发调用保留可追踪的待核验状态。|
 |`interrupt(invocation_ref)`、`update_permissions(session_ref, policy)`|按能力声明。中断区分请求已接受、终态已确认与结果待核验。原地权限更新需要回读生效值。|排队任务可由 PAO 撤销。运行中会话按其能力请求停止或等待核验。权限不能安全刷新时阻止后续调用，等待创建新的受控代次。|
 
-调用输入包含 PAO Session 和 Invocation ID、attempt 与幂等标识、用途、Profile Version、Binding Version、Runtime Instance、可选原生映射、必需指令和授权上下文的版本/摘要、当前用户输入、按需提供的文件描述符或句柄、期限、有效权限和预算。正式 Session 在 A2 固定创建时的版本及有效权限快照。组织范围由可信 PAO 上下文解析。A1 的 Binding 版本标明兼容配置来源，DSH 原生值仍由既有 Profile/运行快照路径解析。A3 才切换到由 Binding Version 管理的 Adapter 专属配置。凭据只在 Adapter 内按 Secret 引用解析。 [Binding 版本与配置所有权](AGENT_DOMAIN_MODEL.md#binding-版本与配置所有权)
+调用输入包含 PAO Session 和 Invocation ID、attempt 与幂等标识、用途、Profile Version、Binding Version、Runtime Instance、可选原生映射、必需指令和授权上下文的版本或摘要、当前用户输入、按需提供的文件描述符或句柄、期限、有效权限和预算。Session 固定创建时的两版及有效权限快照。Adapter 由 `configuration_schema` 声明版本化配置，通过 `validate_configuration` 校验 Binding 的配置，`prepare` 接受所选原生配置和 PAO 计算的有效策略。继续执行时复核当前 Binding 权限上限、当前 Profile 策略和实际项目 ACL。凭据由 Instance 的受控连接引用解析。 [Binding 版本与配置所有权](AGENT_DOMAIN_MODEL.md#binding-版本与配置所有权)
 
 通用事件覆盖派发意图、接收回执、开始、进度、确认终态和结果待核验。支持文本增量、原生工具事件或用量的实现可报告这些信息。用量带来源、单位和是否可核验。未报告的用量以未知表示。组织存储 PAO 顺序及幂等指纹，使用原生事件 ID 或 Adapter 的稳定去重标识对账。UI 展示服务器给出的操作能力、当前状态和来源。原生诊断、厂商状态文本及权限配置由对应的 Adapter 页面呈现。[当前事件与租约](../../apps/api/agent_sessions.py#L128) · [当前 Worker 补偿](../../apps/extensions/text_runtime.py#L900)
 
@@ -63,6 +63,6 @@ Adapter 向 PAO 返回稳定 `code`、脱敏说明和可核验的派发阶段。
 2. 派发后使用原 Instance、原调用标识和原 attempt 对账。连接中断、超时、领取确认丢失和停止响应失联均保留可恢复证据。`unknown_outcome` 期间只核验原请求，禁止自动换 Agent、重复派发和借重置绕过。明确未派发的工作依当前授权恢复。已派发的请求需核验原操作确未生效，才可按 PAO 策略登记新尝试。
 3. 收到结果时校验原调用、attempt、租约、授权和输出契约。确认终态与组织事件一次性提交，迟到结果可留审计证据并避免覆盖较新的尝试。PAO Close 追加自己的分界及历史，支持原生归档时排队核验。分别展示本地关闭和远端清理的实际状态。[会话账本](../../apps/api/agent_sessions.py#L701) · [Task 对账](../../apps/api/task_agent.py#L292) · [Foundation Cleanup 验收](../../reports/foundation-cleanup/acceptance.md#保留的技术债务)
 
-## 兼容入口
+## 实例配置与历史证据
 
-A1 用既有 DSH Desktop 协议实现新契约，正式 `/runtime/dsh/*`、`/plugins/dsh-agent`、`runtime: "dsh"`、`execution_mode: "dsh_agent"` 及历史绑定仍走原兼容路径。`dsh`、`dsh-agent`、`dsh-agent-v1` 与 `dsh-desktop` 保持各自现有含义，新目录另以实例和 Binding 返回数据。当前会话、待处理调用、Workspace 和权限按旧路径核验。原生权限确认、`AGENTS.md` 固定快照及附件边界继续按既有契约验收。 [当前 API 实施契约](../implementation/CONTRACTS.md#bwc-运行契约)
+当前目录、健康和设置由 `/agent-runtime/instances/{id}` 及其 `health`、`configuration` 子资源提供。Binding 发布和回滚确认所请求的原生权限。预览与 R0 Task 使用只读边界。DSH Adapter 在授权目录内写入固定指令，既有会话按登记的 SHA-256 核验。迁移档案保留历史指令原文、原生配置和原调用证据。 [当前 API 实施契约](../implementation/CONTRACTS.md#a3-profile与运行绑定)

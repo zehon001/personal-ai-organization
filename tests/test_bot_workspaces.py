@@ -29,7 +29,7 @@ def test_workspace_build_and_reset_preserve_sources_and_selected_parent(
     settings = command(
         client,
         path,
-        {"directory": str(chosen), "session_title": "工作区标题"},
+        {"directory": str(chosen)},
         method="PATCH",
     ).json()
     assert settings["active_directory"] == str(old) and settings["pending_migration_id"]
@@ -45,7 +45,7 @@ def test_workspace_build_and_reset_preserve_sources_and_selected_parent(
     assert client.get("/api/v1/" + path).json()["active_directory"] == str(old)
 
 
-def test_queued_turn_protects_workspace_and_sandbox_policy_does_not_rotate_chat(
+def test_queued_turn_protects_workspace_and_retired_sandbox_preferences_are_rejected(
     client, desktop_dsh, monkeypatch
 ):
     bot = registry(client)["personal-assistant"]
@@ -60,7 +60,7 @@ def test_queued_turn_protects_workspace_and_sandbox_policy_does_not_rotate_chat(
                 "archive_after_run": True,
             },
         ).status_code
-        == 200
+        == 422
     )
 
     def invoke(config, key, prompt, active):

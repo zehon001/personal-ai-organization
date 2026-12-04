@@ -2,8 +2,9 @@ from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
+from psycopg.types.json import Jsonb
 
-from apps.api import db, dsh_agent, main, profile_instructions
+from apps.api import db, dsh_agent, dsh_instructions, main
 from apps.api import runtime_binding_preflight as preflight
 from apps.api import runtime_registry as registry
 from apps.api.dsh_runtime_adapter import dsh_runtime, native_error
@@ -11,13 +12,16 @@ from apps.api.runtime_contract import (
     AdapterError,
     AttachmentView,
     ExecutionTarget,
+    NativeConfiguration,
     PreparedRuntime,
     PrepareRequest,
     RuntimeInvocation,
+    RuntimePolicy,
     RuntimeScope,
     RuntimeSession,
     WorkspaceView,
 )
+from apps.api.turn_based_adapter import turn_based
 from tests.fixtures.turn_based_adapter import TurnBasedTestAdapter
 from tests.test_a1_runtime_registry import fingerprints
 from tests.test_bot_profiles import command
@@ -59,16 +63,15 @@ def turn_instance(client, monkeypatch):
         )
         conn.execute(
             """INSERT INTO agent_runtime_binding_versions(id,owner_id,bot_id,binding_id,version_number,
-                   display_name,purposes,allow_organization,project_ids,configuration_source,
-                   source_profile_version_id,change_reason,created_by)
+                   display_name,purposes,allow_organization,project_ids,native_configuration,change_reason,created_by)
                VALUES(%s,%s,%s,%s,1,'测试逐轮绑定',ARRAY['chat'],true,ARRAY[]::text[],
-                   'turn_input',%s,'隔离契约夹具',%s)""",
+                   %s,'隔离契约夹具',%s)""",
             (
                 version_id,
                 db.OWNER,
                 bot["id"],
                 binding_id,
-                bot["current_profile_version_id"],
+                Jsonb(turn_based.configuration_model().model_dump(mode="json")),
                 db.OWNER,
             ),
         )
@@ -113,10 +116,8 @@ def test_independent_turns_through_registry_binding_and_contract(
             plan.runtime_instance_id == instance_id
             and plan.binding_version_id == version_id
         )
-        assert (
-            plan.configuration_source == "turn_input"
-            and plan.native_configuration == {}
-        )
+        assert plan.adapter_id == TurnBasedTestAdapter.adapter_id
+        assert plan.native_configuration == {}
         adapter = registry.registered_adapter(
             registry.get_instance(conn, plan.runtime_instance_id)
         ).runtime
@@ -206,22 +207,16 @@ def desktop_scope():
 
 
 def prepare_desktop(scope, mode, evidence):
-    profile = {
-        "model": {"model_profile_id": "dsh-default", "dsh_permission": mode},
-        "runtime": {"response_mode": "model_runtime"},
-    }
     request = PrepareRequest(
         scope=scope,
-        configuration_source="profile",
-        fixed_profile=profile,
-        current_profile=profile,
-        publication_evidence=evidence,
+        configuration=NativeConfiguration(native_permission=mode),
+        policy=RuntimePolicy(file_access="unrestricted"),
+        high_permission_confirmed=evidence.get("confirm_danger_full_access", False),
     )
     value = dsh_runtime.prepare(request, dsh_runtime.health())
     return PreparedRuntime(
         **scope.model_dump(),
         **value.model_dump(),
-        configuration_source=request.configuration_source,
     )
 
 
@@ -272,9 +267,7 @@ def desktop_target(monkeypatch, tmp_path):
     prepared = prepare_desktop(scope, "read-only", {})
     cwd = tmp_path.resolve() / "authorized"
     cwd.mkdir(mode=0o700)
-    digest = profile_instructions.write_file(
-        cwd, b"# Fixed Profile\nFirst instruction.\n"
-    )
+    digest = dsh_instructions.write_file(cwd, b"# Fixed Profile\nFirst instruction.\n")
     workspace = WorkspaceView(
         binding_id=scope.workspace_binding_id,
         directory=str(cwd),

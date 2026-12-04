@@ -10,6 +10,8 @@ Profile 只保存角色卡、行为规范、组织上下文、记忆策略和组
 
 一次迁移历史配置、草稿、已固定指令和回执。原文、原签名及已发生的权限变更进入受保护历史，删除在线兼容 DTO、投影和 `configuration_source`／`source_profile_version_id`。DSH 的原生设置、指令投影及诊断由 Adapter 承担。 [A3 现状与交付](A3_A6_FINAL_ROADMAP.md#a3-分离-profile-与-agent-binding)
 
+迁移 108 将历史指令原文和 SHA-256 保存在不可变档案。既有 Session 沿原文件摘要核验，新代次从组织 Profile 的版本指令生成文件。润色固定同一草稿快照，使用独立的只读编辑指令将原文作为输入。 [A3 验收](../../reports/agent-agnostic/A3-acceptance.md)
+
 ### ADR-A4-01 · Capability 与通用审批边界
 
 API、Worker 和 Web 通过静态登记装配。Capability ID／Version 唯一标识 Handler、输入输出和证据契约。PAO 从实际主体、范围、当前 Project ACL、有效 Capability Binding 和已核验审批派生 Invocation 上下文，权限复核先于领域数据访问。Task Gate 使用通用审批票据。域提案、根因、修复决策、执行／回滚和发布有各自证据。

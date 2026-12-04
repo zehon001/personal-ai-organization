@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from PIL import Image, PngImagePlugin
 
-from apps.api import chat_prompt, db, dsh_agent, profile_polish
+from apps.api import chat_prompt, db, dsh_agent
 from apps.api.main import read_events
 from apps.extensions import text_runtime
 from tests.test_bot_profiles import command
@@ -234,9 +234,11 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
 
 
 def test_old_v2_context_keeps_selected_sections_in_order():
+    from apps.api.profile_schema import BotProfile
+    from scripts.migrations.profile_binding_separation import organization_profile
     from scripts.migrations.profile_cards import from_v2
 
-    profile = from_v2(
+    old = from_v2(
         {
             "identity": {"display_name": "测试成员", "slug": "context-fixture"},
             "role": {"mission": "旧职责内容", "responsibilities": ["回答"]},
@@ -250,7 +252,8 @@ def test_old_v2_context_keeps_selected_sections_in_order():
             },
         }
     )
-    assert profile.context.context_sections == ["project_context"]
+    assert old.context.context_sections == ["project_context"]
+    profile = BotProfile.model_validate(organization_profile(old))
     text = chat_prompt.agents_markdown(profile)
     assert "旧职责内容" in text and "旧表达风格" in text
     assert "## 角色卡" in text and "## 行为规范" in text
@@ -262,62 +265,62 @@ def test_old_v2_context_keeps_selected_sections_in_order():
 
 @pytest.mark.parametrize("answer", ["  先检查证据，再给出结论。  ", ""])
 def test_profile_polish_is_a_read_only_suggestion(
-    client, monkeypatch, tmp_path, answer
+    client, desktop_dsh, monkeypatch, answer
 ):
+    from apps.api.agent_adapter import desktop
+    from apps.extensions import sandbox
+
     bot = registry(client)["personal-assistant"]
-    path = f"bots/{bot['id']}/profile"
+    root = f"bots/{bot['id']}"
+    path = root + "/profile"
     draft_url = f"/api/v1/{path}/draft"
     version_url = f"/api/v1/{path}/versions"
     draft = client.get(draft_url).json()
     versions = client.get(version_url).json()
-    opened = []
-    archived = []
-    monkeypatch.setattr(
-        dsh_agent,
-        "workspace",
-        lambda _: {"workspaceId": "profile-polish", "path": str(tmp_path)},
-    )
-    monkeypatch.setattr(
-        dsh_agent,
-        "ensure_session",
-        lambda project, session_id, *_args, **_kwargs: opened.append(
-            (project, session_id)
-        ),
-    )
-    monkeypatch.setattr(
-        profile_polish.desktop, "close_session", lambda config: archived.append(config)
+    directory = client.get(f"/api/v1/{root}/agent-runtime-bindings").json()
+    binding = next(
+        item
+        for item in directory["bindings"]
+        if item["id"] == directory["preferences"]["default_binding_id"]
     )
 
-    def invoke(config, _, prompt, active):
+    def invoke(config, _, prompt, active, **kwargs):
         assert active()
         assert config["managed"] and config["permission"] == "read-only"
+        config["observe"]("dispatching")
         assert config["selection"]["model"] == "default-fixture"
-        assert config["workspace_path"] == str(tmp_path)
-        source = prompt[1]["content"]
+        assert "/sessions/preview/" in config["workspace_path"]
+        source = prompt[-1]["content"]
         for text in ("行为规范", "证据取舍", "交付节奏", "核验后回答"):
             assert text in source
         assert "梳理目标，协调工作与交付" not in source
         return answer, 3
 
-    monkeypatch.setattr(profile_polish.desktop, "invoke", invoke)
+    monkeypatch.setattr(desktop, "invoke", invoke)
     body = {
         "kind": "norms",
         "title": "证据取舍",
         "text": "核验后回答",
         "others": ["交付节奏"],
+        "binding_id": binding["id"],
+        "binding_version_id": binding["version"]["id"],
     }
     stale = command(
         client, path + "/polish", {**body, "expected_revision": draft["revision"] + 1}
     )
     assert stale.status_code == 409
-    assert not opened
-    result = command(
+    queued = command(
         client, path + "/polish", {**body, "expected_revision": draft["revision"]}
     )
-    assert result.status_code == (200 if answer else 502), result.text
+    assert queued.status_code == 202
+    trial = queued.json()
+    claim = sandbox.claim()
+    assert str(claim.invocation_id) == trial["invocation_id"]
+    sandbox.run(claim)
+    result = client.get(f"/api/v1/{path}/tests/{trial['id']}").json()
+    assert result["status"] == ("completed" if answer else "failed")
     if answer:
-        assert result.json() == {"text": answer.strip()}
-    assert opened == [(profile_polish.PROJECT, archived[0]["session_id"])]
+        assert result["result"] == answer.strip()
     assert client.get(draft_url).json() == draft
     assert client.get(version_url).json() == versions
 

@@ -48,32 +48,10 @@ export const sections = [
     fields: [],
   },
   {
-    id: "model",
-    name: "模型",
-    english: "Model",
-    description: "配置 Bot 的平台、大模型、思考强度和 DSH 原生文件权限。",
-    fields: [
-      {
-        ...f("provider_connection_id", "平台", "choice"),
-        readonly: true,
-        hint: "目前仅支持 DSH",
-      },
-      { ...f("model_profile_id", "大模型", "choice"), hint: "新建会话时应用" },
-      {
-        ...f("reasoning_effort", "思考强度", "choice"),
-        hint: "空 = 跟随 DSH 默认",
-      },
-      {
-        ...f("dsh_permission", "权限", "choice"),
-        hint: "新会话使用已发布的权限。",
-      },
-    ],
-  },
-  {
     id: "workspace",
     name: "工作区",
     english: "Workspace",
-    description: "选择 Studio 沙盒所用的资料目录，管理会话标题、复用和归档。",
+    description: "管理组织、项目与会话工作区。",
     fields: [],
   },
   {
@@ -92,8 +70,8 @@ export const sections = [
   },
   {
     id: "runtime",
-    name: "运行时",
-    english: "Runtime",
+    name: "回复策略",
+    english: "Response Policy",
     description: "设置回复策略和会话版本固定方式。",
     fields: [
       f("response_mode", "回复策略", "choice", [
@@ -101,15 +79,9 @@ export const sections = [
         ["deterministic_service", "固定业务服务"],
         ["hybrid", "固定服务与模型"],
       ]),
-      { ...f("runtime_adapter_id", "Runtime 适配器"), readonly: true },
       f("session_policy", "会话版本策略", "choice", [
         ["per_conversation", "整个会话"],
         ["per_thread", "每个 Thread"],
-      ]),
-      f("resume_policy", "恢复策略", "choice", [["snapshot", "固定快照"]]),
-      f("tool_gateway_profile_id", "工具网关", "choice", [
-        ["", "默认"],
-        ["builtin.context", "项目上下文"],
       ]),
     ],
   },
@@ -126,9 +98,9 @@ export const sections = [
       },
       f("context_sections", "可选上下文", "multi", [
         ["project_context", "项目上下文"],
-        ["knowledge", "授权知识引用（DSH）"],
-        ["skills", "授权 Skill 引用（DSH）"],
-        ["memory", "授权记忆引用（DSH）"],
+        ["knowledge", "授权知识引用"],
+        ["skills", "授权 Skill 引用"],
+        ["memory", "授权记忆引用"],
         ["conversation_summary", "对话摘要偏好（尚未接入）"],
         ["recent_messages", "最近消息"],
       ]),
@@ -141,7 +113,9 @@ export const sections = [
       f("context_token_budget", "上下文 token 预算", "number"),
       f("compression_enabled", "保存压缩偏好", "flag"),
       f("include_tool_results", "包含授权工具结果", "flag"),
-      f("include_images", "包含图片", "flag"),
+      f("include_images", "允许图片上下文", "flag"),
+      f("language", "回复语言"),
+      f("timezone", "时区", "nullable"),
     ],
   },
   {
@@ -200,8 +174,8 @@ export const sections = [
   },
   {
     id: "permissions",
-    name: "权限",
-    english: "Permissions",
+    name: "组织权限",
+    english: "Organization Permissions",
     description: "授权变更在发布时生效。禁止规则优先。",
     fields: [
       f("project_allowlist", "项目授权", "multi"),
@@ -214,14 +188,16 @@ export const sections = [
       f("tool_grants", "工具 Grant", "multi", [
         ["project.context", "项目上下文"],
       ]),
-      choice("file_access_policy", "文件访问策略 · 保存偏好", [
-        "none",
-        "workspace_readonly",
+      f("file_access_policy", "文件权限上限", "choice", [
+        ["none", "只读执行"],
+        ["workspace_readonly", "工作区只读"],
+        ["workspace_write", "工作区可写"],
+        ["unrestricted", "允许绑定申请完全访问"],
       ]),
       f("network_policy_ref", "网络策略引用", "nullable"),
       f("risk_policy_ref", "风险策略引用", "nullable"),
       {
-        ...f("approval_rules", "审批规则 · 保存偏好", "rows"),
+        ...f("approval_rules", "审批规则", "rows"),
         initial: { action: "", require_confirmation: true },
         fields: [
           f("action", "动作"),
@@ -276,7 +252,7 @@ export const sections = [
     id: "appearance",
     name: "外观",
     english: "Appearance",
-    description: "设置主题色、聊天显示标签和模型徽标。",
+    description: "设置主题色和聊天显示标签。",
     fields: [
       f("accent_color", "主题色", "choice", [
         ["blue", "蓝色"],
@@ -287,22 +263,18 @@ export const sections = [
         ["slate", "石板灰"],
       ]),
       f("display_label", "聊天显示标签"),
-      f("show_model_badge", "显示模型徽标", "flag"),
     ],
   },
   {
     id: "advanced",
     name: "高级",
     english: "Advanced",
-    description: "调整提示词附录和调试偏好。平台权限规则照常生效。",
+    description: "补充生效角色卡和行为规范。",
     fields: [
       {
         ...f("custom_prompt_appendix", "提示词附录", "multiline"),
         hint: "在角色卡与行为规范之后补充指令。重复的完整正文只加载一次。",
       },
-      f("debug_context_preview", "显示沙盒输入预览", "flag"),
-      f("experimental_flags", "实验标记 · 保存偏好", "lines"),
-      f("notes", "备注", "multiline"),
     ],
   },
   {

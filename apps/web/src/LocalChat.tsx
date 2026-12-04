@@ -145,7 +145,7 @@ export default function LocalChat({
   const tags = profileRoleTags(part);
   const identity = profileIdentity(part);
   const botName = String(
-    asValues(part?.appearance).display_label ||
+    asValues(part?.role_card).display_label ||
       identity.display_name ||
       bot?.display_name ||
       "",
@@ -157,7 +157,7 @@ export default function LocalChat({
       part ? identity.avatar_asset_id : bot.avatar_asset_id,
     ),
     color: String(
-      asValues(part?.appearance).accent_color || botDisplay(bot).color,
+      asValues(part?.role_card).accent_color || botDisplay(bot).color,
     ),
   };
   const term = search.trim().toLocaleLowerCase();

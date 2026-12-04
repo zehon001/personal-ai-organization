@@ -26,6 +26,8 @@ A2.0 基线已审查。A2.1～A2.6 完成统一执行服务、会话治理、正
 
 ### A3 Profile 与 Adapter 原生配置分离
 
+已完成迁移 108、真实 DSH 和受控逐轮验收。 [A3 阶段报告](../../reports/agent-agnostic/A3-acceptance.md)
+
 - Profile 管理角色卡、行为规范、组织上下文、记忆策略和组织权限。原生 Provider、模型、思考强度、权限、工具、Session 参数和 Adapter 配置归 A1 Binding Version。两者各自发布和回滚，Session 固定所用两版。显式换绑沿用仍获授权的固定 Profile，单独重置应用当前发布版。 [配置所有权](DECISIONS.md#adr-a3-01--profile-和-binding-的配置所有权)
 - 将 Studio、沙盒和润色切到固定 Profile／Binding 与统一 Adapter 端口，保留指令、原回执和历史权限证据，删除旧 Profile 投影、旧配置来源及目录 API。用隔离迁移、受控逐轮和真实 DSH 验收独立编辑、发布、回滚和旧代次复用。 [A3 最终规格](A3_A6_FINAL_ROADMAP.md#a3-分离-profile-与-agent-binding)
 

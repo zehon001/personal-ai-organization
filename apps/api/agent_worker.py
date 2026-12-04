@@ -19,7 +19,8 @@ def candidate(kind):
                JOIN agent_sessions s ON s.id=i.agent_session_id
                LEFT JOIN task_runs r ON r.id=s.task_run_id LEFT JOIN tasks t ON t.id=r.task_id
                WHERE s.owner_id=%s AND s.kind=%s AND i.status='queued' AND s.lease_id IS NULL
-                 AND (i.chat_invocation_id IS NOT NULL OR (t.status='running' AND t.attempt=r.attempt))
+                 AND (i.chat_invocation_id IS NOT NULL OR s.preview_id IS NOT NULL
+                      OR (t.status='running' AND t.attempt=r.attempt))
                  AND NOT EXISTS (SELECT 1 FROM agent_invocations older WHERE older.agent_session_id=s.id
                      AND (older.status IN ('running','unknown_outcome')
                           OR (older.status='queued' AND (older.created_at,older.id)<(i.created_at,i.id))))

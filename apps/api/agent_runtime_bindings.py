@@ -5,11 +5,13 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
+from psycopg.types.json import Jsonb
 from pydantic import Field, model_validator
 
 from . import db, runtime_registry
 from . import models as m
 from .dependencies import Conn, RequiredKey
+from .runtime_contract import AdapterError, NativeConfiguration
 
 Purpose = Literal["chat", "task"]
 Revision = Annotated[int, Field(strict=True, ge=0, le=2147483646)]
@@ -38,12 +40,24 @@ class VersionSettings(m.Input):
         return self
 
 
-class CreateBinding(VersionSettings):
+class ConfigureVersion(VersionSettings):
+    native_configuration: NativeConfiguration
+    confirm_high_permission: bool = False
+
+
+class CreateBinding(ConfigureVersion):
     runtime_instance_id: UUID
+    expected_revision: Literal[0] = 0
 
 
-class PublishVersion(VersionSettings):
+class PublishVersion(ConfigureVersion):
     expected_revision: Revision
+
+
+class RollbackVersion(m.Input):
+    expected_revision: Revision
+    change_reason: m.Short
+    confirm_high_permission: bool = False
 
 
 class SetPreferences(m.Input):
@@ -65,8 +79,9 @@ class BindingVersion(VersionSettings):
     id: UUID
     binding_id: UUID
     version_number: int
-    configuration_source: str
-    source_profile_version_id: UUID
+    native_configuration: NativeConfiguration | None
+    confirmed_high_permission: bool
+    restored_from_id: UUID | None
     created_by: UUID
     created_at: datetime
 
@@ -90,17 +105,23 @@ class AllowedProject(m.Input):
     title: str
 
 
+class ConfigurationSuggestion(m.Input):
+    draft_revision: int
+    native_configuration: NativeConfiguration
+
+
 class BindingDirectory(m.Input):
     bindings: list[BindingView]
     preferences: BindingPreferences
     projects: list[AllowedProject]
     editable: bool
+    configuration_suggestion: ConfigurationSuggestion | None
 
 
 BOT = """SELECT b.id, b.lifecycle, b.current_profile_version_id, v.profile,
                 COALESCE(w.owner_id, v.created_by) AS owner_id, w.id AS workspace_binding_id,
                 w.generation AS workspace_generation
-         FROM bots b LEFT JOIN effective_profile_versions v ON v.id=b.current_profile_version_id
+         FROM bots b LEFT JOIN bot_profile_versions v ON v.id=b.current_profile_version_id
          LEFT JOIN bot_workspace_bindings w ON w.bot_id=b.id"""
 BINDING = """SELECT b.id, b.bot_id, b.runtime_instance_id, b.enabled, to_jsonb(v) AS version
              FROM agent_runtime_bindings b JOIN agent_runtime_binding_versions v
@@ -119,16 +140,16 @@ def owned_bot(conn, bot_id):
 
 
 def editable(bot):
-    return bool(bot["profile"]) and bot["lifecycle"] not in ("retired", "archived")
+    return bot["lifecycle"] not in ("retired", "archived")
 
 
 def require_editable(bot):
     if not editable(bot):
-        raise HTTPException(409, "此成员需要已发布的 Profile 和可编辑状态")
+        raise HTTPException(409, "该成员的运行绑定只读")
 
 
 def owner_projects(conn, bot):
-    policy = (bot["profile"] or {}).get("permissions") or {}
+    policy = (bot["profile"] or {}).get("organization_permissions") or {}
     if "project.read" in policy.get("action_denylist", []):
         return []
     allowed = policy.get("project_allowlist", [])
@@ -143,7 +164,11 @@ def owner_projects(conn, bot):
 
 def authorize_scopes(conn, bot, settings):
     allowed = {project["id"] for project in owner_projects(conn, bot)}
-    denied = (bot["profile"].get("permissions") or {}).get("action_denylist", [])
+    denied = (
+        (bot["profile"] or {})
+        .get("organization_permissions", {})
+        .get("action_denylist", [])
+    )
     if not allowed.issuperset(settings.project_ids) or (
         ("chat" in settings.purposes and "chat.respond" in denied)
         or ("task" in settings.purposes and "task.execute" in denied)
@@ -192,14 +217,16 @@ def insert_version(
     number,
     settings,
     *,
-    configuration_source,
+    configuration,
+    confirmed,
+    restored_from_id=None,
 ):
     conn.execute(
         """INSERT INTO agent_runtime_binding_versions
              (id,owner_id,bot_id,binding_id,version_number,display_name,purposes,
-              allow_organization,project_ids,configuration_source,source_profile_version_id,
-              change_reason,created_by)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+              allow_organization,project_ids,native_configuration,confirmed_high_permission,
+              restored_from_id,change_reason,created_by)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (
             version_id,
             db.OWNER,
@@ -210,17 +237,50 @@ def insert_version(
             settings.purposes,
             settings.allow_organization,
             settings.project_ids,
-            configuration_source,
-            bot["current_profile_version_id"],
+            Jsonb(configuration.model_dump(mode="json")),
+            confirmed,
+            restored_from_id,
             settings.change_reason,
             db.OWNER,
         ),
     )
+    conn.execute(
+        """UPDATE binding_configuration_suggestions SET applied_version_id=%s
+           WHERE bot_id=%s AND applied_version_id IS NULL AND native_configuration=%s""",
+        (version_id, bot["id"], Jsonb(configuration.model_dump(mode="json"))),
+    )
+
+
+def validate_native(conn, bot, instance_id, value, confirmation):
+    from apps.extensions.assets import inspect_content
+
+    instance = runtime_registry.get_instance(conn, instance_id)
+    adapter = runtime_registry.registered_adapter(instance).runtime
+    if adapter is None or value is None:
+        raise HTTPException(422, "请选择有配置契约的实例并提供原生配置")
+    try:
+        configuration = adapter.validate_configuration(value)
+    except AdapterError as error:
+        raise HTTPException(422, error.error.message) from error
+    inspect_content(configuration.model_dump(mode="json"))
+    high = adapter.requires_high_permission_confirmation(configuration)
+    if high:
+        policy = (bot["profile"] or {}).get("organization_permissions", {})
+        if policy.get("file_access_policy") != "unrestricted":
+            raise HTTPException(403, "当前组织权限未授权原生完全访问")
+        if not confirmation:
+            raise HTTPException(409, "启用原生完全访问需要 Owner 明确确认")
+    return configuration, high
 
 
 def create(conn, bot, instance_id, settings):
-    instance = runtime_registry.get_instance(conn, instance_id)
-    entry = runtime_registry.registered_adapter(instance)
+    configuration, confirmed = validate_native(
+        conn,
+        bot,
+        instance_id,
+        settings.native_configuration,
+        settings.confirm_high_permission,
+    )
     binding_id, version_id = uuid4(), uuid4()
     conn.execute(
         """INSERT INTO agent_runtime_bindings (id, owner_id, bot_id, runtime_instance_id, active_version_id)
@@ -234,7 +294,8 @@ def create(conn, bot, instance_id, settings):
         version_id,
         1,
         settings,
-        configuration_source=entry.configuration_source,
+        configuration=configuration,
+        confirmed=confirmed,
     )
     return require_binding(conn, bot["id"], binding_id)
 
@@ -249,6 +310,8 @@ def note_version(conn, action, binding):
             "binding_id": binding.id,
             "binding_version_id": binding.version.id,
             "runtime_instance_id": binding.runtime_instance_id,
+            "restored_from_id": binding.version.restored_from_id,
+            "confirmed_high_permission": binding.version.confirmed_high_permission,
         },
     )
     return binding
@@ -268,6 +331,11 @@ def list_bindings(bot_id: UUID, conn: Conn):
         preferences=preferences(conn, bot_id),
         projects=owner_projects(conn, bot),
         editable=editable(bot),
+        configuration_suggestion=conn.execute(
+            """SELECT draft_revision,native_configuration FROM binding_configuration_suggestions
+               WHERE bot_id=%s AND applied_version_id IS NULL""",
+            (bot_id,),
+        ).fetchone(),
     )
 
 
@@ -314,37 +382,80 @@ def list_versions(bot_id: UUID, binding_id: UUID, conn: Conn):
 def publish_version(
     bot_id: UUID, binding_id: UUID, body: PublishVersion, conn: Conn, key: RequiredKey
 ):
+    return db.once(
+        conn,
+        key,
+        f"agent_runtime_binding_version/{bot_id}/{binding_id}",
+        body,
+        lambda: append_version(conn, bot_id, binding_id, body),
+    )
+
+
+def append_version(conn, bot_id, binding_id, command, restored=None):
     bot = owned_bot(conn, bot_id)
     require_editable(bot)
     binding = require_binding(conn, bot_id, binding_id)
-    authorize_scopes(conn, bot, body)
-    entry = runtime_registry.registered_adapter(
-        runtime_registry.get_instance(conn, binding.runtime_instance_id)
+    if command.expected_revision != binding.version.version_number:
+        raise HTTPException(409, "运行绑定版本已更新，请重新读取")
+    settings = command
+    if restored is not None:
+        settings = require_version(conn, bot_id, binding_id, restored).model_copy(
+            update={"change_reason": command.change_reason}
+        )
+    authorize_scopes(conn, bot, settings)
+    configuration, confirmed = validate_native(
+        conn,
+        bot,
+        binding.runtime_instance_id,
+        settings.native_configuration,
+        command.confirm_high_permission,
+    )
+    number = conn.execute(
+        "SELECT max(version_number)+1 AS next FROM agent_runtime_binding_versions WHERE binding_id=%s",
+        (binding_id,),
+    ).fetchone()["next"]
+    version_id = uuid4()
+    insert_version(
+        conn,
+        bot,
+        binding_id,
+        version_id,
+        number,
+        settings,
+        configuration=configuration,
+        confirmed=confirmed,
+        restored_from_id=restored,
+    )
+    conn.execute(
+        "UPDATE agent_runtime_bindings SET active_version_id=%s WHERE id=%s",
+        (version_id, binding_id),
+    )
+    return note_version(
+        conn,
+        "version_restored" if restored else "version_added",
+        require_binding(conn, bot_id, binding_id),
     )
 
-    def save():
-        if body.expected_revision != binding.version.version_number:
-            raise HTTPException(409, "运行绑定版本已更新，请重新读取")
-        version_id = uuid4()
-        insert_version(
-            conn,
-            bot,
-            binding_id,
-            version_id,
-            body.expected_revision + 1,
-            body,
-            configuration_source=entry.configuration_source,
-        )
-        conn.execute(
-            "UPDATE agent_runtime_bindings SET active_version_id=%s WHERE id=%s",
-            (version_id, binding_id),
-        )
-        return note_version(
-            conn, "version_added", require_binding(conn, bot_id, binding_id)
-        )
 
+@router.post(
+    "/agent-runtime-bindings/{binding_id}/versions/{version_id}/rollback",
+    status_code=201,
+    response_model=BindingView,
+)
+def rollback_version(
+    bot_id: UUID,
+    binding_id: UUID,
+    version_id: UUID,
+    body: RollbackVersion,
+    conn: Conn,
+    key: RequiredKey,
+):
     return db.once(
-        conn, key, f"agent_runtime_binding_version/{bot_id}/{binding_id}", body, save
+        conn,
+        key,
+        f"agent_runtime_binding_rollback/{bot_id}/{binding_id}/{version_id}",
+        body,
+        lambda: append_version(conn, bot_id, binding_id, body, restored=version_id),
     )
 
 

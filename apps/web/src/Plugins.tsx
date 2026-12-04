@@ -1,20 +1,19 @@
 import { useRef, useState, type FormEvent } from "react";
 import {
   Boxes,
-  Cable,
   ExternalLink,
   Github,
   Plus,
   RefreshCw,
-  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
-import { api, dshReady, useData, type DshSettings } from "./core-client";
+import { api, useData } from "./core-client";
 import { Action, Heading, State, Tag } from "./ui";
 import "./plugins.css";
 
 const reference = "https://github.com/kadaliao/dsh-bots";
+const pluginPath = "agent-runtime/adapters/dsh-desktop/plugins";
 const tabs = ["已安装", "插件市场", "发现"] as const;
 type Tab = (typeof tabs)[number];
 type Bundle = {
@@ -41,9 +40,8 @@ type Change = { application: "applied" | "restart-required" };
 type BundleAction = "enable" | "disable" | "remove";
 
 export default function Plugins() {
-  const settings = useData<DshSettings>("plugins/dsh-agent");
-  const sources = useData<Source[]>("plugins/sources");
-  const bundles = useData<Bundle[]>("plugins/bundles");
+  const sources = useData<Source[]>(pluginPath + "/sources");
+  const bundles = useData<Bundle[]>(pluginPath + "/bundles");
   const [tab, setTab] = useState<Tab>("已安装");
   const [address, setAddress] = useState("");
   const [busy, setBusy] = useState(false);
@@ -52,7 +50,6 @@ export default function Plugins() {
   const dialog = useRef<HTMLDialogElement>(null);
   const registered = new Set(bundles.data?.map((bundle) => bundle.name));
   function refresh() {
-    settings.refresh();
     sources.refresh();
     bundles.refresh();
   }
@@ -76,7 +73,7 @@ export default function Plugins() {
   function submitSource(event: FormEvent) {
     event.preventDefault();
     void run(async () => {
-      await api<Source>("plugins/sources", { url: address.trim() });
+      await api<Source>(pluginPath + "/sources", { url: address.trim() });
       setTab("发现");
       sources.refresh();
       dialog.current?.close();
@@ -95,7 +92,7 @@ export default function Plugins() {
     )
       return;
     void run(async () => {
-      const result = await api<Change>("plugins/bundles/manage", {
+      const result = await api<Change>(pluginPath + "/bundles/manage", {
         name: bundle.name,
         action,
         confirm: confirmation,
@@ -112,7 +109,7 @@ export default function Plugins() {
   }
   function install(source: Source, entry: Entry) {
     void run(async () => {
-      const result = await api<Change>("plugins/bundles/install", {
+      const result = await api<Change>(pluginPath + "/bundles/install", {
         source_id: source.id,
         name: entry.name,
         version: entry.version,
@@ -128,7 +125,7 @@ export default function Plugins() {
     <div className="plugins-page">
       <Heading
         title="插件"
-        sub="配置 DSHAgent，管理本机 DSH 插件和 GitHub 来源。"
+        sub="管理 DSH 桌面插件与 GitHub 来源。"
       >
         <div className="actions">
           <Action to="plugins/runtime-registry">运行目录</Action>
@@ -171,35 +168,6 @@ export default function Plugins() {
         <p className="plugins-feedback" role="alert">
           {error}
         </p>
-      )}
-      {tab === "已安装" && (
-        <section className="plugins-group" aria-label="内置插件">
-          <h2>内置插件</h2>
-          {!settings.data ? (
-            <State
-              kind={settings.error ? "error" : "loading"}
-              body={settings.error?.message}
-              retry={settings.refresh}
-            />
-          ) : (
-            <DshCard
-              settings={settings.data}
-              busy={busy}
-              save={(body) =>
-                void run(async () => {
-                  await api<DshSettings>(
-                    "plugins/dsh-agent",
-                    body,
-                    undefined,
-                    "PUT",
-                  );
-                  settings.refresh();
-                  return "已保存 DSHAgent 配置";
-                })
-              }
-            />
-          )}
-        </section>
       )}
       {data.error && (
         <State kind="error" body={data.error.message} retry={data.refresh} />
@@ -337,7 +305,7 @@ export default function Plugins() {
                     onClick={() =>
                       void run(async () => {
                         await api(
-                          "plugins/sources/" + source.id + "/refresh",
+                          pluginPath + "/sources/" + source.id + "/refresh",
                           {},
                         );
                         sources.refresh();
@@ -355,7 +323,7 @@ export default function Plugins() {
                     onClick={() =>
                       void run(async () => {
                         await api(
-                          "plugins/sources/" + source.id,
+                          pluginPath + "/sources/" + source.id,
                           {},
                           undefined,
                           "DELETE",
@@ -389,7 +357,6 @@ export default function Plugins() {
                     type="button"
                     disabled={
                       busy ||
-                      !settings.data?.connected ||
                       registered.has(entry.name)
                     }
                     onClick={() => install(source, entry)}
@@ -446,78 +413,5 @@ export default function Plugins() {
         </form>
       </dialog>
     </div>
-  );
-}
-
-function DshCard({
-  settings,
-  busy,
-  save,
-}: {
-  settings: DshSettings;
-  busy: boolean;
-  save: (value: Pick<DshSettings, "selection" | "enabled">) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [enabled, setEnabled] = useState(settings.enabled);
-  return (
-    <article className="plugins-card">
-      <div className="plugins-row">
-        <span className="plugin-mark dsh">
-          <Cable size={24} />
-        </span>
-        <div className="grow">
-          <div className="plugin-title">
-            <h3>DSHAgent</h3>
-            <Tag tone={dshReady(settings) ? "jade" : "amber"}>
-              {!settings.enabled
-                ? "已停用"
-                : dshReady(settings)
-                  ? "已连接"
-                  : settings.connected
-                    ? "待配置模型"
-                    : "未连接"}
-            </Tag>
-          </div>
-          <p>在 DSH 项目工作区创建会话。模型和权限可在 Bot Studio 设置。</p>
-          {settings.effective_selection && (
-            <small>当前默认模型 {settings.effective_selection.model}</small>
-          )}
-          {settings.message && <small>{settings.message}</small>}
-        </div>
-        <button
-          className="button"
-          type="button"
-          aria-expanded={editing}
-          onClick={() => setEditing(!editing)}
-        >
-          {editing ? "收起配置" : "配置"}
-        </button>
-      </div>
-      {editing && (
-        <form
-          className="plugins-config stack-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            save({ enabled, selection: null });
-          }}
-        >
-          <label className="plugin-check">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(event) => setEnabled(event.target.checked)}
-            />{" "}
-            启用 DSHAgent
-          </label>
-          <p className="plugins-scope">
-            <ShieldCheck size={17} /> 工作区权限由 Bot Studio 管理
-          </p>
-          <button className="button primary" type="submit" disabled={busy}>
-            保存配置
-          </button>
-        </form>
-      )}
-    </article>
   );
 }

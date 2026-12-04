@@ -207,7 +207,8 @@ class AgentExecutionService:
         """Commit the authorized product request for planning by either Worker."""
         request = scoped_request(row, request)
         sessions.authorize_execution(conn, row, request)
-        key = f"{chat['id'] if chat else row['task_run_id']}:{attempt}"
+        execution_id = chat["id"] if chat else row["task_run_id"] or row["preview_id"]
+        key = f"{execution_id}:{attempt}"
         return ledger.enqueue(
             conn, row, request, None, key=key, attempt=attempt, chat=chat
         )
@@ -369,7 +370,7 @@ class AgentExecutionService:
                 row = sessions.fix_selection(conn, row, selection)
             row = sessions.prepare_workspace(conn, row, selection)
             version = conn.execute(
-                "SELECT * FROM effective_profile_versions WHERE id=%s",
+                "SELECT * FROM bot_profile_versions WHERE id=%s",
                 (row["profile_version_id"],),
             ).fetchone()
             if item["runtime_input"] is None:

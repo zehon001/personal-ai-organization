@@ -592,7 +592,8 @@ paths:
                 anyOf:
                 - $ref: '#/components/schemas/StageReceipt'
                 - type: 'null'
-                title: Response Operation Receipt Api V1 Bots  Bot Id  Workspace File Operations  Operation Id  Get
+                title: Response Operation Receipt Api V1 Bots  Bot Id  Workspace File
+                  Operations  Operation Id  Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -1135,7 +1136,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/apps__api__workspace_models__Artifact'
-                title: Response List Artifacts Api V1 Bots  Bot Id  Workspace Artifacts Get
+                title: Response List Artifacts Api V1 Bots  Bot Id  Workspace Artifacts
+                  Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -1189,7 +1191,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/HistoricalArtifact'
-                title: Response Historical Artifacts Api V1 Bots  Bot Id  Workspace Artifacts History Get
+                title: Response Historical Artifacts Api V1 Bots  Bot Id  Workspace
+                  Artifacts History Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -1692,6 +1695,339 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-runtime/instances/{instance_id}/configuration:
+    get:
+      tags:
+      - 运行目录
+      summary: Configuration
+      operationId: configuration_api_v1_agent_runtime_instances__instance_id__configuration_get
+      parameters:
+      - name: instance_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Instance Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InstanceConfiguration'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-runtime/adapters/dsh-desktop/plugins/sources:
+    get:
+      tags:
+      - DSH 桌面插件
+      summary: Plugin Sources
+      operationId: plugin_sources_api_v1_agent_runtime_adapters_dsh_desktop_plugins_sources_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/Source'
+                type: array
+                title: Response Plugin Sources Api V1 Agent Runtime Adapters Dsh Desktop
+                  Plugins Sources Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+    post:
+      tags:
+      - DSH 桌面插件
+      summary: Add Plugin Source
+      operationId: add_plugin_source_api_v1_agent_runtime_adapters_dsh_desktop_plugins_sources_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SourceInput'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Source'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-runtime/adapters/dsh-desktop/plugins/sources/{source_id}/refresh:
+    post:
+      tags:
+      - DSH 桌面插件
+      summary: Refresh Plugin Source
+      operationId: refresh_plugin_source_api_v1_agent_runtime_adapters_dsh_desktop_plugins_sources__source_id__refresh_post
+      parameters:
+      - name: source_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Source Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Source'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-runtime/adapters/dsh-desktop/plugins/sources/{source_id}:
+    delete:
+      tags:
+      - DSH 桌面插件
+      summary: Delete Plugin Source
+      operationId: delete_plugin_source_api_v1_agent_runtime_adapters_dsh_desktop_plugins_sources__source_id__delete
+      parameters:
+      - name: source_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Source Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Removal'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-runtime/adapters/dsh-desktop/plugins/bundles:
+    get:
+      tags:
+      - DSH 桌面插件
+      summary: Plugin Bundles
+      operationId: plugin_bundles_api_v1_agent_runtime_adapters_dsh_desktop_plugins_bundles_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/Bundle'
+                type: array
+                title: Response Plugin Bundles Api V1 Agent Runtime Adapters Dsh Desktop
+                  Plugins Bundles Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/agent-runtime/adapters/dsh-desktop/plugins/bundles/install:
+    post:
+      tags:
+      - DSH 桌面插件
+      summary: Install Plugin
+      operationId: install_plugin_api_v1_agent_runtime_adapters_dsh_desktop_plugins_bundles_install_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Install'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Change'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-runtime/adapters/dsh-desktop/plugins/bundles/manage:
+    post:
+      tags:
+      - DSH 桌面插件
+      summary: Manage Plugin
+      operationId: manage_plugin_api_v1_agent_runtime_adapters_dsh_desktop_plugins_bundles_manage_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BundleAction'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Change'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/bots/{bot_id}/agent-runtime-bindings:
     get:
       tags:
@@ -1825,8 +2161,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/BindingVersion'
-                title: Response List Versions Api V1 Bots  Bot Id  Agent Runtime Bindings  Binding Id  Versions
-                  Get
+                title: Response List Versions Api V1 Bots  Bot Id  Agent Runtime Bindings  Binding
+                  Id  Versions Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -1885,6 +2221,79 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/PublishVersion'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BindingView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/agent-runtime-bindings/{binding_id}/versions/{version_id}/rollback:
+    post:
+      tags:
+      - 运行绑定
+      summary: Rollback Version
+      operationId: rollback_version_api_v1_bots__bot_id__agent_runtime_bindings__binding_id__versions__version_id__rollback_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: binding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Binding Id
+      - name: version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Version Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RollbackVersion'
       responses:
         '201':
           description: Successful Response
@@ -2004,629 +2413,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DomainError'
-  /api/v1/providers:
-    get:
-      summary: Providers
-      operationId: providers_api_v1_providers_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/ProviderView'
-                title: Response Providers Api V1 Providers Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-    post:
-      summary: Add Provider
-      operationId: add_provider_api_v1_providers_post
-      parameters:
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 160
-          title: Idempotency-Key
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProviderCreate'
-      responses:
-        '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProviderView'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/providers/{provider_id}/test:
-    post:
-      summary: Test Provider
-      operationId: test_provider_api_v1_providers__provider_id__test_post
-      parameters:
-      - name: provider_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Provider Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProviderView'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/models:
-    get:
-      summary: Models
-      operationId: models_api_v1_models_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/ModelView'
-                type: array
-                title: Response Models Api V1 Models Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-  /api/v1/runtime/adapters:
-    get:
-      summary: Organization Runtime Adapters
-      operationId: organization_runtime_adapters_api_v1_runtime_adapters_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/RuntimeView'
-                type: array
-                title: Response Organization Runtime Adapters Api V1 Runtime Adapters Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-  /api/v1/runtime-adapters:
-    get:
-      summary: Runtimes
-      operationId: runtimes_api_v1_runtime_adapters_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/RuntimeView'
-                type: array
-                title: Response Runtimes Api V1 Runtime Adapters Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-  /api/v1/runtime-adapters/{adapter_id}/health-check:
-    post:
-      summary: Runtime Health
-      operationId: runtime_health_api_v1_runtime_adapters__adapter_id__health_check_post
-      parameters:
-      - name: adapter_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Adapter Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/RuntimeView'
-                title: Response Runtime Health Api V1 Runtime Adapters  Adapter Id  Health Check Post
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/plugins/dsh-agent:
-    get:
-      tags:
-      - 插件
-      summary: Dsh Settings
-      operationId: dsh_settings_api_v1_plugins_dsh_agent_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Status'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-    put:
-      tags:
-      - 插件
-      summary: Save Dsh Settings
-      operationId: save_dsh_settings_api_v1_plugins_dsh_agent_put
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Settings'
-        required: true
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Status'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/plugins/sources:
-    get:
-      tags:
-      - 插件
-      summary: Plugin Sources
-      operationId: plugin_sources_api_v1_plugins_sources_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/Source'
-                type: array
-                title: Response Plugin Sources Api V1 Plugins Sources Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-    post:
-      tags:
-      - 插件
-      summary: Add Plugin Source
-      operationId: add_plugin_source_api_v1_plugins_sources_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SourceInput'
-        required: true
-      responses:
-        '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Source'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/plugins/sources/{source_id}/refresh:
-    post:
-      tags:
-      - 插件
-      summary: Refresh Plugin Source
-      operationId: refresh_plugin_source_api_v1_plugins_sources__source_id__refresh_post
-      parameters:
-      - name: source_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Source Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Source'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/plugins/sources/{source_id}:
-    delete:
-      tags:
-      - 插件
-      summary: Delete Plugin Source
-      operationId: delete_plugin_source_api_v1_plugins_sources__source_id__delete
-      parameters:
-      - name: source_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Source Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Removal'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/plugins/bundles:
-    get:
-      tags:
-      - 插件
-      summary: Plugin Bundles
-      operationId: plugin_bundles_api_v1_plugins_bundles_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/Bundle'
-                type: array
-                title: Response Plugin Bundles Api V1 Plugins Bundles Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-  /api/v1/plugins/bundles/install:
-    post:
-      tags:
-      - 插件
-      summary: Install Plugin
-      operationId: install_plugin_api_v1_plugins_bundles_install_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Install'
-        required: true
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Change'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/plugins/bundles/manage:
-    post:
-      tags:
-      - 插件
-      summary: Manage Plugin
-      operationId: manage_plugin_api_v1_plugins_bundles_manage_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BundleAction'
-        required: true
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Change'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/projects:
     get:
       summary: Projects
@@ -2695,7 +2481,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/apps__api__workspace_models__Artifact'
-                title: Response Project Workspace Artifacts Api V1 Projects  Project Id  Workspace Artifacts Get
+                title: Response Project Workspace Artifacts Api V1 Projects  Project
+                  Id  Workspace Artifacts Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -3025,7 +2812,8 @@ paths:
                 items:
                   $ref: '#/components/schemas/ActivityView'
                 type: array
-                title: Response Agent Activity Api V1 Organization Agent Activity Get
+                title: Response Agent Activity Api V1 Organization Agent Activity
+                  Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -3065,7 +2853,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/LinkedTask'
-                title: Response Linked Tasks Api V1 Conversations  Chat Id  Linked Tasks Get
+                title: Response Linked Tasks Api V1 Conversations  Chat Id  Linked
+                  Tasks Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -3090,64 +2879,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/runtime/dsh/capabilities:
-    get:
-      summary: Dsh Capabilities
-      operationId: dsh_capabilities_api_v1_runtime_dsh_capabilities_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Capabilities'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-  /api/v1/runtime/dsh/health:
-    get:
-      summary: Dsh Health
-      operationId: dsh_health_api_v1_runtime_dsh_health_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Status'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
   /api/v1/bots/{bot_id}/sessions:
     get:
       summary: Bot Sessions
@@ -3282,7 +3013,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/EventView'
-                title: Response Agent Session Events Api V1 Agent Sessions  Session Id  Events Get
+                title: Response Agent Session Events Api V1 Agent Sessions  Session
+                  Id  Events Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -3352,8 +3084,8 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/agent-invocations/{invocation_id}/reconcile:
     post:
-      summary: Reconcile Chat Invocation
-      operationId: reconcile_chat_invocation_api_v1_agent_invocations__invocation_id__reconcile_post
+      summary: Reconcile Agent Invocation
+      operationId: reconcile_agent_invocation_api_v1_agent_invocations__invocation_id__reconcile_post
       parameters:
       - name: invocation_id
         in: path
@@ -4168,7 +3900,8 @@ paths:
                       type: object
                       additionalProperties: true
                   - type: 'null'
-                title: Response Migration Manifest Api V1 Bots  Bot Id  Workspace Migrations  Ident  Manifest Get
+                title: Response Migration Manifest Api V1 Bots  Bot Id  Workspace
+                  Migrations  Ident  Manifest Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -4433,7 +4166,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/apps__api__bot_studio__VersionView'
-                title: Response Published Versions Api V1 Bots  Bot Id  Profile Versions Get
+                title: Response Published Versions Api V1 Bots  Bot Id  Profile Versions
+                  Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -4640,7 +4374,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SandboxResult'
+                $ref: '#/components/schemas/PreviewResult'
         '403':
           description: 本机或项目访问限制
           content:
@@ -4685,8 +4419,58 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: '#/components/schemas/SandboxResult'
+                  $ref: '#/components/schemas/PreviewResult'
                 title: Response Profile Tests Api V1 Bots  Bot Id  Profile Tests Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/profile/tests/{preview_id}:
+    get:
+      summary: Profile Test
+      operationId: profile_test_api_v1_bots__bot_id__profile_tests__preview_id__get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: preview_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Preview Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewResult'
         '403':
           description: 本机或项目访问限制
           content:
@@ -4723,6 +4507,14 @@ paths:
           type: string
           format: uuid
           title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
       requestBody:
         required: true
         content:
@@ -4730,12 +4522,12 @@ paths:
             schema:
               $ref: '#/components/schemas/PolishRequest'
       responses:
-        '200':
+        '202':
           description: Successful Response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PolishResult'
+                $ref: '#/components/schemas/PreviewResult'
         '403':
           description: 本机或项目访问限制
           content:
@@ -5102,7 +4894,8 @@ paths:
                 anyOf:
                 - $ref: '#/components/schemas/SessionView'
                 - type: 'null'
-                title: Response Conversation Agent Session Api V1 Conversations  Chat Id  Agent Session Get
+                title: Response Conversation Agent Session Api V1 Conversations  Chat
+                  Id  Agent Session Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -5470,8 +5263,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/AttachmentInput'
-                title: Response Check Attachment References Api V1 Conversations  Chat Id  Attachment References
-                  Check Post
+                title: Response Check Attachment References Api V1 Conversations  Chat
+                  Id  Attachment References Check Post
         '403':
           description: 本机或项目访问限制
           content:
@@ -5769,7 +5562,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ContextBoundary'
-                title: Response Context Boundaries Api V1 Conversations  Chat Id  Context Boundaries Get
+                title: Response Context Boundaries Api V1 Conversations  Chat Id  Context
+                  Boundaries Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -7224,7 +7018,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Attachment'
-                title: Response Attachments Api V1 Messages  Message Id  Attachments Get
+                title: Response Attachments Api V1 Messages  Message Id  Attachments
+                  Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -7547,7 +7342,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/LogEvidence'
-                title: Response List Evidence Api V1 Pilot Investigations  Finding Id  Log Evidence Get
+                title: Response List Evidence Api V1 Pilot Investigations  Finding
+                  Id  Log Evidence Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -8290,7 +8086,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/DecisionRecord'
-                title: Response Decision History Api V1 Pilot Investigations  Finding Id  Decisions Get
+                title: Response Decision History Api V1 Pilot Investigations  Finding
+                  Id  Decisions Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -9363,7 +9160,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ExperienceCard'
-                title: Response Experience Cards Api V1 Knowledge Experience Cards Get
+                title: Response Experience Cards Api V1 Knowledge Experience Cards
+                  Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -9556,7 +9354,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ArtifactOption'
-                title: Response Validation Artifacts Api V1 Sharing Validation Artifacts Get
+                title: Response Validation Artifacts Api V1 Sharing Validation Artifacts
+                  Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -9763,7 +9562,8 @@ paths:
                 items:
                   $ref: '#/components/schemas/MemberOption'
                 type: array
-                title: Response Membership Options Api V1 Sharing Membership Options Get
+                title: Response Membership Options Api V1 Sharing Membership Options
+                  Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -10832,33 +10632,6 @@ components:
       - adopted_at
       - ended_at
       title: AdoptionView
-    Advanced:
-      properties:
-        custom_prompt_appendix:
-          type: string
-          maxLength: 12000
-          title: Custom Prompt Appendix
-          default: ''
-        debug_context_preview:
-          type: boolean
-          title: Debug Context Preview
-          default: false
-        experimental_flags:
-          items:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Experimental Flags
-        notes:
-          type: string
-          maxLength: 4000
-          title: Notes
-          default: ''
-      additionalProperties: false
-      type: object
-      title: Advanced
     AgentProvider:
       properties:
         id:
@@ -10969,38 +10742,6 @@ components:
       - source_ref
       - valid_until
       title: Answer
-    Appearance:
-      properties:
-        avatar_asset_id:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Avatar Asset Id
-        accent_color:
-          type: string
-          enum:
-          - blue
-          - violet
-          - jade
-          - amber
-          - rose
-          - slate
-          title: Accent Color
-          default: blue
-        display_label:
-          type: string
-          maxLength: 80
-          title: Display Label
-          default: ''
-        show_model_badge:
-          type: boolean
-          title: Show Model Badge
-          default: true
-      additionalProperties: false
-      type: object
-      title: Appearance
     ApprovalRule:
       properties:
         action:
@@ -11373,6 +11114,22 @@ components:
       additionalProperties: false
       type: object
       title: Behavior
+    BehaviorNorms:
+      properties:
+        lead:
+          type: string
+          title: Lead
+          default: ''
+        sections:
+          items:
+            $ref: '#/components/schemas/TextSection'
+          type: array
+          title: Sections
+        policy:
+          $ref: '#/components/schemas/Behavior'
+      additionalProperties: false
+      type: object
+      title: BehaviorNorms
     Binding:
       properties:
         id:
@@ -11472,6 +11229,10 @@ components:
         editable:
           type: boolean
           title: Editable
+        configuration_suggestion:
+          anyOf:
+          - $ref: '#/components/schemas/ConfigurationSuggestion'
+          - type: 'null'
       additionalProperties: false
       type: object
       required:
@@ -11479,6 +11240,7 @@ components:
       - preferences
       - projects
       - editable
+      - configuration_suggestion
       title: BindingDirectory
     BindingPreferences:
       properties:
@@ -11545,13 +11307,19 @@ components:
         version_number:
           type: integer
           title: Version Number
-        configuration_source:
-          type: string
-          title: Configuration Source
-        source_profile_version_id:
-          type: string
-          format: uuid
-          title: Source Profile Version Id
+        native_configuration:
+          anyOf:
+          - $ref: '#/components/schemas/NativeConfiguration'
+          - type: 'null'
+        confirmed_high_permission:
+          type: boolean
+          title: Confirmed High Permission
+        restored_from_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Restored From Id
         created_by:
           type: string
           format: uuid
@@ -11571,8 +11339,9 @@ components:
       - id
       - binding_id
       - version_number
-      - configuration_source
-      - source_profile_version_id
+      - native_configuration
+      - confirmed_high_permission
+      - restored_from_id
       - created_by
       - created_at
       title: BindingVersion
@@ -11718,47 +11487,16 @@ components:
       title: Bot
     BotProfile:
       properties:
-        schema_version:
-          type: integer
-          const: 2
-          title: Schema Version
-          default: 2
         role_card:
           $ref: '#/components/schemas/RoleCards'
         behavior_norms:
-          $ref: '#/components/schemas/SectionText'
-        model:
-          $ref: '#/components/schemas/Model'
-        runtime:
-          $ref: '#/components/schemas/Runtime'
-        context:
-          $ref: '#/components/schemas/Context'
+          $ref: '#/components/schemas/BehaviorNorms'
+        organization_context:
+          $ref: '#/components/schemas/OrganizationContext'
         memory_policy:
           $ref: '#/components/schemas/MemoryPolicy'
-        knowledge_policy:
-          $ref: '#/components/schemas/KnowledgePolicy'
-        skill_refs:
-          items:
-            $ref: '#/components/schemas/SkillRef'
-          type: array
-          maxItems: 80
-          title: Skill Refs
-        tools:
-          items:
-            $ref: '#/components/schemas/Tool'
-          type: array
-          maxItems: 40
-          title: Tools
-        permissions:
+        organization_permissions:
           $ref: '#/components/schemas/Permissions'
-        behavior:
-          $ref: '#/components/schemas/Behavior'
-        notifications:
-          $ref: '#/components/schemas/Notifications'
-        appearance:
-          $ref: '#/components/schemas/Appearance'
-        advanced:
-          $ref: '#/components/schemas/Advanced'
       additionalProperties: false
       type: object
       required:
@@ -11841,69 +11579,6 @@ components:
       - name
       - action
       title: BundleAction
-    Capabilities:
-      properties:
-        adapter:
-          type: string
-          title: Adapter
-          default: dsh-desktop
-        transport:
-          type: string
-          title: Transport
-          default: scoped-unix-socket
-        supports_streaming:
-          type: boolean
-          title: Supports Streaming
-          default: true
-        streaming_granularity:
-          type: string
-          title: Streaming Granularity
-          default: turn_events
-        supports_resume:
-          type: boolean
-          title: Supports Resume
-          default: true
-        supports_interrupt:
-          type: boolean
-          title: Supports Interrupt
-          default: true
-        agent_file_tools:
-          type: string
-          const: unsupported
-          title: Agent File Tools
-          default: unsupported
-        supports_tool_events:
-          type: boolean
-          title: Supports Tool Events
-          default: true
-        supports_permission_mode:
-          type: boolean
-          title: Supports Permission Mode
-          default: true
-        supports_approval_policy:
-          type: boolean
-          title: Supports Approval Policy
-          default: false
-        supports_working_directory:
-          type: boolean
-          title: Supports Working Directory
-          default: true
-        supports_model_override:
-          type: boolean
-          title: Supports Model Override
-          default: true
-        supports_structured_output:
-          type: boolean
-          title: Supports Structured Output
-          default: false
-        allowed_tools:
-          items:
-            type: string
-          type: array
-          title: Allowed Tools
-          default: []
-      type: object
-      title: Capabilities
     CardRecord:
       properties:
         kind:
@@ -12266,6 +11941,19 @@ components:
       - target
       - trigger_type
       title: Config
+    ConfigurationSuggestion:
+      properties:
+        draft_revision:
+          type: integer
+          title: Draft Revision
+        native_configuration:
+          $ref: '#/components/schemas/NativeConfiguration'
+      additionalProperties: false
+      type: object
+      required:
+      - draft_revision
+      - native_configuration
+      title: ConfigurationSuggestion
     ConfirmedAnswer:
       properties:
         id:
@@ -12304,62 +11992,6 @@ components:
       - confirmed_at
       - valid_until
       title: ConfirmedAnswer
-    Context:
-      properties:
-        system_instruction:
-          type: string
-          maxLength: 12000
-          title: System Instruction
-          default: ''
-        context_sections:
-          items:
-            type: string
-            enum:
-            - project_context
-            - knowledge
-            - skills
-            - memory
-            - conversation_summary
-            - recent_messages
-          type: array
-          maxItems: 9
-          title: Context Sections
-          description: 可选上下文来源。角色卡、行为规范和当前用户消息始终加载。
-        history_strategy:
-          type: string
-          enum:
-          - last_n
-          - token_budget
-          - summary_plus_recent
-          title: History Strategy
-          default: last_n
-        max_history_messages:
-          type: integer
-          maximum: 100.0
-          minimum: 0.0
-          title: Max History Messages
-          default: 8
-        context_token_budget:
-          type: integer
-          maximum: 131072.0
-          minimum: 1.0
-          title: Context Token Budget
-          default: 1600
-        compression_enabled:
-          type: boolean
-          title: Compression Enabled
-          default: false
-        include_tool_results:
-          type: boolean
-          title: Include Tool Results
-          default: false
-        include_images:
-          type: boolean
-          title: Include Images
-          default: false
-      additionalProperties: false
-      type: object
-      title: Context
     ContextBoundary:
       properties:
         id:
@@ -12566,10 +12198,21 @@ components:
           maxLength: 200
           minLength: 1
           title: Change Reason
+        native_configuration:
+          $ref: '#/components/schemas/NativeConfiguration'
+        confirm_high_permission:
+          type: boolean
+          title: Confirm High Permission
+          default: false
         runtime_instance_id:
           type: string
           format: uuid
           title: Runtime Instance Id
+        expected_revision:
+          type: integer
+          const: 0
+          title: Expected Revision
+          default: 0
       additionalProperties: false
       type: object
       required:
@@ -12578,6 +12221,7 @@ components:
       - allow_organization
       - project_ids
       - change_reason
+      - native_configuration
       - runtime_instance_id
       title: CreateBinding
     CreateBot:
@@ -12594,10 +12238,6 @@ components:
           maxLength: 12000
           minLength: 1
           title: Change Reason
-        confirm_danger_full_access:
-          type: boolean
-          title: Confirm Danger Full Access
-          default: false
       additionalProperties: false
       type: object
       required:
@@ -13856,11 +13496,6 @@ components:
           maxLength: 40
           minLength: 1
           title: Display Name
-        slug:
-          type: string
-          maxLength: 64
-          pattern: ^[a-z0-9]+(?:-[a-z0-9]+)*$
-          title: Slug
         description:
           type: string
           title: Description
@@ -13880,24 +13515,10 @@ components:
           type: array
           maxItems: 80
           title: Tags
-        language:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Language
-          default: zh-CN
-        timezone:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Timezone
       additionalProperties: false
       type: object
       required:
       - display_name
-      - slug
       title: Identity
     ImageBlock:
       properties:
@@ -13978,6 +13599,27 @@ components:
       - name
       - version
       title: Install
+    InstanceConfiguration:
+      properties:
+        configuration_schema:
+          additionalProperties: true
+          type: object
+          title: Configuration Schema
+        choices:
+          additionalProperties: true
+          type: object
+          title: Choices
+        high_permission_modes:
+          items:
+            type: string
+          type: array
+          title: High Permission Modes
+      type: object
+      required:
+      - configuration_schema
+      - choices
+      - high_permission_modes
+      title: InstanceConfiguration
     Investigation:
       properties:
         project_id:
@@ -14789,160 +14431,6 @@ components:
       additionalProperties: false
       type: object
       title: MessageCreate
-    Model:
-      properties:
-        provider_connection_id:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Provider Connection Id
-        model_profile_id:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Model Profile Id
-        reasoning_effort:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Reasoning Effort
-        dsh_permission:
-          anyOf:
-          - type: string
-            enum:
-            - read-only
-            - workspace-write
-            - danger-full-access
-          - type: 'null'
-          title: Dsh Permission
-          default: read-only
-        temperature:
-          type: number
-          maximum: 2.0
-          minimum: 0.0
-          title: Temperature
-          default: 0.3
-        top_p:
-          type: number
-          maximum: 1.0
-          exclusiveMinimum: 0.0
-          title: Top P
-          default: 1.0
-        max_output_tokens:
-          type: integer
-          maximum: 32768.0
-          minimum: 1.0
-          title: Max Output Tokens
-          default: 240
-        context_window_override:
-          anyOf:
-          - type: integer
-            maximum: 131072.0
-            minimum: 1.0
-          - type: 'null'
-          title: Context Window Override
-        vision_enabled:
-          type: boolean
-          title: Vision Enabled
-          default: false
-        fallback_model_profile_ids:
-          items:
-            type: string
-            maxLength: 200
-            minLength: 1
-          type: array
-          maxItems: 80
-          title: Fallback Model Profile Ids
-      additionalProperties: false
-      type: object
-      title: Model
-    ModelOption:
-      properties:
-        provider:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Provider
-        model:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Model
-        reasoning:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Reasoning
-        label:
-          type: string
-          title: Label
-        efforts:
-          items:
-            type: string
-          type: array
-          title: Efforts
-        profile_id:
-          type: string
-          title: Profile Id
-          readOnly: true
-      additionalProperties: false
-      type: object
-      required:
-      - provider
-      - model
-      - label
-      - efforts
-      - profile_id
-      title: ModelOption
-    ModelView:
-      properties:
-        id:
-          type: string
-          title: Id
-        provider_connection_id:
-          type: string
-          title: Provider Connection Id
-        model_id:
-          type: string
-          title: Model Id
-        display_name:
-          type: string
-          title: Display Name
-        context_window:
-          anyOf:
-          - type: integer
-          - type: 'null'
-          title: Context Window
-        max_output_tokens:
-          anyOf:
-          - type: integer
-          - type: 'null'
-          title: Max Output Tokens
-        vision:
-          type: boolean
-          title: Vision
-        enabled:
-          type: boolean
-          title: Enabled
-      type: object
-      required:
-      - id
-      - provider_connection_id
-      - model_id
-      - display_name
-      - context_window
-      - max_output_tokens
-      - vision
-      - enabled
-      title: ModelView
     MoveInput:
       properties:
         project_id:
@@ -15006,6 +14494,51 @@ components:
       - path
       - sha256
       title: MoveReceipt
+    NativeConfiguration:
+      properties:
+        adapter_config_version:
+          type: integer
+          minimum: 1.0
+          title: Adapter Config Version
+          default: 1
+        provider:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Provider
+        model:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model
+        thinking_level:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Thinking Level
+        native_permission:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Native Permission
+        tools:
+          items:
+            type: string
+          type: array
+          title: Tools
+        session_parameters:
+          additionalProperties:
+            $ref: '#/components/schemas/JsonValue'
+          type: object
+          title: Session Parameters
+        adapter_configuration:
+          additionalProperties:
+            $ref: '#/components/schemas/JsonValue'
+          type: object
+          title: Adapter Configuration
+      additionalProperties: false
+      type: object
+      title: NativeConfiguration
     Node:
       properties:
         time:
@@ -15052,6 +14585,105 @@ components:
       additionalProperties: false
       type: object
       title: Notifications
+    OrganizationContext:
+      properties:
+        system_instruction:
+          type: string
+          maxLength: 12000
+          title: System Instruction
+          default: ''
+        context_sections:
+          items:
+            type: string
+            enum:
+            - project_context
+            - knowledge
+            - skills
+            - memory
+            - conversation_summary
+            - recent_messages
+          type: array
+          maxItems: 9
+          title: Context Sections
+          description: 可选上下文来源。角色卡、行为规范和当前用户消息始终加载。
+        history_strategy:
+          type: string
+          enum:
+          - last_n
+          - token_budget
+          - summary_plus_recent
+          title: History Strategy
+          default: last_n
+        max_history_messages:
+          type: integer
+          maximum: 100.0
+          minimum: 0.0
+          title: Max History Messages
+          default: 8
+        context_token_budget:
+          type: integer
+          maximum: 131072.0
+          minimum: 1.0
+          title: Context Token Budget
+          default: 1600
+        compression_enabled:
+          type: boolean
+          title: Compression Enabled
+          default: false
+        include_tool_results:
+          type: boolean
+          title: Include Tool Results
+          default: false
+        include_images:
+          type: boolean
+          title: Include Images
+          default: false
+        language:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Language
+          default: zh-CN
+        timezone:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Timezone
+        knowledge_policy:
+          $ref: '#/components/schemas/KnowledgePolicy'
+        skill_refs:
+          items:
+            $ref: '#/components/schemas/SkillRef'
+          type: array
+          maxItems: 80
+          title: Skill Refs
+        notifications:
+          $ref: '#/components/schemas/Notifications'
+        custom_prompt_appendix:
+          type: string
+          maxLength: 12000
+          title: Custom Prompt Appendix
+          default: ''
+        session_policy:
+          type: string
+          enum:
+          - per_conversation
+          - per_thread
+          title: Session Policy
+          default: per_conversation
+        response_mode:
+          type: string
+          enum:
+          - model_runtime
+          - deterministic_service
+          - hybrid
+          title: Response Mode
+          default: model_runtime
+      additionalProperties: false
+      type: object
+      title: OrganizationContext
     PathInput:
       properties:
         project_id:
@@ -15129,11 +14761,19 @@ components:
           type: array
           maxItems: 80
           title: Tool Grants
+        tools:
+          items:
+            $ref: '#/components/schemas/Tool'
+          type: array
+          maxItems: 40
+          title: Tools
         file_access_policy:
           type: string
           enum:
           - none
           - workspace_readonly
+          - workspace_write
+          - unrestricted
           title: File Access Policy
           default: none
         network_policy_ref:
@@ -15176,6 +14816,21 @@ components:
           type: integer
           minimum: 0.0
           title: Expected Revision
+        binding_id:
+          type: string
+          format: uuid
+          title: Binding Id
+        binding_version_id:
+          type: string
+          format: uuid
+          title: Binding Version Id
+        project_id:
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
+          title: Project Id
         kind:
           type: string
           enum:
@@ -15203,20 +14858,12 @@ components:
       type: object
       required:
       - expected_revision
+      - binding_id
+      - binding_version_id
       - kind
       - title
       - text
       title: PolishRequest
-    PolishResult:
-      properties:
-        text:
-          type: string
-          title: Text
-      additionalProperties: false
-      type: object
-      required:
-      - text
-      title: PolishResult
     Preview:
       properties:
         text:
@@ -15230,6 +14877,81 @@ components:
       - text
       - sha256
       title: Preview
+    PreviewResult:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        draft_revision:
+          type: integer
+          title: Draft Revision
+        preview_kind:
+          type: string
+          enum:
+          - sandbox
+          - polish
+          title: Preview Kind
+        profile_version_id:
+          type: string
+          format: uuid
+          title: Profile Version Id
+        binding_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Version Id
+        invocation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Invocation Id
+        status:
+          type: string
+          title: Status
+        result:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Result
+        context_preview:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Context Preview
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        completed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Completed At
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - bot_id
+      - draft_revision
+      - preview_kind
+      - profile_version_id
+      - binding_version_id
+      - invocation_id
+      - status
+      - result
+      - created_at
+      - completed_at
+      title: PreviewResult
     ProjectView:
       properties:
         id:
@@ -15417,102 +15139,6 @@ components:
       - status
       - created_at
       title: ProposalRecord
-    ProviderCreate:
-      properties:
-        display_name:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Display Name
-        base_url:
-          type: string
-          maxLength: 300
-          title: Base Url
-        api_key:
-          anyOf:
-          - type: string
-            maxLength: 4096
-            minLength: 1
-            format: password
-            writeOnly: true
-          - type: 'null'
-          title: Api Key
-        model_id:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Model Id
-        model_display_name:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Model Display Name
-        context_window:
-          type: integer
-          maximum: 131072.0
-          minimum: 256.0
-          title: Context Window
-          default: 8192
-        max_output_tokens:
-          type: integer
-          maximum: 32768.0
-          minimum: 1.0
-          title: Max Output Tokens
-          default: 512
-        vision:
-          type: boolean
-          title: Vision
-          default: false
-      additionalProperties: false
-      type: object
-      required:
-      - display_name
-      - base_url
-      - model_id
-      - model_display_name
-      title: ProviderCreate
-    ProviderView:
-      properties:
-        id:
-          type: string
-          title: Id
-        provider_type:
-          type: string
-          title: Provider Type
-        display_name:
-          type: string
-          title: Display Name
-        base_url:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Base Url
-        enabled:
-          type: boolean
-          title: Enabled
-        available:
-          type: boolean
-          title: Available
-        has_secret:
-          type: boolean
-          title: Has Secret
-        checked_at:
-          anyOf:
-          - type: string
-            format: date-time
-          - type: 'null'
-          title: Checked At
-      type: object
-      required:
-      - id
-      - provider_type
-      - display_name
-      - base_url
-      - enabled
-      - available
-      - has_secret
-      - checked_at
-      title: ProviderView
     PublicContent:
       properties:
         title:
@@ -15579,10 +15205,6 @@ components:
           type: boolean
           title: Confirm Project Grants
           default: false
-        confirm_danger_full_access:
-          type: boolean
-          title: Confirm Danger Full Access
-          default: false
       additionalProperties: false
       type: object
       required:
@@ -15622,6 +15244,12 @@ components:
           maxLength: 200
           minLength: 1
           title: Change Reason
+        native_configuration:
+          $ref: '#/components/schemas/NativeConfiguration'
+        confirm_high_permission:
+          type: boolean
+          title: Confirm High Permission
+          default: false
         expected_revision:
           type: integer
           maximum: 2147483646.0
@@ -15635,6 +15263,7 @@ components:
       - allow_organization
       - project_ids
       - change_reason
+      - native_configuration
       - expected_revision
       title: PublishVersion
     Question:
@@ -16324,11 +15953,49 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Expertise'
           - type: 'null'
+        accent_color:
+          type: string
+          enum:
+          - blue
+          - violet
+          - jade
+          - amber
+          - rose
+          - slate
+          title: Accent Color
+          default: blue
+        display_label:
+          type: string
+          maxLength: 80
+          title: Display Label
+          default: ''
       additionalProperties: false
       type: object
       required:
       - identity
       title: RoleCards
+    RollbackVersion:
+      properties:
+        expected_revision:
+          type: integer
+          maximum: 2147483646.0
+          minimum: 0.0
+          title: Expected Revision
+        change_reason:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Change Reason
+        confirm_high_permission:
+          type: boolean
+          title: Confirm High Permission
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - expected_revision
+      - change_reason
+      title: RollbackVersion
     Run:
       properties:
         cost_metadata:
@@ -16480,57 +16147,6 @@ components:
       - reason
       - created_at
       title: RunView
-    Runtime:
-      properties:
-        runtime_adapter_id:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Runtime Adapter Id
-        runtime_profile_id:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Runtime Profile Id
-        session_policy:
-          type: string
-          enum:
-          - per_conversation
-          - per_thread
-          title: Session Policy
-          default: per_conversation
-        resume_policy:
-          type: string
-          const: snapshot
-          title: Resume Policy
-          default: snapshot
-        timeout_policy:
-          type: string
-          const: bounded
-          title: Timeout Policy
-          default: bounded
-        tool_gateway_profile_id:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Tool Gateway Profile Id
-        response_mode:
-          type: string
-          enum:
-          - model_runtime
-          - deterministic_service
-          - hybrid
-          title: Response Mode
-          default: model_runtime
-      additionalProperties: false
-      type: object
-      title: Runtime
     RuntimeErrorView:
       properties:
         code:
@@ -16694,52 +16310,20 @@ components:
       - declared_capabilities
       - effective_capabilities
       title: RuntimeInstance
-    RuntimeView:
-      properties:
-        id:
-          type: string
-          title: Id
-        adapter_id:
-          type: string
-          title: Adapter Id
-        display_name:
-          type: string
-          title: Display Name
-        provider_type:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Provider Type
-        enabled:
-          type: boolean
-          title: Enabled
-        health:
-          type: string
-          enum:
-          - ready
-          - unavailable
-          - requires_provider
-          title: Health
-      type: object
-      required:
-      - id
-      - adapter_id
-      - display_name
-      - provider_type
-      - enabled
-      - health
-      title: RuntimeView
     SandboxRequest:
       properties:
         expected_revision:
           type: integer
           minimum: 0.0
           title: Expected Revision
-        text:
+        binding_id:
           type: string
-          maxLength: 12000
-          minLength: 1
-          title: Text
+          format: uuid
+          title: Binding Id
+        binding_version_id:
+          type: string
+          format: uuid
+          title: Binding Version Id
         project_id:
           anyOf:
           - type: string
@@ -16747,81 +16331,19 @@ components:
             minLength: 1
           - type: 'null'
           title: Project Id
-        attachment_ids:
-          items:
-            type: string
-            format: uuid
-          type: array
-          maxItems: 10
-          title: Attachment Ids
-        confirm_danger_full_access:
-          type: boolean
-          title: Confirm Danger Full Access
-          default: false
+        text:
+          type: string
+          maxLength: 12000
+          minLength: 1
+          title: Text
       additionalProperties: false
       type: object
       required:
       - expected_revision
+      - binding_id
+      - binding_version_id
       - text
       title: SandboxRequest
-    SandboxResult:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        bot_id:
-          type: string
-          format: uuid
-          title: Bot Id
-        draft_revision:
-          type: integer
-          title: Draft Revision
-        model_profile_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Model Profile Id
-        runtime_profile_id:
-          type: string
-          title: Runtime Profile Id
-        status:
-          type: string
-          title: Status
-        result:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Result
-        context_preview:
-          anyOf:
-          - items:
-              type: string
-            type: array
-          - type: 'null'
-          title: Context Preview
-        created_at:
-          type: string
-          format: date-time
-          title: Created At
-        completed_at:
-          anyOf:
-          - type: string
-            format: date-time
-          - type: 'null'
-          title: Completed At
-      type: object
-      required:
-      - id
-      - bot_id
-      - draft_revision
-      - model_profile_id
-      - runtime_profile_id
-      - status
-      - result
-      - created_at
-      - completed_at
-      title: SandboxResult
     SaveDraft:
       properties:
         expected_revision:
@@ -16830,10 +16352,6 @@ components:
           title: Expected Revision
         profile:
           $ref: '#/components/schemas/BotProfile'
-        confirm_danger_full_access:
-          type: boolean
-          title: Confirm Danger Full Access
-          default: false
       additionalProperties: false
       type: object
       required:
@@ -16880,45 +16398,6 @@ components:
       - project_id
       - generation
       title: ScopeInput
-    SectionText:
-      properties:
-        lead:
-          type: string
-          title: Lead
-          default: ''
-        sections:
-          items:
-            $ref: '#/components/schemas/TextSection'
-          type: array
-          title: Sections
-      additionalProperties: false
-      type: object
-      title: SectionText
-    Selection:
-      properties:
-        provider:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Provider
-        model:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Model
-        reasoning:
-          anyOf:
-          - type: string
-            maxLength: 200
-            minLength: 1
-          - type: 'null'
-          title: Reasoning
-      additionalProperties: false
-      type: object
-      required:
-      - provider
-      - model
-      title: Selection
     SessionReset:
       properties:
         session_id:
@@ -16979,6 +16458,12 @@ components:
             format: uuid
           - type: 'null'
           title: Task Run Id
+        preview_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Preview Id
         native_session_id:
           anyOf:
           - type: string
@@ -17119,20 +16604,6 @@ components:
       - backup_binding_id
       - expected_revision
       title: SetPreferences
-    Settings:
-      properties:
-        enabled:
-          type: boolean
-          title: Enabled
-        selection:
-          anyOf:
-          - $ref: '#/components/schemas/Selection'
-          - type: 'null'
-      additionalProperties: false
-      type: object
-      required:
-      - enabled
-      title: Settings
     ShareInput:
       properties:
         audience_id:
@@ -17553,54 +17024,6 @@ components:
       - id
       - state
       title: StageReceipt
-    Status:
-      properties:
-        enabled:
-          type: boolean
-          title: Enabled
-        selection:
-          anyOf:
-          - $ref: '#/components/schemas/Selection'
-          - type: 'null'
-        connected:
-          type: boolean
-          title: Connected
-        models:
-          items:
-            $ref: '#/components/schemas/ModelOption'
-          type: array
-          title: Models
-        effective_selection:
-          anyOf:
-          - $ref: '#/components/schemas/Selection'
-          - type: 'null'
-        permission:
-          type: string
-          title: Permission
-          default: read-only
-        permissions:
-          items:
-            type: string
-          type: array
-          title: Permissions
-        default_permission:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Default Permission
-          default: read-only
-        message:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Message
-      additionalProperties: false
-      type: object
-      required:
-      - enabled
-      - connected
-      - models
-      title: Status
     Stop:
       properties:
         stopped:
@@ -18579,15 +18002,6 @@ components:
             maxLength: 4096
           - type: 'null'
           title: Directory
-        session_title:
-          type: string
-          maxLength: 120
-          title: Session Title
-          default: ''
-        archive_after_run:
-          type: boolean
-          title: Archive After Run
-          default: false
       additionalProperties: false
       type: object
       title: WorkspaceSettings
@@ -18599,15 +18013,6 @@ components:
             maxLength: 4096
           - type: 'null'
           title: Directory
-        session_title:
-          type: string
-          maxLength: 120
-          title: Session Title
-          default: ''
-        archive_after_run:
-          type: boolean
-          title: Archive After Run
-          default: false
         pending_migration_id:
           anyOf:
           - type: string

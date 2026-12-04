@@ -1,5 +1,7 @@
 # 实施状态
 
+**A3 · Profile 与 Binding 分离验收完成。** 迁移 108、原生配置独立发布和回滚、固定双版本换代、只读预览和 Studio 已验收。真实 DSH 与断连逐轮均经过真实 API、独立 Worker 和 Chrome。开发主库仍为 101，隔离恢复库核对历史原文及原调用。下一阶段按 Owner 澄清实施通用 Skill、Tool 与 Capability。 [A3 阶段报告](../../reports/agent-agnostic/A3-acceptance.md)
+
 **A2.6 · 联合验收完成。** 13 项均通过。真实 DSH 和受控逐轮经同一 Chat、Task、执行服务和 Worker 验证。118 项后端定向用例、237 个契约子检查、4 项真实 DSH 专项及 5 项 Chrome 实操通过。开发数据隔离副本升至 107，原开发主库读回 101，历史待核验调用保留原身份。在 A2 验收出口停留，分支待 Owner 合并决策。 [联合验收与证据](../../reports/agent-agnostic/A2.6-acceptance.md)
 
 **A2.6 · 最终收尾完成。** 正式 Agent Runtime Task 仅执行 R0 只读任务。已绑定审批的 R0 须满足审批及执行窗口，已获批的 R1 及以上任务在创建 Run 前阻塞。4 项 Task Worker 定向用例通过。 [收尾核验](../../reports/agent-agnostic/A2.6-acceptance.md#task-风险与审批收尾)

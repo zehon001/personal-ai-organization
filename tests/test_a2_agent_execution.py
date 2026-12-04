@@ -116,11 +116,8 @@ def test_controlled_instance_is_opt_in_and_registered_once(client, monkeypatch):
         f"{base(bot)}/{binding['id']}/versions",
         payload(None, "逐轮续版", expected_revision=1),
     )["version"]
-    assert (
-        binding["version"]["configuration_source"]
-        == version["configuration_source"]
-        == "turn_input"
-    )
+    assert binding["version"]["native_configuration"] == version["native_configuration"]
+    assert version["native_configuration"]["provider"] == "pao"
     monkeypatch.delenv("PAO_ENABLE_TURN_BASED")
     after = get(client, f"agent-runtime/instances/{instance['id']}")
     assert not after["enabled"] and after["health"]["reason"] == "disabled"
@@ -271,7 +268,7 @@ def test_plan_and_invoke_outside_transactions_without_native_dependencies(
     monkeypatch.setattr(turn_based, "prepare", checked_prepare)
     monkeypatch.setattr(turn_based, "invoke", checked_invoke)
     plan = service.plan(replace(request, explicit_binding_id=UUID(binding["id"])))
-    assert plan.selected_by == "explicit" and plan.configuration_source == "turn_input"
+    assert plan.selected_by == "explicit" and plan.adapter_id == "turn-based"
     invocation_id = enqueue(service, stage)
     result = service.execute(service.claim(invocation_id, 1))
     assert (
@@ -1384,7 +1381,18 @@ def test_104_imports_unknown_receipt_without_a_second_dispatch(
         assert (
             row["native_session_id"] == native_id and row["native_workspace_id"] == ws
         )
-        assert row["runtime_binding_version_id"] == old["id"]
+        original = conn.execute(
+            """SELECT original FROM configuration_migration_archive
+               WHERE record_type='session_selection' AND source_key=%s""",
+            (str(session_id),),
+        ).fetchone()["original"]
+        assert original["binding_version_id"] == str(old["id"])
+        assert row["selection"]["binding_version_id"] == str(
+            row["runtime_binding_version_id"]
+        )
+        assert (
+            row["selection"]["native_configuration"] == original["native_configuration"]
+        )
         assert (
             conn.execute(
                 "SELECT to_regclass('bot_runtime_bindings') AS relation"

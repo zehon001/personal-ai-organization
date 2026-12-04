@@ -74,9 +74,9 @@ flowchart LR
 |---|---|
 |A1|建立关联 Bot 和 Instance 的容器、不可变版本及默认/备用选择。版本记录支持的用途、范围限制和配置来源。新服务以服务端解析的 Profile Version、Binding Version 和策略快照产生可验收的选择结果。DSH 的 `model.dsh_permission`、模型和指令仍来自既有 Profile 与运行快照。|
 |A2|正式执行写入 Session/Invocation 的固定 Profile Version、Binding Version、实际权限及上下文快照。存量 Session、Message、Task Run 和 Artifact 沿原关联读取。|
-|A3|切换到版本化 Adapter 配置，由 Binding Version 管理原生选择。新 Profile 拒绝 DSH、Codex、Claude 等厂商专属字段。兼容入口继续按旧请求签名和 DTO 读写，并保留已发布原文与指令字节。|
+|A3|Binding Version 保存经 Adapter 校验的 `native_configuration`。Profile 只有角色卡、行为规范、组织上下文、记忆策略和组织权限，两个版本独立发布和回滚。一次迁移归档原文、旧签名和历史指令字节。|
 
-配置来源存在迁移期差异，组织授权始终从当前策略、调用主体及授权范围导出。DSH 兼容权限同步仍按既有路径核验实际生效值，创建时的权限快照和同步审计分别可读。 [ADR-A0-07](../implementation/DECISIONS.md#adr-a0-07--a1-binding-容器与-a3-配置所有权) · [现有字段](../../apps/api/profile_schema.py#L127)
+组织授权从当前策略、调用主体及实际授权范围导出。显式换绑沿用原代次获授权的 Profile，单独重置可固定当前发布版。沙盒与润色冻结草稿和显式 Binding Version，使用独立的只读预览 Session 和 Invocation。 [A3 配置所有权](../implementation/DECISIONS.md#adr-a3-01--profile-和-binding-的配置所有权) · [Profile Schema](../../apps/api/profile_schema.py)
 
 ## 领域授权与 Pack 关系
 

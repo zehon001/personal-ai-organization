@@ -1,14 +1,12 @@
-"""Immutable Profile instructions and private native workspace copies."""
+"""Materialize and verify the fixed DSH instruction file in its authorized cwd."""
 
 import hashlib
 import os
 import stat
 
-from . import chat_prompt, dsh_agent
+from . import dsh_agent
 from . import workspace_files as fs
-from .profile_schema import profile_for
 
-ROOT = dsh_agent.ROOT
 NAME = "AGENTS.md"
 SNAPSHOT_KEY = "agents_md_sha256"
 
@@ -18,36 +16,6 @@ def immutable_file(fd, content):
         fs.immutable_file(fd, NAME, content)
     except FileExistsError:
         fs.immutable_file(fd, NAME, content)
-
-
-def published(bot, version):
-    markdown = version.get("archived_instructions") or chat_prompt.agents_markdown(
-        profile_for(version)
-    )
-    content = markdown.encode("utf-8")
-    if len(content) > 1_000_000:
-        raise dsh_agent.DSHErr(
-            "Profile 指令超过 DSH 的 AGENTS.md 加载上限",
-            code="profile-instructions",
-            status=422,
-        )
-    try:
-        ROOT.mkdir(mode=0o700, exist_ok=True)
-        with fs.absolute_directory(ROOT) as root:
-            fs.check(os.fstat(root), folder=True)
-            with fs.directory(
-                root,
-                ("profile-instructions", str(bot["id"]), str(version["id"])),
-                create=True,
-            ) as at:
-                immutable_file(at, content)
-    except (ValueError, OSError):
-        raise dsh_agent.DSHErr(
-            "已发布 Profile 的 AGENTS.md 保存或校验失败",
-            code="profile-instructions",
-            status=409,
-        ) from None
-    return content
 
 
 def write_file(cwd, content):

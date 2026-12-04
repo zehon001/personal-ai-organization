@@ -1,8 +1,13 @@
 """Controlled, stateless execution of the text supplied by PAO."""
 
+from typing import Literal
+
+from pydantic import Field
+
 from .runtime_contract import (
     AdapterError,
     AgentRuntimeAdapter,
+    NativeConfiguration,
     Preparation,
     RuntimeEvent,
     RuntimeHealth,
@@ -11,8 +16,20 @@ from .runtime_contract import (
 )
 
 
+class TurnConfiguration(NativeConfiguration):
+    adapter_config_version: Literal[1] = 1
+    provider: Literal["pao"] = "pao"
+    model: None = None
+    thinking_level: None = None
+    native_permission: None = None
+    tools: list[str] = Field(default_factory=list, max_length=0)
+    session_parameters: dict[str, None] = Field(default_factory=dict, max_length=0)
+    adapter_configuration: dict[str, None] = Field(default_factory=dict, max_length=0)
+
+
 class TurnBasedAdapter(AgentRuntimeAdapter):
     adapter_id = "turn-based"
+    configuration_model = TurnConfiguration
 
     def describe(self):
         return {
@@ -29,6 +46,7 @@ class TurnBasedAdapter(AgentRuntimeAdapter):
             "vision": False,
             "token_usage": False,
             "permission_mode": False,
+            "read_only": True,
             "streaming": False,
         }
 
@@ -38,16 +56,17 @@ class TurnBasedAdapter(AgentRuntimeAdapter):
         )
 
     def prepare(self, request, health):
-        self.check_scope(request.scope, request.configuration_source)
+        self.check_scope(request.scope)
+        self.validate_configuration(request.configuration)
         return Preparation(permission_snapshot={"allowed_tools": []})
 
-    def check_scope(self, scope, configuration_source):
-        if scope.adapter_id != self.adapter_id or configuration_source != "turn_input":
+    def check_scope(self, scope):
+        if scope.adapter_id != self.adapter_id:
             raise AdapterError("configuration_error", "逐轮执行只接受 PAO 文本配置")
 
     def invoke(self, invocation, sink, *, active=None):
         target = invocation.target
-        self.check_scope(target.prepared, target.prepared.configuration_source)
+        self.check_scope(target.prepared)
         if (
             target.session.native_session_id
             or target.session.native_workspace_id

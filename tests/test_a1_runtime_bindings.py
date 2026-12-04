@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
-from apps.api import agent_runtime_bindings, db, dsh_agent, main
+from apps.api import db, dsh_agent, main
 from apps.api import runtime_binding_preflight as preflight
 from tests.test_a1_runtime_registry import fingerprints
 from tests.test_bot_profiles import command
@@ -37,6 +37,7 @@ def payload(instance, name, **settings):
         "allow_organization": True,
         "project_ids": ["dolphin"],
         "change_reason": "A1.2 定向验收",
+        "native_configuration": {"adapter_config_version": 1},
     }
     if instance is not None:
         values["runtime_instance_id"] = instance
@@ -106,10 +107,8 @@ def test_multiple_bindings_immutable_versions_preferences_and_audit(client, memb
         row for row in initial["bindings"] if row["id"] in {first["id"], second["id"]}
     ] == [first, second]
     assert first["runtime_instance_id"] == second["runtime_instance_id"] == instance
-    assert (
-        first["version"]["source_profile_version_id"]
-        == bot["current_profile_version_id"]
-    )
+    assert first["version"]["native_configuration"]["model"] == dsh_agent.DEFAULT_MODEL
+    assert "source_profile_version_id" not in first["version"]
     assert (
         command(
             client, path, payload(instance, "不同命令"), key="create-one"
@@ -138,7 +137,10 @@ def test_multiple_bindings_immutable_versions_preferences_and_audit(client, memb
     assert save(client, versions, changes, key="publish-two") == new
     assert command(client, versions, changes).status_code == 409
     assert new["version"]["version_number"] == 2
-    assert new["version"]["configuration_source"] == "profile"
+    assert (
+        new["version"]["native_configuration"]
+        == first["version"]["native_configuration"]
+    )
     assert new["version"]["created_by"] == str(db.OWNER)
     assert get(client, versions) == [new["version"], first["version"]]
     assert get(client, path)["preferences"] == updated
@@ -484,11 +486,25 @@ def test_104_registration_resumes_without_changing_legacy_tables(isolated_databa
         ).fetchone()["id"]
     main.initialize(target_version=104)
     with db.transaction() as conn:
-        registered = agent_runtime_bindings.list_bindings(bot, conn)
-        assert registered.bindings and registered.preferences.default_binding_id is None
+        registered = conn.execute(
+            "SELECT * FROM agent_runtime_bindings WHERE bot_id=%s ORDER BY id", (bot,)
+        ).fetchall()
+        assert registered
+        assert (
+            conn.execute(
+                "SELECT 1 FROM bot_agent_runtime_preferences WHERE bot_id=%s", (bot,)
+            ).fetchone()
+            is None
+        )
     main.initialize(target_version=104)
     with db.transaction() as conn:
-        assert agent_runtime_bindings.list_bindings(bot, conn) == registered
+        assert (
+            conn.execute(
+                "SELECT * FROM agent_runtime_bindings WHERE bot_id=%s ORDER BY id",
+                (bot,),
+            ).fetchall()
+            == registered
+        )
         assert fingerprints(conn) == before
         assert (
             conn.execute(

@@ -87,7 +87,16 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 - 文件写 API 继续复用既有 stage/commit 和 db.once；前端持久保存原操作身份、stage、状态和回执。网络失败标记待确认，不据此更换 stage 或请求键。冲突保留正文，工作区代次变化不自动重放。
 - `GET /bots/{id}/workspace/file-operations/{operation_id}` 按原 stage/upload 幂等键只读查回暂存或提交回执，带原 `generation`、项目/组织范围和可选 Session。当前 ACL、Binding、原代次及 Session 必须匹配；不要求原代次仍活跃，不修改旧文件或提交次数。不存在时返回 `null`，到期暂存返回 `expired`。客户端按代次隔离操作记录，兼容原单一 operation key；历史未知操作保留并可独立核验，新代次可以继续工作。
 
-## Phase 1 DSH 会话与插件
+## A3 Profile 与运行绑定
+
+- `/bots/{id}/profile` 管理组织草稿、发布、版本、差异与回滚。Profile 的五组字段为 `role_card`、`behavior_norms`、`organization_context`、`memory_policy` 和 `organization_permissions`。Bot 的稳定 slug 由成员目录提供。项目授权变更需要明确确认。
+- `/agent-runtime/instances/{id}/configuration` 提供 Adapter Schema 和实例可选值。`/bots/{id}/agent-runtime-bindings` 独立管理版本、作用域及原生配置。版本回滚通过 `/{binding_id}/versions/{version_id}/rollback` 追加一版。写命令校验预期版本和幂等键，原生完全访问另需组织上限和 Owner 确认。
+- `reset-agent-context` 显式选绑定时沿用固定 Profile，单独重置可采用当前发布版。旧会话继续按固定配置执行，并复核当前 Profile、Binding 和实际项目 ACL。
+- `POST /bots/{id}/profile/test` 和 `/profile/polish` 返回 202，固定草稿修订和显式 Binding Version。结果和版本在 `/profile/tests` 回读。预览使用独立的只读 Session、统一 Invocation、Worker 和事件账本。 [OpenAPI](openapi.yaml)
+
+## Phase 1 DSH 会话与插件历史
+
+本节记录 A3 切换前的 Phase 1 接口和验收字段。当前对外契约以 A3 本节之前的版本说明和 OpenAPI 为准。
 
 | 接口 | 契约 |
 | --- | --- |

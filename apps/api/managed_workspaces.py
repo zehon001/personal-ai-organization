@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from . import db
 from . import workspace_domain as domain
 from . import workspace_files as fs
+from .profile_schema import PROFILE_SCHEMA_VERSION
 from .workspace_files import directory, immutable_file
 
 LAYOUT = (
@@ -75,6 +76,10 @@ def verify_tree(fd, quota):
     return sum(entry["bytes"] for entry in fs.scan(fd, quota).values())
 
 
+def profile_filename(version):
+    return f"v{version['version_number']}-{version['id']}-schema{PROFILE_SCHEMA_VERSION}.json"
+
+
 def profile_snapshot(conn, fd, bot):
     if not bot["current_profile_version_id"]:
         return
@@ -87,7 +92,7 @@ def profile_snapshot(conn, fd, bot):
     serialized = json.dumps(row["profile"], ensure_ascii=False, sort_keys=True)
     inspect_content(serialized)
     content = serialized.encode()
-    name = f"v{row['version_number']}-{row['id']}.json"
+    name = profile_filename(row)
     with directory(fd, ("identity",)) as profiles:
         immutable_file(profiles, name, content)
         immutable_file(
@@ -168,7 +173,7 @@ def reconcile_due(conn):
 
 
 def session_parts(kind, ident, epoch=None):
-    if kind not in ("chat", "task", "sandbox"):
+    if kind not in ("chat", "task", "preview"):
         raise HTTPException(422, "无效的执行目录类型")
     parts = ("sessions", kind, str(UUID(str(ident))))
     return (*parts, str(UUID(str(epoch)))) if epoch is not None else parts

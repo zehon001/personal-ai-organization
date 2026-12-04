@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import sql
 
-from apps.api import db, main, profile_instructions, workspace_domain
+from apps.api import db, main, workspace_domain
 from tests.fixtures.desktop_dsh import stub_desktop_dsh
 from tests.fixtures.desktop_workspaces import temporary_registrations
 
@@ -22,7 +22,6 @@ def isolated_database(monkeypatch, tmp_path):
     monkeypatch.setattr(
         workspace_domain, "LEGACY_STUDIO_ROOT", (tmp_path / "workspaces").resolve()
     )
-    monkeypatch.setattr(profile_instructions, "ROOT", tmp_path.resolve())
     schema = "pao_pilot_" + uuid4().hex
     with psycopg.connect(db.dsn(), autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))

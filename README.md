@@ -31,7 +31,7 @@ npm --prefix apps/web ci
 
 - 聊天搜索框右侧「+」可选择「新建 Bot」或「新建会话」。新建 Bot 按向导保存草稿，或从 Bot 更多操作复制配置。首次发布后进入默认组织会话。按需为 Bot 授权项目。
 - Bot 更多操作中的编辑、Profile 和版本历史均在大弹窗打开。Studio 的 Profile 分区共享一个草稿修订，「保存本分区」保存当前分区；发布后关闭弹窗才刷新底下的聊天数据，保留当前会话和输入。Bot 成员默认展开，可点击标题折叠，搜索时自动展开。最近会话位于成员之后，默认收起，搜索时自动展示匹配会话。
-- 新建会话可选择组织全局或已授权的项目。每个会话使用建立时的 Profile，模型可跟随桌面 DSH 默认，也可固定为从目录选择的型号。DSH 原生会话归档后，PAO 保留历史，用户显式重置上下文后可继续发送。
+- 新建会话可选择组织全局或已授权的项目。每个会话固定建立时的 Profile 与运行绑定版本。DSH 原生会话归档后，PAO 保留历史，用户显式重置上下文后可继续发送。
 - 选择、粘贴或拖入 PNG、JPEG、WebP。图片经清理后保存在私有 PostgreSQL。每条最多 10 张，单张默认 10 MiB，可用 `PAO_MAX_IMAGE_BYTES` 调低。文本 Bot 会在发送前提示保存图片的选择。
 - 同一标签页内切换聊天、关闭/重开 Thread 或刷新，会恢复完整草稿；本地图片 Blob 使用 IndexedDB，已上传图片复用原标识。存储、接收者或附件失效会明确提示。发送结果未知时使用“核验／重试原消息”，沿不可变原请求确认，后续编辑单独保留。
 - 聊天先显示最近 50 条消息，上滚或点击可加载更早记录。等待回复时跟随长文和图片尺寸变化，上翻时保留阅读位置，可点击“有新回复／回到底部”。Thread 可按 Bot 单独重置上下文，主会话与分支显示持久的 Profile 版本分界。
@@ -77,7 +77,7 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
     scopedSessionPrefix: session-pao-
 ```
 
-在 Bot Studio 的「能力 → 模型」选择桌面模型、思考强度和 DSH 原生权限。权限默认 `read-only`，也可选择 `workspace-write`。Owner 选择 `danger-full-access` 时须确认解除常规文件沙箱限制的风险，发布启用时再次确认。每个代次保留建立时的权限快照。权限收窄后，旧会话的调用会暂停，显式重置后按当前授权建立新代次。R0 Task Run 固定为只读。
+在 Bot Studio 的「能力 → 运行绑定」选择实例并发布模型、思考强度和原生权限。Provider、Model 和权限选项来自当前实例的配置 Schema。Profile 可独立发布并管理组织权限上限。原生完全访问需要组织上限与 Owner 明确确认。权限收窄后，旧会话须重置才能继续。R0 Task 和 Profile 预览使用只读权限。
 
 「能力 → 工作区」统一展示 Studio 和组织使用的 Binding、父目录、实际根、容量和迁移状态。默认父目录为 `.local/workspaces/bots`，可用 `PAO_WORKSPACE_ROOT` 配置私有存储。更换父目录先生成迁移计划，核对清单后应用。源目录原地只读保留，回滚恢复原指针和权限。重置偏好保留文件。新 Chat 使用 `sessions/chat/<conversation-id>/<session-id>`，新 Task 使用 `sessions/task/<run-id>`。历史原生会话继续使用登记时的 cwd，目录丢失时须显式重置上下文。
 
@@ -87,7 +87,7 @@ Owner 在工作区的「文件」上传至隔离区，显式导入后可预览�
 
 「Agent 会话」显示 PAO Session 和可用的原生映射。「运行绑定」管理版本。聊天可重置上下文或显式换绑，并从消息引用创建独立 Agent 任务。正式 Agent Task 使用 `execution_mode: "agent_runtime"`，可提供已获授权的 `binding_id`。结果待核验沿原请求对账，已确认结果的产物交付失败时可从原 Run 重新交付。
 
-Profile 发布时生成版本专属 `AGENTS.md`，Session 使用自己实际工作目录中的固定版本副本。DSH 原生组件加载角色卡与行为规范，并管理连续对话历史；每轮不再重复发送 Profile 和历史消息。文件缺失或被改动时要求显式重置上下文。[真实两轮验证、生成样例与实际请求](reports/dsh-agents-md/acceptance.md)
+Profile 发布时在 PostgreSQL 固定组织指令。DSH Adapter 将固定指令写到实际授权目录的 `AGENTS.md`，按 SHA-256 核验。DSH 原生组件维护连续对话历史。选择已发布的运行版本后可异步提交沙盒或润色，Studio 展示固定两版及候选。[真实两轮验证、生成样例与实际请求](reports/dsh-agents-md/acceptance.md)
 
 聊天 Worker 默认并发 4，可设置 `PAO_CHAT_CONCURRENCY` 为 1–12。同一 Agent Session 保持顺序，不同 Session 并行，正式聊天和草稿测试交替领取；Bot 4、Owner 12 的现有并发上限同时约束草稿测试，心跳独立于模型等待。执行异常后按原调用和 attempt 对账，未知结果持续核验，数据库短暂不可用时保留恢复责任；等待权限同步的 Session 不阻塞其他已就绪 Session。
 

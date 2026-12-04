@@ -205,14 +205,6 @@ def permission_catalog():
     return [mode for mode in PERMISSION_MODES if mode in options], PERMISSION
 
 
-def save(c, data):
-    if not data.enabled or data.selection is not None:
-        raise HTTPException(
-            422, "请在 Bot Studio 为各 Bot 选择模型，桌面 DSH 管理默认模型"
-        )
-    return status(c)
-
-
 def private_directory(directory):
     info = directory.lstat()
     if (
@@ -462,11 +454,8 @@ def require_permission_mode(permission):
         )
 
 
-def session_configuration(state, model):
-    selection = resolve_model(state, model.model_profile_id, model.reasoning_effort)
-    permission = (
-        model.dsh_permission if model.dsh_permission is not None else PERMISSION
-    )
+def session_configuration(state, model_ref, thinking_level, permission):
+    selection = resolve_model(state, model_ref, thinking_level)
     require_permission_mode(permission)
     if permission not in state.permissions:
         raise DSHErr(
@@ -477,13 +466,9 @@ def session_configuration(state, model):
     return {
         "selection": selection.model_dump(include=set(Selection.model_fields)),
         "permission": permission,
-        "follow_default": model.model_profile_id in (None, DEFAULT_MODEL),
-        "follow_default_reasoning": model.reasoning_effort is None,
+        "follow_default": model_ref in (None, DEFAULT_MODEL),
+        "follow_default_reasoning": thinking_level is None,
     }
-
-
-def session_title(profile, title):
-    return f"{profile.identity.display_name} · {title}"[:120]
 
 
 def attachment_address(config):
@@ -537,9 +522,9 @@ def native_turn(config, request_id, prompt, active):
     require_permission_mode(permission)
     directory = config.get("workspace_path")
     if config.get("agents_md_sha256"):
-        from . import profile_instructions
+        from . import dsh_instructions
 
-        profile_instructions.verify_file(directory, config["agents_md_sha256"])
+        dsh_instructions.verify_file(directory, config["agents_md_sha256"])
     if config.get("managed"):
         workspace_id = config["workspace_id"]
         if (
@@ -651,12 +636,10 @@ def native_turn(config, request_id, prompt, active):
         config.get("timeout", TURN_TIMEOUT_SECONDS), TURN_TIMEOUT_SECONDS
     )
     answer = None
-    stopped = False
     checked_lifecycle = 0.0
     try:
         while time.monotonic() < until:
             if not active():
-                stopped = True
                 return None
             page = call("session/events", {"address": address, "maxMessages": 64})
             if observed_turn is None:
@@ -715,18 +698,6 @@ def native_turn(config, request_id, prompt, active):
                 call("session/cancel", {"sessionId": session_id})
             except DSHErr:
                 pass
-        if (
-            not config.get("managed")
-            and not stopped
-            and config.get("archive_after_run")
-        ):
-            try:
-                call(
-                    "session/archive",
-                    {"sessionId": session_id, "workspaceId": workspace_id},
-                )
-            except DSHErr as error:
-                LOG.warning("DSH 工作区会话归档失败 %s", error.code)
 
 
 def request_turn(page, request_id):

@@ -4,10 +4,9 @@ import hashlib
 import logging
 import os
 import subprocess
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import Field
@@ -15,7 +14,6 @@ from pydantic import Field
 from . import (
     bot_studio,
     db,
-    dsh_agent,
     managed_workspaces,
 )
 from . import models as m
@@ -31,8 +29,6 @@ LOG = logging.getLogger(__name__)
 
 class WorkspaceSettings(m.Input):
     directory: str | None = Field(default=None, max_length=4096)
-    session_title: str = Field(default="", max_length=120)
-    archive_after_run: bool = False
 
 
 class WorkspaceView(WorkspaceSettings):
@@ -46,14 +42,6 @@ class WorkspaceView(WorkspaceSettings):
 
 class DirectoryChoice(m.Input):
     directory: str | None
-
-
-@dataclass(frozen=True)
-class WorkspacePlan:
-    path: str
-    generation: int
-    session_title: str
-    archive_after_run: bool
 
 
 def lock(conn, bot_id):
@@ -91,11 +79,6 @@ def view(conn, bot_id):
         (row["id"], row["generation"]),
     ).fetchone()
     return WorkspaceView(
-        **{
-            name: settings[name]
-            for name in WorkspaceSettings.model_fields
-            if name != "directory"
-        },
         directory=row["configured_parent"],
         pending_migration_id=pending["id"] if pending else None,
         binding=row,
@@ -122,44 +105,13 @@ def parent_directory(value):
             info.st_uid != os.getuid()
             or info.st_mode & 0o022
             or not os.access(path, os.W_OK | os.X_OK)
-            or path.is_relative_to(dsh_agent.ROOT.resolve())
+            or path.is_relative_to(domain.LOCAL_ROOT.resolve())
             or any(part.startswith(".pao-bot-") for part in path.parts)
         ):
             raise ValueError
     except (OSError, RuntimeError, ValueError):
         raise HTTPException(422, "请选择当前用户可写的独立文件夹") from None
     return path
-
-
-def save(conn, bot, patch):
-    require_idle(conn, bot)
-    bot_id = bot["id"]
-    old = stored(conn, bot_id)
-    changes = patch.model_dump(exclude_unset=True)
-    if changes.get("directory") is not None:
-        changes["directory"] = str(parent_directory(changes["directory"]))
-    if "directory" in changes:
-        row = domain.require_binding(conn, bot_id)
-        if changes.pop("directory") != row["configured_parent"]:
-            raise HTTPException(409, "更换父目录需要创建迁移计划")
-    if "session_title" in changes:
-        changes["session_title"] = changes["session_title"].strip()
-    settings = {**old, **changes}
-    sandbox_changed = old["archive_after_run"] != settings["archive_after_run"]
-    conn.execute(
-        """INSERT INTO bot_workspaces(bot_id,directory,session_title,archive_after_run,generation)
-           VALUES(%s,%s,%s,%s,%s)
-           ON CONFLICT(bot_id) DO UPDATE SET directory=excluded.directory,session_title=excluded.session_title,
-               archive_after_run=excluded.archive_after_run,generation=excluded.generation""",
-        (
-            bot_id,
-            settings["directory"],
-            settings["session_title"],
-            settings["archive_after_run"],
-            old["generation"] + sandbox_changed,
-        ),
-    )
-    return view(conn, bot_id)
 
 
 def choose_directory():
@@ -182,19 +134,6 @@ def choose_directory():
             return DirectoryChoice(directory=None)
         raise HTTPException(503, "系统目录选择失败")
     return DirectoryChoice(directory=str(parent_directory(result.stdout.rstrip("\n"))))
-
-
-def prepare_sandbox(conn, bot_id, project):
-    settings = stored(conn, bot_id)
-    _, path = managed_workspaces.execution_directory(
-        conn, bot_id, project, "sandbox", uuid4()
-    )
-    return WorkspacePlan(
-        path,
-        settings["generation"],
-        settings["session_title"],
-        settings["archive_after_run"],
-    )
 
 
 def build(conn, bot):

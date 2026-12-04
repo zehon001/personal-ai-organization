@@ -125,7 +125,7 @@ def once(conn, key, route, body, operation, required=False):
     ).hexdigest()
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 17))", (key,))
     prior = conn.execute(
-        "SELECT * FROM effective_command_receipts WHERE key=%s", (key,)
+        "SELECT * FROM command_receipts WHERE key=%s", (key,)
     ).fetchone()
     if prior:
         if signature != prior["signature"]:

@@ -35,16 +35,14 @@ from . import (
     chat_attachments,
     chat_delivery,
     chat_images,
-    chat_registry,
     core,
     db,
-    dsh_agent,
+    dsh_management,
     execution_ledger,
     gates,
     managed_workspaces,
-    plugins,
     profile_avatars,
-    profile_polish,
+    profile_preview,
     runtime_registry,
 )
 from . import bot_studio as studio
@@ -53,7 +51,6 @@ from . import (
     workspace_migration as migration,
 )
 from . import workspace_models as workspace_view
-from .agent_adapter import Capabilities, desktop
 from .agent_execution import execution
 from .dependencies import Conn, Key, RequiredKey
 from .runtime import adapter
@@ -61,7 +58,9 @@ from .runtime_contract import AdapterError
 from .workspace_routes import router as file_router
 
 
-def initialize(*, target_version: Literal[99, 102, 103, 104, 105, 106] | None = None):
+def initialize(
+    *, target_version: Literal[99, 102, 103, 104, 105, 106, 107] | None = None
+):
     """Apply startup migrations, with checkpoints for isolated migration tests."""
     # Migrations may emit events before later revisions also acquire the command lock.
     with db.command() as conn:
@@ -211,6 +210,12 @@ def initialize(*, target_version: Literal[99, 102, 103, 104, 105, 106] | None = 
                 )
             if target_version == version:
                 return
+        if not conn.execute(
+            "SELECT 1 FROM pao_migrations WHERE version=108"
+        ).fetchone():
+            from scripts.migrations.profile_binding_separation import migrate
+
+            migrate(conn)
 
 
 @asynccontextmanager
@@ -306,7 +311,7 @@ async def execution_error(_request: Request, error: AdapterError):
 
 @app.exception_handler(RequestValidationError)
 async def redact_studio_input(request: Request, error: RequestValidationError):
-    if request.url.path.startswith(("/api/v1/providers", "/api/v1/bots")):
+    if request.url.path.startswith("/api/v1/bots"):
         return JSONResponse(
             {
                 "detail": [
@@ -321,6 +326,7 @@ async def redact_studio_input(request: Request, error: RequestValidationError):
 
 router.include_router(file_router)
 router.include_router(runtime_registry.router)
+router.include_router(dsh_management.router)
 router.include_router(agent_runtime_bindings.router)
 
 
@@ -349,137 +355,6 @@ def health(conn: Conn):
         "runtime": adapter.health_check(),
         **counts,
     }
-
-
-@router.get("/providers", response_model=list[chat_registry.ProviderView])
-def providers(conn: Conn):
-    return chat_registry.providers(conn)
-
-
-@router.post("/providers", status_code=201, response_model=chat_registry.ProviderView)
-def add_provider(body: chat_registry.ProviderCreate, conn: Conn, key: RequiredKey):
-    # A secret is write-only and excluded from both the receipt payload and digest.
-    return db.once(
-        conn,
-        key,
-        "provider_create",
-        body.model_dump(mode="json", exclude={"api_key"}),
-        lambda: chat_registry.ProviderView.model_validate(
-            chat_registry.create_provider(conn, body)
-        ),
-    )
-
-
-@router.post("/providers/{provider_id}/test", response_model=chat_registry.ProviderView)
-def test_provider(provider_id: str, conn: Conn):
-    return chat_registry.probe(conn, provider_id)
-
-
-@router.get("/models", response_model=list[chat_registry.ModelView])
-def models(conn: Conn):
-    return chat_registry.models(conn)
-
-
-@router.get("/runtime/adapters", response_model=list[chat_registry.RuntimeView])
-def organization_runtime_adapters(conn: Conn):
-    from apps.extensions import text_runtime
-
-    return [
-        *chat_registry.runtimes(conn),
-        {
-            "id": "local-text",
-            "adapter_id": "llama.cpp",
-            "display_name": "Local Text",
-            "provider_type": "local",
-            "enabled": True,
-            "health": "ready" if text_runtime.available(conn) else "unavailable",
-        },
-        {
-            "id": "demo-local",
-            "adapter_id": "demo-local",
-            "display_name": "DEMO",
-            "provider_type": None,
-            "enabled": True,
-            "health": "ready",
-        },
-    ]
-
-
-@router.get("/runtime-adapters", response_model=list[chat_registry.RuntimeView])
-def runtimes(conn: Conn):
-    return chat_registry.runtimes(conn)
-
-
-@router.post(
-    "/runtime-adapters/{adapter_id}/health-check",
-    response_model=list[chat_registry.RuntimeView],
-)
-def runtime_health(adapter_id: str, conn: Conn):
-    items = [r for r in chat_registry.runtimes(conn) if r["adapter_id"] == adapter_id]
-    if not items:
-        raise HTTPException(404, "Runtime 适配器不存在")
-    return items
-
-
-plugins_api = APIRouter(prefix="/plugins", tags=["插件"])
-
-
-@plugins_api.get("/dsh-agent", response_model=dsh_agent.Status)
-def dsh_settings(conn: Conn):
-    return dsh_agent.status(conn)
-
-
-@plugins_api.put("/dsh-agent", response_model=dsh_agent.Status)
-def save_dsh_settings(body: dsh_agent.Settings, conn: Conn):
-    return dsh_agent.save(conn, body)
-
-
-@plugins_api.get("/sources", response_model=list[plugins.Source])
-def plugin_sources(conn: Conn):
-    return conn.execute("SELECT * FROM plugin_sources ORDER BY title,id").fetchall()
-
-
-@plugins_api.post("/sources", status_code=201, response_model=plugins.Source)
-def add_plugin_source(body: plugins.SourceInput):
-    address, title, entries = plugins.discover(body.url)
-    with db.transaction() as conn:
-        return plugins.save_source(conn, address, title, entries)
-
-
-@plugins_api.post("/sources/{source_id}/refresh", response_model=plugins.Source)
-def refresh_plugin_source(source_id: UUID):
-    with db.transaction() as conn:
-        source = core.row(conn, "plugin_sources", source_id)
-    _, title, entries = plugins.discover(source["url"])
-    with db.transaction() as conn:
-        return plugins.refresh_source(conn, source_id, title, entries)
-
-
-@plugins_api.delete("/sources/{source_id}", response_model=plugins.Removal)
-def delete_plugin_source(source_id: UUID, conn: Conn):
-    if not conn.execute(
-        "DELETE FROM plugin_sources WHERE id=%s RETURNING id", (source_id,)
-    ).fetchone():
-        raise HTTPException(404, "插件来源不存在")
-    return {"status": "removed"}
-
-
-@plugins_api.get("/bundles", response_model=list[plugins.Bundle])
-def plugin_bundles(conn: Conn):
-    return plugins.bundles(conn)
-
-
-@plugins_api.post("/bundles/install", response_model=plugins.Change)
-def install_plugin(body: plugins.Install):
-    return plugins.install(body)
-
-
-@plugins_api.post("/bundles/manage", response_model=plugins.Change)
-def manage_plugin(body: plugins.BundleAction):
-    return plugins.manage(body)
-
-
-router.include_router(plugins_api)
 
 
 @router.get("/projects", response_model=list[m.ProjectView])
@@ -576,16 +451,6 @@ def linked_tasks(chat_id: UUID, conn: Conn):
     ).fetchall()
 
 
-@router.get("/runtime/dsh/capabilities", response_model=Capabilities)
-def dsh_capabilities():
-    return desktop.capabilities()
-
-
-@router.get("/runtime/dsh/health", response_model=dsh_agent.Status)
-def dsh_health():
-    return desktop.health_check()
-
-
 @router.get("/bots/{bot_id}/sessions", response_model=list[agent_sessions.SessionView])
 def bot_sessions(
     bot_id: UUID, conn: Conn, kind: str | None = None, status: str | None = None
@@ -622,15 +487,19 @@ def agent_invocation(invocation_id: UUID, conn: Conn):
     "/agent-invocations/{invocation_id}/reconcile",
     response_model=execution_ledger.InvocationView,
 )
-def reconcile_chat_invocation(invocation_id: UUID):
-    from apps.extensions import text_runtime
+def reconcile_agent_invocation(invocation_id: UUID):
+    from apps.extensions import sandbox, text_runtime
 
     with db.transaction() as conn:
         item = execution_ledger.get(conn, invocation_id)
-        if item["chat_invocation_id"] is None:
+        session = agent_sessions.session(conn, item["agent_session_id"])
+        if session["kind"] == "task":
             raise HTTPException(409, "任务调用请从原任务提交回执指纹")
     execution.reconcile(invocation_id)
-    text_runtime.deliver_agent_result(invocation_id)
+    if session["kind"] == "preview":
+        sandbox.project_result(invocation_id)
+    else:
+        text_runtime.deliver_agent_result(invocation_id)
     with db.transaction() as conn:
         return execution_ledger.get(conn, invocation_id)
 
@@ -647,7 +516,7 @@ def resume_agent_session(session_id: UUID):
     response_model=execution_ledger.InvocationView,
 )
 def cancel_agent_invocation(invocation_id: UUID, conn: Conn):
-    from apps.extensions import text_runtime
+    from apps.extensions import sandbox, text_runtime
 
     item = execution_ledger.get(conn, invocation_id)
     if item["assistant_message_id"]:
@@ -659,11 +528,15 @@ def cancel_agent_invocation(invocation_id: UUID, conn: Conn):
             text_runtime.stop_job(conn, job)
     elif item["status"] in ("queued", "running"):
         row = agent_sessions.session(conn, item["agent_session_id"])
-        run = core.row(conn, "task_runs", row["task_run_id"])
-        task = core.row(conn, "tasks", run["task_id"], lock=True)
-        core.apply_action(
-            conn, task, "cancel", m.Action(reason="所有者停止 Agent 调用")
-        )
+        if row["kind"] == "preview":
+            execution_ledger.cancel(conn, invocation_id)
+            sandbox.project(conn, invocation_id)
+        else:
+            run = core.row(conn, "task_runs", row["task_run_id"])
+            task = core.row(conn, "tasks", run["task_id"], lock=True)
+            core.apply_action(
+                conn, task, "cancel", m.Action(reason="所有者停止 Agent 调用")
+            )
     return execution_ledger.get(conn, invocation_id)
 
 
@@ -755,15 +628,8 @@ def save_bot_workspace(
         view = bot_workspaces.view(conn, bot_id)
         if "directory" in body.model_fields_set and body.directory != view.directory:
             plan = migration.checked(migration.plan, conn, bot_id, body.directory)
-            prefs = body.model_dump(exclude_unset=True, exclude={"directory"})
-            view = bot_workspaces.save(
-                conn,
-                core.row(conn, "bots", bot_id),
-                bot_workspaces.WorkspaceSettings(**prefs),
-            )
-            view.pending_migration_id = plan.id
-            return view
-        return bot_workspaces.save(conn, core.row(conn, "bots", bot_id), body)
+            return view.model_copy(update={"pending_migration_id": plan.id})
+        return view
 
     return db.once(
         conn,
@@ -905,7 +771,7 @@ def published_versions(bot_id: UUID, conn: Conn):
     return [
         studio.version_view(bot, v, default_conversation_id=default_chat)
         for v in conn.execute(
-            "SELECT * FROM effective_profile_versions WHERE bot_id=%s ORDER BY version_number DESC",
+            "SELECT * FROM bot_profile_versions WHERE bot_id=%s AND NOT is_preview ORDER BY version_number DESC",
             (bot_id,),
         )
     ]
@@ -925,13 +791,12 @@ def save_profile_draft(
         conn,
         key,
         f"profile_draft/{bot_id}",
-        body.model_dump(mode="json", context={"command_signature": True}),
+        body,
         lambda: studio.save_draft(
             conn,
             bot,
             body.expected_revision,
             body.profile,
-            confirm_danger_full_access=body.confirm_danger_full_access,
         ),
     )
 
@@ -942,14 +807,16 @@ def validate_profile(bot_id: UUID, body: studio.DraftRevision, conn: Conn):
     saved = studio.check_revision(conn, bot, body.expected_revision)
     return studio.validate(
         conn, bot, studio.BotProfile.model_validate(saved["profile"]), saved["revision"]
-    )[0]
+    )
 
 
 @router.post(
-    "/bots/{bot_id}/profile/test", status_code=202, response_model=studio.SandboxResult
+    "/bots/{bot_id}/profile/test",
+    status_code=202,
+    response_model=profile_preview.PreviewResult,
 )
 def test_profile(
-    bot_id: UUID, body: studio.SandboxRequest, conn: Conn, key: RequiredKey
+    bot_id: UUID, body: profile_preview.SandboxRequest, conn: Conn, key: RequiredKey
 ):
     bot = core.row(conn, "bots", bot_id)
     return db.once(
@@ -957,26 +824,42 @@ def test_profile(
         key,
         f"profile_test/{bot_id}",
         body,
-        lambda: studio.SandboxResult.model_validate(
-            studio.enqueue_sandbox(conn, bot, body)
-        ),
+        lambda: profile_preview.enqueue(conn, bot, body),
     )
 
 
-@router.get("/bots/{bot_id}/profile/tests", response_model=list[studio.SandboxResult])
+@router.get(
+    "/bots/{bot_id}/profile/tests", response_model=list[profile_preview.PreviewResult]
+)
 def profile_tests(bot_id: UUID, conn: Conn):
     core.row(conn, "bots", bot_id)
-    return conn.execute(
-        "SELECT * FROM profile_sandbox_tests WHERE bot_id=%s ORDER BY created_at DESC,id LIMIT 20",
-        (bot_id,),
-    ).fetchall()
+    return profile_preview.history(conn, bot_id)
+
+
+@router.get(
+    "/bots/{bot_id}/profile/tests/{preview_id}",
+    response_model=profile_preview.PreviewResult,
+)
+def profile_test(bot_id: UUID, preview_id: UUID, conn: Conn):
+    return profile_preview.get(conn, bot_id, preview_id)
 
 
 @router.post(
-    "/bots/{bot_id}/profile/polish", response_model=profile_polish.PolishResult
+    "/bots/{bot_id}/profile/polish",
+    status_code=202,
+    response_model=profile_preview.PreviewResult,
 )
-def polish_profile(bot_id: UUID, body: profile_polish.PolishRequest):
-    return profile_polish.polish(bot_id, body)
+def polish_profile(
+    bot_id: UUID, body: profile_preview.PolishRequest, conn: Conn, key: RequiredKey
+):
+    bot = core.row(conn, "bots", bot_id)
+    return db.once(
+        conn,
+        key,
+        f"profile_polish/{bot_id}",
+        body,
+        lambda: profile_preview.enqueue(conn, bot, body),
+    )
 
 
 @router.post("/bots/{bot_id}/profile/publish", response_model=studio.VersionView)
@@ -1485,7 +1368,7 @@ def reconcile(task_id: UUID, body: m.Reconcile, key: RequiredKey):
         ):
             return action(conn, task_id, "reconcile", body, key)
         if conn.execute(
-            "SELECT 1 FROM effective_command_receipts WHERE key=%s", (key,)
+            "SELECT 1 FROM command_receipts WHERE key=%s", (key,)
         ).fetchone():
             return db.once(conn, key, f"reconcile/{task_id}", body, lambda: task)
         if task["status"] != "unknown_outcome":
@@ -1694,7 +1577,7 @@ def draft_bot(body: studio.CreateBot, conn: Conn, key: RequiredKey):
         conn,
         key,
         "bot_draft",
-        body.model_dump(mode="json", context={"command_signature": True}),
+        body,
         lambda: studio.new_bot(conn, body),
     )
 

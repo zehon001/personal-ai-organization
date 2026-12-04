@@ -1,16 +1,19 @@
-import copy
 import hashlib
 import json
 from pathlib import Path
 from uuid import uuid5
 
 import pytest
+from jsonschema import Draft202012Validator
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from apps.api import bot_studio, db, dsh_agent
-from apps.api.profile_schema import BotProfile, Context, profile_for, schema_issues
+from apps.api.dsh_runtime_adapter import DshConfiguration
+from apps.api.profile_schema import BotProfile, Context, profile_for
 from scripts.migrations import profile_cards
+from scripts.migrations.profile_before_a3 import BotProfile as PreviousProfile
+from scripts.migrations.profile_binding_separation import organization_profile
 
 EXAMPLE = (
     Path(__file__).resolve().parents[1]
@@ -18,11 +21,17 @@ EXAMPLE = (
 )
 
 
+def schema_issues(profile):
+    return list(
+        Draft202012Validator(BotProfile.model_json_schema()).iter_errors(profile)
+    )
+
+
 def test_profile_example_and_strict_sections():
     sample = json.loads(EXAMPLE.read_text())
     assert not schema_issues(sample)
     model = BotProfile.model_validate(sample)
-    assert model.context.include_images is False
+    assert model.organization_context.include_images is False
     assert model.role_card.active_card.id == "default"
     assert model.role_card.active_card.sections[0].title == "背景"
     assert model.behavior_norms.sections[0].text == "- 先核对数据来源与可见范围"
@@ -44,7 +53,7 @@ def test_profile_example_and_strict_sections():
         BotProfile.model_validate({**sample, "model": {"api_key": "untrusted"}})
     with pytest.raises(ValidationError):
         BotProfile.model_validate(
-            {**sample, "context": {"context_sections": ["arbitrary"]}}
+            {**sample, "organization_context": {"context_sections": ["arbitrary"]}}
         )
     with pytest.raises(ValidationError, match="当前角色卡必须指向已有角色卡"):
         BotProfile.model_validate(
@@ -85,9 +94,9 @@ def test_profile_example_and_strict_sections():
 def test_profile_schema_exposes_only_optional_context_sections():
     sample = json.loads(EXAMPLE.read_text())
     assert Context().context_sections == ["recent_messages"]
-    sample["context"]["context_sections"] = []
+    sample["organization_context"]["context_sections"] = []
     assert not schema_issues(sample)
-    sample["context"]["context_sections"] = [
+    sample["organization_context"]["context_sections"] = [
         "role_card",
         "skills",
         "behavior_norms",
@@ -95,8 +104,14 @@ def test_profile_schema_exposes_only_optional_context_sections():
         "current_user_message",
     ]
     assert schema_issues(sample)
+    with pytest.raises(ValidationError):
+        BotProfile.model_validate(sample)
+    sample["organization_context"]["context_sections"] = ["skills", "recent_messages"]
     canonical = BotProfile.model_validate(sample).model_dump(mode="json")
-    assert canonical["context"]["context_sections"] == ["skills", "recent_messages"]
+    assert canonical["organization_context"]["context_sections"] == [
+        "skills",
+        "recent_messages",
+    ]
     assert not schema_issues(canonical)
 
 
@@ -105,22 +120,28 @@ def test_profile_schema_exposes_only_optional_context_sections():
 )
 def test_profile_native_permission_schema(permission):
     sample = json.loads(EXAMPLE.read_text())
-    sample["model"]["dsh_permission"] = permission
-    assert not schema_issues(sample)
-    assert BotProfile.model_validate(sample).model.dsh_permission == permission
-    sample["model"]["dsh_permission"] = "full-access"
-    assert {x["path"] for x in schema_issues(sample)} == {"model.dsh_permission"}
-    with pytest.raises(ValidationError, match="dsh_permission"):
-        BotProfile.model_validate(sample)
+    historical = {**sample, "model": {"dsh_permission": permission}}
+    assert schema_issues(historical)
+    with pytest.raises(ValidationError, match="model"):
+        BotProfile.model_validate(historical)
+    config = DshConfiguration.model_validate(
+        {} if permission is None else {"native_permission": permission}
+    )
+    assert config.native_permission == (permission or dsh_agent.PERMISSION)
+    with pytest.raises(ValidationError, match="native_permission"):
+        DshConfiguration.model_validate({"native_permission": "full-access"})
 
 
 def test_seed_profile_projection_preserves_source_and_scope(client):
     with db.transaction() as c:
         ident = uuid5(db.OWNER, "personal-assistant")
         bot = c.execute("SELECT * FROM bots WHERE id=%s", (ident,)).fetchone()
-        v1 = c.execute(
-            "SELECT * FROM bot_profile_versions WHERE bot_id=%s", (ident,)
+        raw = c.execute(
+            """SELECT original FROM configuration_migration_archive WHERE record_type='bot_profile_versions'
+               AND (original->>'bot_id')::uuid=%s AND original->>'version_number'='1'""",
+            (ident,),
         ).fetchone()
+        v1 = raw["original"]
         projected = profile_for(bot_studio.lookup_version(c, bot, v1["id"]))
         assert v1["version_number"] == v1["profile_schema_version"] == 1
         assert v1["profile"]["model_policy"] == {"runtime": "demo-local"}
@@ -137,14 +158,16 @@ def test_seed_profile_projection_preserves_source_and_scope(client):
             == v1["profile"]["expertise"]
         )
         assert projected.memory_policy.read_scope_refs == ["private_bot"]
-        assert projected.permissions.project_allowlist == [
+        assert projected.organization_permissions.project_allowlist == [
             "documents",
             "dolphin",
             "sdk-sandbox",
         ]
-        assert projected.runtime.response_mode == "hybrid"
-        assert projected.runtime.runtime_profile_id == dsh_agent.RUNTIME
-        assert projected.model.model_profile_id == dsh_agent.DEFAULT_MODEL
+        assert projected.organization_context.response_mode == "hybrid"
+        assert (
+            "model" not in projected.model_dump()
+            and "runtime" not in projected.model_dump()
+        )
         assert not schema_issues(projected.model_dump(mode="json"))
         v1["profile"]["role"]["quality_bar"] = ["补充质量要求"] * 81
         projected = profile_cards.from_v1(bot, v1["profile"])
@@ -154,7 +177,7 @@ def test_seed_profile_projection_preserves_source_and_scope(client):
             if section.id == "quality_standards"
         )
         assert len(quality.text.splitlines()) == 81
-        assert not schema_issues(projected.model_dump(mode="json"))
+        assert not schema_issues(organization_profile(projected))
 
 
 def command(client, path, data, key=None, method="POST"):
@@ -177,7 +200,7 @@ def make_bot(client, slug="acceptance-bot"):
             "change_reason": "创建验收成员",
             "profile": {
                 "role_card": {
-                    "identity": {"slug": slug, "display_name": "验收成员"},
+                    "identity": {"display_name": "验收成员"},
                     "active_card_id": "default",
                     "cards": [
                         {"id": "default", "name": "验收角色卡", "lead": "验证草稿"}
@@ -189,46 +212,64 @@ def make_bot(client, slug="acceptance-bot"):
 
 
 @pytest.mark.parametrize("explicit_sections", [False, True])
-def test_legacy_context_sections_keep_draft_receipts_replayable(
-    client, explicit_sections
+def test_legacy_context_sections_are_archived_and_canonical_drafts_replay(
+    revision_99_database,
+    request,
+    explicit_sections,
 ):
-    bot_id = make_bot(client).json()["id"]
+    bot_id = uuid5(db.OWNER, "personal-assistant")
     path = f"bots/{bot_id}/profile/draft"
-    draft = client.get("/api/v1/" + path).json()
     selected = ["project_context"] if explicit_sections else ["recent_messages"]
-    legacy_profile = copy.deepcopy(draft["profile"])
-    legacy_profile["context"]["context_sections"] = [
-        "role_card",
-        "behavior_norms",
-        *selected,
-        "current_user_message",
-    ]
-    legacy_body = {"expected_revision": draft["revision"], "profile": legacy_profile}
-    receipt = {**draft, "revision": draft["revision"] + 1, "profile": legacy_profile}
-    route = f"profile_draft/{bot_id}"
-    signature = hashlib.sha256(
-        json.dumps([route, legacy_body], ensure_ascii=False, sort_keys=True).encode()
-    ).hexdigest()
     key = "legacy-context-draft"
-    with db.transaction() as c:
-        c.execute(
-            "UPDATE profile_drafts SET profile=%s,revision=%s WHERE bot_id=%s",
-            (Jsonb(legacy_profile), receipt["revision"], bot_id),
+    with db.transaction() as conn:
+        bot = conn.execute("SELECT * FROM bots WHERE id=%s", (bot_id,)).fetchone()
+        base = bot["current_profile_version_id"]
+        seed = conn.execute(
+            "SELECT profile FROM bot_profile_versions WHERE id=%s", (base,)
+        ).fetchone()
+        legacy = profile_cards.from_v1(bot, seed["profile"]).model_dump(mode="json")
+        legacy["context"]["context_sections"] = [
+            "role_card",
+            "behavior_norms",
+            *selected,
+            "current_user_message",
+        ]
+        legacy_body = {"expected_revision": 3, "profile": legacy}
+        receipt = {"profile": legacy, "revision": 4}
+        route = f"profile_draft/{bot_id}"
+        signature = hashlib.sha256(
+            json.dumps(
+                [route, legacy_body], ensure_ascii=False, sort_keys=True
+            ).encode()
+        ).hexdigest()
+        conn.execute(
+            """INSERT INTO profile_drafts(bot_id,base_published_version_id,profile,revision)
+               VALUES(%s,%s,%s,4)""",
+            (bot_id, base, Jsonb(legacy)),
         )
-        c.execute(
-            "INSERT INTO command_receipts(key,signature,response) VALUES (%s,%s,%s)",
+        conn.execute(
+            "INSERT INTO command_receipts(key,signature,response) VALUES(%s,%s,%s)",
             (key, signature, Jsonb(receipt)),
         )
-    body = copy.deepcopy(legacy_body)
-    if not explicit_sections:
-        del body["profile"]["context"]["context_sections"]
-    for result in (
-        client.get("/api/v1/" + path),
-        command(client, path, body, key=key, method="PUT"),
-    ):
-        assert result.is_success, result.text
-        assert result.json()["revision"] == receipt["revision"]
-        assert result.json()["profile"]["context"]["context_sections"] == selected
+
+    client = request.getfixturevalue("client")
+    draft = client.get("/api/v1/" + path).json()
+    assert draft["revision"] == 4
+    assert draft["profile"]["organization_context"]["context_sections"] == selected
+    assert command(client, path, legacy_body, key=key, method="PUT").status_code == 422
+    with db.transaction() as conn:
+        original = conn.execute(
+            "SELECT original FROM configuration_migration_archive WHERE record_type='command_receipts' AND source_key=%s",
+            (key,),
+        ).fetchone()["original"]
+        assert original["signature"] == signature and original["response"] == receipt
+    body = {"expected_revision": 4, "profile": draft["profile"]}
+    current = command(client, path, body, key="a3-current-profile", method="PUT")
+    assert current.is_success
+    assert (
+        command(client, path, body, key="a3-current-profile", method="PUT").json()
+        == current.json()
+    )
 
 
 def test_profile_active_card_metadata_and_stable_slug(client, desktop_dsh):
@@ -273,10 +314,10 @@ def test_profile_active_card_metadata_and_stable_slug(client, desktop_dsh):
 
     rejected = save(1)
     assert rejected.status_code == 422
-    assert rejected.json()["detail"] == "成员创建后不可修改稳定标识"
+    assert rejected.json()["detail"][0]["loc"][-1] == "slug"
     assert client.get(api).json()["slug"] == bot["slug"]
     assert client.get(api + "/profile/draft").json()["revision"] == 1
-    role["identity"]["slug"] = bot["slug"]
+    role["identity"].pop("slug")
     saved = save(1)
     assert saved.status_code == 200, saved.text
     identity = saved.json()["profile"]["role_card"]["identity"]
@@ -300,7 +341,7 @@ def test_profile_active_card_metadata_and_stable_slug(client, desktop_dsh):
 
     role["identity"]["slug"] = "second-rename"
     assert save(3).status_code == 422
-    role["identity"]["slug"] = bot["slug"]
+    role["identity"].pop("slug")
     role["active_card_id"] = "default"
     switched = save(3)
     assert switched.status_code == 200, switched.text
@@ -409,7 +450,7 @@ def test_old_split_profile_read_save_and_publish_preserves_history(
             if job["original"]["status"] in ("queued", "running"):
                 assert saved["original"] == job["original"]
                 assert {**saved["row"], "profile": split} == job["original"]
-                migrated = BotProfile.model_validate(saved["row"]["profile"])
+                migrated = PreviousProfile.model_validate(saved["row"]["profile"])
                 assert (
                     migrated.role_card.active_card.lead
                     == split["identity"]["description"]
@@ -431,7 +472,13 @@ def test_old_split_profile_read_save_and_publish_preserves_history(
     assert draft["revision"] == 5
     assert doc == client.get(api).json()["profile"]
     assert not {"identity", "role", "persona"} & doc.keys()
-    assert doc["role_card"]["identity"] == split["identity"]
+    assert doc["role_card"]["identity"] == {
+        key: value
+        for key, value in split["identity"].items()
+        if key not in {"slug", "language", "timezone"}
+    }
+    assert doc["organization_context"]["language"] == split["identity"]["language"]
+    assert doc["organization_context"]["timezone"] == split["identity"]["timezone"]
     role = doc["role_card"]
     card = role["cards"][0]
     norms = doc["behavior_norms"]
@@ -459,7 +506,7 @@ def test_old_split_profile_read_save_and_publish_preserves_history(
     for text in ("先说结论", "提供出处", "出现分歧时升级", "添加未经核实的内容"):
         assert text in norms_text
     assert role["expertise_references"] == original["expertise"]
-    assert doc["permissions"] == split["permissions"]
+    assert doc["organization_permissions"] == {**split["permissions"], "tools": []}
 
     card["lead"] = "维护组织术语表"
     card["sections"].insert(
@@ -530,7 +577,10 @@ def test_old_split_profile_read_save_and_publish_preserves_history(
     assert client.get(api).json() == publish.json()
     assert len(client.get(api + "/versions").json()) == 3
     with db.transaction() as c:
-        old = bot_studio.core.row(c, "bot_profile_versions", old_id)
+        old = c.execute(
+            "SELECT original FROM configuration_migration_archive WHERE record_type='bot_profile_versions' AND source_key=%s",
+            (str(old_id),),
+        ).fetchone()["original"]
         assert old["profile"] == split and old["legacy_profile"] == original
         stored = bot_studio.current(c, bot_studio.core.row(c, "bots", ident))
         assert stored["profile"] == doc
@@ -575,12 +625,12 @@ def test_registry_create_duplicate_and_archive(client):
             "SELECT profile FROM profile_drafts WHERE bot_id=%s", (draft_id,)
         ).fetchone()["profile"]
         assert (
-            draft["permissions"]["project_allowlist"]
-            == draft["permissions"]["tool_grants"]
+            draft["organization_permissions"]["project_allowlist"]
+            == draft["organization_permissions"]["tool_grants"]
             == []
         )
-        assert draft["model"]["provider_connection_id"] == dsh_agent.PROVIDER
-        assert draft["model"]["model_profile_id"] == dsh_agent.DEFAULT_MODEL
+        assert "model" not in draft and "runtime" not in draft
+        assert draft["organization_context"]["response_mode"] == "model_runtime"
         assert draft["memory_policy"]["read_scope_refs"] == []
     path = f"bots/{bot['id']}/lifecycle"
     assert (
@@ -600,190 +650,98 @@ def test_registry_create_duplicate_and_archive(client):
     }
 
 
-def test_profile_permission_owner_confirmation(client, monkeypatch):
-    monkeypatch.setattr(
-        dsh_agent,
-        "status",
-        lambda _: dsh_agent.Status(
-            enabled=True,
-            connected=True,
-            models=[],
-            effective_selection=dsh_agent.Selection(provider="native", model="default"),
-            permissions=list(dsh_agent.PERMISSION_MODES),
-        ),
-    )
-    readonly, writable, danger = "read-only", "workspace-write", "danger-full-access"
-    create = {
-        "slug": "explicit-permission-bot",
-        "change_reason": "验收新建权限",
-        "profile": {
-            "role_card": {
-                "identity": {
-                    "slug": "explicit-permission-bot",
-                    "display_name": "验收成员",
-                },
-                "active_card_id": "default",
-                "cards": [{"id": "default", "lead": "验证权限"}],
-            },
-            "model": {"dsh_permission": danger},
-        },
+def test_binding_permission_owner_confirmation_is_independent_of_profile(client):
+    bot = make_bot(client).json()
+    profile_path = f"bots/{bot['id']}/profile"
+    binding_path = f"bots/{bot['id']}/agent-runtime-bindings"
+    instance = client.get("/api/v1/agent-runtime/instances").json()[0]
+    settings = {
+        "display_name": "独立权限",
+        "runtime_instance_id": instance["id"],
+        "purposes": ["chat"],
+        "project_ids": [],
+        "allow_organization": True,
+        "native_configuration": {"native_permission": "danger-full-access"},
+        "change_reason": "原生权限确认",
     }
-    assert command(client, "bots", create).status_code == 409
     assert (
         command(
-            client, "bots", {**create, "confirm_danger_full_access": True}
-        ).status_code
-        == 201
-    )
-    ident = make_bot(client).json()["id"]
-    other = make_bot(client, "other-permission-bot").json()["id"]
-    base = f"bots/{ident}/profile"
-    draft = client.get(f"/api/v1/{base}/draft").json()
-    assert draft["profile"]["model"]["dsh_permission"] == readonly
-    doc = draft["profile"]
-
-    def save(revision, **extra):
-        return command(
-            client,
-            f"{base}/draft",
-            {"expected_revision": revision, "profile": doc, **extra},
-            method="PUT",
-        )
-
-    def publish(revision, **extra):
-        return command(
-            client,
-            f"{base}/publish",
-            {"expected_revision": revision, "change_reason": "权限验收", **extra},
-        )
-
-    doc["model"]["dsh_permission"] = writable
-    saved = save(1)
-    assert saved.status_code == 200, saved.text
-    assert saved.json()["profile"]["model"]["dsh_permission"] == writable
-    published = publish(2)
-    assert published.status_code == 200, published.text
-    assert published.json()["profile"]["model"]["dsh_permission"] == writable
-    assert (
-        client.get(f"/api/v1/bots/{other}/profile/draft").json()["profile"]["model"][
-            "dsh_permission"
-        ]
-        == readonly
-    )
-
-    doc["model"]["dsh_permission"] = danger
-    rejected = save(3)
-    assert rejected.status_code == 409
-    assert "工作区外" in rejected.json()["detail"]
-    assert save(3, confirm_danger_full_access="true").status_code == 422
-    assert (
-        client.put(
-            f"/api/v1/{base}/draft",
-            json={
-                "expected_revision": 3,
-                "profile": doc,
-                "confirm_danger_full_access": True,
-            },
-            headers={"Origin": "https://example.com"},
+            client, binding_path, {**settings, "confirm_high_permission": True}
         ).status_code
         == 403
     )
-    saved = save(3, confirm_danger_full_access=True)
-    assert saved.status_code == 200, saved.text
-    assert saved.json()["profile"]["model"]["dsh_permission"] == danger
-    assert (
-        client.get(f"/api/v1/{base}").json()["profile"]["model"]["dsh_permission"]
-        == writable
-    )
-    trial = {"expected_revision": 4, "text": "验证权限快照"}
-    assert command(client, f"{base}/test", trial).status_code == 409
-    assert (
-        command(
-            client, f"{base}/test", {**trial, "confirm_danger_full_access": True}
-        ).status_code
-        == 202
-    )
-    assert (
-        client.get(f"/api/v1/{base}").json()["profile"]["model"]["dsh_permission"]
-        == writable
-    )
-    assert publish(4).status_code == 409
-    high = publish(4, confirm_danger_full_access=True)
-    assert high.status_code == 200, high.text
-    with db.transaction() as conn:
-        stored = conn.execute(
-            "SELECT runtime_snapshot FROM profile_sandbox_tests WHERE bot_id=%s",
-            (ident,),
-        ).fetchone()
-    assert stored["runtime_snapshot"]["permission"] == danger
-
-    duplicated = command(
+    draft = client.get("/api/v1/" + profile_path + "/draft").json()
+    draft["profile"]["organization_permissions"]["file_access_policy"] = "unrestricted"
+    saved = command(
         client,
-        f"bots/{ident}/duplicate",
+        profile_path + "/draft",
         {
-            "slug": "copy-permission-bot",
-            "display_name": "复制权限验收",
-            "change_reason": "确认默认权限",
+            "expected_revision": draft["revision"],
+            "profile": draft["profile"],
+        },
+        method="PUT",
+    )
+    assert saved.status_code == 200, saved.text
+    published = command(
+        client,
+        profile_path + "/publish",
+        {
+            "expected_revision": saved.json()["revision"],
+            "change_reason": "独立发布组织上限",
         },
     )
-    assert duplicated.status_code == 201, duplicated.text
-    duplicate_id = duplicated.json()["id"]
-    assert (
-        client.get(f"/api/v1/bots/{duplicate_id}/profile/draft").json()["profile"][
-            "model"
-        ]["dsh_permission"]
-        == readonly
+    assert published.is_success, published.text
+    assert command(client, binding_path, settings).status_code == 409
+    created = command(
+        client, binding_path, {**settings, "confirm_high_permission": True}
     )
-
-    doc["model"]["dsh_permission"] = readonly
-    assert save(5).status_code == 200
-    assert publish(6).status_code == 200
-    version = high.json()["id"]
-    rollback = {"expected_revision": 7, "change_reason": "恢复指定权限"}
-    assert command(client, f"{base}/rollback/{version}", rollback).status_code == 409
-    assert (
-        command(
-            client, f"bots/{ident}/profile-rollback", {"version_id": version}
-        ).status_code
-        == 404
-    )
-    restored = command(
+    assert created.status_code == 201, created.text
+    binding = created.json()
+    assert binding["version"]["confirmed_high_permission"] is True
+    path = binding_path + "/" + binding["id"] + "/versions"
+    settings.pop("runtime_instance_id")
+    closed = command(
         client,
-        f"{base}/rollback/{version}",
-        {**rollback, "confirm_danger_full_access": True},
+        path,
+        {
+            **settings,
+            "expected_revision": 1,
+            "native_configuration": {"native_permission": "read-only"},
+        },
     )
-    assert restored.status_code == 200, restored.text
-    assert restored.json()["profile"]["model"]["dsh_permission"] == danger
+    assert closed.status_code == 201, closed.text
+    rollback = path + "/" + binding["version"]["id"] + "/rollback"
+    body = {"expected_revision": 2, "change_reason": "重新审核历史权限"}
+    assert command(client, rollback, body).status_code == 409
+    restored = command(client, rollback, {**body, "confirm_high_permission": True})
+    assert restored.status_code == 201
+    assert restored.json()["version"]["restored_from_id"] == binding["version"]["id"]
+    assert client.get("/api/v1/" + profile_path).json() == published.json()
 
 
-def test_draft_publish_rollback_and_diff(client, monkeypatch):
-    selection = dsh_agent.Selection(provider="native", model="default-model")
-    monkeypatch.setattr(
-        dsh_agent,
-        "status",
-        lambda _: dsh_agent.Status(
-            enabled=True, connected=True, models=[], effective_selection=selection
-        ),
-    )
+def test_draft_publish_rollback_and_diff(client):
     api = "/api/v1/"
     bot = make_bot(client).json()
     base = f"bots/{bot['id']}/profile"
     old = client.get(api + base + "/draft").json()
     doc = old["profile"]
-    doc["model"].update(
-        provider_connection_id="local-llama", model_profile_id="local-qwen"
+    rejected = command(
+        client,
+        base + "/draft",
+        {
+            "expected_revision": 1,
+            "profile": {**doc, "model": {"model_profile_id": "local-qwen"}},
+        },
+        method="PUT",
     )
-    doc["runtime"].update(
-        runtime_adapter_id="llama.cpp", runtime_profile_id="local-text-v1"
-    )
-    doc["permissions"]["project_allowlist"] = ["dolphin"]
-    doc["model"]["vision_enabled"] = True
+    assert rejected.status_code == 422
+    doc["organization_permissions"]["project_allowlist"] = ["dolphin"]
+    doc["organization_context"]["include_images"] = True
     saved = command(
         client, base + "/draft", {"expected_revision": 1, "profile": doc}, method="PUT"
     ).json()
     assert saved["revision"] == 2
-    assert saved["profile"]["model"]["model_profile_id"] == dsh_agent.DEFAULT_MODEL
-    assert saved["profile"]["runtime"]["runtime_profile_id"] == dsh_agent.RUNTIME
+    assert saved["profile"]["organization_context"]["include_images"] is True
     assert (
         command(
             client,
@@ -794,17 +752,21 @@ def test_draft_publish_rollback_and_diff(client, monkeypatch):
         == 409
     )
     issues = command(client, base + "/validate", {"expected_revision": 2}).json()
-    assert "model.vision_enabled" in {item["path"] for item in issues["errors"]}
-    doc["model"]["vision_enabled"] = False
-    doc["tools"] = [{"tool_id": "project.context", "enabled": True}]
+    assert issues["errors"] == []
+    doc["organization_context"]["include_images"] = False
+    doc["organization_permissions"]["tools"] = [
+        {"tool_id": "project.context", "enabled": True}
+    ]
     r = command(
         client, base + "/draft", {"expected_revision": 2, "profile": doc}, method="PUT"
     ).json()
     issues = command(
         client, base + "/validate", {"expected_revision": r["revision"]}
     ).json()
-    assert "tools.0.enabled" in {item["path"] for item in issues["errors"]}
-    doc["tools"] = []
+    assert "organization_permissions.tools.0.enabled" in {
+        item["path"] for item in issues["errors"]
+    }
+    doc["organization_permissions"]["tools"] = []
     r = command(
         client, base + "/draft", {"expected_revision": 3, "profile": doc}, method="PUT"
     ).json()
@@ -813,10 +775,19 @@ def test_draft_publish_rollback_and_diff(client, monkeypatch):
         "change_reason": "首发",
         "confirm_project_grants": True,
     }
+    from tests.test_a3_configuration import create_binding
+
+    instance = client.get(api + "agent-runtime/instances").json()[0]
+    binding = create_binding(client, bot, instance)
     test = command(
         client,
         base + "/test",
-        {"expected_revision": r["revision"], "text": "回答两个字"},
+        {
+            "expected_revision": r["revision"],
+            "text": "回答两个字",
+            "binding_id": binding["id"],
+            "binding_version_id": binding["version"]["id"],
+        },
     ).json()
     assert test["draft_revision"] == r["revision"] and test["status"] == "queued"
     key = "phase1-replay-publish"
@@ -881,9 +852,9 @@ def test_local_provider_creation_is_retired(client):
         "model_display_name": "验收模型",
     }
     response = command(client, "providers", payload)
-    assert response.status_code == 410 and secret not in response.text
-    assert [p["id"] for p in client.get("/api/v1/providers").json()] == [
-        dsh_agent.PROVIDER
+    assert response.status_code == 404 and secret not in response.text
+    assert [p["id"] for p in client.get("/api/v1/agent-runtime/providers").json()] == [
+        "dsh"
     ]
     with db.transaction() as c:
         assert c.execute("SELECT 1 FROM provider_secrets").fetchone() is None
@@ -895,18 +866,28 @@ def test_local_provider_creation_is_retired(client):
         )
 
 
-def test_dsh_cutover_rebases_current_config_and_keeps_chat_history(client):
+def test_dsh_cutover_rebases_current_config_and_keeps_chat_history(
+    revision_99_database,
+):
     migration = EXAMPLE.parents[3] / "apps/api/084_unify_dsh_default.sql"
     with db.transaction() as c:
         bot_id = uuid5(db.OWNER, "personal-assistant")
         bot = c.execute("SELECT * FROM bots WHERE id=%s", (bot_id,)).fetchone()
         initial = bot_studio.current(c, bot)
-        old = profile_for(initial)
+        old = profile_cards.from_v1(bot, initial["profile"])
         old.model.provider_connection_id = "local-llama"
         old.model.model_profile_id = "local-qwen"
         old.runtime.runtime_adapter_id = "llama.cpp"
         old.runtime.runtime_profile_id = "local-text-v1"
-        version = bot_studio.append_version(c, bot, old, "旧版模型")
+        version = c.execute(
+            """INSERT INTO bot_profile_versions(bot_id,version_number,profile_schema_version,profile,change_reason,created_by)
+               VALUES(%s,2,2,%s,'旧版模型',%s) RETURNING *""",
+            (bot_id, Jsonb(old.model_dump(mode="json")), db.OWNER),
+        ).fetchone()
+        c.execute(
+            "UPDATE bots SET current_profile_version_id=%s WHERE id=%s",
+            (version["id"], bot_id),
+        )
         old.role_card.active_card.lead = "保留尚未发布的草稿"
         bot_studio.put_draft(c, bot_id, version["id"], 3, old)
         chat = c.execute(
@@ -952,8 +933,19 @@ def test_dsh_cutover_rebases_current_config_and_keeps_chat_history(client):
         ).fetchone()["content"] == {"text": "保留消息"}
 
 
-def test_fixed_service_sandbox_leaves_no_business_records(client):
-    ident = uuid5(db.OWNER, "sdk-qa")
+def test_preview_of_service_member_leaves_no_business_records(monkeypatch, request):
+    from apps.extensions import sandbox
+    from tests.test_a3_configuration import create_binding
+
+    monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
+    client = request.getfixturevalue("client")
+    ident = str(uuid5(db.OWNER, "sdk-qa"))
+    instance = next(
+        item
+        for item in client.get("/api/v1/agent-runtime/instances").json()
+        if item["adapter_id"] == "turn-based"
+    )
+    binding = create_binding(client, {"id": ident}, instance, projects=["dolphin"])
     response = command(
         client,
         f"bots/{ident}/profile/test",
@@ -961,11 +953,17 @@ def test_fixed_service_sandbox_leaves_no_business_records(client):
             "expected_revision": 0,
             "text": "隔离沙盒的合成 SDK 问题",
             "project_id": "dolphin",
+            "binding_id": binding["id"],
+            "binding_version_id": binding["version"]["id"],
         },
     )
     assert response.status_code == 202, response.text
-    assert response.json()["status"] == "completed"
-    assert "暂无已确认记录" in response.json()["result"]
+    sandbox.run(sandbox.claim())
+    result = client.get(
+        f"/api/v1/bots/{ident}/profile/tests/{response.json()['id']}"
+    ).json()
+    assert result["status"] == "completed"
+    assert "受控逐轮回执" in result["result"]
     with db.transaction() as c:
         assert c.execute("SELECT count(*) AS n FROM pilot_gaps").fetchone()["n"] == 0
         assert c.execute("SELECT count(*) AS n FROM messages").fetchone()["n"] == 0

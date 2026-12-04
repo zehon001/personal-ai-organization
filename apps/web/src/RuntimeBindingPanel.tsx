@@ -14,7 +14,9 @@ type VersionSettings = {
 type Version = VersionSettings & {
   id: string;
   version_number: number;
-  source_profile_version_id: string;
+  native_configuration: Record<string, unknown> | null;
+  confirmed_high_permission: boolean;
+  restored_from_id: string | null;
   created_at: string;
 };
 type Binding = {
@@ -35,10 +37,50 @@ type Directory = {
   bindings: Binding[];
   preferences: Preferences;
   projects: Project[];
+  configuration_suggestion?: {
+    draft_revision: number;
+    native_configuration: Record<string, unknown>;
+  } | null;
 };
 
 const purposeNames = { chat: "聊天", task: "任务" };
 const shortId = (id: string) => id.slice(0, 8);
+const applies = (binding: Binding, purpose: Purpose, projectId: string | null) =>
+  binding.enabled &&
+  binding.version.native_configuration !== null &&
+  binding.version.purposes.includes(purpose) &&
+  (projectId === null ? binding.version.allow_organization : binding.version.project_ids.includes(projectId));
+
+export type PreviewSelection = {
+  binding_id: string;
+  binding_version_id: string;
+};
+
+export function PreviewBindingSelect({ botId, projectId, label, value, onChange }: {
+  botId: string;
+  projectId: string | null;
+  label: string;
+  value: PreviewSelection | undefined;
+  onChange: (selection: PreviewSelection | undefined) => void;
+}) {
+  const directory = useData<Directory>(`bots/${botId}/agent-runtime-bindings`);
+  const options = (directory.data?.bindings ?? []).filter((binding) => applies(binding, "chat", projectId));
+  return (
+    <label className="runtime-binding-choice">
+      <span>{label}</span>
+      <select value={value?.binding_version_id ?? ""} onChange={(event) => {
+        const binding = options.find((item) => item.version.id === event.target.value);
+        onChange(binding && { binding_id: binding.id, binding_version_id: binding.version.id });
+      }} disabled={!options.length}>
+        <option value="">{options.length ? "选择已发布版本" : "范围内暂无可用运行版本"}</option>
+        {options.map(({ version }) => (
+          <option key={version.id} value={version.id}>{version.display_name} · v{version.version_number}</option>
+        ))}
+      </select>
+      {directory.error && <small role="alert">{directory.error.message}</small>}
+    </label>
+  );
+}
 
 export function RuntimeBindingSelect({
   botId,
@@ -59,12 +101,7 @@ export function RuntimeBindingSelect({
     botId ? `bots/${botId}/agent-runtime-bindings` : "",
   );
   const options = directory.data?.bindings?.filter(
-    (binding) =>
-      binding.enabled &&
-      binding.version.purposes.includes(purpose) &&
-      (projectId === null
-        ? binding.version.allow_organization
-        : binding.version.project_ids.includes(projectId)),
+    (binding) => applies(binding, purpose, projectId),
   );
   return (
     <label className="runtime-binding-choice">
@@ -241,6 +278,39 @@ function PreferenceForm({
   );
 }
 
+type SettingSchema = {
+  type?: string;
+  default?: unknown;
+  enum?: string[];
+  const?: string;
+  maxItems?: number;
+  maxProperties?: number;
+};
+type NativeSetting = "provider" | "model" | "thinking_level" | "native_permission" | "tools" | "session_parameters" | "adapter_configuration";
+const nativeLabels: Record<NativeSetting, string> = {
+  provider: "模型供应方",
+  model: "模型",
+  thinking_level: "思考强度",
+  native_permission: "原生文件权限",
+  tools: "原生工具",
+  session_parameters: "原生会话参数",
+  adapter_configuration: "Adapter 配置",
+};
+const nativeSettings = Object.keys(nativeLabels) as NativeSetting[];
+const permissions: Record<string, string> = {
+  "read-only": "只读",
+  "workspace-write": "工作区可写",
+  "danger-full-access": "完全访问",
+};
+type SettingsContract = {
+  configuration_schema: { properties: Partial<Record<NativeSetting | "adapter_config_version", SettingSchema>> };
+  choices: {
+    model?: { value: string; label: string; provider?: string; thinking_levels?: string[] }[];
+    native_permission?: string[];
+  };
+  high_permission_modes: string[];
+};
+
 function VersionEditor({
   base,
   binding,
@@ -248,6 +318,8 @@ function VersionEditor({
   projects,
   close,
   saved,
+  suggestion,
+  onDirtyChange,
 }: {
   base: string;
   binding: Binding | null;
@@ -255,6 +327,8 @@ function VersionEditor({
   projects: Project[];
   close: () => void;
   saved: () => void;
+  suggestion: Directory["configuration_suggestion"];
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const previous = binding?.version;
   const [instanceId, setInstanceId] = useState(
@@ -271,20 +345,55 @@ function VersionEditor({
     change_reason: "",
   }));
   const command = useCommand();
+  const [settings, setSettings] = useState<Record<string, unknown>>(previous?.native_configuration ?? {});
+  const [jsonEdits, setJsonEdits] = useState<Partial<Record<NativeSetting, string>>>({});
+  const [highConfirmed, setHighConfirmed] = useState(false);
+  const [settingsError, setSettingsError] = useState("");
+  const contract = useData<SettingsContract>(`agent-runtime/instances/${binding?.runtime_instance_id ?? instanceId}/configuration`);
+  const properties = contract.data?.configuration_schema.properties;
+  const native = {
+    ...Object.fromEntries(Object.entries(properties ?? {}).flatMap(([key, property]) =>
+      property.default === undefined ? [] : [[key, property.default]]
+    )),
+    ...settings,
+  };
+  const high = contract.data?.high_permission_modes.includes(String(native.native_permission));
+  const selectedModel = contract.data?.choices.model?.find((model) => model.value === native.model);
+  const dirty = Object.keys(settings).length !== Object.keys(previous?.native_configuration ?? {}).length ||
+    JSON.stringify(settings) !== JSON.stringify(previous?.native_configuration ?? {}) ||
+    Object.keys(jsonEdits).length > 0 || !!value.change_reason ||
+    value.display_name !== (previous?.display_name ?? "") ||
+    value.allow_organization !== (previous?.allow_organization ?? true) ||
+    JSON.stringify(value.project_ids) !== JSON.stringify(previous?.project_ids ?? []) ||
+    JSON.stringify(value.purposes) !== JSON.stringify(previous?.purposes ?? ["chat"]);
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => nameInput.current?.focus(), []);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (!contract.data || (high && !highConfirmed)) return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = Object.fromEntries(Object.entries(jsonEdits).map(([key, text]) => [key, JSON.parse(text)]));
+    } catch {
+      setSettingsError("请修正原生配置中的 JSON。");
+      return;
+    }
+    const body = { ...value, native_configuration: { ...native, ...parsed }, confirm_high_permission: highConfirmed };
     const result =
       binding && previous
         ? await command.send(`${base}/${binding.id}/versions`, {
-            ...value,
+            ...body,
             expected_revision: previous.version_number,
           })
         : await command.send(base, {
-            ...value,
+            ...body,
             runtime_instance_id: instanceId,
+            expected_revision: 0,
           });
     if (result) saved();
   }
@@ -315,7 +424,12 @@ function VersionEditor({
             required
             disabled={command.pending}
             value={instanceId}
-            onChange={(event) => setInstanceId(event.target.value)}
+            onChange={(event) => {
+              setInstanceId(event.target.value);
+              setSettings({});
+              setJsonEdits({});
+              setHighConfirmed(false);
+            }}
           >
             <option value="">选择实例</option>
             {instances
@@ -327,6 +441,71 @@ function VersionEditor({
               ))}
           </select>
         </label>
+      )}
+      {contract.error && <State kind="error" body={contract.error.message} retry={contract.refresh} />}
+      {!!instanceId && !contract.data && !contract.error && <State kind="loading" />}
+      {properties && (
+        <fieldset disabled={command.pending} onChange={command.clearError}>
+          <legend>原生配置</legend>
+          {suggestion && (
+            <button type="button" className="button" onClick={() => {
+              setSettings(suggestion.native_configuration);
+              setJsonEdits({});
+              setHighConfirmed(false);
+            }}>载入历史草稿修订 {suggestion.draft_revision} 的运行配置</button>
+          )}
+          {nativeSettings.map((key) => {
+            const property = properties[key];
+            if (!property || property.type === "null" || property.const ||
+                property.maxItems === 0 || property.maxProperties === 0) return null;
+            if (property.type === "array" || property.type === "object") {
+              return (
+                <label key={key}>{nativeLabels[key]}
+                  <textarea rows={3} value={jsonEdits[key] ?? JSON.stringify(native[key] ?? (property.type === "array" ? [] : {}), null, 2)}
+                    onChange={(event) => {
+                      setJsonEdits({ ...jsonEdits, [key]: event.target.value });
+                      setSettingsError("");
+                    }} />
+                </label>
+              );
+            }
+            const values = key === "model" ? contract.data?.choices.model :
+              key === "thinking_level" ? selectedModel?.thinking_levels?.map((value) => ({ value, label: value })) :
+              key === "native_permission" ? (contract.data?.choices.native_permission ?? property.enum)?.map((value) => ({ value, label: permissions[value] ?? value })) :
+              property.enum?.map((value) => ({ value, label: value }));
+            const current = String(native[key] ?? "");
+            const change = (value: string) => {
+              const match = contract.data?.choices.model?.find((option) => option.value === value);
+              setSettings({
+                ...settings,
+                [key]: (value || property.default) ?? null,
+                ...(key === "model" ? { provider: match?.provider ?? null, thinking_level: null } : {}),
+              });
+              setHighConfirmed(false);
+            };
+            return (
+              <label key={key}>{nativeLabels[key]}
+                {values?.length ? (
+                  <select value={current} onChange={(event) => change(event.target.value)}>
+                    <option value="">使用实例默认</option>
+                    {current && !values.some((option) => option.value === current) &&
+                      <option value={current}>{current}</option>}
+                    {values.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
+                ) : (
+                  <input value={current} onChange={(event) => change(event.target.value)} />
+                )}
+              </label>
+            );
+          })}
+          {high && (
+            <label className="binding-check">
+              <input type="checkbox" checked={highConfirmed} onChange={(event) => setHighConfirmed(event.target.checked)} />
+              确认完全访问。Agent 可访问和修改会话工作区以外的本机文件。
+            </label>
+          )}
+          {settingsError && <p role="alert">{settingsError}</p>}
+        </fieldset>
       )}
       <fieldset disabled={command.pending}>
         <legend>允许的用途</legend>
@@ -396,10 +575,11 @@ function VersionEditor({
         />
       </label>
       {command.error && <p role="alert">{command.error}</p>}
+      {dirty && <small role="status">运行绑定有未发布的修改</small>}
       <div className="actions">
         <button
           className="button primary"
-          disabled={command.pending}
+          disabled={command.pending || !contract.data || (high && !highConfirmed)}
           type="submit"
         >
           {command.pending
@@ -412,7 +592,9 @@ function VersionEditor({
           type="button"
           className="button"
           disabled={command.pending}
-          onClick={close}
+          onClick={() => {
+            if (!dirty || window.confirm("放弃运行绑定的未发布修改？")) close();
+          }}
         >
           取消
         </button>
@@ -444,9 +626,19 @@ function VersionDetails({
           "、",
         )}
       </Info>
-      <Info label="配置来源">
-        已发布 Profile · {shortId(version.source_profile_version_id)}
-      </Info>
+      {version.native_configuration
+        ? nativeSettings
+            .filter((key) => {
+              const value = version.native_configuration?.[key];
+              return typeof value === "string" && value.length > 0;
+            })
+            .map((key) => (
+              <Info key={key} label={nativeLabels[key]}>
+                {String(version.native_configuration?.[key])}
+              </Info>
+            ))
+        : <Info label="原生配置">待确认</Info>}
+      {version.restored_from_id && <Info label="回滚来源">{shortId(version.restored_from_id)}</Info>}
       <Info label="变更说明">{version.change_reason}</Info>
     </dl>
   );
@@ -456,12 +648,20 @@ function VersionHistory({
   path,
   binding,
   projects,
+  editable,
+  refresh,
 }: {
   path: string;
   binding: Binding;
   projects: Project[];
+  editable: boolean;
+  refresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [restore, setRestore] = useState<string>();
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const command = useCommand();
   const data = useData<Version[]>(
     open ? path : "",
     0,
@@ -485,6 +685,58 @@ function VersionHistory({
                 {new Date(version.created_at).toLocaleString("zh-CN")}
               </time>
               <VersionDetails version={version} projects={projects} />
+              {version.id !== binding.version.id && (
+                <details>
+                  <summary>与当前版本比较</summary>
+                  <ul>
+                    {(["display_name", "purposes", "allow_organization", "project_ids", ...nativeSettings] as const)
+                      .flatMap((key) => {
+                        const oldValue = key in version ? version[key as keyof Version] : version.native_configuration?.[key];
+                        const current = key in binding.version ? binding.version[key as keyof Version] : binding.version.native_configuration?.[key];
+                        return JSON.stringify(oldValue) === JSON.stringify(current) ? [] : [
+                          <li key={key}>{nativeLabels[key as NativeSetting] ?? {
+                            display_name: "绑定名称", purposes: "用途", allow_organization: "组织范围", project_ids: "项目范围",
+                          }[key as "display_name"]} 由 {JSON.stringify(current) ?? "未设置"} 改为 {JSON.stringify(oldValue) ?? "未设置"}</li>,
+                        ];
+                      })}
+                  </ul>
+                </details>
+              )}
+              {editable && version.id !== binding.version.id && !!version.native_configuration && (
+                restore === version.id ? (
+                  <form className="binding-editor" onSubmit={async (event) => {
+                    event.preventDefault();
+                    if (await command.send(`${path}/${version.id}/rollback`, {
+                      expected_revision: binding.version.version_number,
+                      change_reason: reason,
+                      confirm_high_permission: confirmed,
+                    })) {
+                      setRestore(undefined);
+                      refresh();
+                    }
+                  }}>
+                    <label>回滚原因<input required value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+                    {version.confirmed_high_permission && (
+                      <label className="binding-check">
+                        <input type="checkbox" required checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
+                        确认恢复原生完全访问
+                      </label>
+                    )}
+                    {command.error && <p role="alert">{command.error}</p>}
+                    <div className="actions">
+                      <button type="submit" className="button primary" disabled={command.pending}>发布回滚版本</button>
+                      <button type="button" className="button" disabled={command.pending} onClick={() => setRestore(undefined)}>取消</button>
+                    </div>
+                  </form>
+                ) : (
+                  <button type="button" className="button" onClick={() => {
+                    command.clearError();
+                    setReason("");
+                    setConfirmed(false);
+                    setRestore(version.id);
+                  }}>{`回滚到 v${version.version_number}`}</button>
+                )
+              )}
             </li>
           ))}
         </ol>
@@ -498,9 +750,11 @@ function VersionHistory({
 export function RuntimeBindingPanel({
   botId,
   readOnly,
+  onDirtyChange,
 }: {
   botId: string;
   readOnly: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const base = `bots/${botId}/agent-runtime-bindings`;
   const directory = useData<Directory>(base);
@@ -555,6 +809,8 @@ export function RuntimeBindingPanel({
               binding={editor}
               instances={instances.data}
               projects={data.projects}
+              suggestion={data.configuration_suggestion}
+              onDirtyChange={onDirtyChange}
               close={() => setEditor(undefined)}
               saved={() => {
                 setEditor(undefined);
@@ -597,6 +853,8 @@ export function RuntimeBindingPanel({
                 path={`${base}/${binding.id}/versions`}
                 binding={binding}
                 projects={data.projects}
+                editable={editable}
+                refresh={directory.refresh}
               />
             </section>
           ))}

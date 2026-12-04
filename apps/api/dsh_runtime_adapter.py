@@ -2,18 +2,19 @@
 
 import os
 from collections.abc import Callable
+from typing import Literal
 
-from pydantic import ValidationError
+from pydantic import Field
 
-from . import dsh_agent, profile_instructions
+from . import dsh_agent, dsh_instructions
 from .agent_adapter import desktop
-from .profile_schema import Model, Runtime
 from .runtime_contract import (
     AdapterError,
     AgentRuntimeAdapter,
     DispatchState,
     EventSink,
     ExecutionTarget,
+    NativeConfiguration,
     NativeSessionInvalid,
     Preparation,
     PreparedRuntime,
@@ -21,6 +22,7 @@ from .runtime_contract import (
     RuntimeEvent,
     RuntimeHealth,
     RuntimeInvocation,
+    RuntimePolicy,
     RuntimeResult,
     RuntimeSession,
 )
@@ -86,8 +88,44 @@ def require_cost_budget():
         raise AdapterError("configuration_error", "桌面 DSH 无法满足已配置的货币限额")
 
 
+class DshConfiguration(NativeConfiguration):
+    adapter_config_version: Literal[1] = 1
+    provider: str | None = Field(default=None, max_length=200)
+    model: str = Field(
+        default=dsh_agent.DEFAULT_MODEL,
+        pattern=r"^(dsh-default|dsh-model-[0-9a-f]{24})$",
+    )
+    thinking_level: str | None = Field(default=None, max_length=80)
+    native_permission: dsh_agent.PermissionMode = dsh_agent.PERMISSION
+    tools: list[str] = Field(default_factory=list, max_length=0)
+    session_parameters: dict[str, None] = Field(default_factory=dict, max_length=0)
+    adapter_configuration: dict[str, None] = Field(default_factory=dict, max_length=0)
+
+
 class DshRuntimeAdapter(AgentRuntimeAdapter):
     adapter_id = "dsh-desktop"
+    configuration_model = DshConfiguration
+    high_permission_modes = (dsh_agent.DANGER_PERMISSION,)
+
+    def configuration_choices(self):
+        status = desktop.health_check()
+        if not status.connected:
+            return {}
+        return {
+            "model": [
+                {"value": dsh_agent.DEFAULT_MODEL, "label": "跟随桌面默认模型"},
+                *[
+                    {
+                        "value": model.profile_id,
+                        "label": model.label,
+                        "provider": model.provider,
+                        "thinking_levels": model.efforts,
+                    }
+                    for model in status.models
+                ],
+            ],
+            "native_permission": status.permissions,
+        }
 
     def describe(self):
         capabilities = desktop.capabilities()
@@ -106,6 +144,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
             "working_directory": capabilities.supports_working_directory,
             "model_override": capabilities.supports_model_override,
             "permission_mode": capabilities.supports_permission_mode,
+            "read_only": capabilities.supports_permission_mode,
             "file_tools": capabilities.agent_file_tools != "unsupported",
             "tool_events": capabilities.supports_tool_events,
             "structured_output": capabilities.supports_structured_output,
@@ -133,6 +172,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
             observed_capabilities={
                 "model_override": has_models,
                 "permission_mode": True,
+                "read_only": dsh_agent.PERMISSION in result.permissions,
             },
             observed_permission_modes=result.permissions,
             error=None
@@ -141,52 +181,21 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
         )
 
     def prepare(self, request: PrepareRequest, health: RuntimeHealth):
-        if (
-            request.scope.adapter_id != self.adapter_id
-            or request.configuration_source != "profile"
-        ):
-            raise AdapterError(
-                "configuration_error", "运行绑定缺少可解析的 DSH 配置来源"
-            )
+        if request.scope.adapter_id != self.adapter_id:
+            raise AdapterError("configuration_error", "选择的运行实例与 DSH 契约不匹配")
         require_cost_budget()
-        try:
-            fixed = Model.model_validate(request.fixed_profile.get("model", {}))
-            current = Model.model_validate(request.current_profile.get("model", {}))
-            modes = {
-                Runtime.model_validate(profile.get("runtime", {})).response_mode
-                for profile in (request.fixed_profile, request.current_profile)
-            }
-        except ValidationError as error:
-            raise AdapterError(
-                "configuration_error", "无法读取 DSH 模型或原生权限配置"
-            ) from error
-        if (
-            request.scope.purpose == "chat"
-            and request.scope.project_id
-            and "deterministic_service" in modes
-        ):
-            raise AdapterError(
-                "configuration_error", "当前或固定 Profile 配置为固定服务聊天"
-            )
-        if fixed.provider_connection_id not in (None, dsh_agent.PROVIDER):
-            raise AdapterError(
-                "configuration_error", "固定 Profile 的模型来源与 DSH 不兼容"
-            )
-
+        configuration = self.validate_configuration(request.configuration)
         permission = (
-            (fixed.dsh_permission or dsh_agent.PERMISSION)
+            configuration.native_permission
             if request.scope.purpose == "chat"
             else dsh_agent.PERMISSION
         )
-        self.check_permission(permission, current)
+        self.check_permission(permission, configuration, request.policy)
         if (
             permission == dsh_agent.DANGER_PERMISSION
-            and request.publication_evidence.get("confirm_danger_full_access")
-            is not True
+            and not request.high_permission_confirmed
         ):
-            raise AdapterError(
-                "permission_denied", "此 Profile 版本缺少原生完全访问确认"
-            )
+            raise AdapterError("permission_denied", "此运行版本缺少原生完全访问确认")
         if health.status != "ready":
             if health.error:
                 raise AdapterError(
@@ -194,27 +203,26 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
                     health.error.message,
                     dispatch=health.error.dispatch,
                 )
-            if health.reason == "probe_failed":
-                raise AdapterError("configuration_error", "无法校验 DSH 运行实例目录")
             raise AdapterError("runtime_unavailable", "DSH 运行实例当前不可用")
         if permission not in (health.observed_permission_modes or []):
             raise AdapterError(
                 "permission_denied", "运行实例没有提供所需的原生权限模式"
             )
-        if fixed.vision_enabled:
-            raise AdapterError(
-                "capability_unsupported", "DSH Desktop 暂不支持此配置的图片输入"
-            )
-
         try:
             status = desktop.health_check()
-            if not status.enabled or not status.connected:
-                raise AdapterError("runtime_unavailable", "桌面 DSH 已断开")
             config = dsh_agent.session_configuration(
-                status, fixed.model_copy(update={"dsh_permission": permission})
+                status,
+                configuration.model,
+                configuration.thinking_level,
+                permission,
             )
         except dsh_agent.DSHErr as error:
             raise native_error(error, configuration=True) from error
+        if (
+            configuration.provider
+            and configuration.provider != config["selection"]["provider"]
+        ):
+            raise AdapterError("configuration_error", "模型与所选供应配置不匹配")
         return Preparation(
             permission_snapshot={
                 "preset": dsh_agent.PRESET,
@@ -222,35 +230,31 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
                 "allowed_tools": [],
             },
             native_configuration=config,
+            model_label=config["selection"]["model"],
         )
 
-    def check_permission(self, permission, policy):
-        published = policy.dsh_permission or dsh_agent.PERMISSION
-        if permission not in dsh_agent.PERMISSION_MODES or (
-            dsh_agent.PERMISSION_MODES.index(permission)
-            > dsh_agent.PERMISSION_MODES.index(published)
+    def check_permission(self, permission, configuration, policy: RuntimePolicy):
+        policy_max = {
+            "none": dsh_agent.PERMISSION,
+            "workspace_readonly": dsh_agent.PERMISSION,
+            "workspace_write": "workspace-write",
+            "unrestricted": dsh_agent.DANGER_PERMISSION,
+        }[policy.file_access]
+        modes = dsh_agent.PERMISSION_MODES
+        if permission not in modes or modes.index(permission) > min(
+            modes.index(configuration.native_permission), modes.index(policy_max)
         ):
             raise AdapterError(
-                "permission_denied", "当前 Profile 已收窄原生权限，请重置 Agent 上下文"
+                "permission_denied",
+                "固定原生权限超出当前运行版本或组织授权，请重置 Agent 上下文",
             )
 
-    def authorize_prepared(self, prepared, current_profile):
-        try:
-            model = Model.model_validate(current_profile.get("model", {}))
-            mode = Runtime.model_validate(
-                current_profile.get("runtime", {})
-            ).response_mode
-        except ValidationError as error:
-            raise AdapterError(
-                "configuration_error", "无法读取当前 Profile 原生权限"
-            ) from error
-        if (
-            prepared.purpose == "chat"
-            and mode == "deterministic_service"
-            and prepared.project_id
-        ):
-            raise AdapterError("permission_denied", "当前 Profile 仅允许固定服务聊天")
-        self.check_permission(prepared.permission_snapshot.get("permission"), model)
+    def authorize_prepared(self, prepared, current_configuration, policy):
+        self.check_permission(
+            prepared.permission_snapshot.get("permission"),
+            self.validate_configuration(current_configuration),
+            policy,
+        )
 
     def prepare_session(self, target, profile_version):
         session = target.session
@@ -260,10 +264,10 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
         if workspace.instructions_sha256:
             return session
         try:
-            content = profile_instructions.published(
-                {"id": target.prepared.bot_id}, profile_version
-            )
-            digest = profile_instructions.write_file(workspace.directory, content)
+            content = profile_version["instruction_markdown"].encode("utf-8")
+            if len(content) > 1_000_000:
+                raise AdapterError("configuration_error", "固定指令超过 DSH 的加载上限")
+            digest = dsh_instructions.write_file(workspace.directory, content)
         except dsh_agent.DSHErr as error:
             raise native_error(error) from error
         return session.model_copy(
@@ -319,14 +323,14 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
             "managed": True,
             "follow_default": False,
             "follow_default_reasoning": False,
-            profile_instructions.SNAPSHOT_KEY: workspace.instructions_sha256,
+            dsh_instructions.SNAPSHOT_KEY: workspace.instructions_sha256,
         }
 
     def checked_session_config(self, target, *, creating=False):
         config = self.session_config(target, creating=creating)
         try:
-            profile_instructions.verify_file(
-                config["workspace_path"], config[profile_instructions.SNAPSHOT_KEY]
+            dsh_instructions.verify_file(
+                config["workspace_path"], config[dsh_instructions.SNAPSHOT_KEY]
             )
         except dsh_agent.DSHErr as error:
             raise native_error(error) from error
@@ -537,6 +541,10 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
     def result(self, invocation, answer, usage):
         try:
             text, tokens = answer
+            if invocation.target.prepared.purpose == "preview" and not text.strip():
+                raise AdapterError(
+                    "execution_failed", "运行实例未返回预览正文", dispatch="terminal"
+                )
             return RuntimeResult(
                 invocation_id=invocation.id,
                 attempt=invocation.attempt,

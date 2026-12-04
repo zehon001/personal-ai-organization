@@ -1,85 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
-    "Advanced": {
-      "additionalProperties": false,
-      "properties": {
-        "custom_prompt_appendix": {
-          "default": "",
-          "maxLength": 12000,
-          "title": "Custom Prompt Appendix",
-          "type": "string"
-        },
-        "debug_context_preview": {
-          "default": false,
-          "title": "Debug Context Preview",
-          "type": "boolean"
-        },
-        "experimental_flags": {
-          "items": {
-            "maxLength": 200,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Experimental Flags",
-          "type": "array"
-        },
-        "notes": {
-          "default": "",
-          "maxLength": 4000,
-          "title": "Notes",
-          "type": "string"
-        }
-      },
-      "title": "Advanced",
-      "type": "object"
-    },
-    "Appearance": {
-      "additionalProperties": false,
-      "properties": {
-        "avatar_asset_id": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Avatar Asset Id"
-        },
-        "accent_color": {
-          "default": "blue",
-          "enum": [
-            "blue",
-            "violet",
-            "jade",
-            "amber",
-            "rose",
-            "slate"
-          ],
-          "title": "Accent Color",
-          "type": "string"
-        },
-        "display_label": {
-          "default": "",
-          "maxLength": 80,
-          "title": "Display Label",
-          "type": "string"
-        },
-        "show_model_badge": {
-          "default": true,
-          "title": "Show Model Badge",
-          "type": "boolean"
-        }
-      },
-      "title": "Appearance",
-      "type": "object"
-    },
     "ApprovalRule": {
       "additionalProperties": false,
       "properties": {
@@ -153,73 +74,26 @@
       "title": "Behavior",
       "type": "object"
     },
-    "Context": {
+    "BehaviorNorms": {
       "additionalProperties": false,
       "properties": {
-        "system_instruction": {
+        "lead": {
           "default": "",
-          "maxLength": 12000,
-          "title": "System Instruction",
+          "title": "Lead",
           "type": "string"
         },
-        "context_sections": {
-          "description": "可选上下文来源。角色卡、行为规范和当前用户消息始终加载。",
+        "sections": {
           "items": {
-            "enum": [
-              "project_context",
-              "knowledge",
-              "skills",
-              "memory",
-              "conversation_summary",
-              "recent_messages"
-            ],
-            "type": "string"
+            "$ref": "#/$defs/TextSection"
           },
-          "maxItems": 9,
-          "title": "Context Sections",
+          "title": "Sections",
           "type": "array"
         },
-        "history_strategy": {
-          "default": "last_n",
-          "enum": [
-            "last_n",
-            "token_budget",
-            "summary_plus_recent"
-          ],
-          "title": "History Strategy",
-          "type": "string"
-        },
-        "max_history_messages": {
-          "default": 8,
-          "maximum": 100,
-          "minimum": 0,
-          "title": "Max History Messages",
-          "type": "integer"
-        },
-        "context_token_budget": {
-          "default": 1600,
-          "maximum": 131072,
-          "minimum": 1,
-          "title": "Context Token Budget",
-          "type": "integer"
-        },
-        "compression_enabled": {
-          "default": false,
-          "title": "Compression Enabled",
-          "type": "boolean"
-        },
-        "include_tool_results": {
-          "default": false,
-          "title": "Include Tool Results",
-          "type": "boolean"
-        },
-        "include_images": {
-          "default": false,
-          "title": "Include Images",
-          "type": "boolean"
+        "policy": {
+          "$ref": "#/$defs/Behavior"
         }
       },
-      "title": "Context",
+      "title": "BehaviorNorms",
       "type": "object"
     },
     "Expertise": {
@@ -260,12 +134,6 @@
           "title": "Display Name",
           "type": "string"
         },
-        "slug": {
-          "maxLength": 64,
-          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-          "title": "Slug",
-          "type": "string"
-        },
         "description": {
           "default": "",
           "title": "Description",
@@ -294,32 +162,10 @@
           "maxItems": 80,
           "title": "Tags",
           "type": "array"
-        },
-        "language": {
-          "default": "zh-CN",
-          "maxLength": 200,
-          "minLength": 1,
-          "title": "Language",
-          "type": "string"
-        },
-        "timezone": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Timezone"
         }
       },
       "required": [
-        "display_name",
-        "slug"
+        "display_name"
       ],
       "title": "Identity",
       "type": "object"
@@ -463,122 +309,6 @@
       "title": "MemoryPolicy",
       "type": "object"
     },
-    "Model": {
-      "additionalProperties": false,
-      "properties": {
-        "provider_connection_id": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Provider Connection Id"
-        },
-        "model_profile_id": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Model Profile Id"
-        },
-        "reasoning_effort": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Reasoning Effort"
-        },
-        "dsh_permission": {
-          "anyOf": [
-            {
-              "enum": [
-                "read-only",
-                "workspace-write",
-                "danger-full-access"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": "read-only",
-          "title": "Dsh Permission"
-        },
-        "temperature": {
-          "default": 0.3,
-          "maximum": 2,
-          "minimum": 0,
-          "title": "Temperature",
-          "type": "number"
-        },
-        "top_p": {
-          "default": 1.0,
-          "exclusiveMinimum": 0,
-          "maximum": 1,
-          "title": "Top P",
-          "type": "number"
-        },
-        "max_output_tokens": {
-          "default": 240,
-          "maximum": 32768,
-          "minimum": 1,
-          "title": "Max Output Tokens",
-          "type": "integer"
-        },
-        "context_window_override": {
-          "anyOf": [
-            {
-              "maximum": 131072,
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Context Window Override"
-        },
-        "vision_enabled": {
-          "default": false,
-          "title": "Vision Enabled",
-          "type": "boolean"
-        },
-        "fallback_model_profile_ids": {
-          "items": {
-            "maxLength": 200,
-            "minLength": 1,
-            "type": "string"
-          },
-          "maxItems": 80,
-          "title": "Fallback Model Profile Ids",
-          "type": "array"
-        }
-      },
-      "title": "Model",
-      "type": "object"
-    },
     "Notifications": {
       "additionalProperties": false,
       "properties": {
@@ -620,6 +350,135 @@
         }
       },
       "title": "Notifications",
+      "type": "object"
+    },
+    "OrganizationContext": {
+      "additionalProperties": false,
+      "properties": {
+        "system_instruction": {
+          "default": "",
+          "maxLength": 12000,
+          "title": "System Instruction",
+          "type": "string"
+        },
+        "context_sections": {
+          "description": "可选上下文来源。角色卡、行为规范和当前用户消息始终加载。",
+          "items": {
+            "enum": [
+              "project_context",
+              "knowledge",
+              "skills",
+              "memory",
+              "conversation_summary",
+              "recent_messages"
+            ],
+            "type": "string"
+          },
+          "maxItems": 9,
+          "title": "Context Sections",
+          "type": "array"
+        },
+        "history_strategy": {
+          "default": "last_n",
+          "enum": [
+            "last_n",
+            "token_budget",
+            "summary_plus_recent"
+          ],
+          "title": "History Strategy",
+          "type": "string"
+        },
+        "max_history_messages": {
+          "default": 8,
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Max History Messages",
+          "type": "integer"
+        },
+        "context_token_budget": {
+          "default": 1600,
+          "maximum": 131072,
+          "minimum": 1,
+          "title": "Context Token Budget",
+          "type": "integer"
+        },
+        "compression_enabled": {
+          "default": false,
+          "title": "Compression Enabled",
+          "type": "boolean"
+        },
+        "include_tool_results": {
+          "default": false,
+          "title": "Include Tool Results",
+          "type": "boolean"
+        },
+        "include_images": {
+          "default": false,
+          "title": "Include Images",
+          "type": "boolean"
+        },
+        "language": {
+          "default": "zh-CN",
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Language",
+          "type": "string"
+        },
+        "timezone": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timezone"
+        },
+        "knowledge_policy": {
+          "$ref": "#/$defs/KnowledgePolicy"
+        },
+        "skill_refs": {
+          "items": {
+            "$ref": "#/$defs/SkillRef"
+          },
+          "maxItems": 80,
+          "title": "Skill Refs",
+          "type": "array"
+        },
+        "notifications": {
+          "$ref": "#/$defs/Notifications"
+        },
+        "custom_prompt_appendix": {
+          "default": "",
+          "maxLength": 12000,
+          "title": "Custom Prompt Appendix",
+          "type": "string"
+        },
+        "session_policy": {
+          "default": "per_conversation",
+          "enum": [
+            "per_conversation",
+            "per_thread"
+          ],
+          "title": "Session Policy",
+          "type": "string"
+        },
+        "response_mode": {
+          "default": "model_runtime",
+          "enum": [
+            "model_runtime",
+            "deterministic_service",
+            "hybrid"
+          ],
+          "title": "Response Mode",
+          "type": "string"
+        }
+      },
+      "title": "OrganizationContext",
       "type": "object"
     },
     "Permissions": {
@@ -675,11 +534,21 @@
           "title": "Tool Grants",
           "type": "array"
         },
+        "tools": {
+          "items": {
+            "$ref": "#/$defs/Tool"
+          },
+          "maxItems": 40,
+          "title": "Tools",
+          "type": "array"
+        },
         "file_access_policy": {
           "default": "none",
           "enum": [
             "none",
-            "workspace_readonly"
+            "workspace_readonly",
+            "workspace_write",
+            "unrestricted"
           ],
           "title": "File Access Policy",
           "type": "string"
@@ -840,111 +709,31 @@
             }
           ],
           "default": null
+        },
+        "accent_color": {
+          "default": "blue",
+          "enum": [
+            "blue",
+            "violet",
+            "jade",
+            "amber",
+            "rose",
+            "slate"
+          ],
+          "title": "Accent Color",
+          "type": "string"
+        },
+        "display_label": {
+          "default": "",
+          "maxLength": 80,
+          "title": "Display Label",
+          "type": "string"
         }
       },
       "required": [
         "identity"
       ],
       "title": "RoleCards",
-      "type": "object"
-    },
-    "Runtime": {
-      "additionalProperties": false,
-      "properties": {
-        "runtime_adapter_id": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Runtime Adapter Id"
-        },
-        "runtime_profile_id": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Runtime Profile Id"
-        },
-        "session_policy": {
-          "default": "per_conversation",
-          "enum": [
-            "per_conversation",
-            "per_thread"
-          ],
-          "title": "Session Policy",
-          "type": "string"
-        },
-        "resume_policy": {
-          "const": "snapshot",
-          "default": "snapshot",
-          "title": "Resume Policy",
-          "type": "string"
-        },
-        "timeout_policy": {
-          "const": "bounded",
-          "default": "bounded",
-          "title": "Timeout Policy",
-          "type": "string"
-        },
-        "tool_gateway_profile_id": {
-          "anyOf": [
-            {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Tool Gateway Profile Id"
-        },
-        "response_mode": {
-          "default": "model_runtime",
-          "enum": [
-            "model_runtime",
-            "deterministic_service",
-            "hybrid"
-          ],
-          "title": "Response Mode",
-          "type": "string"
-        }
-      },
-      "title": "Runtime",
-      "type": "object"
-    },
-    "SectionText": {
-      "additionalProperties": false,
-      "properties": {
-        "lead": {
-          "default": "",
-          "title": "Lead",
-          "type": "string"
-        },
-        "sections": {
-          "items": {
-            "$ref": "#/$defs/TextSection"
-          },
-          "title": "Sections",
-          "type": "array"
-        }
-      },
-      "title": "SectionText",
       "type": "object"
     },
     "SkillRef": {
@@ -1079,81 +868,24 @@
   },
   "additionalProperties": false,
   "properties": {
-    "schema_version": {
-      "const": 2,
-      "default": 2,
-      "title": "Schema Version",
-      "type": "integer"
-    },
     "role_card": {
       "$ref": "#/$defs/RoleCards"
     },
     "behavior_norms": {
-      "$ref": "#/$defs/SectionText"
+      "$ref": "#/$defs/BehaviorNorms"
     },
-    "model": {
-      "$ref": "#/$defs/Model"
-    },
-    "runtime": {
-      "$ref": "#/$defs/Runtime"
-    },
-    "context": {
-      "$ref": "#/$defs/Context"
+    "organization_context": {
+      "$ref": "#/$defs/OrganizationContext"
     },
     "memory_policy": {
       "$ref": "#/$defs/MemoryPolicy"
     },
-    "knowledge_policy": {
-      "$ref": "#/$defs/KnowledgePolicy"
-    },
-    "skill_refs": {
-      "items": {
-        "$ref": "#/$defs/SkillRef"
-      },
-      "maxItems": 80,
-      "title": "Skill Refs",
-      "type": "array"
-    },
-    "tools": {
-      "items": {
-        "$ref": "#/$defs/Tool"
-      },
-      "maxItems": 40,
-      "title": "Tools",
-      "type": "array"
-    },
-    "permissions": {
+    "organization_permissions": {
       "$ref": "#/$defs/Permissions"
-    },
-    "behavior": {
-      "$ref": "#/$defs/Behavior"
-    },
-    "notifications": {
-      "$ref": "#/$defs/Notifications"
-    },
-    "appearance": {
-      "$ref": "#/$defs/Appearance"
-    },
-    "advanced": {
-      "$ref": "#/$defs/Advanced"
     }
   },
   "required": [
-    "schema_version",
-    "role_card",
-    "behavior_norms",
-    "model",
-    "runtime",
-    "context",
-    "memory_policy",
-    "knowledge_policy",
-    "skill_refs",
-    "tools",
-    "permissions",
-    "behavior",
-    "notifications",
-    "appearance",
-    "advanced"
+    "role_card"
   ],
   "title": "BotProfile",
   "type": "object"

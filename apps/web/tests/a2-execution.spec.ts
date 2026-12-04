@@ -73,6 +73,7 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
         headers: { "Idempotency-Key": crypto.randomUUID() },
         data: {
           runtime_instance_id: instance.id,
+          native_configuration: { adapter_config_version: 1 },
           display_name: displayName,
           purposes: ["chat", "task"],
           allow_organization: true,
@@ -109,13 +110,14 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
   const alternative =
     mode === "turn" ? await turnBinding(bot, "第二个逐轮绑定") : null;
   if (mode === "turn") {
+    const desktop = instances.find((item) => item.agent_type_id === "dsh.desktop")!;
     expect(
       (
-        await json<{ connected: boolean }>(
-          await request.get(v1 + "runtime/dsh/health"),
+        await json<{ status: string }>(
+          await request.get(v1 + "agent-runtime/instances/" + desktop.id + "/health"),
         )
-      ).connected,
-    ).toBe(false);
+      ).status,
+    ).toBe("unavailable");
   }
 
   await page.goto("/#/chat");
@@ -405,6 +407,7 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
       headers: { "Idempotency-Key": crypto.randomUUID() },
       data: {
         runtime_instance_id: turn.id,
+        native_configuration: { adapter_config_version: 1 },
         display_name: "A2 受控逐轮",
         purposes: ["chat", "task"],
         allow_organization: false,
@@ -531,32 +534,37 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
   }
 });
 
-test("A2 权限发布确认显示会话代次规则", async ({ page, request }) => {
+test("A3 原生高权限独立确认并显示当前版本", async ({ page, request }) => {
   test.skip(mode !== "desktop", "需要真机 DSH 权限目录");
   mkdirSync(reports, { recursive: true });
   const bot = (await json<LocalBot[]>(await request.get(v1 + "bots"))).find(
     (item) => item.slug === "personal-assistant",
   )!;
-  await page.goto("/#/bots/" + bot.id + "/studio?section=model");
-  const permission = page.getByRole("combobox", { name: "权限", exact: true });
-  await expect(permission).toHaveText("只读");
-  await permission.click();
-  await page.getByRole("option", { name: /^工作区可写/ }).click();
-  await page.getByRole("button", { name: "保存本分区", exact: true }).click();
-  await expect(page.getByText("已保存本分区", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "发布", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "发布 Bot Profile", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByText(
-      "新会话采用发布后的文件权限。权限收窄时，已有会话须先重置 Agent 上下文。",
-      { exact: true },
-    ),
-  ).toBeVisible();
+  const root = v1 + "bots/" + bot.id;
+  const draft = await json<{ revision: number; profile: { organization_permissions: { file_access_policy: string } } }>(
+    await request.get(root + "/profile/draft"),
+  );
+  draft.profile.organization_permissions.file_access_policy = "unrestricted";
+  const changed = await json<{ revision: number }>(await request.put(root + "/profile/draft", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { expected_revision: draft.revision, profile: draft.profile },
+  }));
+  await json(await request.post(root + "/profile/publish", {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    data: { expected_revision: changed.revision, change_reason: "合成文件权限上限" },
+  }));
+  await page.goto("/#/bots/" + bot.id + "/studio?section=bindings");
+  await page.getByRole("button", { name: "追加版本", exact: true }).first().click();
+  const permission = page.getByRole("combobox", { name: "原生文件权限", exact: true });
+  await expect(permission).toHaveValue("read-only");
+  await permission.selectOption("danger-full-access");
+  await page.getByLabel("变更说明").fill("验证独立确认");
+  const publish = page.getByRole("button", { name: "发布新版本", exact: true });
+  await expect(publish).toBeDisabled();
+  await page.getByRole("checkbox", { name: /^确认完全访问/ }).check();
+  await expect(publish).toBeEnabled();
   await page.screenshot({
-    path: reports + "/a2-6-permission-publication.png",
+    path: reports + "/a3-permission-confirmation.png",
     animations: "disabled",
   });
-  await page.getByRole("button", { name: "关闭", exact: true }).click();
 });

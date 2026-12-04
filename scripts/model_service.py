@@ -32,16 +32,12 @@ def dispatch(pool, prefer_trial, pending=None):
     # Alternate the first eligible lane at each vacancy; a backlog cannot monopolize future vacancies.
     for trial in (prefer_trial, not prefer_trial):
         identity = {"kind": "sandbox" if trial else "chat"}
-        job = (
-            sandbox.claim(local=False)
-            if trial
-            else claim(compatible=True, identity=identity)
-        )
+        job = sandbox.claim() if trial else claim(compatible=True, identity=identity)
         if job:
             if trial:
-                identity["id"] = job["id"]
+                identity["agent_invocation_id"] = job.invocation_id
             future = (
-                pool.submit(sandbox.run, None, job)
+                pool.submit(sandbox.run, job)
                 if trial
                 else pool.submit(generate, None, job, identity=identity)
             )
@@ -90,7 +86,7 @@ def main():
     with psycopg.connect(db.dsn(), autocommit=True) as lock:
         if not lock.execute("SELECT pg_try_advisory_lock(71314)").fetchone()[0]:
             sys.exit("Agent 对话 Worker 已在运行")
-        recovering = recover_agent_jobs() + sandbox.recover_native_jobs()
+        recovering = recover_agent_jobs() + sandbox.recover_jobs()
         stopped = threading.Event()
         pulse = threading.Thread(target=heartbeat, args=(stopped,), daemon=True)
         pulse.start()

@@ -10,11 +10,13 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import agent_runtime_bindings as bindings
 from . import core, db, runtime_budget, runtime_registry
+from .profile_schema import FILE_ACCESS_ORDER, FileAccess
 from .runtime_contract import AdapterError as Rejected
 from .runtime_contract import (
     PreparedRuntime,
     PrepareRequest,
     RuntimeErrorView,
+    RuntimePolicy,
     RuntimeScope,
 )
 
@@ -30,6 +32,7 @@ class ProfileAuthorization(BaseModel):
     project_allowlist: list[str] = Field(default_factory=list)
     action_denylist: list[str] = Field(default_factory=list)
     approval_rules: list[ApprovalRule] = Field(default_factory=list)
+    file_access_policy: FileAccess = "none"
 
 
 @dataclass(frozen=True)
@@ -38,7 +41,7 @@ class ExecutionRequest:
 
     bot_id: UUID
     profile_version_id: UUID
-    purpose: bindings.Purpose
+    purpose: Literal["chat", "task", "preview"]
     project_id: str | None = None
     explicit_binding_id: UUID | None = None
     required_capabilities: tuple[str, ...] = ()
@@ -48,6 +51,7 @@ class ExecutionRequest:
     conversation_id: UUID | None = None
     pao_session_id: UUID | None = None
     deadline: datetime | None = None
+    explicit_binding_version_id: UUID | None = None
 
 
 PreflightRequest = ExecutionRequest
@@ -118,7 +122,7 @@ def reject_existing_attempt(conn, request):
 def authorize(conn, request, *, continuing=False):
     if (
         request.owner_id != db.OWNER
-        or request.purpose not in ("chat", "task")
+        or request.purpose not in ("chat", "task", "preview")
         or request.risk_level != "R0"
     ):
         raise Rejected("permission_denied", "此计划需要当前预检范围以外的授权")
@@ -157,24 +161,35 @@ def authorize(conn, request, *, continuing=False):
     except HTTPException as error:
         raise Rejected("permission_denied", "成员或项目未授权") from error
     pinned = conn.execute(
-        "SELECT profile FROM effective_profile_versions WHERE id=%s AND bot_id=%s",
-        (request.profile_version_id, request.bot_id),
+        "SELECT profile FROM bot_profile_versions WHERE id=%s AND bot_id=%s AND is_preview=%s",
+        (request.profile_version_id, request.bot_id, request.purpose == "preview"),
     ).fetchone()
     if pinned is None:
         raise Rejected("permission_denied", "未找到此成员的固定 Profile 版本")
     fixed, current = pinned["profile"], bot["profile"]
+    if request.purpose == "preview" and bot["lifecycle"] == "draft" and current is None:
+        if request.project_id is not None:
+            raise Rejected("permission_denied", "未发布成员的预览仅限组织范围")
+        current = fixed
     if not isinstance(fixed, dict) or not isinstance(current, dict):
         raise Rejected("configuration_error", "无法读取成员的 Profile 配置")
-    if bot["lifecycle"] != "active" and not (
-        continuing
-        and bot["lifecycle"] == "paused"
-        and fixed.get("behavior", {}).get("interruption_policy") == "finish_running"
+    if (
+        bot["lifecycle"] != "active"
+        and not (request.purpose == "preview" and bindings.editable(bot))
+        and not (
+            continuing
+            and bot["lifecycle"] == "paused"
+            and fixed["behavior_norms"]["policy"]["interruption_policy"]
+            == "finish_running"
+        )
     ):
         raise Rejected("permission_denied", "成员目前不接收新工作")
-    action = "chat.respond" if request.purpose == "chat" else "task.execute"
+    action = "task.execute" if request.purpose == "task" else "chat.respond"
     for profile in (current, fixed):
         try:
-            access = ProfileAuthorization.model_validate(profile.get("permissions", {}))
+            access = ProfileAuthorization.model_validate(
+                profile["organization_permissions"]
+            )
         except ValidationError as error:
             raise Rejected(
                 "configuration_error", "无法读取成员的组织授权配置"
@@ -191,17 +206,26 @@ def authorize(conn, request, *, continuing=False):
             raise Rejected(
                 "permission_denied", "当前或固定 Profile 拒绝此用途或要求审批"
             )
+        if (
+            request.purpose == "chat"
+            and request.project_id is not None
+            and profile["organization_context"]["response_mode"]
+            == "deterministic_service"
+        ):
+            raise Rejected(
+                "permission_denied", "当前或固定 Profile 仅允许已配置的组织服务"
+            )
     return bot, fixed, current
 
 
-def publication_evidence(conn, request):
-    event = conn.execute(
-        """SELECT payload FROM event_outbox WHERE event_type='bot.profile.updated'
-           AND aggregate_id=%s AND actor='owner' AND payload->>'profile_version_id'=%s
-           ORDER BY cursor DESC LIMIT 1""",
-        (request.bot_id, str(request.profile_version_id)),
-    ).fetchone()
-    return event["payload"] if event else {}
+def effective_policy(fixed, current, request):
+    limits = [
+        profile["organization_permissions"]["file_access_policy"]
+        for profile in (fixed, current)
+    ]
+    if request.purpose in ("task", "preview"):
+        limits.append("workspace_readonly")
+    return RuntimePolicy(file_access=min(limits, key=FILE_ACCESS_ORDER.index))
 
 
 def check_budget(conn, *, exclude_invocation=None):
@@ -232,7 +256,8 @@ def require_scope(version, request):
         if request.project_id is None
         else request.project_id in version.project_ids
     )
-    if not permitted or request.purpose not in version.purposes:
+    purpose = "chat" if request.purpose == "preview" else request.purpose
+    if not permitted or purpose not in version.purposes:
         raise Rejected("permission_denied", "运行绑定未获本次用途或范围授权")
 
 
@@ -259,8 +284,19 @@ def candidate(request, binding_id, choice: Choice, observations):
         bot, fixed, current = authorize(conn, request)
         check_budget(conn)
         binding, instance = authorized_binding(conn, request, binding_id)
-        version = binding.version
-        evidence = publication_evidence(conn, request)
+        version = (
+            bindings.require_version(
+                conn, request.bot_id, binding_id, request.explicit_binding_version_id
+            )
+            if request.explicit_binding_version_id
+            else binding.version
+        )
+        require_scope(version, request)
+        if (
+            version.native_configuration is None
+            or binding.version.native_configuration is None
+        ):
+            raise Rejected("configuration_error", "请先确认运行绑定的原生配置")
     adapter = adapter_for(instance)
     if binding.runtime_instance_id not in observations:
         observations[binding.runtime_instance_id] = runtime_registry.refresh_health(
@@ -285,10 +321,9 @@ def candidate(request, binding_id, choice: Choice, observations):
     prepared = adapter.runtime.prepare(
         PrepareRequest(
             scope=scope,
-            configuration_source=version.configuration_source,
-            fixed_profile=fixed,
-            current_profile=current,
-            publication_evidence=evidence,
+            configuration=version.native_configuration,
+            policy=effective_policy(fixed, current, request),
+            high_permission_confirmed=version.confirmed_high_permission,
         ),
         health,
     )
@@ -312,10 +347,10 @@ def candidate(request, binding_id, choice: Choice, observations):
     return ExecutionSelectionSnapshot(
         **scope.model_dump(),
         **prepared.model_dump(),
-        configuration_source=version.configuration_source,
         scope="organization" if request.project_id is None else "project",
         selected_by=choice,
-        policy_profile_version_id=bot["current_profile_version_id"],
+        policy_profile_version_id=bot["current_profile_version_id"]
+        or request.profile_version_id,
         agent_type_id=instance["agent_type_id"],
         adapter_contract_version=runtime_registry.TYPES[
             instance["agent_type_id"]
@@ -383,18 +418,21 @@ def pinned_adapter(conn, snapshot):
 
 
 def validate_pinned(conn, snapshot, request, *, new_plan=False, authorized=None):
-    bot, _, current = authorized or authorize(conn, request)
+    bot, fixed, current = authorized or authorize(conn, request)
     if (
         snapshot.owner_id != request.owner_id
         or snapshot.bot_id != request.bot_id
         or snapshot.project_id != request.project_id
         or snapshot.purpose != request.purpose
         or snapshot.profile_version_id != request.profile_version_id
+        or request.explicit_binding_version_id
+        not in (None, snapshot.binding_version_id)
     ):
         raise Rejected("permission_denied", "固定选择不属于本次授权范围")
     if (
         new_plan
-        and bot["current_profile_version_id"] != snapshot.policy_profile_version_id
+        and (bot["current_profile_version_id"] or request.profile_version_id)
+        != snapshot.policy_profile_version_id
     ) or (
         snapshot.declared_capabilities.get("working_directory")
         and (bot["workspace_binding_id"], bot["workspace_generation"])
@@ -421,8 +459,11 @@ def validate_pinned(conn, snapshot, request, *, new_plan=False, authorized=None)
     require_scope(version, request)
     if (
         binding.runtime_instance_id != snapshot.runtime_instance_id
-        or version.configuration_source != snapshot.configuration_source
-        or (new_plan and binding.version.id != version.id)
+        or (
+            new_plan
+            and request.purpose != "preview"
+            and binding.version.id != version.id
+        )
         or (
             new_plan
             and snapshot.preferences_revision is not None
@@ -431,6 +472,12 @@ def validate_pinned(conn, snapshot, request, *, new_plan=False, authorized=None)
         )
     ):
         raise Rejected("configuration_error", "所选运行绑定已变化")
+    if binding.version.native_configuration is None:
+        raise Rejected("permission_denied", "当前运行绑定等待配置确认")
     adapter = pinned_adapter(conn, snapshot)
-    adapter.authorize_prepared(snapshot, current)
+    adapter.authorize_prepared(
+        snapshot,
+        binding.version.native_configuration,
+        effective_policy(fixed, current, request),
+    )
     return adapter

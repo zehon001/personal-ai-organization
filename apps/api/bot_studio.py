@@ -3,56 +3,31 @@
 import re
 from datetime import datetime
 from itertools import zip_longest
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import UUID, uuid5
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, StrictBool, model_validator
+from pydantic import BaseModel, Field
 
-from . import chat_registry, core, db, dsh_agent, profile_avatars, profile_instructions
+from . import chat_prompt, core, db, profile_avatars
 from . import models as m
 from .profile_schema import (
-    SERVICE_BOTS,
+    PROFILE_SCHEMA_VERSION,
     BotProfile,
     KnowledgePolicy,
     MemoryPolicy,
-    Model,
     Name,
     Permissions,
-    Runtime,
     Slug,
     profile_for,
-    schema_issues,
-    with_dsh_model,
 )
-
-# Preserve existing idempotency signatures for requests without confirmation.
-DangerConfirmation = Annotated[
-    StrictBool, Field(exclude_if=lambda confirmed: not confirmed)
-]
-
-
-def require_danger_confirmation(value, confirmed, previous=None):
-    if (
-        value.model.dsh_permission == dsh_agent.DANGER_PERMISSION
-        and not confirmed
-        and (
-            previous is None
-            or previous.model.dsh_permission != dsh_agent.DANGER_PERMISSION
-        )
-    ):
-        raise HTTPException(
-            409,
-            "完全访问（danger-full-access）解除 DSH 文件沙箱限制，可能读取、修改或删除工作区外的本机文件。新会话将按发布权限建立，发布需要 Owner 二次确认。",
-        )
 
 
 class CreateBot(m.Input):
     slug: Slug
     profile: BotProfile
     change_reason: m.Text
-    confirm_danger_full_access: DangerConfirmation = False
 
 
 class CopyBot(m.Input):
@@ -73,7 +48,7 @@ class DraftView(m.Input):
 
 def current(conn, bot):
     version = bot["current_profile_version_id"]
-    return core.row(conn, "effective_profile_versions", version) if version else None
+    return core.row(conn, "bot_profile_versions", version) if version else None
 
 
 def registry_metadata(profile):
@@ -90,7 +65,7 @@ def registry(conn, bot_id=None, *, include_archived=False):
         """SELECT b.*,v.profile,d.profile AS draft_profile,
                   c.id AS default_conversation_id
            FROM bots b
-           LEFT JOIN effective_profile_versions v ON v.id=b.current_profile_version_id
+           LEFT JOIN bot_profile_versions v ON v.id=b.current_profile_version_id
            LEFT JOIN profile_drafts d ON d.bot_id=b.id
            LEFT JOIN conversations c ON c.bot_id=b.id AND c.owner_id=%s AND c.is_default
            WHERE (%s::uuid IS NULL OR b.id=%s) AND (%s OR b.lifecycle<>'archived')
@@ -168,10 +143,7 @@ def create(conn, slug, value, reason, source=None):
     from . import managed_workspaces
 
     value.role_card.sync_identity()
-    value = with_dsh_model(value)
     inspect_content(value.model_dump(mode="json"))
-    if value.identity.slug != slug:
-        raise HTTPException(422, "Profile slug 须与成员标识一致")
     bot = conn.execute(
         """INSERT INTO bots(slug,display_name,description,lifecycle)
            VALUES(%s,%s,%s,'draft') ON CONFLICT(slug) DO NOTHING RETURNING *""",
@@ -180,8 +152,7 @@ def create(conn, slug, value, reason, source=None):
     if not bot:
         raise HTTPException(409, "成员标识已存在")
     # Creation establishes identity only. Project grants require a separate publication decision.
-    value.permissions = Permissions()
-    value.tools = []
+    value.organization_permissions = Permissions()
     put_draft(conn, bot["id"], None, 1, value)
     managed_workspaces.reconcile(conn, bot["id"])
     db.emit(
@@ -198,7 +169,6 @@ def new_bot(conn, body):
     value = body.profile
     if value.identity.avatar_asset_id:
         raise HTTPException(422, "请先创建成员，再上传头像")
-    require_danger_confirmation(value, body.confirm_danger_full_access)
     return create(conn, body.slug, value, body.change_reason)
 
 
@@ -209,15 +179,12 @@ def duplicate(conn, bot, body):
         if version
         else BotProfile.model_validate(draft(conn, bot)["profile"])
     ).model_copy(deep=True)
-    value.identity.slug = body.slug
     value.identity.display_name = body.display_name
     value.identity.avatar_asset_id = None
-    value.appearance.avatar_asset_id = None
-    value.model = Model()
-    value.runtime = Runtime()
+    value.organization_context.response_mode = "model_runtime"
     value.memory_policy = MemoryPolicy()
-    value.knowledge_policy = KnowledgePolicy()
-    value.skill_refs = []
+    value.organization_context.knowledge_policy = KnowledgePolicy()
+    value.organization_context.skill_refs = []
     return create(conn, body.slug, value, body.change_reason, source=bot["id"])
 
 
@@ -237,7 +204,7 @@ def change_lifecycle(conn, bot, body):
         if not published:
             raise HTTPException(409, "需要先发布有效的 Bot Profile")
         profile = profile_for(published)
-        errors, _ = validate(conn, bot, profile, 0)
+        errors = validate(conn, bot, profile, 0)
         if errors["errors"]:
             raise HTTPException(422, errors["errors"])
     changed = conn.execute(
@@ -289,47 +256,11 @@ class DraftRevision(m.Input):
 
 class SaveDraft(DraftRevision):
     profile: BotProfile
-    confirm_danger_full_access: DangerConfirmation = False
 
 
 class Publish(DraftRevision):
     change_reason: m.Text
     confirm_project_grants: bool = False
-    confirm_danger_full_access: DangerConfirmation = False
-
-
-class SandboxRequest(DraftRevision):
-    text: m.Text = Field(max_length=4000)
-    project_id: m.Project | None = None
-    attachment_ids: list[UUID] = Field(default_factory=list, max_length=10)
-    confirm_danger_full_access: DangerConfirmation = False
-
-
-class SandboxResult(BaseModel):
-    id: UUID
-    bot_id: UUID
-    draft_revision: int
-    model_profile_id: str | None
-    runtime_profile_id: str
-    status: str
-    result: str | None
-    context_preview: list[str] | None = None
-    created_at: datetime
-    completed_at: datetime | None
-
-    @model_validator(mode="before")
-    @classmethod
-    def native_model(cls, row):
-        if (
-            isinstance(row, dict)
-            and row.get("runtime_profile_id") == dsh_agent.RUNTIME
-            and row.get("runtime_snapshot")
-        ):
-            return {
-                **row,
-                "model_profile_id": row["runtime_snapshot"]["model_profile_id"],
-            }
-        return row
 
 
 class Issue(m.Input):
@@ -374,15 +305,12 @@ def check_revision(conn, bot, expected):
     return saved
 
 
-def save_draft(conn, bot, expected, value, *, confirm_danger_full_access=False):
+def save_draft(conn, bot, expected, value):
     from apps.extensions.assets import inspect_content
 
     editable(bot)
     saved = check_revision(conn, bot, expected)
     previous = BotProfile.model_validate(saved["profile"])
-    require_danger_confirmation(value, confirm_danger_full_access, previous)
-    if value.identity.slug != bot["slug"]:
-        raise HTTPException(422, "成员创建后不可修改稳定标识")
     value.role_card.sync_identity()
     avatar = value.identity.avatar_asset_id
     if (
@@ -397,11 +325,8 @@ def save_draft(conn, bot, expected, value, *, confirm_danger_full_access=False):
             422,
             [{"path": profile_avatars.FIELD, "message": "请选择此成员上传的头像"}],
         )
-    value = with_dsh_model(value)
     serialized = value.model_dump(mode="json")
     inspect_content(serialized)
-    if issues := schema_issues(serialized):
-        raise HTTPException(422, issues)
     if (
         bot["lifecycle"] == "draft"
         and bot["current_profile_version_id"] is None
@@ -429,58 +354,33 @@ def project_changes(conn, bot, value):
     }
     published = current(conn, bot)
     previous = (
-        set(profile_for(published).permissions.project_allowlist)
+        set(profile_for(published).organization_permissions.project_allowlist)
         if published
         else set()
     )
-    selected = set(value.permissions.project_allowlist)
+    selected = set(value.organization_permissions.project_allowlist)
     return selected - current_projects, (previous - selected) & current_projects
 
 
 def validate(conn, bot, value, revision):
-    route, route_errors = chat_registry.inspect_route(
-        conn, value, defer_unavailable=True
-    )
-    errors = schema_issues(value.model_dump(mode="json"))
-    errors.extend({"path": field, "message": msg} for field, msg in route_errors)
+    errors = []
     warnings = []
 
     def issue(path, message, *, warning=False):
         (warnings if warning else errors).append({"path": path, "message": message})
 
-    mode = value.runtime.response_mode
-    service = SERVICE_BOTS.get(bot["id"])
-    if mode != "model_runtime" and (
-        not service
-        or (
-            mode == "hybrid"
-            and service
-            not in ("personal-assistant", "dolphin-investigator", "dolphin-reporter")
-        )
-    ):
-        issue("runtime.response_mode", "该 Bot 没有已注册的固定业务服务")
-    if not route and mode == "model_runtime" and not route_errors:
-        issue(
-            "runtime.runtime_profile_id",
-            "DSH 模型暂不可用，可在连接恢复后继续聊天",
-            warning=True,
-        )
-    if not route and mode == "hybrid" and not route_errors:
-        issue(
-            "runtime.runtime_profile_id",
-            "DSH 默认模型未就绪，当前可使用该成员的内置服务",
-            warning=True,
-        )
-    if value.context.include_images and not value.model.vision_enabled:
-        issue("context.include_images", "需要在模型分区启用视觉")
-    if value.model.vision_enabled and not value.context.include_images:
-        issue("context.include_images", "启用视觉时须允许包含图片")
-    sections = value.context.context_sections
+    sections = value.organization_context.context_sections
     if len(set(sections)) != len(sections):
-        issue("context.context_sections", "上下文分区不能重复")
+        issue("organization_context.context_sections", "上下文分区不能重复")
     for path, text in (
-        ("context.system_instruction", value.context.system_instruction),
-        ("advanced.custom_prompt_appendix", value.advanced.custom_prompt_appendix),
+        (
+            "organization_context.system_instruction",
+            value.organization_context.system_instruction,
+        ),
+        (
+            "organization_context.custom_prompt_appendix",
+            value.organization_context.custom_prompt_appendix,
+        ),
     ):
         if any(
             name.strip() not in {"bot_name", "project_id", "language"}
@@ -488,48 +388,47 @@ def validate(conn, bot, value, revision):
         ):
             issue(path, "变量只支持 bot_name、project_id、language")
     if (
-        value.context.compression_enabled
-        or value.context.history_strategy == "summary_plus_recent"
+        value.organization_context.compression_enabled
+        or value.organization_context.history_strategy == "summary_plus_recent"
     ):
         issue(
-            "context.history_strategy",
+            "organization_context.history_strategy",
             "本阶段按保留消息与预算裁剪；自动摘要与压缩未接入",
             warning=True,
         )
-    permissions = value.permissions
+    permissions = value.organization_permissions
     for name in set(permissions.action_allowlist) & set(permissions.action_denylist):
-        issue("permissions.action_allowlist", f"动作 {name} 同时允许和禁止，禁止优先")
+        issue(
+            "organization_permissions.action_allowlist",
+            f"动作 {name} 同时允许和禁止，禁止优先",
+        )
     for index, project in enumerate(permissions.project_allowlist):
         try:
             db.authorize_project(conn, project)
         except HTTPException:
-            issue(f"permissions.project_allowlist.{index}", "Owner 未获该项目授权")
+            issue(
+                f"organization_permissions.project_allowlist.{index}",
+                "Owner 未获该项目授权",
+            )
     if any(
         p not in {"project.read", "chat.respond"} for p in permissions.action_allowlist
     ):
         issue(
-            "permissions.action_allowlist", "聊天支持 chat.respond 和 project.read 授权"
+            "organization_permissions.action_allowlist",
+            "聊天支持 chat.respond 和 project.read 授权",
         )
-    if (
-        permissions.file_access_policy != "none"
-        or permissions.network_policy_ref
-        or permissions.risk_policy_ref
-        or permissions.approval_rules
-    ):
-        issue(
-            "permissions.file_access_policy",
-            "文件、网络、风险和审批策略仅保存配置",
-            warning=True,
-        )
-    if value.runtime.tool_gateway_profile_id not in (None, "builtin.context"):
-        issue("runtime.tool_gateway_profile_id", "请选择已登记的上下文工具网关")
+    if permissions.network_policy_ref or permissions.risk_policy_ref:
+        issue("organization_permissions", "当前仅保存网络和风险策略引用", warning=True)
     tool_ids = set()
-    for index, tool in enumerate(value.tools):
+    for index, tool in enumerate(value.organization_permissions.tools):
         if tool.tool_id != "project.context" or tool.tool_id in tool_ids:
-            issue(f"tools.{index}.tool_id", "工具未登记或重复")
+            issue(f"organization_permissions.tools.{index}.tool_id", "工具未登记或重复")
         tool_ids.add(tool.tool_id)
         if tool.config_ref:
-            issue(f"tools.{index}.config_ref", "项目上下文工具直接使用本表单的参数")
+            issue(
+                f"organization_permissions.tools.{index}.config_ref",
+                "项目上下文工具直接使用本表单的参数",
+            )
         if tool.enabled and (
             tool.tool_id not in permissions.tool_grants
             or "project.read" not in permissions.action_allowlist
@@ -537,20 +436,20 @@ def validate(conn, bot, value, revision):
             or "read" in permissions.action_denylist
         ):
             issue(
-                f"tools.{index}.enabled",
+                f"organization_permissions.tools.{index}.enabled",
                 "启用工具需要对应 Grant 和 project.read，禁止规则优先",
             )
     if set(permissions.tool_grants) - {"project.context"}:
-        issue("permissions.tool_grants", "包含未登记的工具")
-    knowledge = value.knowledge_policy
+        issue("organization_permissions.tool_grants", "包含未登记的工具")
+    knowledge = value.organization_context.knowledge_policy
     for index, ref in enumerate(knowledge.knowledge_scope_refs):
         if ref not in {f"project:{p}" for p in permissions.project_allowlist}:
             issue(
-                f"knowledge_policy.knowledge_scope_refs.{index}",
+                f"organization_context.knowledge_policy.knowledge_scope_refs.{index}",
                 "该知识范围未绑定已配置项目",
                 warning=knowledge.keep_unconnected_refs,
             )
-    for index, skill in enumerate(value.skill_refs):
+    for index, skill in enumerate(value.organization_context.skill_refs):
         try:
             ident, version = UUID(skill.skill_id), UUID(skill.version_id)
             found = conn.execute(
@@ -562,20 +461,27 @@ def validate(conn, bot, value, revision):
             found = None
         if not found or found["project_id"] not in permissions.project_allowlist:
             issue(
-                f"skill_refs.{index}.version_id",
+                f"organization_context.skill_refs.{index}.version_id",
                 "Skill 或版本在已配置项目范围内不可用",
                 warning=knowledge.keep_unconnected_refs,
             )
     if (
         value.memory_policy.enabled
-        or value.skill_refs
+        or value.organization_context.skill_refs
         or knowledge.knowledge_scope_refs
     ):
         issue(
             "memory_policy", "记忆、知识和 Skill 引用未注入 Phase 1 聊天", warning=True
         )
-    if value.notifications.events or value.notifications.quiet_hours:
-        issue("notifications", "当前保存通知偏好，事件投递未接入", warning=True)
+    if (
+        value.organization_context.notifications.events
+        or value.organization_context.notifications.quiet_hours
+    ):
+        issue(
+            "organization_context.notifications",
+            "当前保存通知偏好，事件投递未接入",
+            warning=True,
+        )
     avatar = value.identity.avatar_asset_id
     if avatar:
         if not profile_avatars.managed(avatar):
@@ -586,41 +492,36 @@ def validate(conn, bot, value, revision):
             )
         elif not profile_avatars.present(bot["id"], avatar):
             issue(profile_avatars.FIELD, "头像不存在或文件校验失败")
-    if value.appearance.avatar_asset_id:
-        issue(
-            "appearance.avatar_asset_id",
-            "头像资产引用仅保存，当前使用主题头像",
-            warning=True,
-        )
     return {
         "revision": revision,
         "status": "rejected" if errors else "valid",
         "errors": errors,
         "warnings": warnings,
-    }, route
+    }
 
 
-def append_version(conn, bot, value, reason, *, restored=None, confirm_danger=False):
+def append_version(conn, bot, value, reason, *, restored=None):
     value.role_card.sync_identity()
     version = conn.execute(
         """INSERT INTO bot_profile_versions(bot_id,version_number,profile_schema_version,profile,
-                    change_reason,created_by,restored_from_id)
-           SELECT %s, COALESCE(max(version_number),0)+1,2,%s,%s,%s,%s
-           FROM bot_profile_versions WHERE bot_id=%s RETURNING *""",
+                    change_reason,created_by,restored_from_id,instruction_markdown)
+           SELECT %s, COALESCE(max(version_number),0)+1,%s,%s,%s,%s,%s,%s
+           FROM bot_profile_versions WHERE bot_id=%s AND NOT is_preview RETURNING *""",
         (
             bot["id"],
+            PROFILE_SCHEMA_VERSION,
             Jsonb(value.model_dump(mode="json")),
             reason,
             db.OWNER,
             restored,
+            chat_prompt.agents_markdown(value),
             bot["id"],
         ),
     ).fetchone()
-    return activate_version(conn, bot, version, value, confirm_danger=confirm_danger)
+    return activate_version(conn, bot, version, value)
 
 
-def activate_version(conn, bot, version, value, *, confirm_danger=False):
-    profile_instructions.published(bot, version)
+def activate_version(conn, bot, version, value):
     changed = conn.execute(
         """UPDATE bots SET current_profile_version_id=%s,display_name=%s,description=%s,updated_at=now(),
            lifecycle=CASE WHEN lifecycle IN ('draft','configured') THEN 'active' ELSE lifecycle END WHERE id=%s
@@ -642,7 +543,6 @@ def activate_version(conn, bot, version, value, *, confirm_danger=False):
         payload={
             "profile_version_id": version["id"],
             "restored_from_id": version["restored_from_id"],
-            **({"confirm_danger_full_access": True} if confirm_danger else {}),
         },
     )
     return version
@@ -660,8 +560,8 @@ def version_view(bot, version, *, current_id=None, default_conversation_id=None)
 
 
 def lookup_version(conn, bot, ident):
-    version = core.row(conn, "effective_profile_versions", ident)
-    if version["bot_id"] != bot["id"]:
+    version = core.row(conn, "bot_profile_versions", ident)
+    if version["bot_id"] != bot["id"] or version["is_preview"]:
         raise HTTPException(404, "此成员没有该版本")
     return version
 
@@ -672,13 +572,12 @@ def confirm_publication(conn, bot, body, restore_id=None):
     if not saved["dirty"] and not restore_id:
         raise HTTPException(409, "暂无待发布的草稿改动")
     restored = lookup_version(conn, bot, restore_id) if restore_id else None
-    value = with_dsh_model(
+    value = (
         profile_for(restored)
         if restored
         else BotProfile.model_validate(saved["profile"])
     )
-    require_danger_confirmation(value, body.confirm_danger_full_access)
-    validation, _ = validate(conn, bot, value, body.expected_revision)
+    validation = validate(conn, bot, value, body.expected_revision)
     if validation["errors"]:
         raise HTTPException(422, validation["errors"])
     add, remove = project_changes(conn, bot, value)
@@ -702,7 +601,6 @@ def confirm_publication(conn, bot, body, restore_id=None):
         value,
         body.change_reason,
         restored=restore_id,
-        confirm_danger=value.model.dsh_permission == dsh_agent.DANGER_PERMISSION,
     )
     put_draft(
         conn, bot["id"], version["id"], body.expected_revision + 1, value, dirty=False
@@ -743,101 +641,3 @@ def diff(before, after, path=""):
             for item in diff(a, b, f"{path}.{index}")
         ]
     return [{"path": path, "before": before, "after": after}]
-
-
-def enqueue_sandbox(conn, bot, body):
-    from apps.extensions.assets import inspect_content
-
-    from . import bot_workspaces, chat_images
-
-    editable(bot)
-    saved = check_revision(conn, bot, body.expected_revision)
-    value = BotProfile.model_validate(saved["profile"])
-    if value.runtime.response_mode != "deterministic_service":
-        require_danger_confirmation(value, body.confirm_danger_full_access)
-    report, routes = validate(conn, bot, value, saved["revision"])
-    if report["errors"]:
-        raise HTTPException(422, report["errors"])
-    service = value.runtime.response_mode == "deterministic_service"
-    if not routes and not service:
-        raise HTTPException(409, "该草稿没有可用于沙盒测试的模型连接")
-    if (
-        value.knowledge_policy.keep_unconnected_refs
-        and any(
-            issue["path"].startswith(("knowledge_policy.", "skill_refs."))
-            for issue in report["warnings"]
-        )
-        and any(
-            section in value.context.context_sections
-            for section in ("knowledge", "skills")
-        )
-    ):
-        raise HTTPException(
-            422, "该测试引用了未接入的知识或 Skill，请移除这些上下文分区"
-        )
-    if body.project_id:
-        db.authorize_project(conn, body.project_id, bot["id"])
-        if body.project_id not in value.permissions.project_allowlist:
-            raise HTTPException(403, "项目不在草稿授权范围")
-    if service and not body.project_id:
-        raise HTTPException(422, "固定业务服务沙盒需要选择已授权项目")
-    if body.attachment_ids:
-        if not body.project_id or not routes or not routes[0]["vision"]:
-            raise HTTPException(422, "仅支持在视觉模型和明确项目范围下测试图片")
-        if len(body.attachment_ids) != len(set(body.attachment_ids)):
-            raise HTTPException(422, "沙盒图片引用不可重复")
-        for image_id in body.attachment_ids:
-            if chat_images.data_for(conn, image_id)["project_id"] != body.project_id:
-                raise HTTPException(403, "图片须在沙盒选定的项目内")
-    inspect_content(body.text)
-    snapshot = (
-        routes[0]
-        if routes
-        else {
-            "runtime_profile_id": value.runtime.runtime_profile_id,
-            "runtime_adapter_id": value.runtime.runtime_adapter_id,
-        }
-    )
-    if snapshot["runtime_adapter_id"] == dsh_agent.ADAPTER:
-        plan = bot_workspaces.prepare_sandbox(conn, bot["id"], body.project_id)
-        snapshot = {
-            **snapshot,
-            "workspace_path": plan.path,
-            "workspace_generation": plan.generation,
-            "title": plan.session_title or dsh_agent.session_title(value, "沙盒测试"),
-            "archive_after_run": plan.archive_after_run,
-        }
-    status, result = "queued", None
-    if service:
-        try:
-            with conn.transaction(force_rollback=True):
-                output = core.chat_reply(conn, bot, body.project_id, body.text)
-            result = output["text"]
-            if output.get("lookup", {}).get("status") == "unknown":
-                result = "该项目内暂无已确认记录。沙盒结果保存在本次测试。"
-            elif output.get("finding_id"):
-                result = result.removesuffix("。").rsplit("。调查编号 ", 1)[0] + "。"
-            status = "completed"
-        except HTTPException as error:
-            status, result = "failed", str(error.detail)
-    return conn.execute(
-        """INSERT INTO profile_sandbox_tests(bot_id,draft_revision,model_profile_id,runtime_profile_id,
-                    profile,runtime_snapshot,input_text,project_id,attachment_ids,status,result,completed_at)
-           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='queued' THEN NULL ELSE now() END) RETURNING *""",
-        (
-            bot["id"],
-            saved["revision"],
-            None
-            if snapshot["runtime_profile_id"] == dsh_agent.RUNTIME
-            else snapshot.get("model_profile_id"),
-            snapshot["runtime_profile_id"],
-            Jsonb(value.model_dump(mode="json")),
-            Jsonb(snapshot),
-            body.text,
-            body.project_id,
-            body.attachment_ids,
-            status,
-            result,
-            status,
-        ),
-    ).fetchone()

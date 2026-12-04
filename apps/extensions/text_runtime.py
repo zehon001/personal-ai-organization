@@ -171,7 +171,7 @@ def authorized(c, job, *, stopping=False):
         return profile
     finish = (
         job["status"] == "generating"
-        and profile.behavior.interruption_policy == "finish_running"
+        and profile.behavior_norms.policy.interruption_policy == "finish_running"
     )
     if bot["lifecycle"] != "active" and not (bot["lifecycle"] == "paused" and finish):
         raise HTTPException(403, "成员已暂停或退役")
@@ -243,8 +243,11 @@ def quoted_text(c, job, user, *, include_thread_root=True):
 
 
 def prior_history(c, job, user, profile, *, boundary=0):
-    limit = profile.context.max_history_messages
-    if "recent_messages" not in profile.context.context_sections or not limit:
+    limit = profile.organization_context.max_history_messages
+    if (
+        "recent_messages" not in profile.organization_context.context_sections
+        or not limit
+    ):
         return []
     rows = c.execute(
         """SELECT m.id,m.sender_type,m.sender_id,m.content,m.delivery_status,
@@ -298,13 +301,13 @@ def prior_history(c, job, user, profile, *, boundary=0):
 def project_context(c, job, profile):
     if (
         job["project_id"] is None
-        or not profile.context.include_tool_results
-        or "project_context" not in profile.context.context_sections
+        or not profile.organization_context.include_tool_results
+        or "project_context" not in profile.organization_context.context_sections
     ):
         return None
-    pinned = profile.permissions
+    pinned = profile.organization_permissions
     bot = c.execute("SELECT * FROM bots WHERE id=%s", (job["bot_id"],)).fetchone()
-    live = profile_for(bot_studio.current(c, bot)).permissions
+    live = profile_for(bot_studio.current(c, bot)).organization_permissions
     for permission in (pinned, live):
         if (
             "project.read" not in permission.action_allowlist
@@ -313,7 +316,12 @@ def project_context(c, job, profile):
         ):
             return None
     tool = next(
-        (t for t in profile.tools if t.tool_id == "project.context" and t.enabled), None
+        (
+            t
+            for t in profile.organization_permissions.tools
+            if t.tool_id == "project.context" and t.enabled
+        ),
+        None,
     )
     if not tool or tool.execution_mode != "live" or not tool.max_calls_per_session:
         return None

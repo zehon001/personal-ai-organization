@@ -6,7 +6,14 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    model_validator,
+)
 
 ErrorCode = Literal[
     "runtime_unavailable",
@@ -90,26 +97,45 @@ class RuntimeScope(BaseModel):
     binding_version_id: UUID
     profile_version_id: UUID
     workspace_binding_id: UUID | None
-    purpose: Literal["chat", "task"]
+    purpose: Literal["chat", "task", "preview"]
     project_id: str | None
     required_capabilities: tuple[str, ...] = ()
 
 
+class NativeConfiguration(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+
+    adapter_config_version: int = Field(default=1, ge=1)
+    provider: str | None = None
+    model: str | None = None
+    thinking_level: str | None = None
+    native_permission: str | None = None
+    tools: list[str] = Field(default_factory=list)
+    session_parameters: dict[str, JsonValue] = Field(default_factory=dict)
+    adapter_configuration: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class RuntimePolicy(BaseModel):
+    file_access: Literal[
+        "none", "workspace_readonly", "workspace_write", "unrestricted"
+    ]
+
+
 class PrepareRequest(BaseModel):
     scope: RuntimeScope
-    configuration_source: str
-    fixed_profile: dict[str, Any]
-    current_profile: dict[str, Any]
-    publication_evidence: dict[str, Any] = Field(default_factory=dict)
+    configuration: NativeConfiguration
+    policy: RuntimePolicy
+    high_permission_confirmed: bool = False
 
 
 class Preparation(BaseModel):
     permission_snapshot: dict[str, Any] = Field(default_factory=dict)
     native_configuration: dict[str, Any] = Field(default_factory=dict)
+    model_label: str | None = None
 
 
 class PreparedRuntime(RuntimeScope, Preparation):
-    configuration_source: str
+    pass
 
 
 class WorkspaceView(BaseModel):
@@ -215,6 +241,35 @@ def unsupported(message):
 
 
 class AgentRuntimeAdapter(ABC):
+    configuration_model: type[NativeConfiguration]
+    high_permission_modes: tuple[str, ...] = ()
+
+    def configuration_schema(self) -> dict:
+        return self.configuration_model.model_json_schema()
+
+    def configuration_choices(self) -> dict:
+        return {}
+
+    def validate_configuration(
+        self, value: NativeConfiguration | dict
+    ) -> NativeConfiguration:
+        if isinstance(value, NativeConfiguration):
+            value = value.model_dump(exclude_unset=True)
+        try:
+            return self.configuration_model.model_validate(value)
+        except ValidationError as error:
+            fields = "、".join(
+                ".".join(map(str, item["loc"])) for item in error.errors()
+            )
+            raise AdapterError(
+                "configuration_error", f"无效的原生配置字段：{fields}"
+            ) from error
+
+    def requires_high_permission_confirmation(
+        self, configuration: NativeConfiguration
+    ) -> bool:
+        return configuration.native_permission in self.high_permission_modes
+
     @abstractmethod
     def describe(self) -> dict[str, bool]: ...
 
@@ -238,7 +293,10 @@ class AgentRuntimeAdapter(ABC):
         ...
 
     def authorize_prepared(
-        self, prepared: PreparedRuntime, current_profile: dict
+        self,
+        prepared: PreparedRuntime,
+        current_configuration: NativeConfiguration,
+        policy: RuntimePolicy,
     ) -> None:
         """Pure policy check before dispatching a fixed binding."""
 
