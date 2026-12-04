@@ -5,6 +5,9 @@ from typing import Literal, Protocol
 from pydantic import BaseModel
 
 from . import dsh_agent
+from .runtime_contract import AgentRuntimeAdapter
+
+__all__ = ["AgentRuntimeAdapter", "Capabilities", "DesktopDshAdapter", "desktop"]
 
 
 class Capabilities(BaseModel):
@@ -24,7 +27,7 @@ class Capabilities(BaseModel):
     allowed_tools: list[str] = []
 
 
-class AgentRuntimeAdapter(Protocol):
+class DesktopSessionPort(Protocol):
     def capabilities(self) -> Capabilities: ...
     def health_check(self): ...
     def create_session(self, config): ...
@@ -113,4 +116,4 @@ class DesktopDshAdapter:
         return dsh_agent.turn_result(page, request_id)
 
 
-desktop: AgentRuntimeAdapter = DesktopDshAdapter()
+desktop: DesktopSessionPort = DesktopDshAdapter()

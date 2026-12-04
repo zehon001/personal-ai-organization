@@ -304,19 +304,20 @@ def test_two_bots_share_real_instance_with_separate_profile_workspace_and_scope(
 
 
 @pytest.mark.parametrize(
-    ("code", "can_fallback"),
+    ("code", "dispatch", "can_fallback"),
     [
-        ("runtime_unavailable", True),
-        ("capability_unsupported", True),
-        ("configuration_error", False),
-        ("permission_denied", False),
-        ("rate_limited", False),
-        ("execution_failed", False),
-        ("unknown_outcome", False),
+        ("runtime_unavailable", "not_dispatched", True),
+        ("capability_unsupported", "not_dispatched", True),
+        ("configuration_error", "not_dispatched", False),
+        ("permission_denied", "not_dispatched", False),
+        ("rate_limited", "not_dispatched", False),
+        ("execution_failed", "terminal", False),
+        ("unknown_outcome", "possibly_dispatched", False),
+        ("runtime_unavailable", "accepted", False),
     ],
 )
 def test_fallback_is_limited_to_two_preflight_errors(
-    client, pair, desktop_dsh, monkeypatch, code, can_fallback
+    client, pair, desktop_dsh, monkeypatch, code, dispatch, can_fallback
 ):
     bot, first, backup = pair
     evaluate = preflight.candidate
@@ -327,7 +328,7 @@ def test_fallback_is_limited_to_two_preflight_errors(
     ):
         calls.append(ident)
         if ident == UUID(first["id"]):
-            raise preflight.Rejected(code, "受控的默认绑定预检结果")
+            raise preflight.Rejected(code, "受控的默认绑定预检结果", dispatch=dispatch)
         return evaluate(
             conn, intent, owner_bot, fixed, current, ident, selected_by, observations
         )
@@ -404,7 +405,7 @@ def test_native_preflight_keeps_configuration_permission_and_budget_errors(
     bot, first, _ = pair
     status = dsh_agent.status(None)
     if restriction == "budget":
-        monkeypatch.setattr(preflight.agent_sessions, "MAX_DAILY_INVOCATIONS", 0)
+        monkeypatch.setattr(preflight.runtime_budget, "MAX_DAILY_INVOCATIONS", 0)
     else:
         patch = (
             {"effective_selection": None}

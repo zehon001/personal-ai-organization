@@ -16468,6 +16468,41 @@ components:
       - permission_snapshot
       - created_at
       title: RuntimeBindingView
+    RuntimeErrorView:
+      properties:
+        code:
+          type: string
+          enum:
+          - runtime_unavailable
+          - capability_unsupported
+          - configuration_error
+          - permission_denied
+          - rate_limited
+          - execution_failed
+          - unknown_outcome
+          title: Code
+        message:
+          type: string
+          title: Message
+        dispatch:
+          type: string
+          enum:
+          - not_dispatched
+          - possibly_dispatched
+          - accepted
+          - terminal
+          title: Dispatch
+          default: not_dispatched
+        output_tokens:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Output Tokens
+      type: object
+      required:
+      - code
+      - message
+      title: RuntimeErrorView
     RuntimeHealth:
       properties:
         enabled:
@@ -16519,6 +16554,10 @@ components:
           - type: 'null'
           title: Observed Permission Modes
           description: 当前观测到的可选原生权限模式。null 表示无有效观测，空数组表示观测到没有可选模式。
+        error:
+          anyOf:
+          - $ref: '#/components/schemas/RuntimeErrorView'
+          - type: 'null'
       type: object
       required:
       - enabled

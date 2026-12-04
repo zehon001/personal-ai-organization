@@ -2,19 +2,19 @@
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from time import monotonic
-from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from . import db, dsh_agent
-from .agent_adapter import desktop
 from .dependencies import Conn
+from .dsh_runtime_adapter import dsh_runtime
+from .runtime_contract import AdapterError, AgentRuntimeAdapter, RuntimeHealth
 
 
 class AgentProvider(BaseModel):
@@ -29,34 +29,6 @@ class AgentType(BaseModel):
     adapter_id: str
     contract_version: int
     declared_capabilities: dict[str, bool]
-
-
-HealthStatus = Literal["ready", "unavailable", "unknown"]
-HealthReason = Literal[
-    "not_checked",
-    "disabled",
-    "expired",
-    "disconnected",
-    "no_models",
-    "timeout",
-    "probe_failed",
-]
-
-
-class RuntimeHealth(BaseModel):
-    enabled: bool
-    status: HealthStatus
-    reason: HealthReason | None = None
-    observed_at: datetime | None = None
-    expires_at: datetime | None = None
-    observed_capabilities: dict[str, bool] = Field(
-        default_factory=dict,
-        description="permission_mode 表示支持配置原生权限模式。具体模式见 observed_permission_modes。",
-    )
-    observed_permission_modes: list[str] | None = Field(
-        default=None,
-        description="当前观测到的可选原生权限模式。null 表示无有效观测，空数组表示观测到没有可选模式。",
-    )
 
 
 class RuntimeInstance(BaseModel):
@@ -76,46 +48,19 @@ class RegistryAdapter:
     connection_ref: str
     describe: Callable[[], dict[str, bool]]
     health: Callable[[], RuntimeHealth]
-
-
-def describe_dsh():
-    capabilities = desktop.capabilities()
-    return {
-        "streaming": capabilities.supports_streaming,
-        "resume": capabilities.supports_resume,
-        "interrupt": capabilities.supports_interrupt,
-        "working_directory": capabilities.supports_working_directory,
-        "model_override": capabilities.supports_model_override,
-        "permission_mode": capabilities.supports_permission_mode,
-        "file_tools": capabilities.agent_file_tools != "unsupported",
-        "tool_events": capabilities.supports_tool_events,
-        "structured_output": capabilities.supports_structured_output,
-        "approval_policy": capabilities.supports_approval_policy,
-    }
-
-
-def probe_dsh():
-    result = desktop.health_check()
-    if not result.enabled or not result.connected:
-        return RuntimeHealth(enabled=True, status="unavailable", reason="disconnected")
-    has_models = bool(result.models)
-    return RuntimeHealth(
-        enabled=True,
-        status="ready" if has_models else "unavailable",
-        reason=None if has_models else "no_models",
-        observed_capabilities={
-            "model_override": has_models,
-            "permission_mode": True,
-        },
-        observed_permission_modes=result.permissions,
-    )
+    runtime: AgentRuntimeAdapter | None = None
+    probe_slot: Lock = field(default_factory=Lock, compare=False, repr=False)
 
 
 DSH_PROVIDER = AgentProvider(id="dsh", display_name="DeepSeek Harness")
 DSH_TYPE = "dsh.desktop"
-DSH_ADAPTER = "dsh-desktop"
+DSH_ADAPTER = dsh_runtime.adapter_id
 PROVIDERS = {DSH_PROVIDER.id: DSH_PROVIDER}
-ADAPTERS = {DSH_ADAPTER: RegistryAdapter("dsh.desktop.local", describe_dsh, probe_dsh)}
+ADAPTERS = {
+    DSH_ADAPTER: RegistryAdapter(
+        "dsh.desktop.local", dsh_runtime.describe, dsh_runtime.health, dsh_runtime
+    )
+}
 TYPES = {
     DSH_TYPE: AgentType(
         id=DSH_TYPE,
@@ -129,9 +74,8 @@ TYPES = {
 OBSERVATION_SECONDS = 30
 PROBE_TIMEOUT_SECONDS = 2
 observations: dict[UUID, tuple[RuntimeHealth, float]] = {}
-probe_slot = Lock()
 probe_executor = ThreadPoolExecutor(
-    max_workers=1, thread_name_prefix="pao-runtime-probe"
+    max_workers=4, thread_name_prefix="pao-runtime-probe"
 )
 router = APIRouter(prefix="/agent-runtime", tags=["运行目录"])
 
@@ -203,6 +147,7 @@ def current_health(row):
             "reason": "expired",
             "observed_capabilities": {},
             "observed_permission_modes": None,
+            "error": None,
         }
     )
 
@@ -224,7 +169,8 @@ def instance_view(row):
 
 def refresh_health(row):
     adapter = registered_adapter(row)
-    if not row["enabled"] or not probe_slot.acquire(blocking=False):
+    slot = adapter.probe_slot
+    if not row["enabled"] or not slot.acquire(blocking=False):
         return current_health(row)
     future = None
     try:
@@ -232,7 +178,19 @@ def refresh_health(row):
         try:
             result = future.result(timeout=PROBE_TIMEOUT_SECONDS)
         except TimeoutError:
-            result = RuntimeHealth(enabled=True, status="unavailable", reason="timeout")
+            result = RuntimeHealth(
+                enabled=True,
+                status="unavailable",
+                reason="timeout",
+                error=AdapterError("runtime_unavailable", "运行实例健康探测超时").error,
+            )
+        except AdapterError as error:
+            result = RuntimeHealth(
+                enabled=True,
+                status="unavailable",
+                reason="probe_failed",
+                error=error.error,
+            )
         except (
             HTTPException,
             OSError,
@@ -242,7 +200,10 @@ def refresh_health(row):
             AttributeError,
         ):
             result = RuntimeHealth(
-                enabled=True, status="unavailable", reason="probe_failed"
+                enabled=True,
+                status="unavailable",
+                reason="probe_failed",
+                error=AdapterError("configuration_error", "无法校验运行实例目录").error,
             )
         observed_at = datetime.now(UTC)
         health = result.model_copy(
@@ -255,10 +216,10 @@ def refresh_health(row):
         return health
     finally:
         if future is None:
-            probe_slot.release()
+            slot.release()
         else:
-            # Keep at most one read on the native socket, even after an HTTP probe times out.
-            future.add_done_callback(lambda _: probe_slot.release())
+            # A stalled transport only holds its own adapter's probe slot.
+            future.add_done_callback(lambda _: slot.release())
 
 
 @router.get("/providers", response_model=list[AgentProvider])

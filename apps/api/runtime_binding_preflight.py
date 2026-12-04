@@ -1,35 +1,29 @@
 """Read-only selection for a new plan. Execution continues through the legacy path."""
 
-import os
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from . import agent_runtime_bindings as bindings
-from . import agent_sessions, chat_delivery, db, dsh_agent, runtime_registry
-from .agent_adapter import desktop
-from .profile_schema import profile_for
+from . import db, runtime_budget, runtime_registry
+from .runtime_contract import AdapterError as Rejected
+from .runtime_contract import PreparedRuntime, PrepareRequest, RuntimeScope
 
-ErrorCode = Literal[
-    "runtime_unavailable",
-    "capability_unsupported",
-    "configuration_error",
-    "permission_denied",
-    "rate_limited",
-    "execution_failed",
-    "unknown_outcome",
-]
 Choice = Literal["default", "backup", "explicit"]
 
 
-class Rejected(Exception):
-    def __init__(self, code: ErrorCode, detail: str):
-        self.code = code
-        super().__init__(detail)
+class ApprovalRule(BaseModel):
+    action: str
+    require_confirmation: bool = True
+
+
+class ProfileAuthorization(BaseModel):
+    project_allowlist: list[str] = Field(default_factory=list)
+    action_denylist: list[str] = Field(default_factory=list)
+    approval_rules: list[ApprovalRule] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -46,24 +40,9 @@ class PreflightRequest:
     invocation_id: UUID | None = None
 
 
-class SelectionSnapshot(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    owner_id: UUID
-    bot_id: UUID
-    runtime_instance_id: UUID
-    binding_id: UUID
-    binding_version_id: UUID
-    profile_version_id: UUID
-    configuration_source: Literal["profile"] = "profile"
-    workspace_binding_id: UUID | None
-    purpose: bindings.Purpose
+class SelectionSnapshot(PreparedRuntime):
     scope: Literal["organization", "project"]
-    project_id: str | None
     risk_level: Literal["R0"] = "R0"
-    required_capabilities: tuple[str, ...]
-    permission_snapshot: dict
-    native_configuration: dict
     selected_by: Choice
 
 
@@ -94,7 +73,11 @@ def reject_existing_attempt(conn, request):
     if prior["dispatched_at"] and prior["outcome_certainty"] == "pending":
         raise Rejected("unknown_outcome", "已派发的原调用需要确认结果")
     if prior["outcome_certainty"] == "failed" or prior["status"] == "failed":
-        raise Rejected("execution_failed", "原调用已经失败，新的尝试需要独立授权")
+        raise Rejected(
+            "execution_failed",
+            "原调用已经失败，新的尝试需要独立授权",
+            dispatch="terminal",
+        )
     raise Rejected("configuration_error", "已有调用沿用已固定的会话与绑定")
 
 
@@ -120,25 +103,25 @@ def authorize(conn, request):
     ).fetchone()
     if pinned is None:
         raise Rejected("permission_denied", "未找到此成员的固定 Profile 版本")
-    try:
-        fixed, current = profile_for(pinned), profile_for(bot)
-    except ValidationError as error:
-        raise Rejected("configuration_error", "无法读取成员的 Profile 配置") from error
-
+    fixed, current = pinned["profile"], bot["profile"]
+    if not isinstance(fixed, dict) or not isinstance(current, dict):
+        raise Rejected("configuration_error", "无法读取成员的 Profile 配置")
     action = "chat.respond" if request.purpose == "chat" else "task.execute"
     for profile in (current, fixed):
-        if request.purpose == "chat" and not chat_delivery.profile_allowed(
-            profile, request.project_id
-        ):
-            raise Rejected("permission_denied", "当前或固定 Profile 拒绝此会话范围")
+        try:
+            access = ProfileAuthorization.model_validate(profile.get("permissions", {}))
+        except ValidationError as error:
+            raise Rejected(
+                "configuration_error", "无法读取成员的组织授权配置"
+            ) from error
         if request.project_id is not None and (
-            request.project_id not in profile.permissions.project_allowlist
-            or "project.read" in profile.permissions.action_denylist
+            request.project_id not in access.project_allowlist
+            or "project.read" in access.action_denylist
         ):
             raise Rejected("permission_denied", "当前或固定 Profile 拒绝读取此项目")
-        if action in profile.permissions.action_denylist or any(
+        if action in access.action_denylist or any(
             rule.action == action and rule.require_confirmation
-            for rule in profile.permissions.approval_rules
+            for rule in access.approval_rules
         ):
             raise Rejected(
                 "permission_denied", "当前或固定 Profile 拒绝此用途或要求审批"
@@ -146,80 +129,24 @@ def authorize(conn, request):
     return bot, fixed, current
 
 
-def dsh_settings(conn, request, fixed, current):
-    if request.purpose == "chat" and "deterministic_service" in (
-        fixed.runtime.response_mode,
-        current.runtime.response_mode,
-    ):
-        raise Rejected("configuration_error", "此 Profile 配置为固定服务聊天")
-    if fixed.model.provider_connection_id not in (None, dsh_agent.PROVIDER):
-        raise Rejected(
-            "configuration_error", "固定 Profile 的原生模型来源与运行实例不兼容"
-        )
-    requested = fixed.model.dsh_permission or dsh_agent.PERMISSION
-    published = current.model.dsh_permission or dsh_agent.PERMISSION
-    if request.purpose == "task":
-        # Match the existing R0 Task policy instead of borrowing the chat preset.
-        requested = dsh_agent.PERMISSION
-    levels = dsh_agent.PERMISSION_MODES
-    if levels.index(requested) > levels.index(published):
-        raise Rejected("permission_denied", "当前 Profile 已收窄原生权限")
-    if (
-        requested == dsh_agent.DANGER_PERMISSION
-        and not conn.execute(
-            """SELECT 1 FROM event_outbox WHERE event_type='bot.profile.updated' AND aggregate_id=%s
-           AND actor='owner' AND payload @> %s LIMIT 1""",
-            (
-                request.bot_id,
-                Jsonb(
-                    {
-                        "profile_version_id": str(request.profile_version_id),
-                        "confirm_danger_full_access": True,
-                    }
-                ),
-            ),
-        ).fetchone()
-    ):
-        raise Rejected("permission_denied", "此 Profile 版本缺少原生完全访问确认")
-    return fixed.model.model_copy(update={"dsh_permission": requested})
+def publication_evidence(conn, request):
+    event = conn.execute(
+        """SELECT payload FROM event_outbox WHERE event_type='bot.profile.updated'
+           AND aggregate_id=%s AND actor='owner' AND payload->>'profile_version_id'=%s
+           ORDER BY cursor DESC LIMIT 1""",
+        (request.bot_id, str(request.profile_version_id)),
+    ).fetchone()
+    return event["payload"] if event else {}
 
 
 def check_budget(conn):
     # Selection only reads the current budget. The dispatcher owns leases and accounting.
-    if os.environ.get("PAO_DSH_MAX_COST"):
-        raise Rejected("configuration_error", "桌面 DSH 无法满足已配置的货币限额")
-    spending = conn.execute(
-        """SELECT count(*) AS requests, coalesce(sum((i.usage_json->>'output_tokens')::bigint),0) AS tokens
-           FROM agent_invocations i JOIN agent_sessions s ON s.id=i.agent_session_id
-           WHERE s.owner_id=%s AND i.started_at>=now()-interval '24 hours'""",
-        (db.OWNER,),
-    ).fetchone()
+    spending = runtime_budget.daily_usage(conn, db.OWNER)
     if (
-        spending["requests"] >= agent_sessions.MAX_DAILY_INVOCATIONS
-        or spending["tokens"] >= agent_sessions.MAX_DAILY_OUTPUT_TOKENS
+        spending["requests"] >= runtime_budget.MAX_DAILY_INVOCATIONS
+        or spending["tokens"] >= runtime_budget.MAX_DAILY_OUTPUT_TOKENS
     ):
-        raise Rejected("rate_limited", "已达到组织最近 24 小时的 DSH 调用或输出预算")
-
-
-def native_configuration(model):
-    try:
-        status = desktop.health_check()
-    except dsh_agent.DSHErr as error:
-        raise native_rejection(error) from error
-    if not status.enabled or not status.connected:
-        raise Rejected("runtime_unavailable", "桌面 DSH 已断开")
-    try:
-        return dsh_agent.session_configuration(status, model)
-    except dsh_agent.DSHErr as error:
-        raise native_rejection(error) from error
-
-
-def native_rejection(error):
-    if error.code == "bridge/permission-unavailable" or error.status_code in (401, 403):
-        return Rejected("permission_denied", "运行实例拒绝所需的原生权限模式")
-    if error.status_code == 429:
-        return Rejected("rate_limited", "运行实例达到调用限制")
-    return Rejected("configuration_error", "无法校验固定 Profile 的原生配置")
+        raise Rejected("rate_limited", "已达到组织最近 24 小时的运行调用或输出预算")
 
 
 def candidate(
@@ -248,51 +175,55 @@ def candidate(
         or request.purpose not in version.purposes
     ):
         raise Rejected("permission_denied", "运行绑定未获本次用途或范围授权")
-    if (
-        instance["adapter_id"] != runtime_registry.DSH_ADAPTER
-        or version.configuration_source != "profile"
-    ):
-        raise Rejected("configuration_error", "运行绑定缺少可解析的兼容配置来源")
-    model = dsh_settings(conn, request, fixed, current)
-    if not instance["enabled"]:
-        raise Rejected("runtime_unavailable", "运行实例已停用")
+    if adapter.runtime is None:
+        raise Rejected("configuration_error", "运行实例没有已登记的执行契约")
     if binding.runtime_instance_id not in observations:
         observations[binding.runtime_instance_id] = runtime_registry.refresh_health(
             instance
         )
     health = observations[binding.runtime_instance_id]
-    if health.reason == "probe_failed":
-        raise Rejected("configuration_error", "无法校验运行实例目录")
-    if health.status != "ready":
-        raise Rejected("runtime_unavailable", "运行实例当前不可用")
-    if model.dsh_permission not in (health.observed_permission_modes or []):
-        raise Rejected("permission_denied", "运行实例没有提供所需的原生权限模式")
-    declared = adapter.describe()
-    if (
-        any(not declared.get(key) for key in request.required_capabilities)
-        or fixed.model.vision_enabled
-    ):
-        raise Rejected("capability_unsupported", "运行实例未声明必需能力")
-    if any(
-        health.observed_capabilities.get(key) is False
-        for key in request.required_capabilities
-    ):
-        raise Rejected("capability_unsupported", "运行实例的观测能力不足")
-    config = native_configuration(model)
-    return SelectionSnapshot(
+    scope = RuntimeScope(
         owner_id=db.OWNER,
         bot_id=request.bot_id,
+        adapter_id=instance["adapter_id"],
         runtime_instance_id=binding.runtime_instance_id,
         binding_id=binding.id,
         binding_version_id=version.id,
         profile_version_id=request.profile_version_id,
         workspace_binding_id=bot["workspace_binding_id"],
         purpose=request.purpose,
-        scope="organization" if request.project_id is None else "project",
         project_id=request.project_id,
         required_capabilities=request.required_capabilities,
-        permission_snapshot=agent_sessions.permission_snapshot(config["permission"]),
-        native_configuration=config,
+    )
+    prepared = adapter.runtime.prepare(
+        PrepareRequest(
+            scope=scope,
+            configuration_source=version.configuration_source,
+            fixed_profile=fixed,
+            current_profile=current,
+            publication_evidence=publication_evidence(conn, request),
+        ),
+        health,
+    )
+    if not instance["enabled"] or not health.enabled or health.status != "ready":
+        if health.error:
+            raise Rejected(
+                health.error.code, health.error.message, dispatch=health.error.dispatch
+            )
+        raise Rejected("runtime_unavailable", "运行实例当前不可用")
+    declared = adapter.describe()
+    if any(not declared.get(key) for key in request.required_capabilities):
+        raise Rejected("capability_unsupported", "运行实例未声明必需能力")
+    if any(
+        health.observed_capabilities.get(key) is False
+        for key in request.required_capabilities
+    ):
+        raise Rejected("capability_unsupported", "运行实例的观测能力不足")
+    return SelectionSnapshot(
+        **scope.model_dump(),
+        **prepared.model_dump(),
+        configuration_source=version.configuration_source,
+        scope="organization" if request.project_id is None else "project",
         selected_by=choice,
     )
 
@@ -330,6 +261,7 @@ def select(conn, request: PreflightRequest):
     except Rejected as error:
         if (
             error.code not in ("runtime_unavailable", "capability_unsupported")
+            or error.error.dispatch != "not_dispatched"
             or preferences.backup_binding_id is None
         ):
             raise

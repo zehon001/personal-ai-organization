@@ -1,6 +1,8 @@
 # 实施状态
 
-**A1.2 · 运行绑定、版本与授权已定向验收，待 Owner 审查。** 2026-12-04，从 `main@3c912b8` 实施。迁移 104 保留 95 张既有表的数据，在隔离副本登记 3 条兼容 Binding 和首版，默认与备用由 Owner 选择。五个管理操作和只读授权预检已通过 19 项定向用例及 Chrome 实操。正式 Chat、Task 与存量 Session 继续使用原派发及快照。原开发库保持 101。 [A1.2 验收、迁移指纹与截图](../../reports/agent-agnostic/A1.2-acceptance.md)
+**A1.3 · Adapter 契约与逐轮执行已定向验收，待 Owner 审查。** 2026-12-04，从 `main@3c912b8` 建立实施分支，并在分支内纳入已审查的 A1.2 提交 `aac0cc7`。通用预检通过静态注册表委托 Adapter 准备。只在隔离测试注册的逐轮 Adapter 在 DSH Socket 缺席时完成两轮调用。63 项定向用例、真实 DSH 只读准备与 Chrome 界面验证通过。正式 Chat、Task 与存量 Session 沿既有路径，A2 等待 Owner 确认。 [A1.3 验收、能力矩阵与实拍](../../reports/agent-agnostic/A1.3-acceptance.md)
+
+**A1.2 · Owner 主体审查通过。** 2026-12-04，从 `main@3c912b8` 实施。迁移 104 保留 95 张既有表的数据，在隔离副本登记 3 条兼容 Binding 和首版，默认与备用由 Owner 选择。五个管理操作和只读授权预检通过 19 项定向用例及 Chrome 实操。正式 Chat、Task 与存量 Session 使用原派发及快照。 [A1.2 验收、迁移指纹与截图](../../reports/agent-agnostic/A1.2-acceptance.md)
 
 **A1.1 · 已验收并合入 main。** 合并提交 `3c912b8`。迁移 103 用组合外键引用静态注册记录，隔离升级保留 94 张已有表的数据及 DSH 实例 UUID。目录独立展示权限配置能力和观测到的模式，只有 `read-only` 时仍显示支持配置。26 项定向用例、Chrome 操作和真实 Desktop 只读权限目录核对通过。 [A1.1 验收](../../reports/agent-agnostic/A1.1-acceptance.md) · [PR #3](https://github.com/zehon001/personal-ai-organization/pull/3)
 

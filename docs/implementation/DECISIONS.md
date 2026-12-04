@@ -112,6 +112,12 @@
 
 **备用选择** 仅未派发且未显式指定 Binding 的新计划可在默认不可用或缺少必需能力时评估备用。备用重新核验用途与范围。已有调用转回原会话核验，同一实例的单次预检复用健康结果。正式派发接入归 A2。 [验收证据](../../reports/agent-agnostic/A1.2-acceptance.md)
 
+### ADR-A1.3-01 · Adapter 准备与调用边界
+
+**预检与准备** PAO 核对 Owner、Bot、项目、发布授权、绑定版本和组织预算，经静态 Registry 交给对应 Adapter 解释配置来源及原生限制。`prepare` 只读验证。成功后由 PAO 固定授权范围与准备结果，已有调用沿用原账本和实例。DSH 原生配置仍来自既有 Profile，正式 Chat 和 Task 继续使用兼容端口。 [中立契约](../../apps/api/runtime_contract.py) · [预检服务](../../apps/api/runtime_binding_preflight.py)
+
+**调用与结果** `invoke` 使用 PAO 提供的 Session ID、调用 ID、attempt、固定请求键和当轮输入。原生引用及授权 Workspace 视图按需提供。Adapter 返回标准结果或七类错误及派发证据。桌面 DSH 只在取得原调用终态时报告已确认结果，接收后缺终态时按原请求查询。受控逐轮 Adapter 只注册在隔离测试。 [DSH 封装](../../apps/api/dsh_runtime_adapter.py) · [验收证据](../../reports/agent-agnostic/A1.3-acceptance.md)
+
 ## 历史实施决策
 
 **Foundation Cleanup 1.0 · 必需上下文** Local Text 系统消息和 DSH 指令文件共用生效角色卡与行为规范。补充指令按展开后的完整正文去重，DSH 已固化的历史指令按原文恢复。`context_sections` 选择可选来源，执行所需的授权范围仍由服务端提供。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)
