@@ -61,7 +61,7 @@ from .runtime_contract import AdapterError
 from .workspace_routes import router as file_router
 
 
-def initialize(*, target_version: Literal[99, 102, 103, 104, 105] | None = None):
+def initialize(*, target_version: Literal[99, 102, 103, 104, 105, 106] | None = None):
     """Apply startup migrations, with checkpoints for isolated migration tests."""
     with db.transaction() as conn:
         db.migrate(conn)
@@ -194,13 +194,22 @@ def initialize(*, target_version: Literal[99, 102, 103, 104, 105] | None = None)
             migrate_execution(conn)
         if target_version == 105:
             return
-        if not conn.execute(
-            "SELECT 1 FROM pao_migrations WHERE version=106"
-        ).fetchone():
-            conn.execute(
-                Path(__file__).with_name("106_task_runtime_binding.sql").read_text()
-            )
-            conn.execute("INSERT INTO pao_migrations(version) VALUES(106)")
+        for version, name in (
+            (106, "task_runtime_binding"),
+            (107, "runtime_event_identity"),
+        ):
+            if not conn.execute(
+                "SELECT 1 FROM pao_migrations WHERE version=%s",
+                (version,),
+            ).fetchone():
+                conn.execute(
+                    Path(__file__).with_name(f"{version}_{name}.sql").read_text()
+                )
+                conn.execute(
+                    "INSERT INTO pao_migrations(version) VALUES(%s)", (version,)
+                )
+            if target_version == version:
+                return
 
 
 @asynccontextmanager
@@ -1497,8 +1506,11 @@ def reconcile(task_id: UUID, body: m.Reconcile, key: RequiredKey):
 def timeline(task_id: UUID, conn: Conn):
     core.row(conn, "tasks", task_id)
     return conn.execute(
-        "SELECT * FROM event_outbox WHERE aggregate_type='task' AND aggregate_id=%s ORDER BY cursor",
-        (task_id,),
+        "SELECT * FROM event_outbox e WHERE "
+        + EVENT_ACL
+        + TASK_EVENTS
+        + " ORDER BY e.cursor",
+        (db.OWNER, task_id, task_id),
     ).fetchall()
 
 
@@ -1511,7 +1523,20 @@ EVENT_ACL = """(SELECT (
        AND c.project_id IS NOT DISTINCT FROM e.project_id
        AND (c.project_id IS NULL OR EXISTS (SELECT 1 FROM current_bot_memberships m
            WHERE m.bot_id=c.bot_id AND m.project_id=c.project_id))
+    )) AND (NOT starts_with(e.event_type,'agent.') OR NOT (e.payload ? 'agent_session_id') OR EXISTS (
+       SELECT 1 FROM agent_sessions s WHERE s.id::text=e.payload->>'agent_session_id'
+       AND s.owner_id=actor.id AND s.project_id IS NOT DISTINCT FROM e.project_id
+       AND ((e.aggregate_type='conversation' AND s.conversation_id=e.aggregate_id)
+            OR (e.aggregate_type='task_run' AND s.task_run_id=e.aggregate_id))
+       AND (s.project_id IS NULL OR EXISTS (SELECT 1 FROM current_bot_memberships m
+           WHERE m.bot_id=s.bot_id AND m.project_id=s.project_id))
     )) FROM (SELECT %s::uuid AS id) actor)"""
+TASK_EVENTS = """ AND (
+    (e.aggregate_type='task' AND e.aggregate_id=%s) OR
+    (e.aggregate_type='task_run' AND EXISTS (
+        SELECT 1 FROM task_runs r WHERE r.id=e.aggregate_id AND r.task_id=%s
+    ))
+)"""
 
 
 @router.get("/events", response_model=list[m.Event])
@@ -1535,12 +1560,16 @@ def recent_events(
     ).fetchall()
 
 
-def read_events(cursor, chat, topic=None):
+def read_events(cursor, chat, topic=None, task_id=None):
     with db.transaction() as conn:
         if chat:
             conversation = core.conversation(conn, chat)
         scope = ""
         params = [db.OWNER, cursor, chat, chat]
+        if task_id:
+            core.row(conn, "tasks", task_id)
+            scope += TASK_EVENTS
+            params.extend((task_id, task_id))
         if topic:
             chat_delivery.thread(conn, conversation, topic)
             # Events persisted before thread_id was added still resolve through their message.
@@ -1561,7 +1590,7 @@ def read_events(cursor, chat, topic=None):
         return [m.Event.model_validate(row).model_dump(mode="json") for row in rows]
 
 
-def stream(request, cursor, last, chat=None, topic=None):
+def stream(request, cursor, last, chat=None, topic=None, task_id=None):
     if last is not None:
         try:
             cursor = max(cursor, int(last))
@@ -1575,7 +1604,9 @@ def stream(request, cursor, last, chat=None, topic=None):
         idle = 0
         while not await request.is_disconnected():
             try:
-                batch = await run_in_threadpool(read_events, cursor, chat, topic)
+                batch = await run_in_threadpool(
+                    read_events, cursor, chat, topic, task_id
+                )
             except HTTPException:
                 return
             for event in batch:
@@ -1607,6 +1638,20 @@ SSE_RESULT = {
 @router.get("/events/stream", response_class=StreamingResponse, responses=SSE_RESULT)
 def all_events(request: Request, cursor: Cursor = 0, last: LastEvent = None):
     return stream(request, cursor, last)
+
+
+@router.get(
+    "/tasks/{task_id}/stream", response_class=StreamingResponse, responses=SSE_RESULT
+)
+def task_events(
+    task_id: UUID,
+    request: Request,
+    conn: Conn,
+    cursor: Cursor = 0,
+    last: LastEvent = None,
+):
+    core.row(conn, "tasks", task_id)
+    return stream(request, cursor, last, task_id=task_id)
 
 
 @router.get(

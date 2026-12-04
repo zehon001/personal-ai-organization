@@ -18,7 +18,7 @@ class Capabilities(BaseModel):
     supports_resume: bool = True
     supports_interrupt: bool = True
     agent_file_tools: Literal["unsupported"] = "unsupported"
-    supports_tool_events: bool = False
+    supports_tool_events: bool = True
     supports_permission_mode: bool = True
     supports_approval_policy: bool = False
     supports_working_directory: bool = True

@@ -580,7 +580,7 @@ def test_lost_receipt_reconciles_original_instance_and_attempt(
 
     def lost(invocation, sink, *, active):
         mark(invocation, sink)
-        mark(invocation, sink, "accepted")
+        mark(invocation, sink, "execution_accepted")
         receipts[invocation.idempotency_key] = RuntimeResult(
             invocation_id=invocation.id, attempt=invocation.attempt, text="原请求已执行"
         )
@@ -615,6 +615,12 @@ def test_lost_receipt_reconciles_original_instance_and_attempt(
     assert service.reconcile(invocation_id) == recovered
     assert invocation_row(invocation_id)["status"] == "completed"
     assert len(receipts) == 1
+    timeline = get(client, f"agent-sessions/{request.pao_session_id}/events")
+    assert [
+        event["event_type"]
+        for event in timeline
+        if event["event_type"] in ("execution_unknown", "execution_completed")
+    ] == ["execution_unknown", "execution_completed"]
     invoke.assert_called_once()
     reconcile.assert_called_once()
     selection.assert_not_called()
@@ -1074,6 +1080,10 @@ def test_chat_stops_queued_turn_but_preserves_dispatched_turn_without_interrupt(
     reply = messages(client, chat)[-1]
     stop = f"messages/{reply['id']}/stop"
     assert command(client, stop, {}).json()["status"] == "cancelled"
+    assert (
+        get(client, f"agent-sessions/{request.pao_session_id}/events")[-1]["event_type"]
+        == "execution_interrupted"
+    )
     assert text_runtime.claim(compatible=True) is None
     retry = f"conversations/{chat['id']}/invocations/{reply['invocation']['id']}/retry"
     assert command(client, retry, {}).is_success
@@ -1093,6 +1103,176 @@ def test_chat_stops_queued_turn_but_preserves_dispatched_turn_without_interrupt(
     final = messages(client, chat)[-1]
     assert final["id"] == reply["id"] and final["delivery_status"] == "completed"
     assert final["content"]["text"] == "原轮次完成"
+
+
+def test_runtime_events_dedupe_without_losing_distinct_deltas_or_accepting_late_events(
+    client, stage, monkeypatch
+):
+    from apps.extensions import text_runtime
+    from tests.test_bot_profiles import command
+    from tests.test_phase1_chat import send
+
+    request, *_ = stage
+    chat = {"id": str(request.conversation_id)}
+    registration = registry.ADAPTERS[turn_based.adapter_id]
+    monkeypatch.setitem(
+        registry.ADAPTERS,
+        turn_based.adapter_id,
+        replace(
+            registration,
+            describe=lambda: {
+                **registration.describe(),
+                "streaming": True,
+                "tool_events": True,
+                "approval_policy": True,
+            },
+        ),
+    )
+    late = []
+
+    def invoke(attempt, sink, *, active):
+        def event(kind, **content):
+            return RuntimeEvent(
+                invocation_id=attempt.id, attempt=attempt.attempt, kind=kind, **content
+            )
+
+        wrong = event("execution_started").model_copy(
+            update={"attempt": attempt.attempt + 1}
+        )
+        with pytest.raises(AdapterError, match="原调用身份"):
+            sink(wrong)
+        mark(attempt, sink)
+        for runtime_event in (
+            event("execution_accepted"),
+            event("execution_accepted", source_id="replayed-native-ack"),
+            event("execution_started"),
+            event("waiting_approval"),
+            event("tool_started", source_id="tool-1", tool_name="只读核验"),
+            event("tool_completed", source_id="tool-1", tool_name="只读核验"),
+            event("output_delta", source_id="delta-1", delta="合成片段"),
+            event("output_delta", source_id="delta-1", delta="合成片段"),
+            event("output_delta", source_id="delta-2", delta="合成片段"),
+        ):
+            sink(runtime_event)
+        late.append(
+            lambda: sink(
+                event("output_delta", source_id="late", delta="已终止后的片段")
+            )
+        )
+        return RuntimeResult(
+            invocation_id=attempt.id, attempt=attempt.attempt, text="已确认文本"
+        )
+
+    monkeypatch.setattr(turn_based, "invoke", invoke)
+    assert send(client, chat, text="运行事件验收").status_code == 201
+    _, claim = job = text_runtime.claim(compatible=True)
+    text_runtime.generate(None, job)
+    late[0]()
+    path = f"agent-sessions/{request.pao_session_id}/events"
+    stored = get(client, path)
+    kinds = [event["event_type"] for event in stored]
+    assert kinds == [
+        "session.created",
+        "invocation.queued",
+        "invocation_started",
+        "dispatching",
+        "execution_accepted",
+        "execution_started",
+        "waiting_approval",
+        "tool_started",
+        "tool_completed",
+        "output_delta",
+        "output_delta",
+        "execution_completed",
+    ]
+    assert [event["sequence"] for event in stored] == list(range(1, len(stored) + 1))
+    assert all(
+        event["invocation_id"] == str(claim.invocation_id) for event in stored[1:]
+    )
+    assert get(client, path + "?after=8") == stored[8:]
+    assert (
+        get(client, f"agent-invocations/{claim.invocation_id}")["last_event_sequence"]
+        == stored[-1]["sequence"]
+    )
+    outbox = [
+        event
+        for event in get(client, f"events?conversation_id={chat['id']}&after_cursor=0")
+        if event["payload"].get("agent_session_id") == str(request.pao_session_id)
+    ]
+    assert [event["event_type"] for event in outbox] == [
+        "agent." + kind for kind in kinds
+    ]
+    assert len({event["event_id"] for event in outbox}) == len(outbox)
+
+    other = conversation(client, str(request.bot_id))
+    second = command(client, f"conversations/{other['id']}/agent-session", {}).json()
+    with db.command() as conn, pytest.raises(AdapterError, match="不属于当前会话"):
+        agent_sessions.event(
+            conn, second["id"], "execution_completed", claim.invocation_id
+        )
+
+
+def test_runtime_events_recheck_recipient_acl_for_thread_and_conversation(
+    client, stage
+):
+    from apps.extensions import text_runtime
+    from tests.test_phase1_chat import send
+
+    request, _, turn, _ = stage
+    recipient = bots(client)["dolphin-investigator"]
+    binding = save(
+        client, base(recipient), payload(turn["runtime_instance_id"], "逐轮分支")
+    )
+    revision = get(client, base(recipient))["preferences"]["revision"]
+    assert choices(client, recipient, binding["id"], revision=revision).is_success
+    chat = {"id": str(request.conversation_id)}
+    owner = send(client, chat, text="合成分支根")
+    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    topic = save(client, f"messages/{owner.json()['id']}/threads", {})
+    mentioned = send(
+        client,
+        chat,
+        thread_id=topic["id"],
+        content_json=[
+            {"type": "text", "text": "合成分支输入"},
+            {
+                "type": "mention",
+                "bot_id": recipient["id"],
+                "display_name": recipient["display_name"],
+            },
+        ],
+    )
+    assert mentioned.status_code == 201, mentioned.text
+    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    (session,) = get(client, f"threads/{topic['id']}")["agent_sessions"]
+
+    def agent_events():
+        return [
+            event
+            for event in main.read_events(0, request.conversation_id, UUID(topic["id"]))
+            if event["event_type"].startswith("agent.")
+        ]
+
+    assert agent_events() and all(
+        event["payload"]["agent_session_id"] == session["id"]
+        for event in agent_events()
+    )
+    with db.command() as conn:
+        conn.execute(
+            "DELETE FROM bot_memberships WHERE bot_id=%s AND project_id='dolphin'",
+            (recipient["id"],),
+        )
+    assert not agent_events()
+    assert (
+        client.get(f"/api/v1/agent-sessions/{session['id']}/events").status_code == 403
+    )
+    scoped = get(client, f"events?conversation_id={chat['id']}&after_cursor=0")
+    assert all(
+        event["payload"].get("agent_session_id") != session["id"] for event in scoped
+    )
+    assert get(client, f"conversations/{chat['id']}/agent-session")["id"] == str(
+        request.pao_session_id
+    )
 
 
 def test_104_imports_unknown_receipt_without_a_second_dispatch(

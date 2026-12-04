@@ -120,7 +120,7 @@ def enqueue(conn, row, request, payload, *, key, attempt, chat=None):
             "UPDATE chat_invocations SET agent_invocation_id=%s WHERE id=%s",
             (item["id"], chat["id"]),
         )
-    sessions.event(conn, row["id"], "invocation.queued", item["id"], attempt=attempt)
+    sessions.event(conn, row["id"], "invocation.queued", item["id"])
     return item
 
 
@@ -205,7 +205,11 @@ def claim(conn, item, row):
     )
     conn.execute("UPDATE agent_sessions SET status='running' WHERE id=%s", (row["id"],))
     sessions.event(
-        conn, row["id"], "invocation.started", item["id"], attempt=item["attempt"]
+        conn,
+        row["id"],
+        "invocation_started",
+        item["id"],
+        source_key="invocation_started",
     )
     return claim
 
@@ -265,12 +269,15 @@ def finish(conn, item, row, status, *, result=None, error=None, session_status=N
                 row["id"],
             ),
         )
+    event_type = (
+        "execution_unknown" if status == "unknown_outcome" else "execution_" + status
+    )
     sessions.event(
         conn,
         row["id"],
-        "invocation." + status,
+        event_type,
         item["id"],
-        attempt=item["attempt"],
+        source_key=event_type,
         failure_code=code,
     )
 

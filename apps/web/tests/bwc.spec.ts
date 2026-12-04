@@ -163,13 +163,13 @@ test("报表 Bot 的「你是谁」得到真实 DSH 回复，报表命令查询�
     expect.arrayContaining([
       expect.objectContaining({ event_type: "turn.started" }),
       expect.objectContaining({
-        event_type: "invocation.completed",
+        event_type: "execution_completed",
         summary: expect.objectContaining({ output_tokens: expect.any(Number) }),
       }),
     ]),
   );
   const usage = events.find(
-    (e: { event_type: string }) => e.event_type === "invocation.completed",
+    (e: { event_type: string }) => e.event_type === "execution_completed",
   ).summary.output_tokens;
   expect(usage).toBeGreaterThan(0);
   await info.attach("dsh-reporter.json", {

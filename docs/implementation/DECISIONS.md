@@ -160,6 +160,10 @@ A2.2 在既有 Registry 上补全会话验收，A2.3 和 A2.4 在相同执行核
 
 任务登记可选 Binding，Run 冻结执行意图，Session 固定通过预检的 Binding Version。审批、输入与授权通过后才领取 Agent Run 和读取上下文。已确认的 Agent 结果可在原 Run 原地重新交付，仍沿原 Workspace Gateway 操作和 Invocation 身份。未知结果沿原回执核验。 [A2.4 验收](../../reports/agent-agnostic/A2.4-acceptance.md)
 
+### ADR-A2.5-01 · 单一运行事件与游标
+
+账本依据实际调用状态生成执行终态。Adapter 提供受限的接收、开始、片段、工具和审批观测。事件的 Session、Invocation、attempt 及 Outbox 顺序由 PAO 分配，按来源幂等，查询持续校验当前授权。Task timeline 和 SSE 沿 Run 的同一系列事件更新局部 UI。 [A2.5 验收](../../reports/agent-agnostic/A2.5-acceptance.md)
+
 ## 历史实施决策
 
 **Foundation Cleanup 1.0 · 必需上下文** Local Text 系统消息和 DSH 指令文件共用生效角色卡与行为规范。补充指令按展开后的完整正文去重，DSH 已固化的历史指令按原文恢复。`context_sections` 选择可选来源，执行所需的授权范围仍由服务端提供。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)

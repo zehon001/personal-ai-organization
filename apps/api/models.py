@@ -194,6 +194,9 @@ class MessageCreate(Input):
 class InvocationView(BaseModel):
     agent_invocation_id: UUID | None = None
     outcome_certainty: str | None = None
+    dispatched: bool = False
+    interrupt_supported: bool | None = None
+    usage: dict | None = None
     id: UUID
     bot_id: UUID
     bot_name: str
@@ -386,6 +389,8 @@ class Run(BaseModel):
     pao_session_id: UUID | None = None
     agent_invocation_id: UUID | None = None
     agent_invocation_status: str | None = None
+    dispatched: bool = False
+    interrupt_supported: bool | None = None
     runtime_instance_id: UUID | None = None
     runtime_binding_version_id: UUID | None = None
     runtime_source: str | None = None

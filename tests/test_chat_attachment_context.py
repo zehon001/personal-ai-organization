@@ -478,9 +478,7 @@ def test_live_desktop_reads_current_attachment(client, monkeypatch, tmp_path):
         transport = json.dumps(calls, ensure_ascii=False)
         assert nonce not in transport and markdown_nonce not in transport
         row = session_for(chat, bot)
-        reads = tool_reads(
-            events[row["native_session_id"]], native_prompt["requestId"]
-        )
+        reads = tool_reads(events[row["native_session_id"]], native_prompt["requestId"])
         assert reads, (
             "DSH must actually call its attachment reader, not infer from prompt text"
         )
@@ -520,6 +518,19 @@ def test_live_desktop_reads_current_attachment(client, monkeypatch, tmp_path):
             read["callId"] in tool_results and not tool_results[read["callId"]]
             for read in reads
         )
+        runtime_events = client.get(f"/api/v1/agent-sessions/{row['id']}/events").json()
+        tool_events = [
+            event for event in runtime_events if event["event_type"].startswith("tool_")
+        ]
+        assert sum(
+            event["event_type"] == "tool_started" for event in tool_events
+        ) == len(reads)
+        assert sum(
+            event["event_type"] == "tool_completed" for event in tool_events
+        ) == len(reads)
+        assert {event["summary"]["tool_name"] for event in tool_events} == {
+            "read_message_attachment"
+        }
         cwd = Path(row["working_directory"])
         assert not any(path.is_file() for path in (cwd / "input").rglob("*"))
         for item in sent.json()["attachments"]:

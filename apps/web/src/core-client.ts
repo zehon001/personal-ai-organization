@@ -57,10 +57,22 @@ export type AgentSession = {
   runtime_adapter: string | null;
   generation: number;
   resume_supported: boolean;
+  interrupt_supported?: boolean;
   failure_summary: string | null;
   permission_snapshot: { permission?: string };
   context_snapshot: { skill_version_ids?: string[]; knowledge_refs?: string[] };
 };
+
+export const agentLifecycleEvents = [
+  "agent.invocation_started",
+  "agent.execution_accepted",
+  "agent.execution_started",
+  "agent.waiting_approval",
+  "agent.execution_completed",
+  "agent.execution_failed",
+  "agent.execution_interrupted",
+  "agent.execution_unknown",
+];
 
 export const organizationScopeName = "组织全局";
 export const workspaceScopeQuery = (project: string | null) =>
@@ -188,6 +200,9 @@ export interface Msg {
     failure_reason: string | null;
     agent_invocation_id?: string | null;
     outcome_certainty?: string | null;
+    dispatched?: boolean;
+    interrupt_supported?: boolean | null;
+    usage?: { output_tokens?: number; cached_input_tokens?: number } | null;
     attempt: number;
   };
   content: {
@@ -255,6 +270,9 @@ export interface Task {
     runtime_binding_version_id?: string | null;
     agent_invocation_id?: string | null;
     agent_invocation_status?: string | null;
+    dispatched?: boolean;
+    interrupt_supported?: boolean | null;
+    cost_metadata?: { output_tokens?: number; cached_input_tokens?: number };
     status: string;
     profile_version_id: string;
   }[];

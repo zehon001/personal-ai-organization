@@ -154,10 +154,16 @@ def test_independent_turns_through_registry_binding_and_contract(
             1,
             None,
         )
-        assert [event.kind for event in events] == ["dispatching", "accepted"] * 2
+        assert [event.kind for event in events] == [
+            "dispatching",
+            "execution_accepted",
+            "execution_started",
+        ] * 2
         assert [event.invocation_id for event in events] == [
             first.id,
             first.id,
+            first.id,
+            second.id,
             second.id,
             second.id,
         ]
@@ -405,7 +411,11 @@ def test_dsh_contract_wraps_original_session_attachments_and_receipts(
     monkeypatch.setattr(dsh_agent, "call", rpc)
     events = []
     result = dsh_runtime.invoke(invocation, events.append)
-    assert [event.kind for event in events] == ["dispatching", "accepted", "started"]
+    assert [event.kind for event in events] == [
+        "dispatching",
+        "execution_accepted",
+        "execution_started",
+    ]
     assert result.text == "确认结果" and result.output_tokens == 3
     assert dsh_runtime.reconcile(invocation) == result
     assert dsh_runtime.interrupt(invocation) == "requested"

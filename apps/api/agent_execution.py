@@ -284,15 +284,48 @@ class AgentExecutionService:
                 raise AdapterError("execution_failed", "运行事件的原调用身份不匹配")
             with db.command() as conn:
                 item, row = ledger.load(conn, claim.invocation_id)
+                if event.kind != "dispatching" and (
+                    item["status"] != "running"
+                    or item["claim_token"] != claim.token
+                    or row["lease_id"] != claim.token
+                    or item["cancel_requested_at"]
+                    or not ledger.lease_live(row)
+                ):
+                    return
                 ledger.require_fence(item, row, claim)
+                verify_dispatch(
+                    conn, row, request, continuing=bool(item["dispatched_at"])
+                )
                 if event.kind == "dispatching":
-                    verify_dispatch(conn, row, request)
                     preflight.check_budget(conn, exclude_invocation=item["id"])
                     ledger.dispatch_intent(conn, item)
                 elif not item["dispatched_at"]:
                     raise AdapterError("execution_failed", "运行回执先于派发意图")
+                capability = {
+                    "output_delta": "streaming",
+                    "tool_started": "tool_events",
+                    "tool_completed": "tool_events",
+                    "waiting_approval": "approval_policy",
+                }.get(event.kind)
+                if capability and not selection.declared_capabilities.get(capability):
+                    return
                 ledger.heartbeat(conn, row)
-                sessions.event(conn, row["id"], event.kind, item["id"])
+                summary = event.model_dump(
+                    include={"delta", "tool_name"}, exclude_none=True
+                )
+                source_key = (
+                    f"{event.kind}:{event.source_id}"
+                    if event.kind in ("output_delta", "tool_started", "tool_completed")
+                    else event.kind
+                )
+                sessions.event(
+                    conn,
+                    row["id"],
+                    event.kind,
+                    item["id"],
+                    source_key=source_key,
+                    **summary,
+                )
 
         def active():
             with db.command() as conn:

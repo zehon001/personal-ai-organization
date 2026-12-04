@@ -6783,6 +6783,66 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/tasks/{task_id}/stream:
+    get:
+      summary: Task Events
+      operationId: task_events_api_v1_tasks__task_id__stream_get
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Task Id
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          default: 0
+          title: Cursor
+      - name: Last-Event-ID
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last-Event-Id
+      responses:
+        '200':
+          description: 通过 id 游标续传已提交事件
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/conversations/{chat_id}/stream:
     get:
       summary: Chat Events
@@ -11815,7 +11875,7 @@ components:
         supports_tool_events:
           type: boolean
           title: Supports Tool Events
-          default: false
+          default: true
         supports_permission_mode:
           type: boolean
           title: Supports Permission Mode
@@ -13032,6 +13092,12 @@ components:
         sequence:
           type: integer
           title: Sequence
+        invocation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Invocation Id
         event_type:
           type: string
           title: Event Type
@@ -16301,6 +16367,15 @@ components:
           - type: string
           - type: 'null'
           title: Agent Invocation Status
+        dispatched:
+          type: boolean
+          title: Dispatched
+          default: false
+        interrupt_supported:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Interrupt Supported
         runtime_instance_id:
           anyOf:
           - type: string
@@ -16968,6 +17043,10 @@ components:
         resume_supported:
           type: boolean
           title: Resume Supported
+          default: false
+        interrupt_supported:
+          type: boolean
+          title: Interrupt Supported
           default: false
         status:
           type: string
@@ -18781,6 +18860,21 @@ components:
           - type: string
           - type: 'null'
           title: Outcome Certainty
+        dispatched:
+          type: boolean
+          title: Dispatched
+          default: false
+        interrupt_supported:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Interrupt Supported
+        usage:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Usage
         id:
           type: string
           format: uuid

@@ -1,4 +1,4 @@
-import { expect, test, type APIResponse } from "@playwright/test";
+import { expect, test, type APIResponse, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type {
@@ -18,6 +18,35 @@ const v1 = "/api/v1/";
 async function json<T>(response: APIResponse): Promise<T> {
   expect(response.ok(), await response.text()).toBeTruthy();
   return response.json() as Promise<T>;
+}
+
+type EventData = { event_id: string; cursor: number; event_type: string };
+
+async function resumeEvent(page: Page, path: string, cursor: number) {
+  return page.evaluate(
+    async ({ path, cursor }) => {
+      const response = await fetch(path, {
+        headers: { "Last-Event-ID": String(cursor) },
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (!response.ok || !response.body) throw new Error("无法续读事件流");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) throw new Error("事件流在事件到达前已结束");
+          buffer += decoder.decode(value, { stream: true });
+          const first = buffer.match(/(?:^|\n)data: (.+)\n\n/);
+          if (first) return JSON.parse(first[1]) as EventData;
+        }
+      } finally {
+        await reader.cancel();
+      }
+    },
+    { path, cursor },
+  );
 }
 
 test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request }) => {
@@ -210,6 +239,32 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
   expect(
     events.filter((event) => event.event_type === "session.created"),
   ).toHaveLength(1);
+  const outbox = await json<EventData[]>(
+    await request.get(
+      v1 + "events?after_cursor=0&conversation_id=" + chat.id + "&limit=200",
+    ),
+  );
+  const consumed = outbox.find(
+    (item) => item.event_type === "agent.execution_accepted",
+  )!;
+  expect(consumed).toBeTruthy();
+  expect(await resumeEvent(page, path + "/stream", consumed.cursor)).toEqual(
+    outbox.find((item) => item.cursor > consumed.cursor),
+  );
+  await panels.getByText("执行记录", { exact: true }).click();
+  await expect(
+    panels.getByText("执行已完成", { exact: false }).last(),
+  ).toBeVisible();
+  if (mode === "turn") {
+    await panels
+      .getByText("执行已完成", { exact: false })
+      .last()
+      .scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: reports + "/a2-5-events-chat.png",
+      animations: "disabled",
+    });
+  }
   await page.screenshot({
     path: reports + "/a2-3-chat-" + mode + ".png",
     animations: "disabled",
@@ -394,7 +449,9 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
   }
   await page.getByText("打开交付物 · agent-result.md", { exact: true }).click();
   await expect(
-    mode === "desktop" ? page.getByText(marker, { exact: true }) : page.getByText(/受控逐轮回执/),
+    mode === "desktop"
+      ? page.getByText(marker, { exact: true })
+      : page.getByText(/受控逐轮回执/),
   ).toBeVisible();
   await page
     .getByText("运行记录 · " + run?.runtime_source, { exact: true })
@@ -406,4 +463,23 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
     path: reports + "/a2-4-task-" + mode + ".png",
     animations: "disabled",
   });
+  const events = await json<EventData[]>(
+    await request.get(taskPath + "/timeline"),
+  );
+  const started = events.find(
+    (item) => item.event_type === "agent.invocation_started",
+  )!;
+  expect(started).toBeTruthy();
+  expect(await resumeEvent(page, taskPath + "/stream", started.cursor)).toEqual(
+    events.find((item) => item.cursor > started.cursor),
+  );
+  const complete = page.getByText("执行已完成", { exact: true });
+  await expect(complete).toBeVisible();
+  if (mode === "desktop") {
+    await complete.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: reports + "/a2-5-events-task.png",
+      animations: "disabled",
+    });
+  }
 });

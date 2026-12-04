@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Msg, type EventItem, type Topic } from "./core-client";
+import {
+  agentLifecycleEvents,
+  api,
+  type Msg,
+  type EventItem,
+  type Topic,
+} from "./core-client";
 
 const PAGE = 50;
 export default function useMessages(conversationId: string, threadId?: string) {
@@ -239,9 +245,7 @@ export default function useMessages(conversationId: string, threadId?: string) {
           "agent.session.created",
           "agent.session.unavailable",
           "agent.session.closed",
-          "agent.invocation.unknown_outcome",
-          "agent.invocation.completed",
-          "agent.invocation.failed",
+          ...agentLifecycleEvents,
         ])
           stream.addEventListener(kind, () => {
             markPending();

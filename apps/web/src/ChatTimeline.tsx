@@ -1,6 +1,7 @@
 import { ArtifactCard, type WorkspaceArtifact } from "./WorkspaceArtifacts";
 import {
   agentStatus,
+  cacheUsage,
   ContextDivider,
   ThreadContextControls,
   useChatAgent,
@@ -61,6 +62,7 @@ const agentNotices: Record<string, [string, string]> = {
   provisioning: ["正在建立 Agent 会话", "你可以先编辑消息。"],
   unknown_outcome: ["Agent 执行结果待核验", "请先核对上一轮执行结果。"],
   needs_reset: ["Agent 会话需要重置", "重置后将建立新的 Agent 会话。"],
+  closed: ["Agent 会话已关闭", "重置上下文后可继续聊天。"],
 };
 
 function AgentNotice({
@@ -540,6 +542,8 @@ export default function ChatTimeline({
     const taskId = created[m.id] ?? linkedIds[m.id];
     const state = m.content.generation_state;
     const invocation = m.invocation;
+    const cannotInterrupt =
+      invocation?.dispatched && invocation.interrupt_supported === false;
     const blocks =
       m.content_json ??
       (m.content.text ? [{ type: "text" as const, text: m.content.text }] : []);
@@ -680,8 +684,14 @@ export default function ChatTimeline({
                 }
               </small>
             )}
+            {invocation?.agent_invocation_id && state === "completed" && (
+              <small>{cacheUsage(invocation.usage?.cached_input_tokens)}</small>
+            )}
             {!archivedConversation &&
-              (state === "queued" || state === "generating") && (
+              (state === "queued" || state === "generating") &&
+              (cannotInterrupt ? (
+                <small>当前实例不支持中断</small>
+              ) : (
                 <button
                   type="button"
                   disabled={busy}
@@ -699,7 +709,7 @@ export default function ChatTimeline({
                 >
                   停止生成
                 </button>
-              )}
+              ))}
             {invocation &&
               ["failed", "cancelled"].includes(invocation.status) &&
               invocation.outcome_certainty !== "unknown" &&
@@ -993,17 +1003,23 @@ export default function ChatTimeline({
                     disabled={agent.busy || bot.lifecycle !== "active"}
                     onClick={() =>
                       void agent.change(
-                        ["needs_reset", "archived", "missing"].includes(
-                          agent.state ?? "",
-                        ),
+                        [
+                          "needs_reset",
+                          "archived",
+                          "missing",
+                          "closed",
+                        ].includes(agent.state ?? ""),
                       )
                     }
                   >
                     {agent.busy
                       ? "正在连接…"
-                      : ["needs_reset", "archived", "missing"].includes(
-                            agent.state ?? "",
-                          )
+                      : [
+                            "needs_reset",
+                            "archived",
+                            "missing",
+                            "closed",
+                          ].includes(agent.state ?? "")
                         ? "重置 Agent 上下文"
                         : "检查会话"}
                   </button>
@@ -1023,6 +1039,7 @@ export default function ChatTimeline({
                   "needs_reset",
                   "missing",
                   "archived",
+                  "closed",
                 ].includes(agent.state ?? "")
               }
               sent={(m) => {

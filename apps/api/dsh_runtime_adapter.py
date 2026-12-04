@@ -434,14 +434,30 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
                 RuntimeEvent(
                     invocation_id=invocation.id,
                     attempt=invocation.attempt,
-                    kind="started" if event == "turn.started" else event,
+                    kind={
+                        "dispatching": "dispatching",
+                        "accepted": "execution_accepted",
+                        "turn.started": "execution_started",
+                    }[event],
                 )
             )
             if event == "dispatching":
                 dispatch = "possibly_dispatched"
 
+        def observe_tool(event, call_id, name):
+            sink(
+                RuntimeEvent(
+                    invocation_id=invocation.id,
+                    attempt=invocation.attempt,
+                    kind="tool_started" if event == "tool/call" else "tool_completed",
+                    source_id=call_id,
+                    tool_name=name,
+                )
+            )
+
         config.update(
             observe=observe,
+            observe_tool=observe_tool,
             timeout=invocation.timeout_seconds,
             message_id=str(invocation.message_id) if invocation.message_id else None,
         )

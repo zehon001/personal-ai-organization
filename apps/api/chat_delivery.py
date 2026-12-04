@@ -23,7 +23,9 @@ from .profile_schema import SERVICE_ADAPTER, SERVICE_RUNTIME, profile_for
 from .runtime_binding_preflight import ExecutionRequest, select, validate_pinned
 from .runtime_contract import AdapterError
 
-MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_object('outcome_certainty',ai.outcome_certainty) AS invocation,
+MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_object(
+       'outcome_certainty',ai.outcome_certainty,'dispatched',ai.dispatched_at IS NOT NULL,
+       'interrupt_supported',s.selection->'declared_capabilities'->'interrupt','usage',ai.usage_json) AS invocation,
  COALESCE((SELECT jsonb_agg(to_jsonb(a)-'content' ORDER BY a.scanned_at,a.id)
            FROM message_attachments a WHERE a.message_id=m.id),'[]'::jsonb) AS attachments,
  t.id AS root_thread_id,
@@ -33,6 +35,7 @@ MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_obj
  ) END AS thread_summary
  FROM messages m LEFT JOIN chat_invocations i ON i.reply_message_id=m.id
  LEFT JOIN agent_invocations ai ON ai.id=i.agent_invocation_id
+ LEFT JOIN agent_sessions s ON s.id=ai.agent_session_id
  LEFT JOIN chat_threads t ON t.root_message_id=m.id AND t.conversation_id=m.conversation_id
  LEFT JOIN LATERAL (
    SELECT count(*) AS reply_count, max(GREATEST(r.created_at, ri.completed_at)) AS last_activity_at
@@ -217,6 +220,8 @@ def thread_sessions(conn, chat, topic):
         """SELECT s.* FROM agent_sessions s LEFT JOIN current_bot_memberships b USING(bot_id,project_id)
            WHERE s.conversation_id=%s AND s.owner_id=%s AND s.project_id IS NOT DISTINCT FROM %s::text AND s.scope_key=%s
            AND (s.project_id IS NULL OR b.bot_id IS NOT NULL)
+           AND NOT EXISTS (SELECT 1 FROM agent_sessions newer WHERE newer.conversation_id=s.conversation_id
+             AND newer.bot_id=s.bot_id AND newer.scope_key=s.scope_key AND newer.generation>s.generation)
            ORDER BY (s.closed_at IS NULL) DESC, (s.bot_id=%s) DESC, s.last_activity_at DESC""",
         (
             chat["id"],

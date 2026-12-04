@@ -47,6 +47,7 @@ class SessionView(BaseModel):
     context_snapshot: dict[str, Any]
     permission_snapshot: dict[str, Any] = {}
     resume_supported: bool = False
+    interrupt_supported: bool = False
     status: str
     last_sequence: int
     created_at: datetime
@@ -70,12 +71,16 @@ class SessionView(BaseModel):
             "resume_supported": selected.get("declared_capabilities", {}).get(
                 "resume", False
             ),
+            "interrupt_supported": selected.get("declared_capabilities", {}).get(
+                "interrupt", False
+            ),
             "permission_snapshot": selected.get("permission_snapshot", {}),
         }
 
 
 class EventView(BaseModel):
     sequence: int
+    invocation_id: UUID | None = None
     event_type: str
     summary: dict[str, Any]
     created_at: datetime
@@ -119,7 +124,22 @@ def list_sessions(conn, bot_id, kind=None, status=None):
     ).fetchall()
 
 
-def event(conn, ident, kind, invocation=None, **summary):
+def event(conn, ident, kind, invocation=None, *, source_key=None, **summary):
+    if invocation:
+        item = conn.execute(
+            "SELECT attempt FROM agent_invocations WHERE id=%s AND agent_session_id=%s",
+            (invocation, ident),
+        ).fetchone()
+        if item is None:
+            raise AdapterError("permission_denied", "运行事件不属于当前会话")
+        summary["attempt"] = item["attempt"]
+    if source_key:
+        conn.execute("SELECT id FROM agent_sessions WHERE id=%s FOR UPDATE", (ident,))
+        if conn.execute(
+            """SELECT 1 FROM agent_runtime_events WHERE invocation_id=%s AND source_event_key=%s""",
+            (invocation, source_key),
+        ).fetchone():
+            return
     row = conn.execute(
         """UPDATE agent_sessions SET last_sequence=last_sequence+1,last_activity_at=now()
                            WHERE id=%s RETURNING *""",
@@ -127,9 +147,9 @@ def event(conn, ident, kind, invocation=None, **summary):
     ).fetchone()
     seq = row["last_sequence"]
     conn.execute(
-        """INSERT INTO agent_runtime_events(agent_session_id,sequence,invocation_id,event_type,summary)
-                    VALUES(%s,%s,%s,%s,%s)""",
-        (ident, seq, invocation, kind, Jsonb(jsonable_encoder(summary))),
+        """INSERT INTO agent_runtime_events(agent_session_id,sequence,invocation_id,event_type,summary,source_event_key)
+                    VALUES(%s,%s,%s,%s,%s,%s)""",
+        (ident, seq, invocation, kind, Jsonb(jsonable_encoder(summary)), source_key),
     )
     if invocation:
         conn.execute(
@@ -150,11 +170,11 @@ def event(conn, ident, kind, invocation=None, **summary):
         project=row["project_id"],
         actor="worker",
         payload={
+            **summary,
             "agent_session_id": ident,
             "invocation_id": invocation,
             "sequence": seq,
             **({"thread_id": thread_scope} if thread_scope else {}),
-            **summary,
         },
     )
 

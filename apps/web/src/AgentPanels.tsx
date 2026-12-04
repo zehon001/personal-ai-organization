@@ -37,7 +37,12 @@ const labels: Record<string, string> = {
 export function agentStatus(status: string) {
   return labels[status] ?? status;
 }
-type EventRow = { sequence: number; event_type: string; created_at: string };
+type EventRow = {
+  sequence: number;
+  event_type: string;
+  created_at: string;
+  summary?: { tool_name?: string; delta?: string };
+};
 export type WorkBinding = {
   id: string;
   status: string;
@@ -147,40 +152,57 @@ export function SessionsPanel({
             <Info label="Profile">
               <code>{s.profile_version_id}</code>
             </Info>
-            <Info label="原生会话">
+            <Info label={s.native_session_id ? "原生会话" : "PAO 会话"}>
               <code>{s.native_session_id ?? s.id}</code>
             </Info>
             <Info label="恢复">
-              {s.resume_supported &&
-              !["closed", "archived", "missing", "unknown_outcome"].includes(
-                s.status,
-              )
-                ? "可核验接续"
-                : "须新建上下文"}
+              {!s.native_session_id
+                ? s.runtime_binding_version_id
+                  ? "按 PAO 上下文续接"
+                  : "等待会话"
+                : s.resume_supported &&
+                    ![
+                      "closed",
+                      "archived",
+                      "missing",
+                      "unknown_outcome",
+                    ].includes(s.status)
+                  ? "可核验接续"
+                  : "须新建上下文"}
             </Info>
           </dl>
           {!readOnly &&
             !["closed", "archived", "missing"].includes(s.status) && (
               <div className="actions">
                 {s.status === "running" ? (
-                  <button
-                    className="text-action"
-                    disabled={!!pending}
-                    onClick={() => void change(s, "interrupt")}
-                  >
-                    停止执行
-                  </button>
+                  s.interrupt_supported ? (
+                    <button
+                      className="text-action"
+                      disabled={!!pending}
+                      onClick={() => void change(s, "interrupt")}
+                    >
+                      停止执行
+                    </button>
+                  ) : (
+                    <small>当前实例不支持中断</small>
+                  )
                 ) : (
                   <>
                     <button
                       className="text-action"
-                      disabled={!!pending}
+                      disabled={
+                        !!pending ||
+                        ["queued", "unknown_outcome"].includes(s.status)
+                      }
                       onClick={() => void change(s, "close")}
                     >
                       关闭会话
                     </button>
                     {s.kind === "chat" &&
-                      ["failed", "interrupted"].includes(s.status) && (
+                      s.resume_supported &&
+                      !["queued", "unknown_outcome", "needs_reset"].includes(
+                        s.status,
+                      ) && (
                         <button
                           className="text-action"
                           disabled={!!pending}
@@ -207,19 +229,49 @@ export function SessionsPanel({
 const eventNames: Record<string, string> = {
   "session.created": "建立会话",
   "invocation.queued": "等待 Worker",
+  invocation_started: "Worker 开始执行",
+  execution_accepted: "运行实例已接收",
+  execution_started: "执行已开始",
+  output_delta: "收到输出片段",
+  tool_started: "工具开始",
+  tool_completed: "工具完成",
+  waiting_approval: "等待审批",
+  "task.queued": "任务排队",
+  "task.assigned": "任务已分派",
+  "task.running": "任务执行中",
+  "task.waiting_for_input": "等待补充信息",
+  "task.waiting_approval": "等待审批",
+  "task.completed": "任务已交付",
+  "task.cancelled": "任务已取消",
+  "task.failed": "任务失败",
+  "task.unknown_outcome": "任务结果待核验",
+  "artifact.created": "登记交付物",
+  "evidence.created": "登记核验证据",
+  execution_completed: "执行已完成",
+  execution_failed: "执行失败",
+  execution_interrupted: "执行已停止",
+  execution_unknown: "结果待核验",
   "invocation.started": "Worker 开始执行",
-  dispatching: "派发原生请求",
-  accepted: "DSH 已接收",
+  dispatching: "记录派发意图",
+  accepted: "运行实例已接收",
   "turn.started": "开始生成",
   "invocation.completed": "已收到最终回复",
   "invocation.interrupted": "已停止生成",
   "invocation.failed": "执行失败",
   "invocation.unknown_outcome": "等待核验",
   "session.closed": "会话已关闭",
-  "session.unavailable": "DSH 暂不可用",
-  "session.archived": "Agent 会话已在 DSH 归档",
-  "session.missing": "DSH 中的 Agent 会话已缺失",
+  "session.unavailable": "运行实例暂不可用",
+  "session.archived": "原生会话已归档",
+  "session.missing": "找不到原生会话",
 };
+
+export function executionEventName(kind: string) {
+  return eventNames[kind.replace(/^agent\./, "")] ?? kind;
+}
+
+export function cacheUsage(tokens?: number) {
+  return tokens === undefined ? "缓存统计未知" : `缓存输入 ${tokens} Token`;
+}
 
 export function useChatAgent(conv: Conv | undefined, onReset: () => void) {
   const path = conv ? "conversations/" + conv.id : "";
@@ -237,6 +289,7 @@ export function useChatAgent(conv: Conv | undefined, onReset: () => void) {
   const recoverable = [
     "archived",
     "missing",
+    "closed",
     "runtime_unavailable",
     "provisioning",
   ].includes(state ?? "");
@@ -365,7 +418,8 @@ export function ChatAgentContext({
       {s && (
         <dl>
           <SessionPermissions session={s} />
-          <Info label="模型">{s.model ?? s.runtime_adapter ?? "等待选路"}</Info>
+          <Info label="运行来源">{s.runtime_adapter ?? "等待选路"}</Info>
+          {s.model && <Info label="模型">{s.model}</Info>}
           <Info label={s.native_session_id ? "原生 ID" : "PAO 会话 ID"}>
             <code title={s.native_session_id ?? s.id}>
               {(s.native_session_id ?? s.id).slice(-12)}
@@ -417,7 +471,9 @@ export function ChatAgentContext({
           <ol>
             {events.data.slice(-8).map((e) => (
               <li key={e.sequence}>
-                {eventNames[e.event_type] ?? e.event_type}{" "}
+                {executionEventName(e.event_type)}
+                {e.summary?.tool_name && ` · ${e.summary.tool_name}`}
+                {e.summary?.delta && ` · ${e.summary.delta}`}{" "}
                 <small>{stamp(e.created_at)}</small>
               </li>
             ))}

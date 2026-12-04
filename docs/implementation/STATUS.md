@@ -1,5 +1,7 @@
 # 实施状态
 
+**A2.5 · 统一运行事件已通过定向验收。** 迁移 107 固定事件归属及去重身份。Chat、Thread 和 Task 通过现有 Outbox、SSE 和当前 ACL 读取事件。52 项后端用例、237 个契约子检查及两种模式的 Chrome 验证通过。真实 DSH 附件工具通过事件归一核验。下一阶段完成 13 项联合验收。 [验收与实拍](../../reports/agent-agnostic/A2.5-acceptance.md)
+
 **A2.4 · 正式 Task 已通过双模式验收。** 迁移 106 保存显式 Binding。审批、补充信息和工作区验证进入现有任务链路，结果恢复沿原 Run 和 Invocation。37 项后端用例、236 个契约子检查及真实 DSH、受控逐轮 Chrome 交付通过。下一阶段收敛统一事件和状态。 [验收与实拍](../../reports/agent-agnostic/A2.4-acceptance.md)
 
 **A2.3 · 正式 Chat 已通过双模式验收。** 真实 DSH 经 Chrome 三轮、Worker 重启和普通刷新后持续复用原生会话，另通过 @Bot、独立 Thread 和原生文本附件。断开 DSH 的受控逐轮流程通过正式 API、Worker 和界面完成多轮及显式换绑。38 项定向用例通过。下一阶段补全 Task 显式 Binding、Gate 与产物恢复。 [验收与实拍](../../reports/agent-agnostic/A2.3-acceptance.md)

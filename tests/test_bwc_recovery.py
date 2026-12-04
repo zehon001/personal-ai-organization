@@ -322,7 +322,7 @@ def test_startup_upgrades_revision_99_and_repeats(revision_99_database, request)
     initialize()
     after = ledger()
     assert after[: len(before)] == before
-    assert [row["version"] for row in after[len(before) :]] == list(range(100, 107))
+    assert [row["version"] for row in after[len(before) :]] == list(range(100, 108))
     client = request.getfixturevalue("client")
     directory = client.get("/api/v1/agent-runtime/instances")
     assert directory.status_code == 200
@@ -401,7 +401,7 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
         versions = c.execute(
             "SELECT version FROM pao_migrations WHERE version>=99 ORDER BY version"
         ).fetchall()
-        assert [row["version"] for row in versions] == list(range(99, 107))
+        assert [row["version"] for row in versions] == list(range(99, 108))
 
     client = request.getfixturevalue("client")
 

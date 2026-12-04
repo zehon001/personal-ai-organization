@@ -643,6 +643,9 @@ def native_turn(config, request_id, prompt, active):
         call("session/cancel", {"sessionId": session_id})
         raise
     observed_turn = None
+    observe_tool = config.get("observe_tool")
+    observed_tools = {}
+    reported_tools = set()
     address = {"kind": "session", "sessionId": session_id}
     until = time.monotonic() + min(
         config.get("timeout", TURN_TIMEOUT_SECONDS), TURN_TIMEOUT_SECONDS
@@ -660,6 +663,32 @@ def native_turn(config, request_id, prompt, active):
                 observed_turn = request_turn(page, request_id)
                 if observed_turn is not None:
                     observe("turn.started")
+            if observe_tool and observed_turn is not None:
+                for record in page["records"]:
+                    event = record.get("event", {})
+                    kind, data = event.get("type"), event.get("data", {})
+                    if data.get("turn") != observed_turn:
+                        continue
+                    if kind == "tool/call":
+                        call_id, name = data.get("callId"), data.get("name")
+                        if not isinstance(call_id, str) or not isinstance(name, str):
+                            continue
+                        observed_tools[call_id] = name
+                    elif kind == "tool/result":
+                        call_id = (
+                            data.get("message", {}).get("source", {}).get("callId")
+                        )
+                        if (
+                            not isinstance(call_id, str)
+                            or call_id not in observed_tools
+                        ):
+                            continue
+                    else:
+                        continue
+                    source = (kind, call_id)
+                    if source not in reported_tools:
+                        observe_tool(kind, call_id, observed_tools[call_id])
+                        reported_tools.add(source)
             answer = turn_result(page, request_id, observed_turn)
 
             if answer is not None:

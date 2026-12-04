@@ -57,7 +57,7 @@ class TurnBasedAdapter(AgentRuntimeAdapter):
             raise unsupported("逐轮实例只支持 PAO 文本输入")
         if active and not active():
             raise AdapterError("execution_failed", "逐轮调用在开始前结束")
-        for kind in ("dispatching", "accepted"):
+        for kind in ("dispatching", "execution_accepted", "execution_started"):
             sink(
                 RuntimeEvent(
                     invocation_id=invocation.id, attempt=invocation.attempt, kind=kind

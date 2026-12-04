@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -22,11 +22,13 @@ import {
 } from "./ui";
 import {
   api,
+  agentLifecycleEvents,
   useData,
   type LocalBot,
   type Task,
   type EventItem,
 } from "./core-client";
+import { cacheUsage, executionEventName } from "./AgentPanels";
 import ProfilePanel from "./ProfilePanel";
 import { Pending, botDisplay, statusName, time } from "./local-display";
 
@@ -336,6 +338,11 @@ function TaskActions({ task, refresh }: { task: Task; refresh: () => void }) {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const commands: [string, string][] = [];
+  const runState = task.runs?.at(-1);
+  const cannotInterrupt =
+    task.status === "running" &&
+    runState?.dispatched &&
+    runState.interrupt_supported === false;
   if (
     [
       "draft",
@@ -346,10 +353,11 @@ function TaskActions({ task, refresh }: { task: Task; refresh: () => void }) {
       "waiting_approval",
       "blocked",
       "retrying",
-    ].includes(task.status)
+    ].includes(task.status) &&
+    !cannotInterrupt
   )
     commands.push(["cancel", "取消任务"]);
-  const confirmed = task.runs?.at(-1)?.agent_invocation_status === "completed";
+  const confirmed = runState?.agent_invocation_status === "completed";
   if (
     task.status === "failed" &&
     task.retryable &&
@@ -364,7 +372,8 @@ function TaskActions({ task, refresh }: { task: Task; refresh: () => void }) {
     task.status === "waiting_for_input" &&
     !!task.requirements?.input_question &&
     !task.requirements.input_answer;
-  if (!commands.length && !needsInput) return null;
+  if (!commands.length && !needsInput)
+    return cannotInterrupt ? <p>当前实例不支持中断，原任务继续执行。</p> : null;
   async function run(action: string) {
     setBusy(true);
     setError("");
@@ -444,6 +453,38 @@ export function LocalTasks({
       detail ? "tasks/" + detail + "/timeline" : "",
       2000,
     );
+  const refreshTask = entry.refresh;
+  const refreshTimeline = history.refresh;
+  useEffect(() => {
+    if (!detail) return;
+    const stream = new EventSource(`/api/v1/tasks/${detail}/stream`);
+    let refresh = 0;
+    function schedule() {
+      if (refresh) return;
+      refresh = window.requestAnimationFrame(() => {
+        refresh = 0;
+        refreshTask();
+        refreshTimeline();
+      });
+    }
+    stream.onopen = schedule;
+    for (const kind of [
+      ...agentLifecycleEvents,
+      "agent.output_delta",
+      "agent.tool_started",
+      "agent.tool_completed",
+      "task.waiting_approval",
+      "task.waiting_for_input",
+      "task.completed",
+      "task.cancelled",
+      "task.failed",
+    ])
+      stream.addEventListener(kind, schedule);
+    return () => {
+      stream.close();
+      window.cancelAnimationFrame(refresh);
+    };
+  }, [detail, refreshTask, refreshTimeline]);
   const list = jobs.data?.filter(
     (t) =>
       (!query.get("status") || t.status === query.get("status")) &&
@@ -559,6 +600,11 @@ export function LocalTasks({
                         {r.runtime_binding_version_id ?? "待选择"}
                       </Info>
                       <Info label="原调用">{r.agent_invocation_id}</Info>
+                      {r.agent_invocation_status === "completed" && (
+                        <Info label="模型用量">
+                          {cacheUsage(r.cost_metadata?.cached_input_tokens)}
+                        </Info>
+                      )}
                     </dl>
                   )}
                 </details>
@@ -576,7 +622,7 @@ export function LocalTasks({
                   {history.data.map((e) => (
                     <div key={e.event_id}>
                       <small>{time(e.occurred_at)}</small>
-                      <strong>{e.event_type}</strong>
+                      <strong>{executionEventName(e.event_type)}</strong>
                     </div>
                   ))}
                 </div>

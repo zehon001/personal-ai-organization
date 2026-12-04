@@ -74,7 +74,7 @@ export function RuntimeBindingSelect({
         onChange={(event) => onChange(event.target.value)}
         disabled={disabled || !options?.length}
       >
-        <option value="">使用 Bot 默认绑定</option>
+        <option value="">{purpose === "chat" ? "选择运行绑定" : "使用 Bot 默认绑定"}</option>
         {options?.map((binding) => (
           <option key={binding.id} value={binding.id}>
             {binding.version.display_name} · v{binding.version.version_number}

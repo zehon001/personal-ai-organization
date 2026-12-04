@@ -329,6 +329,8 @@ def task_detail(conn, task):
         "runs": conn.execute(
             """SELECT r.*, s.id AS pao_session_id, i.id AS agent_invocation_id,
                       i.status AS agent_invocation_status, s.runtime_instance_id,
+                      i.dispatched_at IS NOT NULL AS dispatched,
+                      s.selection->'declared_capabilities'->'interrupt' AS interrupt_supported,
                       s.runtime_binding_version_id, s.selection->>'adapter_id' AS runtime_source
                FROM task_runs r LEFT JOIN agent_sessions s ON s.task_run_id=r.id
                LEFT JOIN agent_invocations i ON i.agent_session_id=s.id

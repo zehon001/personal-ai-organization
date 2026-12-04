@@ -36,7 +36,7 @@ A2.0 已通过 Owner 主体审查。A2.1 已交付 105、Session Registry 基础
 |A2.2 · Session Registry 验收|REQ-02/04/05/13/14 · [ADR-A2.2-01](DECISIONS.md#adr-a22-01--显式换绑与恢复)|定向验收换绑及失败回滚、Thread 隔离、固定映射、原生失效、无 Resume 与未知结果保护。 [验收报告](../../reports/agent-agnostic/A2.2-acceptance.md)|
 |A2.3 · 正式 Chat|REQ-03/04/13/14 · ADR-A2-01/02|双模式实拍通过。真实 DSH 三轮固定同一原生 ID，Worker 重启和普通刷新后继续。受控逐轮在无 Socket 下经正式 API 和 Worker 完成多轮、换绑及附件。定向核验重试分界、停止能力和原请求。 [验收与实拍](../../reports/agent-agnostic/A2.3-acceptance.md)|
 |A2.4 · 正式 Task|REQ-05/10/13/14 · ADR-A2-01/02/03|真实 DSH 和受控逐轮分别通过正式 Worker、显式 Binding、独立 Run/Session 和 Chrome 交付。验证 Gate、Workspace 校验及原 Invocation 回执、Artifact/Evidence 原地恢复。 [验收与实拍](../../reports/agent-agnostic/A2.4-acceptance.md)|
-|A2.5 · 事件和状态|REQ-03/04/05/13 · ADR-A2-02/03|核对通用事件、SSE 游标、去重、权限、UI 状态和部署预演与恢复。缓存统计保留底层来源，缺失显示 `unknown`。|
+|A2.5 · 事件和状态|REQ-03/04/05/13 · ADR-A2-02/03|107 验收 Session/Invocation 归属、来源去重、迟到保护、Outbox 授权、SSE 游标、Chat 和 Task 状态及能力动作。真实 DSH 工具事件与受控片段分别验证，缓存缺失显示未知。 [验收与实拍](../../reports/agent-agnostic/A2.5-acceptance.md)|
 |A2.6 · 联合验收|REQ-02/03/04/05/10/13/14 · ADR-A0-06、ADR-A2-01/02/03|按现有 13 条联合验收分别查证真实 DSH 三轮、重启、刷新、换代 Profile、逐轮上下文和缓存未知，保留原有历史库和工作区证据。 [验收清单](A2_AGENT_EXECUTION_INTEGRATION.md#15-里程碑定向测试和出口)|
 
 ## 历史需求与验收记录

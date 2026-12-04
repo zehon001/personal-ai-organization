@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ErrorCode = Literal[
     "runtime_unavailable",
@@ -166,8 +166,36 @@ class RuntimeInvocation(RuntimeInput):
 
 class RuntimeEvent(BaseModel):
     invocation_id: UUID
-    attempt: int
-    kind: Literal["dispatching", "accepted", "started"]
+    attempt: Annotated[int, Field(gt=0)]
+    kind: Literal[
+        "dispatching",
+        "execution_accepted",
+        "execution_started",
+        "output_delta",
+        "tool_started",
+        "tool_completed",
+        "waiting_approval",
+    ]
+    source_id: Annotated[str, Field(min_length=1, max_length=160)] | None = None
+    delta: Annotated[str, Field(min_length=1, max_length=4096)] | None = None
+    tool_name: Annotated[str, Field(min_length=1, max_length=160)] | None = None
+
+    @model_validator(mode="after")
+    def event_metadata_matches_kind(self):
+        if self.kind == "output_delta" and (
+            self.source_id is None or self.delta is None
+        ):
+            raise ValueError("输出片段需要来源标识和正文")
+        if self.kind in ("tool_started", "tool_completed") and (
+            self.source_id is None or self.tool_name is None
+        ):
+            raise ValueError("工具事件需要来源标识和名称")
+        if (self.delta is not None and self.kind != "output_delta") or (
+            self.tool_name is not None
+            and self.kind not in ("tool_started", "tool_completed")
+        ):
+            raise ValueError("事件字段与类型不匹配")
+        return self
 
 
 class RuntimeResult(BaseModel):
