@@ -17,7 +17,6 @@ from apps.api import (
     db,
     dsh_agent,
     profile_instructions,
-    task_agent,
     worker,
 )
 from apps.api.agent_adapter import desktop
@@ -164,10 +163,10 @@ def test_markdown_versions_and_runtime_boundaries(client):
     assert "不能调用工具" not in markdown
     assert "按当前 DSH 会话提供的工具" in markdown
     assert "不能调用工具" in chat_prompt.prompt(split, "本机消息")[0]["content"]
-    current = chat_prompt.dsh_prompt(split, "本轮消息")
+    current = chat_prompt.native_session_prompt(split, "本轮消息")
     assert current == [{"role": "user", "content": "本轮消息"}]
     split.context.context_sections.append("knowledge")
-    dynamic = chat_prompt.dsh_prompt(
+    dynamic = chat_prompt.native_session_prompt(
         split,
         "本轮消息",
         project="dolphin",
@@ -180,8 +179,27 @@ def test_markdown_versions_and_runtime_boundaries(client):
     assert "authorized-version" in str(dynamic)
 
 
-def test_published_file_and_session_snapshots(client, desktop_dsh):
+def test_published_file_and_session_snapshots(client, desktop_dsh, monkeypatch):
     bot = assistant(client)
+    prompts = []
+
+    def invoke(config, key, prompt, active):
+        assert active()
+        config["observe"]("dispatching")
+        prompts.append(prompt)
+        return "记录固定指令", 2
+
+    monkeypatch.setattr(desktop, "invoke", invoke)
+
+    def turn(conversation, text):
+        path = f"conversations/{conversation['id']}/messages"
+        sent = command(client, path, {"text": text})
+        assert sent.is_success, sent.text
+        claimed = text_runtime.claim(compatible=True)
+        assert claimed
+        text_runtime.generate(None, claimed)
+        return client.get("/api/v1/" + path).json()[-1]
+
     first = publish(client, bot)
     archived = (
         profile_instructions.ROOT
@@ -192,6 +210,7 @@ def test_published_file_and_session_snapshots(client, desktop_dsh):
     )
     assert archived.is_file()
     old = chat(client, bot)
+    assert turn(old, "记录当前指令")["delivery_status"] == "completed"
     old_row = row_for(old)
     old_bytes = content(old_row)
     assert old_bytes == archived.read_bytes()
@@ -202,10 +221,7 @@ def test_published_file_and_session_snapshots(client, desktop_dsh):
     assert old_bytes.decode().index("### 真实性") < old_bytes.decode().index(
         "### 完成方式"
     )
-    assert (
-        old_row["runtime_config"]["agents_md_sha256"]
-        == hashlib.sha256(old_bytes).hexdigest()
-    )
+    assert old_row["instructions_sha256"] == hashlib.sha256(old_bytes).hexdigest()
     request = command(
         client,
         "requests",
@@ -224,41 +240,39 @@ def test_published_file_and_session_snapshots(client, desktop_dsh):
             "title": "指令隔离验收",
             "objective": "只核对本任务的合成说明",
             "assignee_bot_id": bot["id"],
-            "execution_mode": "dsh_agent",
+            "execution_mode": "agent_runtime",
         },
     )
     assert task.is_success, task.text
-    assert worker.claim_one()
-    _, _, task_row, _, task_prompt = task_agent.acquire_job()
+    assert worker.claim_one() and worker.finish_one() and worker.finish_one()
+    with db.transaction() as conn:
+        task_row = conn.execute(
+            """SELECT s.* FROM agent_sessions s JOIN task_runs r ON r.id=s.task_run_id
+               WHERE r.task_id=%s""",
+            (task.json()["id"],),
+        ).fetchone()
     assert task_row["working_directory"] != old_row["working_directory"]
     assert content(task_row) == old_bytes
-    assert "苍鹭四二" not in str(task_prompt) and "不能调用工具" not in str(task_prompt)
+    assert "苍鹭四二" not in str(prompts[-1]) and "不能调用工具" not in str(prompts[-1])
     second = publish(client, bot, "银杏六八")
     new = chat(client, bot)
+    assert turn(new, "记录新发布指令")["delivery_status"] == "completed"
     new_row = row_for(new)
     assert new_row["profile_version_id"] != old_row["profile_version_id"]
     assert "银杏六八" in content(new_row).decode()
     assert content(old_row) == old_bytes
     assert content(task_row) == old_bytes
     assert old_row["working_directory"] != new_row["working_directory"]
-    with db.transaction() as conn:
-        # A pre-change native Session gets a copy of its pinned version, never the current one.
-        conn.execute(
-            "UPDATE agent_sessions SET runtime_config=runtime_config-'agents_md_sha256' WHERE id=%s",
-            (old_row["id"],),
-        )
     path = Path(old_row["working_directory"]) / "AGENTS.md"
     path.unlink()
-    with db.transaction() as conn:
-        resumed = agent_sessions.session(conn, old_row["id"])
-        agent_sessions.ensure_instructions(conn, resumed)
-    assert path.read_bytes() == old_bytes
+    before = len(prompts)
+    assert turn(old, "旧会话缺少指令时不得派发")["delivery_status"] == "failed"
+    assert len(prompts) == before and not path.exists()
+    path.write_bytes(old_bytes)
     path.chmod(0o600)
     path.write_text("被修改的指令")
     with pytest.raises(HTTPException, match="AGENTS.md"):
-        profile_instructions.verify_file(
-            path.parent, old_row["runtime_config"]["agents_md_sha256"]
-        )
+        profile_instructions.verify_file(path.parent, old_row["instructions_sha256"])
     assert (
         client.get(f"/api/v1/bots/{bot['id']}/profile?version_id={first['id']}").json()[
             "profile"
@@ -268,7 +282,7 @@ def test_published_file_and_session_snapshots(client, desktop_dsh):
     assert second["id"] != first["id"]
 
 
-def test_native_thread_only_seeds_root_once(client, desktop_dsh):
+def test_native_thread_only_seeds_root_once(client, desktop_dsh, monkeypatch):
     bot = assistant(client)
     publish(client, bot)
     conversation = chat(client, bot)
@@ -281,10 +295,21 @@ def test_native_thread_only_seeds_root_once(client, desktop_dsh):
         assert result.is_success, result.text
         return result.json()
 
+    prompts = []
+
+    def invoke(config, key, prompt, active):
+        assert active()
+        config["observe"]("dispatching")
+        prompts.append(prompt)
+        return "原生历史中的回复", 1
+
+    monkeypatch.setattr(desktop, "invoke", invoke)
+
     def complete():
-        message_id, prompt = text_runtime.claim(compatible=True)
-        assert text_runtime.checkpoint(message_id, "completed", "原生历史中的回复", 1)
-        return str(prompt)
+        job = text_runtime.claim(compatible=True)
+        assert job
+        text_runtime.generate(None, job)
+        return str(prompts[-1])
 
     root = send("线程的根消息")
     complete()
@@ -327,10 +352,7 @@ def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path
         bot = assistant(client)
         first = publish(client, bot)
         conversation = chat(client, bot)
-        row = row_for(conversation)
-        assert row["native_workspace_id"] and row["status"] == "ready"
-        actual = content(row).decode()
-        assert "苍鹭四二" in actual
+        assert row_for(conversation) is None
         outputs = []
         for text in (
             "记住本轮校验词「海棠七三」。请简短确认。",
@@ -354,6 +376,10 @@ def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path
             outputs.append(answer)
             assert "苍鹭四二" in answer
         assert "海棠七三" in outputs[1]
+        row = row_for(conversation)
+        assert row["native_workspace_id"] and row["status"] == "ready"
+        actual = content(row).decode()
+        assert "苍鹭四二" in actual
         prompts = [item for item in calls if item["method"] == "session/prompt"]
         assert len(prompts) == 2
         assert "海棠七三" not in prompts[1]["request"]["content"][0]["text"]
@@ -367,7 +393,7 @@ def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path
         events = original(
             "session/events",
             {
-                "address": {"kind": "session", "sessionId": row["runtime_session_ref"]},
+                "address": {"kind": "session", "sessionId": row["native_session_id"]},
                 "maxMessages": 64,
             },
         )
@@ -394,6 +420,15 @@ def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path
         assert "未启用卡专用指令" not in loaded and "从根目录工作" not in loaded
         second = publish(client, bot, "银杏六八")
         fresh = chat(client, bot)
+        sent = command(
+            client,
+            f"conversations/{fresh['id']}/messages",
+            {"text": "核对新发布的固定指令"},
+        )
+        assert sent.is_success, sent.text
+        claimed = text_runtime.claim(compatible=True)
+        assert claimed
+        text_runtime.generate(None, claimed)
         fresh_row = row_for(fresh)
         assert fresh_row["profile_version_id"] != row["profile_version_id"]
         assert "银杏六八" in content(fresh_row).decode()
@@ -405,18 +440,16 @@ def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path
             evidence = {
                 "runtime": desktop.health_check().effective_selection.model_dump(),
                 "profile_versions": [first["id"], second["id"]],
-                "session_id": row["runtime_session_ref"],
+                "session_id": row["native_session_id"],
                 "cwd_has_agents_md": True,
-                "agents_md_sha256": row["runtime_config"]["agents_md_sha256"],
+                "agents_md_sha256": row["instructions_sha256"],
                 "native_instruction_baselines": len(baseline),
                 "native_instruction_source": baseline[0]["data"]["source"],
                 "session_snapshots": [
                     {
                         "profile_version_id": str(snapshot["profile_version_id"]),
                         "cwd": snapshot["working_directory"],
-                        "agents_md_sha256": snapshot["runtime_config"][
-                            "agents_md_sha256"
-                        ],
+                        "agents_md_sha256": snapshot["instructions_sha256"],
                     }
                     for snapshot in (row, fresh_row)
                 ],
@@ -427,8 +460,10 @@ def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path
                 str(tmp_path), "[临时测试根]"
             )
             (target / "native-requests.json").write_text(serialized + "\n")
-        desktop.close_session(row["runtime_config"])
-        desktop.close_session(fresh_row["runtime_config"])
+        for snapshot in (row, fresh_row):
+            assert command(
+                client, f"agent-sessions/{snapshot['id']}/close", {}
+            ).is_success
 
 
 def test_migration_preserves_published_instruction_bytes_and_receipt(
@@ -510,4 +545,4 @@ def test_migration_preserves_published_instruction_bytes_and_receipt(
             assert rendered.index("## 行为规范") < rendered.index(
                 "### 共同要求\n" + shared
             )
-        assert marker not in str(chat_prompt.dsh_prompt(profile, "消息"))
+        assert marker not in str(chat_prompt.native_session_prompt(profile, "消息"))

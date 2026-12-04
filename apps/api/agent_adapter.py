@@ -113,7 +113,9 @@ class DesktopDshAdapter:
                 "maxMessages": 64,
             },
         )
-        return dsh_agent.turn_result(page, request_id)
+        return dsh_agent.turn_result(
+            page, request_id, reported_usage=config.get("reported_usage")
+        )
 
 
 desktop: DesktopSessionPort = DesktopDshAdapter()

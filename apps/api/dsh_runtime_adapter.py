@@ -230,7 +230,9 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
             dsh_agent.PERMISSION_MODES.index(permission)
             > dsh_agent.PERMISSION_MODES.index(published)
         ):
-            raise AdapterError("permission_denied", "当前 Profile 已收窄原生权限")
+            raise AdapterError(
+                "permission_denied", "当前 Profile 已收窄原生权限，请重置 Agent 上下文"
+            )
 
     def authorize_prepared(self, prepared, current_profile):
         try:
@@ -458,6 +460,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
         config.update(
             observe=observe,
             observe_tool=observe_tool,
+            reported_usage={},
             timeout=invocation.timeout_seconds,
             message_id=str(invocation.message_id) if invocation.message_id else None,
         )
@@ -466,6 +469,8 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
                 config, invocation.idempotency_key, prompt, active or (lambda: True)
             )
         except dsh_agent.DSHErr as error:
+            if error.code == "turn-interrupted":
+                return self.interrupted_result(invocation, error)
             raise native_error(error, dispatch=dispatch) from error
         except Exception as error:
             if dispatch != "not_dispatched":
@@ -479,7 +484,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
                     "unknown_outcome", "需要核验已派发的 DSH 调用", dispatch=dispatch
                 )
             raise AdapterError("execution_failed", "DSH 调用在派发前结束")
-        return self.result(invocation, answer)
+        return self.result(invocation, answer, config["reported_usage"])
 
     def interrupt(self, invocation: RuntimeInvocation):
         config = self.checked_session_config(invocation.target)
@@ -499,9 +504,12 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
 
     def reconcile(self, invocation: RuntimeInvocation) -> RuntimeResult:
         config = self.session_config(invocation.target)
+        config["reported_usage"] = {}
         try:
             answer = desktop.result(config, invocation.idempotency_key)
         except dsh_agent.DSHErr as error:
+            if error.code == "turn-interrupted":
+                return self.interrupted_result(invocation, error)
             raise native_error(error, dispatch="possibly_dispatched") from error
         except (OSError, TypeError, ValueError, KeyError, AttributeError) as error:
             raise AdapterError(
@@ -515,9 +523,18 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
                 "DSH 尚无可核验的原调用终态",
                 dispatch="possibly_dispatched",
             )
-        return self.result(invocation, answer)
+        return self.result(invocation, answer, config["reported_usage"])
 
-    def result(self, invocation, answer):
+    def interrupted_result(self, invocation, error):
+        return RuntimeResult(
+            invocation_id=invocation.id,
+            attempt=invocation.attempt,
+            text="",
+            status="interrupted",
+            output_tokens=error.output_tokens,
+        )
+
+    def result(self, invocation, answer, usage):
         try:
             text, tokens = answer
             return RuntimeResult(
@@ -525,6 +542,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
                 attempt=invocation.attempt,
                 text=text,
                 output_tokens=tokens,
+                cached_input_tokens=usage.get("cached_input_tokens"),
             )
         except (TypeError, ValueError) as error:
             raise AdapterError(

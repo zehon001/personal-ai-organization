@@ -213,7 +213,7 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
     for length in range(profile.context.context_token_budget):
         text = "中" * (length + 1)
         try:
-            chat_prompt.dsh_prompt(
+            chat_prompt.native_session_prompt(
                 profile,
                 text,
                 project="dolphin",
@@ -225,7 +225,7 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
         candidate = text
     assert candidate is not None
     with pytest.raises(HTTPException, match="超出预算"):
-        chat_prompt.dsh_prompt(
+        chat_prompt.native_session_prompt(
             profile,
             candidate,
             project="dolphin",

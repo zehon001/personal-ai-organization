@@ -141,7 +141,7 @@ sequenceDiagram
 
 ## 8. Runtime Event 协议
 
-沿用 `agent_runtime_events` 的 Session 顺序和现有 Outbox 游标。队列、领取、派发意图和结果随相应事务记录。Event 与 Delivery 后续验收涵盖来源事件幂等键、重连补读、迟到结果与详细状态。历史事件保留原顺序和已记录语义。
+沿用 `agent_runtime_events` 的 Session 顺序和现有 Outbox 游标。队列、领取、派发意图和结果随相应事务记录。107 固定 Session 与 Invocation 的事件归属及来源去重键，Chat、Thread 和 Task 经授权读取及重连补读。终态由账本生成，只有原实例提供匹配的事实才确认已派发调用。历史事件保留原顺序和语义。 [A2.5 验收](../../reports/agent-agnostic/A2.5-acceptance.md)
 
 ## 9. 取消、中断、恢复和未知结果
 
@@ -177,23 +177,23 @@ sequenceDiagram
 |---|---|
 |102–104|保持 Runtime Registry 和 A1 Binding 历史迁移。|
 |A2.1 · 105|扩展原 Session/Invocation 表。保留历史标识、状态、引用、事件和已持久化的回执。将相关 DSH 绑定版本登记到 A1 表，将无法绑定的 Conversation 原生历史登记为审计证据。保留受授权的已有偏好，为唯一可信的原 DSH 登记补缺省偏好。移除旧 Binding 表、Conversation 原生投影、执行协议分流和专用于执行的私有命令收据。|
-|A2.2–A2.5|在同一账本增量完善会话治理、显式选择、交付及事件契约，复用统一领取语义。|
+|A2.2–A2.5|在同一账本完善会话治理、显式选择、交付及事件契约。106 保存 Task 的显式 Binding，107 约束事件归属与来源标识。|
 
 开发库先盘点待核验调用、Workspace 和业务证据。在隔离 101、99、104 以及空库验证升级和重复启动。原状态未知且存在派发意图的记录保留全部核验身份。数据库和 Workspace 原始数据留在受控本机环境。
 
 ## 12. API 与 Worker 改造
 
-|入口|A2.1 基础|
+|入口|A2 交付|
 |---|---|
 |Conversation 和 Message|采用现有幂等入口。Agent Session 查询读取注册表，新建和重置经 PAO 代次，消息由通用 Worker 执行。|
 |Session 与 Invocation|独立 PAO ID 和可空原生字段。`POST /agent-invocations/{id}/reconcile` 核验原 Chat 请求。Task 核验沿现有 Task 入口和原回执校验和。|
-|Task|Agent 模式统一为 `agent_runtime`。新 Task Run 的原生引用经 PAO Session 可查。|
+|Task|Agent 模式统一为 `agent_runtime`，接收可选 `binding_id`。Run 回读原执行身份，已确认结果可在原 Run 恢复交付。|
 |运行绑定|统一使用 Bot 的 A1 Binding 和版本 API，历史登记版按原用途只读。|
 |Worker|Chat 和 Task 共用同一账本与租约。Studio 沙盒、DEMO、Local Text 和确定性服务各自保留业务入口。|
 
 ## 13. 中文控制台状态和错误展示
 
-显示 PAO Session 和可用的原生标识，使用 A1 面板查看 Binding 版本。Chat 未知时隐藏重试并提供「核验原调用」。后续阶段验收实际实例、来源、用量、能力动作、SSE 续读及窄屏行为。
+显示 PAO Session、可用的原生标识和固定 Binding。Chat 和 Task 在未知结果时提供原请求核验，已派发且缺少 Interrupt 的运行显示能力限制。事件面板采用共同状态和 SSE 游标。缓存直接读取标准回执中的已报告计数。
 
 ## 14. 安全边界
 
@@ -209,7 +209,7 @@ Owner、Bot、Project ACL、当前 Profile 及 Task Gates 先于检索和 Agent 
 |A2.3 · Chat 接入验收|显式绑定、Thread、附件、停止、重置及真实 Desktop 多轮。核对页面刷新和 Worker 重启后沿原映射。|
 |A2.4 · Task 接入验收|显式 Binding、Gate、Task Run 对账与产物异常恢复。|
 |A2.5 · 运行事件|事件幂等、Outbox、SSE、状态、能力动作及实际缓存统计。|
-|A2.6 · 联合验收|依下表分别核验真实 DSH、受控逐轮和历史数据库。|
+|A2.6 · 联合验收|下表 13 项均经定向核验，分别留存真实 DSH、受控逐轮和历史数据库证据。 [联合验收](../../reports/agent-agnostic/A2.6-acceptance.md)|
 
 |A2.6 验收|可核验断言|
 |---|---|
@@ -230,6 +230,6 @@ Owner、Bot、Project ACL、当前 Profile 及 Task Gates 先于检索和 Agent 
 ## 16. 切换、回退和风险
 
 1. 预演时通过隔离副本核对迁移前后的业务数据指纹、原生 ID、在途请求和未决回执。记录开发工作区及原生会话的保全范围。
-2. 切换前停止旧版本 API 和两个 Worker，核实全部退出。统一提交迁移 105，再启动同版本 API 和 Worker。检查 Registry、授权默认和待核验记录。
+2. 切换前停止旧版本 API 和两个 Worker，核实全部退出。应用迁移至 107，再启动同版本 API 和 Worker。检查 Registry、授权默认和待核验记录。
 3. 已派发且终态未知的历史尝试只对账原请求。确认未派发的按安全重试规则处理。遇升级或投递失败保留已提交 Invocation 与业务证据，暂停派发后排查。
-4. 事务失败回滚结构与数据。若已有 105 派发或新增证据，保留 105 数据，并使用了解当前账本的版本恢复。整库回到旧开发快照只适用于未新增执行及证据的验证点。
+4. 事务失败回滚结构与数据。已有新版本派发或新增证据时保留当前账本，使用理解当前修订的应用版本恢复。验证环境只有在执行与证据未改变时才可整体回到旧快照。

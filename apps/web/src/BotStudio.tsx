@@ -1831,7 +1831,7 @@ function StudioEditor({
                     : "发布后启用 Bot，并打开组织全局会话。"}
               </p>
               {(permissionChanging || usingDanger) && (
-                <p>文件权限会同步到仍开放的聊天，正在执行的轮次结束后同步。</p>
+                <p>新会话采用发布后的文件权限。权限收窄时，已有会话须先重置 Agent 上下文。</p>
               )}
               <label>
                 变更理由

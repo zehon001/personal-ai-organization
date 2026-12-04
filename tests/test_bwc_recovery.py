@@ -397,7 +397,7 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
         )
 
     initialize()
-    with db.transaction() as c:
+    with db.command() as c:
         versions = c.execute(
             "SELECT version FROM pao_migrations WHERE version>=99 ORDER BY version"
         ).fetchall()

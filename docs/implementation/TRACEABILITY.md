@@ -27,7 +27,7 @@ A1.1、A1.2、A1.3 已依次通过 `3c912b8`、`7220744`、`1fcbbb1` 合入 `mai
 
 ## A2 执行链路接入与验收追踪
 
-A2.0 已通过 Owner 主体审查。A2.1 已交付 105、Session Registry 基础及共用账本的两个正式 Agent 入口。A2.2～A2.6 沿同一分支补全验收，原生复用、Prompt 和缓存约束继续逐项跟踪。 [详细规格](A2_AGENT_EXECUTION_INTEGRATION.md) · [基线](../../reports/agent-agnostic/A2.0-acceptance.md) · [A2.1 验收](../../reports/agent-agnostic/A2.1-acceptance.md)
+A2.0 已通过 Owner 主体审查。A2.1～A2.6 在同一分支完成。统一账本、原生复用、Prompt、缓存及权限约束均有真实或受控证据，并在 107 上完成联合验收。 [详细规格](A2_AGENT_EXECUTION_INTEGRATION.md) · [基线](../../reports/agent-agnostic/A2.0-acceptance.md) · [联合验收](../../reports/agent-agnostic/A2.6-acceptance.md)
 
 |阶段|需求与决策|证据和验收|
 |---|---|---|
@@ -37,7 +37,7 @@ A2.0 已通过 Owner 主体审查。A2.1 已交付 105、Session Registry 基础
 |A2.3 · 正式 Chat|REQ-03/04/13/14 · ADR-A2-01/02|双模式实拍通过。真实 DSH 三轮固定同一原生 ID，Worker 重启和普通刷新后继续。受控逐轮在无 Socket 下经正式 API 和 Worker 完成多轮、换绑及附件。定向核验重试分界、停止能力和原请求。 [验收与实拍](../../reports/agent-agnostic/A2.3-acceptance.md)|
 |A2.4 · 正式 Task|REQ-05/10/13/14 · ADR-A2-01/02/03|真实 DSH 和受控逐轮分别通过正式 Worker、显式 Binding、独立 Run/Session 和 Chrome 交付。验证 Gate、Workspace 校验及原 Invocation 回执、Artifact/Evidence 原地恢复。 [验收与实拍](../../reports/agent-agnostic/A2.4-acceptance.md)|
 |A2.5 · 事件和状态|REQ-03/04/05/13 · ADR-A2-02/03|107 验收 Session/Invocation 归属、来源去重、迟到保护、Outbox 授权、SSE 游标、Chat 和 Task 状态及能力动作。真实 DSH 工具事件与受控片段分别验证，缓存缺失显示未知。 [验收与实拍](../../reports/agent-agnostic/A2.5-acceptance.md)|
-|A2.6 · 联合验收|REQ-02/03/04/05/10/13/14 · ADR-A0-06、ADR-A2-01/02/03|按现有 13 条联合验收分别查证真实 DSH 三轮、重启、刷新、换代 Profile、逐轮上下文和缓存未知，保留原有历史库和工作区证据。 [验收清单](A2_AGENT_EXECUTION_INTEGRATION.md#15-里程碑定向测试和出口)|
+|A2.6 · 联合验收|REQ-02/03/04/05/10/13/14 · ADR-A0-06、ADR-A2-01/02/03|13 项通过。真实 DSH 三轮及原生权限和缓存，受控逐轮和能力限制，Workspace 及 101→107 历史迁移均有单独证据。 [逐项结果](../../reports/agent-agnostic/A2.6-acceptance.md#13-项联合验收)|
 
 ## 历史需求与验收记录
 

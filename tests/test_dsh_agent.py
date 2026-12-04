@@ -500,6 +500,18 @@ def test_dsh_event_reader_matches_the_native_request_turn():
     }
     assert dsh_agent.turn_result(page, "latest") == ("current", 3)
     assert dsh_agent.turn_result(page, "missing") is None
+    observed = {}
+    assert dsh_agent.turn_result(page, "latest", reported_usage=observed) == (
+        "current",
+        3,
+    )
+    assert observed == {}
+    page["records"][-2]["event"]["data"]["usage"]["cacheReadTokens"] = 0
+    assert dsh_agent.turn_result(page, "latest", reported_usage=observed) == (
+        "current",
+        3,
+    )
+    assert observed == {"cached_input_tokens": 0}
     tokens = dsh_agent.MAX_OUTPUT_TOKENS + 1
     page["records"][-2]["event"]["data"]["usage"]["outputTokens"] = tokens
     with pytest.raises(dsh_agent.DSHErr) as exceeded:

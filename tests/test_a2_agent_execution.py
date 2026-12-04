@@ -304,6 +304,16 @@ def test_only_authorized_new_default_can_use_backup(client, stage, monkeypatch):
     with pytest.raises(AdapterError) as explicit:
         service.plan(replace(request, explicit_binding_id=UUID(desktop["id"])))
     assert explicit.value.code == "runtime_unavailable"
+    unexpected = Mock(side_effect=AssertionError("离线默认实例不可派发"))
+    from apps.api.dsh_runtime_adapter import dsh_runtime
+
+    monkeypatch.setattr(dsh_runtime, "invoke", unexpected)
+    ident = enqueue(service, stage)
+    assert service.execute(service.claim(ident, 1)).invocation_id == ident
+    unexpected.assert_not_called()
+    with db.transaction() as conn:
+        fixed = agent_sessions.session(conn, request.pao_session_id)["selection"]
+    assert fixed["selected_by"] == "backup" and fixed["binding_id"] == turn["id"]
 
 
 @pytest.mark.parametrize("cost_limited", [False, True])

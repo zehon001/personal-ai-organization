@@ -164,6 +164,10 @@ A2.2 在既有 Registry 上补全会话验收，A2.3 和 A2.4 在相同执行核
 
 账本依据实际调用状态生成执行终态。Adapter 提供受限的接收、开始、片段、工具和审批观测。事件的 Session、Invocation、attempt 及 Outbox 顺序由 PAO 分配，按来源幂等，查询持续校验当前授权。Task timeline 和 SSE 沿 Run 的同一系列事件更新局部 UI。 [A2.5 验收](../../reports/agent-agnostic/A2.5-acceptance.md)
 
+### ADR-A2.6-01 · 原生终态与已报告用量
+
+DSH 基于原请求关联的 `aborted` 终态确认中断。发送停止请求先保留原调用身份，后续核验确认后投影到 Chat 或 Task 的停止状态。DSH 对原轮次实报的 `cacheReadTokens` 映射为缓存输入 Token，普通投递和只读核验使用同一解析路径。底层缺值时显示未知。启动迁移先取得与常规写入一致的命令锁。 [A2.6 联合验收](../../reports/agent-agnostic/A2.6-acceptance.md)
+
 ## 历史实施决策
 
 **Foundation Cleanup 1.0 · 必需上下文** Local Text 系统消息和 DSH 指令文件共用生效角色卡与行为规范。补充指令按展开后的完整正文去重，DSH 已固化的历史指令按原文恢复。`context_sections` 选择可选来源，执行所需的授权范围仍由服务端提供。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)

@@ -689,7 +689,9 @@ def native_turn(config, request_id, prompt, active):
                     if source not in reported_tools:
                         observe_tool(kind, call_id, observed_tools[call_id])
                         reported_tools.add(source)
-            answer = turn_result(page, request_id, observed_turn)
+            answer = turn_result(
+                page, request_id, observed_turn, config.get("reported_usage")
+            )
 
             if answer is not None:
                 text, tokens = answer
@@ -742,10 +744,12 @@ def request_turn(page, request_id):
     return None
 
 
-def turn_result(page, request_id, matched=None):
+def turn_result(page, request_id, matched=None, reported_usage=None):
     matched = matched if matched is not None else request_turn(page, request_id)
     text = []
     tokens = 0
+    cache_read_tokens = 0
+    cache_usage_complete = True
     for record in page["records"]:
         event = record.get("event", {})
         kind = event.get("type")
@@ -758,10 +762,24 @@ def turn_result(page, request_id, matched=None):
                 for part in data["message"].get("content", [])
                 if part.get("type") == "text"
             )
-            tokens += data.get("usage", {}).get("outputTokens", 0) or 0
+            usage = data.get("usage") or {}
+            tokens += usage.get("outputTokens", 0) or 0
+            reads = usage.get("cacheReadTokens")
+            if type(reads) is int and reads >= 0:
+                cache_read_tokens += reads
+            else:
+                cache_usage_complete = False
         elif kind == "turn/end":
             result = "\n\n".join(text).strip()
-            if not result or data.get("reason", {}).get("kind") != "completed":
+            reason = data.get("reason", {}).get("kind")
+            if reason == "aborted":
+                raise DSHErr(
+                    "原生轮次已中断",
+                    code="turn-interrupted",
+                    status=409,
+                    output_tokens=tokens,
+                )
+            if not result or reason != "completed":
                 raise DSHErr(
                     "DSH 本轮未返回完整文本，请检查模型或在 DSH 中查看运行状态",
                     code="turn-failed",
@@ -773,5 +791,7 @@ def turn_result(page, request_id, matched=None):
                     code="turn-failed",
                     output_tokens=tokens,
                 )
+            if reported_usage is not None and cache_usage_complete:
+                reported_usage["cached_input_tokens"] = cache_read_tokens
             return result, tokens
     return None

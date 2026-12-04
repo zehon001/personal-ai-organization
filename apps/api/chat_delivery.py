@@ -579,7 +579,7 @@ def response(conn, chat, user, target):
     if not text and not user.get("attachments"):
         return (
             {
-                "text": "图片已保存。DSH 会话目前支持文字输入。",
+                "text": "图片已保存。当前运行实例只支持文本输入。",
                 "source": "system",
             },
             {"strategy": mode},
@@ -760,7 +760,7 @@ def send(conn, chat, data):
         for _, _, profile, routes in targets:
             if not routes:
                 raise HTTPException(422, "当前接收 Bot 没有可读取文本附件的模型连接")
-            chat_prompt.dsh_prompt(
+            chat_prompt.native_session_prompt(
                 profile,
                 text,
                 project=chat["project_id"],

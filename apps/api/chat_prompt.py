@@ -188,7 +188,7 @@ def prompt(
     )
 
 
-def dsh_prompt(
+def native_session_prompt(
     profile,
     current,
     *,

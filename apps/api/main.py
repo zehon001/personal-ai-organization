@@ -63,7 +63,8 @@ from .workspace_routes import router as file_router
 
 def initialize(*, target_version: Literal[99, 102, 103, 104, 105, 106] | None = None):
     """Apply startup migrations, with checkpoints for isolated migration tests."""
-    with db.transaction() as conn:
+    # Migrations may emit events before later revisions also acquire the command lock.
+    with db.command() as conn:
         db.migrate(conn)
         extensions.migrate(conn)
         gates.migrate(conn)

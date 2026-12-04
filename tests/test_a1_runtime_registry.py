@@ -128,6 +128,10 @@ def test_storage_rejects_unregistered_implementation_or_connection(client, colum
 
 
 def test_new_static_registration_works_without_a_schema_change(client, monkeypatch):
+    with db.transaction() as conn:
+        previous = conn.execute(
+            "SELECT max(version) AS version FROM pao_migrations"
+        ).fetchone()["version"]
     existing = instance_path(client)
     provider = registry.AgentProvider(id="fixture", display_name="Fixture")
     kind = registry.AgentType(
@@ -156,7 +160,7 @@ def test_new_static_registration_works_without_a_schema_change(client, monkeypat
             conn.execute(
                 "SELECT max(version) AS version FROM pao_migrations"
             ).fetchone()["version"]
-            == 105
+            == previous
         )
 
     path = f"/instances/{row['id']}"

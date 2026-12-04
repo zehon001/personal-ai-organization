@@ -18,11 +18,11 @@ A1 的切换限于新运行目录和绑定管理入口。正式 Chat/Task 的派
 
 ### A2 Session、Chat 与 Task 执行解耦
 
-A2 分为 A2.0 基线、A2.1 执行服务、A2.2 Session Registry、A2.3 正式 Chat、A2.4 正式 Task、A2.5 事件与状态、A2.6 联合验收。A2.1 已提交迁移 105、统一执行服务、Session Registry 基础及正式 Chat、Task 入口。A2.2～A2.6 在 `codex/a2-1-execution-service` 连续推进，每个里程碑留存定向测试、独立报告和检查点提交。由 Owner 决定合并。 [详细实施规格、时序和阶段出口](A2_AGENT_EXECUTION_INTEGRATION.md) · [A2.1 验收](../../reports/agent-agnostic/A2.1-acceptance.md)
+A2.0 基线已审查。A2.1～A2.6 在 `codex/a2-1-execution-service` 完成，留存定向测试、独立验收和检查点提交。A2.1 交付统一执行服务与基础接入，后续阶段完成会话治理、正式 Chat 和 Task、统一运行事件及 13 项联合验收。由 Owner 决定合并。 [详细规格和阶段出口](A2_AGENT_EXECUTION_INTEGRATION.md) · [联合验收](../../reports/agent-agnostic/A2.6-acceptance.md)
 
 - 正常的 Conversation、Thread、Task Run 和 Worker 入口使用 A2.1 建立的中立执行计划。Workspace 保有自己的生命周期，Adapter 按需取得授权视图。历史 DSH cwd、Session ID、模型和回执沿迁移后的原关联回读。
 - 执行前固定 Profile Version、Binding Version 和有效权限快照。Task 可显式选获授权的 Binding。新执行按错误分类和未派发证据决定是否可用备用。保留请求键、队列租约、attempt、输出和结果待核验语义。切换 Agent 开启新 PAO Session 代次，保留 Bot、固定 Profile 和既有组织资产。 [错误与备用](../architecture/AGENT_ADAPTER_CONTRACT.md#错误分类与备用选择)
-- 新增并通过 [逐轮 Adapter 验收](#逐轮-adapter-验收)。回归 DSH 的正式 Chat、Thread、引用到 Task、附件、原请求对账与 Artifact。用已派发且失去回执的样本验证跨 Agent 派发次数为零，且同一请求只走原 Instance 对账。 [会话模型](../architecture/AGENT_DOMAIN_MODEL.md#会话映射与上下文迁移) · [既有恢复契约](CONTRACTS.md#任务与恢复)
+- 已通过 [逐轮 Adapter 验收](#逐轮-adapter-验收) 与真实 DSH 的正式 Chat、Thread、引用到 Task、附件、原请求和 Artifact 验证。已派发但缺回执的样本保持原 Instance，跨 Agent 派发次数为零。 [会话模型](../architecture/AGENT_DOMAIN_MODEL.md#会话映射与上下文迁移) · [既有恢复契约](CONTRACTS.md#任务与恢复)
 
 ### A3 Profile 与 Adapter 原生配置分离
 

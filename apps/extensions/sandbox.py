@@ -82,7 +82,7 @@ def run(client, job):
                     chat_prompt.agents_markdown(config).encode("utf-8"),
                 ),
             }
-            messages = chat_prompt.dsh_prompt(
+            messages = chat_prompt.native_session_prompt(
                 config,
                 job["input_text"],
                 project=job["project_id"],
@@ -186,7 +186,7 @@ def recover_execution(identity):
                 else:
                     uncertain = True
             except dsh_agent.DSHErr as error:
-                if error.code == "turn-failed":
+                if error.code in ("turn-failed", "turn-interrupted"):
                     text = error.detail
                 else:
                     uncertain = True

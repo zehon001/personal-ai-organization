@@ -102,7 +102,7 @@ def settle(claim, result, error, *, reconciling=False):
                 and (result.invocation_id, result.attempt)
                 == (item["id"], item["attempt"])
             ):
-                ledger.finish(conn, item, row, "completed", result=result)
+                ledger.finish(conn, item, row, result.status, result=result)
                 return result
             error = AdapterError(
                 "unknown_outcome", "原调用的结果身份或派发证据无法核验"
@@ -473,7 +473,10 @@ class AgentExecutionService:
             request = saved_request(conn, item, row)
             sessions.authorize_execution(conn, row, request)
             sessions.recheck_context(conn, row)
-            if item["status"] == "completed":
+            if (
+                item["status"] in ("completed", "interrupted")
+                and item["result"] is not None
+            ):
                 return ledger.settled_result(item)
             if item["status"] not in ("running", "unknown_outcome"):
                 raise AdapterError("execution_failed", "没有待核验的原调用")

@@ -1,5 +1,7 @@
 # 实施状态
 
+**A2.6 · 联合验收完成。** 13 项均通过。真实 DSH 和受控逐轮经同一 Chat、Task、执行服务和 Worker 验证。118 项后端定向用例、237 个契约子检查、4 项真实 DSH 专项及 5 项 Chrome 实操通过。开发数据隔离副本升至 107，原开发主库读回 101，历史待核验调用保留原身份。在 A2 验收出口停留，分支待 Owner 合并决策。 [联合验收与证据](../../reports/agent-agnostic/A2.6-acceptance.md)
+
 **A2.5 · 统一运行事件已通过定向验收。** 迁移 107 固定事件归属及去重身份。Chat、Thread 和 Task 通过现有 Outbox、SSE 和当前 ACL 读取事件。52 项后端用例、237 个契约子检查及两种模式的 Chrome 验证通过。真实 DSH 附件工具通过事件归一核验。下一阶段完成 13 项联合验收。 [验收与实拍](../../reports/agent-agnostic/A2.5-acceptance.md)
 
 **A2.4 · 正式 Task 已通过双模式验收。** 迁移 106 保存显式 Binding。审批、补充信息和工作区验证进入现有任务链路，结果恢复沿原 Run 和 Invocation。37 项后端用例、236 个契约子检查及真实 DSH、受控逐轮 Chrome 交付通过。下一阶段收敛统一事件和状态。 [验收与实拍](../../reports/agent-agnostic/A2.4-acceptance.md)

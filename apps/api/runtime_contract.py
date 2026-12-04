@@ -203,7 +203,7 @@ class RuntimeResult(BaseModel):
     attempt: int
     text: str
     output_tokens: int | None = None
-    status: Literal["completed"] = "completed"
+    status: Literal["completed", "interrupted"] = "completed"
     cached_input_tokens: Annotated[int, Field(ge=0)] | None = None
 
 

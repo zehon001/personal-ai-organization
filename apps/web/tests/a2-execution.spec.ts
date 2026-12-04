@@ -335,6 +335,53 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
     path: reports + "/a2-3-thread-" + mode + ".png",
     animations: "disabled",
   });
+
+  if (mode === "turn") {
+    const directory = v1 + "bots/" + bot.id + "/agent-runtime-bindings";
+    const nativeInstance = instances.find(
+      (item) => item.agent_type_id === "dsh.desktop",
+    )!;
+    const settings = await json<{
+      preferences: { revision: number };
+      bindings: { id: string; runtime_instance_id: string }[];
+    }>(await request.get(directory));
+    const offline = settings.bindings.find(
+      (item) => item.runtime_instance_id === nativeInstance.id,
+    )!;
+    await json(
+      await request.put(v1 + "bots/" + bot.id + "/agent-runtime-preferences", {
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        data: {
+          expected_revision: settings.preferences.revision,
+          default_binding_id: offline.id,
+          backup_binding_id: binding.id,
+        },
+      }),
+    );
+    const backupChat = await json<Conv>(
+      await request.post(v1 + "conversations", {
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        data: { bot_id: bot.id, title: "A2 备用选路", project_id: "dolphin" },
+      }),
+    );
+    const backupPath = v1 + "conversations/" + backupChat.id;
+    await json(
+      await request.post(backupPath + "/messages", {
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        data: { text: "请记录备用运行实例的合成校验。" },
+      }),
+    );
+    await page.goto("/#/chat/" + backupChat.id);
+    await expect(log.getByText(/受控逐轮回执/)).toBeVisible();
+    const backup = await json<AgentSession>(
+      await request.get(backupPath + "/agent-session"),
+    );
+    expect(backup).toMatchObject({
+      runtime_binding_id: binding.id,
+      runtime_adapter: "turn-based",
+      native_session_id: null,
+    });
+  }
 });
 
 test("A2 任务引用显式绑定并打开真实交付物", async ({ page, request }) => {
@@ -482,4 +529,34 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
       animations: "disabled",
     });
   }
+});
+
+test("A2 权限发布确认显示会话代次规则", async ({ page, request }) => {
+  test.skip(mode !== "desktop", "需要真机 DSH 权限目录");
+  mkdirSync(reports, { recursive: true });
+  const bot = (await json<LocalBot[]>(await request.get(v1 + "bots"))).find(
+    (item) => item.slug === "personal-assistant",
+  )!;
+  await page.goto("/#/bots/" + bot.id + "/studio?section=model");
+  const permission = page.getByRole("combobox", { name: "权限", exact: true });
+  await expect(permission).toHaveText("只读");
+  await permission.click();
+  await page.getByRole("option", { name: /^工作区可写/ }).click();
+  await page.getByRole("button", { name: "保存本分区", exact: true }).click();
+  await expect(page.getByText("已保存本分区", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "发布", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "发布 Bot Profile", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "新会话采用发布后的文件权限。权限收窄时，已有会话须先重置 Agent 上下文。",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await page.screenshot({
+    path: reports + "/a2-6-permission-publication.png",
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
 });

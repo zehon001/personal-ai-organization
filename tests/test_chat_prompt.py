@@ -39,7 +39,7 @@ def test_required_profile_matches_local_text_and_dsh_with_no_optional_sections(p
     assert "## 角色卡\n核对验收记录。" in local_profile
     assert "## 行为规范\n### 核验依据\n用 zh-CN 记录证据。" in local_profile
     assert "备用角色正文" not in local_profile
-    assert chat_prompt.dsh_prompt(profile, "本轮问题") == [local[-1]]
+    assert chat_prompt.native_session_prompt(profile, "本轮问题") == [local[-1]]
     assert local[-1] == {"role": "user", "content": "本轮问题"}
 
 
@@ -64,7 +64,7 @@ def test_optional_context_sections_filter_runtime_inputs(profile, sections):
         project_context=project_context,
         history=[history],
     )
-    native = chat_prompt.dsh_prompt(
+    native = chat_prompt.native_session_prompt(
         profile, "本轮问题", project=project, authorized_refs=refs
     )
     assert (history in local) == ("recent_messages" in sections)
@@ -83,7 +83,7 @@ def test_required_scope_can_accompany_a_turn_without_optional_project_details(pr
     local = chat_prompt.system_message(
         profile, "fixture-project", {"title": "已授权项目名称"}, include_project=True
     )["content"]
-    native = chat_prompt.dsh_prompt(
+    native = chat_prompt.native_session_prompt(
         profile, "本轮问题", project="fixture-project", include_project=True
     )[0]["content"]
     assert "标识：fixture-project" in local and "标识：fixture-project" in native
@@ -116,6 +116,6 @@ def test_supplements_deduplicate_rendered_profile_bodies(
             assert "## 系统指令\n" + instruction in rendered
         if expects_appendix:
             assert "## 补充指令\n" + appendix in rendered
-    assert chat_prompt.dsh_prompt(profile, "本轮问题") == [
+    assert chat_prompt.native_session_prompt(profile, "本轮问题") == [
         {"role": "user", "content": "本轮问题"}
     ]

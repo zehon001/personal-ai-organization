@@ -87,7 +87,7 @@ def task_input(conn, item, row, selection, version):
         text += "\n所有者补充\n" + question["input_answer"][:1000]
     profile = profile_for(version)
     builder = (
-        chat_prompt.dsh_prompt
+        chat_prompt.native_session_prompt
         if selection.declared_capabilities.get("native_session")
         else chat_prompt.prompt
     )
@@ -156,7 +156,8 @@ def project_result(conn, invocation_id, *, redelivering=False):
         "UPDATE task_runs SET status=%s,output_summary=%s,cost_metadata=%s,updated_at=now() WHERE id=%s",
         (
             status,
-            reason or "PAO Agent · Markdown 交付物",
+            reason
+            or ("PAO Agent · Markdown 交付物" if status == "completed" else None),
             Jsonb(item["usage_json"]),
             run["id"],
         ),

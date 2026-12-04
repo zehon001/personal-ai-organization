@@ -44,7 +44,7 @@ def require_danger_confirmation(value, confirmed, previous=None):
     ):
         raise HTTPException(
             409,
-            "完全访问（danger-full-access）解除 DSH 文件沙箱限制，可能读取、修改或删除工作区外的本机文件。发布会同步到开放聊天，需要 Owner 二次确认。",
+            "完全访问（danger-full-access）解除 DSH 文件沙箱限制，可能读取、修改或删除工作区外的本机文件。新会话将按发布权限建立，发布需要 Owner 二次确认。",
         )
 
 

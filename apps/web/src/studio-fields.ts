@@ -65,7 +65,7 @@ export const sections = [
       },
       {
         ...f("dsh_permission", "权限", "choice"),
-        hint: "发布后应用到新建和仍开放的聊天。",
+        hint: "新会话使用已发布的权限。",
       },
     ],
   },

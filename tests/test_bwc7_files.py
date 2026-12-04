@@ -288,17 +288,50 @@ def test_binary_quarantine_directory_stat_and_cancel(client):
     )
 
 
-def test_chat_and_task_stages_cannot_cross(client, desktop_dsh):
+def test_chat_thread_bot_and_task_stages_cannot_cross(client, desktop_dsh, monkeypatch):
     from apps.api import agent_sessions as ledger
     from apps.api import worker
+    from apps.api.agent_adapter import desktop
+    from apps.extensions import text_runtime
+    from tests.test_a1_runtime_bindings import save
+    from tests.test_phase1_chat import registry
 
     base, body, _ = ready(client)
     bot = base.split("/")[1]
-    chat = command(
-        client,
-        "conversations",
-        {"project_id": "dolphin", "bot_id": bot, "title": "会话隔离"},
-    ).json()
+
+    def reply(config, key, prompt, active):
+        assert active()
+        config["observe"]("dispatching")
+        config["observe"]("accepted")
+        return "合成工作区隔离证据", 2
+
+    monkeypatch.setattr(desktop, "invoke", reply)
+
+    def create_chat(bot_id):
+        return save(
+            client,
+            "conversations",
+            {"project_id": "dolphin", "bot_id": bot_id, "title": "会话隔离"},
+        )
+
+    def turn(conversation, **payload):
+        sent = save(
+            client,
+            f"conversations/{conversation['id']}/messages",
+            {"text": "记录合成目录", **payload},
+        )
+        job = text_runtime.claim(compatible=True)
+        assert job
+        text_runtime.generate(None, job)
+        return sent
+
+    chat = create_chat(bot)
+    root = turn(chat)
+    topic = save(client, f"messages/{root['id']}/threads", {})
+    turn(chat, thread_id=topic["id"])
+    other_bot = registry(client)["dolphin-investigator"]["id"]
+    other_chat = create_chat(other_bot)
+    turn(other_chat)
     req = command(
         client,
         "requests",
@@ -312,25 +345,38 @@ def test_chat_and_task_stages_cannot_cross(client, desktop_dsh):
             "title": "任务隔离",
             "objective": "验证",
             "assignee_bot_id": bot,
-            "execution_mode": "dsh_agent",
+            "execution_mode": "agent_runtime",
         },
     ).json()
-    assert worker.claim_one()
+    assert worker.claim_one() and worker.finish_one() and worker.finish_one()
     with db.transaction() as c:
-        chatid = str(ledger.current(c, chat["id"], bot)["id"])
-        taskid = str(
+        rows = [
+            ledger.current(c, chat["id"], bot),
+            ledger.current(c, chat["id"], bot, f"thread:{topic['id']}"),
             c.execute(
-                "SELECT s.id FROM agent_sessions s JOIN task_runs r ON r.id=s.task_run_id WHERE r.task_id=%s",
+                "SELECT s.* FROM agent_sessions s JOIN task_runs r ON r.id=s.task_run_id WHERE r.task_id=%s",
                 (task["id"],),
-            ).fetchone()["id"]
-        )
-    for source, other in [(chatid, taskid), (taskid, chatid)]:
+            ).fetchone(),
+            ledger.current(c, other_chat["id"], other_bot),
+        ]
+    assert len({row["working_directory"] for row in rows}) == 4
+    assert len({row["native_session_id"] for row in rows}) == 4
+    chatid, threadid, taskid, foreignid = [str(row["id"]) for row in rows]
+    for source, other in [(chatid, threadid), (threadid, taskid), (taskid, chatid)]:
         scope = {**body, "session_id": source}
         stage = command(
             client,
             base + "/files",
             {**scope, "path": "output/isolation.md", "text": source},
         ).json()
+        assert (
+            command(
+                client,
+                base + "/files/" + stage["id"] + "/commit",
+                {**body, "session_id": foreignid},
+            ).status_code
+            == 403
+        )
         assert (
             command(
                 client,

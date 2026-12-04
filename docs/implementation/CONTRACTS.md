@@ -75,6 +75,7 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 - `POST /agent-sessions/{id}/resume` 只用于已映射且声明 Resume 的原实例，无此能力返回 `capability_unsupported`。普通刷新只读。原生失效、主动关闭与待核验状态保留原映射及调用引用。
 - Agent Task 的建立及引用请求接受可选 `binding_id`。任务分配到新成员时校验原 Binding 是否仍适用，也可显式选择或清除。Task 详情的 Run 提供 PAO Session、Instance、Binding Version 与 Invocation。Task 的 `retry` 优先恢复已确认结果的产物交付，原结果待核验时只接受 `reconcile`。
 - 运行事件由 Session 按序登记。Outbox 使用 `agent.` 加统一事件类型，Chat、Thread 和 `GET /tasks/{task_id}/stream` 支持 `Last-Event-ID`。片段和工具事件要求原调用内稳定的来源键，当前 ACL 在每次读取时检查。已存在的历史事件保留原序号及语义。
+- DSH 原调用的 `aborted` 终态确认后，统一账本记录 `interrupted`。普通投递和对账均使用实际 `cacheReadTokens`，在标准用量中保存为 `cached_input_tokens`。缺失的计数在控制台显示未知。
 
 ## Bot／聊天／Workspace 稳定性增量
 
@@ -145,9 +146,9 @@ Foundation Cleanup 1.0 统一了 Profile 写入与历史读取。创建使用 `P
 
 Chat 控制台用 `scope=main` 读取主时间线，旧的组合查询保留。Thread 详情和 SSE 可绑定 `conversation_id`，按分支分页和续传。根消息提供 `thread_summary`，详情提供 `runtime_state` 及 Agent Session 状态。`thread_id` 与显式 `reply_to_message_id` 分别验证，重复创建通过现有根消息唯一约束返回同一个分支。[消息与 Thread 契约](../phase-1-bot-chat/spec/05_chat_messages_images_mentions_threads.md#4-引用回复thread-与独立会话)
 
-## BWC 运行契约
+## A2 前的 BWC 运行契约
 
-|对象|当前契约|
+|对象|BWC 阶段记录|
 |---|---|
 |传输与权限|桌面 DSH 通过私有 Unix socket，Agent 预设固定为 `pao-chat`，工具白名单为空。新 Chat 使用当前发布的 DSH 权限，开放 Chat 同步已发布的权限，PAO 正在执行的轮次结束后生效。R0 Task 使用自己的只读快照。工作区可写的边界由实际登记给 DSH 的 Session 目录和 DSH 允许的临时目录决定，工作区外写入受 DSH 审批及沙箱约束。CLI 兼容性按 D18 单列。|
 |工作区|迁移 086 保存成员、Owner、逻辑根、规范绝对路径、配额与状态。文件浏览使用服务端限定的逻辑根。归档保留数据；临时清理默认预览，仅清理结束保留期且无会话、任务、产物引用的 `tmp` 文件。|

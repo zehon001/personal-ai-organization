@@ -386,7 +386,7 @@ def chat_input(c, item, row, selection, version):
         include_thread_root=first or (not native and row["generation"] == 1),
     )
     if native:
-        prompt = chat_prompt.dsh_prompt(
+        prompt = chat_prompt.native_session_prompt(
             profile,
             current,
             project=row["project_id"],

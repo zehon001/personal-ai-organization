@@ -127,7 +127,7 @@ test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, req
       )
       .toBe(60);
     await expect(
-      main.getByText("图片已保存。DSH 会话目前支持文字输入。", { exact: true }),
+      main.getByText("图片已保存。当前运行实例只支持文本输入。", { exact: true }),
     ).toBeVisible();
 
     await input.fill("@");
