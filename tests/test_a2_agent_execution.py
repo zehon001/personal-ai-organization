@@ -807,6 +807,7 @@ def test_task_explicit_binding_gate_and_delivery_recovery(
         == 403
     )
     task = save(client, "tasks", {**task_input, "binding_id": turn["id"]})
+    assert task["risk_level"] == "R0"
     path = f"tasks/{task['id']}"
     assert worker.claim_one()
     waiting = get(client, path)
@@ -815,6 +816,8 @@ def test_task_explicit_binding_gate_and_delivery_recovery(
         save(client, path + "/input", {"text": "只检查合成记录"})["status"]
         == "waiting_approval"
     )
+    assert get(client, path)["runs"] == []
+    assert not worker.claim_one()
     assert not worker.finish_one()
     probe.assert_not_called()
     memories.assert_not_called()
@@ -827,6 +830,25 @@ def test_task_explicit_binding_gate_and_delivery_recovery(
             "digest": proposal["digest"],
         },
     )
+    restricted = save(
+        client,
+        "tasks",
+        {**task_input, "binding_id": turn["id"], "input_question": None},
+    )
+    with db.command() as conn:
+        stored = conn.execute(
+            "UPDATE tasks SET risk_level='R1' WHERE id=%s RETURNING *",
+            (restricted["id"],),
+        ).fetchone()
+        assert gates.required_state(conn, stored) == ("running", None)
+    assert worker.claim_one()
+    blocked = get(client, f"tasks/{restricted['id']}")
+    assert blocked["status"] == "blocked" and blocked["runs"] == []
+    assert blocked["error_message"] == "当前任务 Worker 仅执行 R0 只读任务"
+    assert not worker.finish_one()
+    probe.assert_not_called()
+    memories.assert_not_called()
+
     with db.command() as conn:
         assert gates.resume_waiting(conn)
     assert worker.claim_one() and worker.finish_one()
@@ -868,7 +890,7 @@ def test_task_explicit_binding_gate_and_delivery_recovery(
         == result
     )
     final = get(client, path)
-    assert final["attempt"] == 1
+    assert final["risk_level"] == "R0" and final["attempt"] == 1
     assert (
         len(final["artifacts"]) == 1
         and final["artifacts"][0]["name"] == "agent-result.md"

@@ -47,7 +47,11 @@ def claim_one():
             return True
         if task["risk_level"] != "R0":
             core.change_status(
-                conn, task, "blocked", "worker", reason="演示 Runtime 只接受 R0 任务"
+                conn,
+                task,
+                "blocked",
+                "worker",
+                reason="当前任务 Worker 仅执行 R0 只读任务",
             )
             core.sync_request(conn, task["request_id"])
             return True

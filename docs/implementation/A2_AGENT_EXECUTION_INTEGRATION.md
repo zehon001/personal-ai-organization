@@ -116,6 +116,10 @@ sequenceDiagram
 
 ## 5. Task 执行流程
 
+A2 的正式 `agent_runtime` Task 仅执行 **R0 只读**任务。服务端创建 Task 时固定风险等级为 R0。Worker 在创建 Run 和读取运行上下文前将 R1 及以上任务置为 `blocked`，已获得有效审批的任务也适用。
+
+审批是 R0 任务的可选前置条件。满足输入要求后，绑定审批待通过或执行窗口尚未开始时，任务进入 `waiting_approval`。审批已批准或已执行、摘要一致且处于有效窗口内时，满足其余执行条件的 R0 任务可以创建 Run，继续使用只读权限。审批被拒绝、撤回、过期或摘要变化时，任务进入 `blocked`。
+
 1. `agent_runtime` 标记正式 Agent Run。已有 Request、依赖、前置输入、审批和执行窗口继续由业务服务控制。Task Run 固定目标、可访问引用、验收项、期限和 Markdown 输出契约。
 2. Worker 在 Task 已获准运行后登记 PAO Session 和调用，共用预检、租约、Adapter 和结果核验。任务用独立 Session，读取工作资料以前先校验当前项目、成员和审批。
 3. 确认结果落入原 Invocation。Task 投递通过 Workspace Gateway 校验并写入 `agent-result.md`，留存 Run、Session、Invocation、Artifact 和 Evidence 的关联。没有原生目录的 Adapter 由 PAO 管理产物目录。
@@ -219,7 +223,7 @@ Owner、Bot、Project ACL、当前 Profile 及 Task Gates 先于检索和 Agent 
 |4. 同 Bot 不同 Binding 与 Profile 换代|选择两个合法 Binding，从不同 Conversation 或已验证的新代次分别建立独立 Session，各自固定 Binding Version。发布新 Profile 后核对原代次续轮保留旧版本，明确重置或切换后的新代次采用新发布且获授权的版本，并留下历史分界。|
 |5. Task 显式 Binding|真实 Task Worker 使用指定实例、独立 Session/Run/Invocation，保存只读快照和可回读产物。|
 |6. 安全备用|默认实例在预检离线或缺所需能力，唯一获授权备用成功。原默认无派发记录。|
-|7. 权限拒绝|项目撤权、跨 Bot Binding、不允许用途或审批失效，备用探测和派发均为零。权限撤销及安全策略变更后，既有原生 Session、历史和缓存均需通过当前授权才能复用。|
+|7. 权限拒绝|项目撤权、跨 Bot Binding、不允许用途或审批失效，备用探测和派发均为零。绑定审批待通过的 R0 无 Run，审批与窗口有效后可以运行。已获批的 R1 及以上任务在创建 Run 前阻塞。权限撤销及安全策略变更后，既有原生 Session、历史和缓存均需通过当前授权才能复用。|
 |8. 未知结果|提交后丢失回执，重启、重试、换默认、重置均无二次派发。按原实例与请求回执结算同一条。|
 |9. 无 Resume|显式 Resume 返回能力限制。无原生 Session 的续聊从当前授权快照构造本轮上下文，跨 Thread/Bot 的历史不可读取。|
 |10. 无 Interrupt|派发后显示限制且能完成，本地排队仍可取消，未知时保持实际状态。|

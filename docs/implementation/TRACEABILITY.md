@@ -37,7 +37,7 @@ A2.0 已通过 Owner 主体审查。A2.1～A2.6 在同一分支完成。统一�
 |A2.3 · 正式 Chat|REQ-03/04/13/14 · ADR-A2-01/02|双模式实拍通过。真实 DSH 三轮固定同一原生 ID，Worker 重启和普通刷新后继续。受控逐轮在无 Socket 下经正式 API 和 Worker 完成多轮、换绑及附件。定向核验重试分界、停止能力和原请求。 [验收与实拍](../../reports/agent-agnostic/A2.3-acceptance.md)|
 |A2.4 · 正式 Task|REQ-05/10/13/14 · ADR-A2-01/02/03|真实 DSH 和受控逐轮分别通过正式 Worker、显式 Binding、独立 Run/Session 和 Chrome 交付。验证 Gate、Workspace 校验及原 Invocation 回执、Artifact/Evidence 原地恢复。 [验收与实拍](../../reports/agent-agnostic/A2.4-acceptance.md)|
 |A2.5 · 事件和状态|REQ-03/04/05/13 · ADR-A2-02/03|107 验收 Session/Invocation 归属、来源去重、迟到保护、Outbox 授权、SSE 游标、Chat 和 Task 状态及能力动作。真实 DSH 工具事件与受控片段分别验证，缓存缺失显示未知。 [验收与实拍](../../reports/agent-agnostic/A2.5-acceptance.md)|
-|A2.6 · 联合验收|REQ-02/03/04/05/10/13/14 · ADR-A0-06、ADR-A2-01/02/03|13 项通过。真实 DSH 三轮及原生权限和缓存，受控逐轮和能力限制，Workspace 及 101→107 历史迁移均有单独证据。 [逐项结果](../../reports/agent-agnostic/A2.6-acceptance.md#13-项联合验收)|
+|A2.6 · 联合验收|REQ-02/03/04/05/10/13/14 · ADR-A0-06、ADR-A2-01/02/03|13 项通过。真实 DSH 三轮及原生权限和缓存，受控逐轮和能力限制，Workspace 及 101→107 历史迁移均有单独证据。收尾定向核验 R0 只读任务的审批等待与获批执行，以及已获批 R1 在创建 Run 前阻塞。 [逐项结果](../../reports/agent-agnostic/A2.6-acceptance.md#13-项联合验收) · [收尾核验](../../reports/agent-agnostic/A2.6-acceptance.md#task-风险与审批收尾)|
 
 ## 历史需求与验收记录
 
