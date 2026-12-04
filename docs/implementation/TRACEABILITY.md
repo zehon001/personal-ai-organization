@@ -17,13 +17,27 @@ A0 的证据为源码审计、既有验收对照及本轮文档复核。下表�
 
 ## A1 开工与验收追踪
 
-Owner 已验收 A1.1 并合入 `main`，A1.2 主体审查通过。A1.3 定向验收通过，等待 Owner 审查。 [A1 方案](A1_RUNTIME_REGISTRY.md) · [A1.3 阶段验收](../../reports/agent-agnostic/A1.3-acceptance.md)
+A1.1、A1.2、A1.3 已依次通过 `3c912b8`、`7220744`、`1fcbbb1` 合入 `main`。 [A1 方案](A1_RUNTIME_REGISTRY.md) · [A1.3 阶段验收](../../reports/agent-agnostic/A1.3-acceptance.md)
 
 |工作单元|需求与决策|定向验收与保留条件|
 |---|---|---|
 |[A1.1](A1_RUNTIME_REGISTRY.md#a11-providertypeinstance-和-registry)|REQ-02/03/14 · ADR-A0-01、ADR-A0-05、[ADR-A1.1-01](DECISIONS.md#adr-a11-01--静态运行目录与实例健康)|已通过定向验收。102→103 保留 94 张已有表的数据及 DSH 实例 UUID。第二种受控 Adapter 通过静态注册进入目录，未获准组合及撤出代码的登记均被拒绝。覆盖 Owner 隔离、探测有效期、只有 `read-only`、多个权限模式及旧 DSH 聊天和权限回归。 [A1.1 验收](../../reports/agent-agnostic/A1.1-acceptance.md)|
 |[A1.2](A1_RUNTIME_REGISTRY.md#a12-binding-版本与授权)|REQ-02/04/05/13/14 · ADR-A0-01、ADR-A0-07、ADR-A0-09、[ADR-A1.2-01](DECISIONS.md#adr-a12-01--绑定版本与授权预检)|定向验收覆盖多 Binding、不可变版本、默认/备用、共享 Instance 的作用域隔离、七类错误、并发修订及撤权后拒绝幂等重放。迁移 104 保留旧 `bot_runtime_bindings` 和历史实体指纹。新增选择及版本与既有 Session 的权限快照相互独立。 [A1.2 验收](../../reports/agent-agnostic/A1.2-acceptance.md)|
 |[A1.3](A1_RUNTIME_REGISTRY.md#a13-adapter-契约dsh-兼容和逐轮验证)|REQ-02/04/05/14 · ADR-A0-06、ADR-A0-08、ADR-A0-09、[ADR-A1.3-01](DECISIONS.md#adr-a13-01--adapter-准备与调用边界)|定向验收覆盖 Registry→Binding→prepare→invoke、无 DSH Socket 的独立逐轮调用、原生 Session 和 Workspace 可空、Resume 与 Interrupt 不支持、七类错误及备用边界。DSH 原生 Session、三种权限、附件与原请求恢复通过定向回归。 [A1.3 验收](../../reports/agent-agnostic/A1.3-acceptance.md)|
+
+## A2 执行链路接入与验收追踪
+
+A2.0 的证据来自 `main@1fcbbb1` 源码、真实开发库只读核对、隔离数据库升级及定向回归。A2.1–A2.6 行记录待交付验收。 [详细规格](A2_AGENT_EXECUTION_INTEGRATION.md) · [A2.0 验收](../../reports/agent-agnostic/A2.0-acceptance.md)
+
+|阶段|需求与决策|证据和验收|
+|---|---|---|
+|A2.0 · 执行基线|REQ-02/04/05/13/14 · [A2 决策](DECISIONS.md#a2-实施决策)|八个执行环节及正式 DSH 调用已定位。四张时序图、101→104 隔离升级、旧未知调用保真及定向测试有证据。迁移 99 夹具问题已复现，待 Owner 验收。|
+|A2.1 · 执行服务|REQ-02/04/05/14 · ADR-A0-08/09、ADR-A2-01|统一选择、权限先于检索、受控逐轮注册、七类错误和原请求对账。恢复 99 历史夹具独立启动。|
+|A2.2 · Session Registry|REQ-02/04/05/13/14 · ADR-A2-02|PAO UUID、原生映射可空、归属/租约、Scope 隔离、旧数据回读以及迁移失败原子回滚。|
+|A2.3 · 正式 Chat|REQ-03/04/13/14 · ADR-A2-01/02|通过正式 Chat/Thread、双 Adapter、文件附件、刷新、停止、重试和原请求核验。|
+|A2.4 · 正式 Task|REQ-05/10/13/14 · ADR-A2-01/02/03|通过 Worker 显式 Binding、独立 Run/Session/Workspace、审批门槛、Artifact、Evidence 和旧版领取隔离。|
+|A2.5 · 事件和状态|REQ-03/04/05/13 · ADR-A2-03|通过通用事件、SSE 游标、事件去重、权限、UI 状态和阶段切换/回退。|
+|A2.6 · 联合验收|REQ-02/03/04/05/10/13/14 · ADR-A0-06、ADR-A2-01/02/03|运行 13 条联合验收。真实 DSH、受控逐轮、隔离历史库与工作区证据分别查验。 [验收清单](A2_AGENT_EXECUTION_INTEGRATION.md#15-里程碑定向测试和出口)|
 
 ## 历史需求与验收记录
 

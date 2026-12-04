@@ -118,6 +118,22 @@
 
 **调用与结果** `invoke` 使用 PAO 提供的 Session ID、调用 ID、attempt、固定请求键和当轮输入。原生引用及授权 Workspace 视图按需提供。Adapter 返回标准结果或七类错误及派发证据。桌面 DSH 只在取得原调用终态时报告已确认结果，接收后缺终态时按原请求查询。受控逐轮 Adapter 只注册在隔离测试。 [DSH 封装](../../apps/api/dsh_runtime_adapter.py) · [验收证据](../../reports/agent-agnostic/A1.3-acceptance.md)
 
+## A2 实施决策
+
+2026-12-04 在 `main@1fcbbb1` 核对现有执行链和数据。以下决策随 A2.0 规格提交 Owner 验收，实施按 A2.1–A2.6 分步进行。 [规格](A2_AGENT_EXECUTION_INTEGRATION.md) · [基线证据](../../reports/agent-agnostic/A2.0-acceptance.md)
+
+### ADR-A2-01 · 单一执行选择和派发边界
+
+正式 Chat、Task 与 Worker 共用执行服务、A1 预检和 Adapter 接口。新计划先校验项目、用途、固定 Profile、实例、能力、预算和权限，再持久化选择快照。仅符合 ADR-A0-09 的未固定新计划可评估备用。派发意图在外部提交前持久化。已固定 Invocation 的继续、停止和核验均沿原实例、版本、attempt 及请求键。受控逐轮实现可以经静态装配和 Owner Binding 进入正式入口，来源明确标记。 [选择与备用](A2_AGENT_EXECUTION_INTEGRATION.md#6-runtime-binding-选择与备用)
+
+### ADR-A2-02 · PAO Session 和可空原生映射
+
+继续用 `agent_sessions.id` 表达 PAO 会话。新 Task Run 与 PAO Session 分别生成 UUID，原生 Session 和 Workspace 分别可空。实例、Binding 版本、Profile、Workspace 代次、能力、上下文和授权快照固定。旧 DSH ID 和绑定留作原记录的兼容投影及回执定位。开放 DSH Chat 的权限同步仍须回读实际值并独立留痕。 [账本](A2_AGENT_EXECUTION_INTEGRATION.md#3-pao-sessionnative-sessioninvocation-与-task-run) · [迁移](A2_AGENT_EXECUTION_INTEGRATION.md#11-数据库迁移和历史兼容)
+
+### ADR-A2-03 · 按调用区分执行协议与事件
+
+增量迁移由启动事务和版本账本保护。切换前停旧 API 和 Worker，逐 lane 开启中立执行。调用按协议、原请求身份和领取令牌处理。历史结果待核验时，兼容处理器经原 Adapter 只查原回执。执行事件与业务状态同事务入现有 Outbox，SSE 沿原游标和 ACL。回退以已能读取并核验两种协议的版本为恢复点。 [事件](A2_AGENT_EXECUTION_INTEGRATION.md#8-runtime-event-协议) · [切换与回退](A2_AGENT_EXECUTION_INTEGRATION.md#16-切换回退和风险)
+
 ## 历史实施决策
 
 **Foundation Cleanup 1.0 · 必需上下文** Local Text 系统消息和 DSH 指令文件共用生效角色卡与行为规范。补充指令按展开后的完整正文去重，DSH 已固化的历史指令按原文恢复。`context_sections` 选择可选来源，执行所需的授权范围仍由服务端提供。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)

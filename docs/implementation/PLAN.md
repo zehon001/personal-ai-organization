@@ -2,7 +2,7 @@
 
 ## A1～A6 正式实施路线
 
-2026-12-04 已冻结阶段顺序，Owner 已批准 A1 开工。代码基线为 `f87269dc3b470d4089b965499a62f265273161d8`，包含 Foundation Cleanup 和 Context Builder 修正。每阶段完成后更新状态、需求追踪和阶段报告。前端交付须经实际浏览器操作并截图，受控测试、真实本地资产及实时 Agent 各自标明。 [基线核对](../architecture/AGENT_AGNOSTIC_AUDIT.md#a1-实施基线) · [架构决策](DECISIONS.md#开工前补充决策) · [需求追踪](TRACEABILITY.md#a0-架构决策与验收追踪)
+2026-12-04 已冻结阶段顺序。A0 审计参考 `f87269dc3b470d4089b965499a62f265273161d8`，包含 Foundation Cleanup 和 Context Builder 修正。A2.0 从开工时核验的远端 `main@1fcbbb16dad1a4ef3f2a4f9553cd6a770ea39742` 开始。每阶段完成后更新状态、需求追踪和阶段报告。前端交付须经实际浏览器操作并截图，受控测试、真实本地资产及实时 Agent 各自标明。 [A0 核对](../architecture/AGENT_AGNOSTIC_AUDIT.md#a1-实施基线) · [架构决策](DECISIONS.md#开工前补充决策) · [需求追踪](TRACEABILITY.md#a0-架构决策与验收追踪)
 
 迁移按追加结构、验证旧数据回读、启用新记录写入的顺序推进。每个切换点记录可恢复的兼容读取和新调用默认选择，保留已提交的历史。进行中或待核验调用继续沿原执行路径处理。A1 范围限于方案内的增量结构和定向验证。
 
@@ -17,6 +17,8 @@
 A1 的切换限于新运行目录和绑定管理入口。正式 Chat/Task 的派发、历史行、旧 `bot_runtime_bindings` 及 DSH 原生会话继续走原路径。每单元的数据、迁移、API、Service、Adapter、UI、安全、测试、回滚和完成条件见 [A1 详细方案](A1_RUNTIME_REGISTRY.md)。
 
 ### A2 Session、Chat 与 Task 执行解耦
+
+A2 分为 A2.0 基线、A2.1 执行服务、A2.2 Session Registry、A2.3 正式 Chat、A2.4 正式 Task、A2.5 事件与状态、A2.6 联合验收。每个里程碑以独立分支、定向测试和报告交 Owner 验收，确认通过并合并后再从最新 `main` 开下一项。当前停在 A2.0。 [详细实施规格、时序和阶段出口](A2_AGENT_EXECUTION_INTEGRATION.md) · [A2.0 验收](../../reports/agent-agnostic/A2.0-acceptance.md)
 
 - 在正常的 Conversation、Thread、Task Run 和 Worker 入口接入中立执行计划。先保留兼容读取，再让新记录以 PAO Session ID 和可选原生映射写入。Workspace 保有自己的生命周期，Adapter 按需取得授权视图。现有 DSH cwd、Session ID、模型和回执都按原关联回读。
 - 执行前固定 Profile Version、Binding Version 和有效权限快照。Task 可显式选获授权的 Binding。新执行按错误分类和未派发证据决定是否可用备用。保留请求键、队列租约、attempt、输出和结果待核验语义。切换 Agent 开启新 PAO Session 代次，保留 Bot、固定 Profile 和既有组织资产。 [错误与备用](../architecture/AGENT_ADAPTER_CONTRACT.md#错误分类与备用选择)
