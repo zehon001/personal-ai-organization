@@ -76,6 +76,11 @@ def native_error(
     return AdapterError("execution_failed", "DSH 原生操作失败")
 
 
+def require_cost_budget():
+    if os.environ.get("PAO_DSH_MAX_COST"):
+        raise AdapterError("configuration_error", "桌面 DSH 无法满足已配置的货币限额")
+
+
 class DshRuntimeAdapter(AgentRuntimeAdapter):
     adapter_id = "dsh-desktop"
 
@@ -137,10 +142,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
             raise AdapterError(
                 "configuration_error", "运行绑定缺少可解析的 DSH 配置来源"
             )
-        if os.environ.get("PAO_DSH_MAX_COST"):
-            raise AdapterError(
-                "configuration_error", "桌面 DSH 无法满足已配置的货币限额"
-            )
+        require_cost_budget()
         try:
             fixed = Model.model_validate(request.fixed_profile.get("model", {}))
             current = Model.model_validate(request.current_profile.get("model", {}))
@@ -356,6 +358,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
         *,
         active: Callable[[], bool] | None = None,
     ) -> RuntimeResult:
+        require_cost_budget()
         config = self.session_config(invocation.target)
         prompt = self.prompt(invocation)
         dispatch: DispatchState = "not_dispatched"

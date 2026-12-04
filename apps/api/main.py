@@ -59,7 +59,8 @@ from .runtime import adapter
 from .workspace_routes import router as file_router
 
 
-def initialize():
+def initialize(*, target_version: Literal[99] | None = None):
+    """Apply startup migrations. Historical fixtures can stop at revision 99."""
     with db.transaction() as conn:
         db.migrate(conn)
         extensions.migrate(conn)
@@ -130,6 +131,9 @@ def initialize():
                 conn.execute(
                     "INSERT INTO pao_migrations(version) VALUES(%s)", (version,)
                 )
+
+        if target_version == 99:
+            return
 
         if not conn.execute(
             "SELECT 1 FROM pao_migrations WHERE version=100"

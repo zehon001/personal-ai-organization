@@ -134,6 +134,12 @@
 
 增量迁移由启动事务和版本账本保护。切换前停旧 API 和 Worker，逐 lane 开启中立执行。调用按协议、原请求身份和领取令牌处理。历史结果待核验时，兼容处理器经原 Adapter 只查原回执。执行事件与业务状态同事务入现有 Outbox，SSE 沿原游标和 ACL。回退以已能读取并核验两种协议的版本为恢复点。 [事件](A2_AGENT_EXECUTION_INTEGRATION.md#8-runtime-event-协议) · [切换与回退](A2_AGENT_EXECUTION_INTEGRATION.md#16-切换回退和风险)
 
+### ADR-A2.1-01 · 在现有账本固定执行
+
+2026-12-05。A2.1 复用现有 Session 租约、Invocation 和命令回执。内部调用按 `pao-execution/1` 标识，调用和不可变选择在同事务提交。领取令牌在进入执行时消费，原生提交前落派发意图。续跑与核验使用原实例、版本、attempt 和请求键。外部方法在数据库事务之外调用。A2.2 再建立中立 Session 身份和原生映射字段。
+
+受控逐轮实例由 `PAO_ENABLE_TURN_BASED=1` 显式注册，Binding 配置来源由 Registry 决定。历史测试由真实迁移入口固定到 99，再经正常启动升级至 104。正式 Chat 和 Task 入口按 A2.3、A2.4 验收。 [A2.1 实现与证据](../../reports/agent-agnostic/A2.1-acceptance.md)
+
 ## 历史实施决策
 
 **Foundation Cleanup 1.0 · 必需上下文** Local Text 系统消息和 DSH 指令文件共用生效角色卡与行为规范。补充指令按展开后的完整正文去重，DSH 已固化的历史指令按原文恢复。`context_sections` 选择可选来源，执行所需的授权范围仍由服务端提供。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)

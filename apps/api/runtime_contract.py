@@ -141,20 +141,23 @@ class AttachmentView(BaseModel):
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
 
-class RuntimeInvocation(BaseModel):
-    """Validated PAO turn, constructed from one authorized attempt."""
-
+class RuntimeInput(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    target: ExecutionTarget
-    id: UUID
-    attempt: Annotated[int, Field(gt=0)]
-    idempotency_key: Annotated[str, Field(min_length=1, max_length=160)]
     text: str
     context: tuple[str, ...] = ()
     message_id: UUID | None = None
     attachments: tuple[AttachmentView, ...] = ()
     timeout_seconds: Annotated[int, Field(gt=0, le=120)] = 120
+
+
+class RuntimeInvocation(RuntimeInput):
+    """Validated PAO turn, constructed from one authorized attempt."""
+
+    target: ExecutionTarget
+    id: UUID
+    attempt: Annotated[int, Field(gt=0)]
+    idempotency_key: Annotated[str, Field(min_length=1, max_length=160)]
 
 
 class RuntimeEvent(BaseModel):

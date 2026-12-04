@@ -27,12 +27,12 @@ A1.1、A1.2、A1.3 已依次通过 `3c912b8`、`7220744`、`1fcbbb1` 合入 `mai
 
 ## A2 执行链路接入与验收追踪
 
-A2.0 的证据来自 `main@1fcbbb1` 源码、真实开发库只读核对、隔离数据库升级及定向回归。A2.1–A2.6 行记录待交付验收。 [详细规格](A2_AGENT_EXECUTION_INTEGRATION.md) · [A2.0 验收](../../reports/agent-agnostic/A2.0-acceptance.md)
+A2.0 已通过 Owner 主体审查。A2.1 定向验收完成，待 Owner 审查。A2.2–A2.6 行记录后续验收。 [详细规格](A2_AGENT_EXECUTION_INTEGRATION.md) · [A2.0 验收](../../reports/agent-agnostic/A2.0-acceptance.md) · [A2.1 验收](../../reports/agent-agnostic/A2.1-acceptance.md)
 
 |阶段|需求与决策|证据和验收|
 |---|---|---|
-|A2.0 · 执行基线|REQ-02/04/05/13/14 · [A2 决策](DECISIONS.md#a2-实施决策)|八个执行环节及正式 DSH 调用已定位。四张时序图、101→104 隔离升级、旧未知调用保真及定向测试有证据。迁移 99 夹具问题已复现，待 Owner 验收。|
-|A2.1 · 执行服务|REQ-02/04/05/14 · ADR-A0-08/09、ADR-A2-01|统一选择、权限先于检索、受控逐轮注册、七类错误和原请求对账。恢复 99 历史夹具独立启动。|
+|A2.0 · 执行基线|REQ-02/04/05/13/14 · [A2 决策](DECISIONS.md#a2-实施决策)|八个执行环节、正式 DSH 调用、四张时序图、101→104 隔离升级和历史未知调用保真已通过 Owner 主体审查。|
+|A2.1 · 执行服务|REQ-02/04/05/14 · ADR-A0-08/09、[ADR-A2.1-01](DECISIONS.md#adr-a21-01--在现有账本固定执行)|统一选路、原请求核验、受控逐轮注册、领取竞争和数据库故障通过定向测试。99→104 与原报表业务断言通过。本阶段以现有账本验证内部入口，正式 Chat/Task 接入待后续。 [阶段证据](../../reports/agent-agnostic/A2.1-acceptance.md)|
 |A2.2 · Session Registry|REQ-02/04/05/13/14 · ADR-A2-02|PAO UUID、原生映射可空、归属/租约、Scope 隔离、旧数据回读以及迁移失败原子回滚。|
 |A2.3 · 正式 Chat|REQ-03/04/13/14 · ADR-A2-01/02|通过正式 Chat/Thread、双 Adapter、文件附件、刷新、停止、重试和原请求核验。|
 |A2.4 · 正式 Task|REQ-05/10/13/14 · ADR-A2-01/02/03|通过 Worker 显式 Binding、独立 Run/Session/Workspace、审批门槛、Artifact、Evidence 和旧版领取隔离。|

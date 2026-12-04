@@ -99,7 +99,8 @@ class BindingDirectory(m.Input):
 
 
 BOT = """SELECT b.id, b.lifecycle, b.current_profile_version_id, v.profile,
-                COALESCE(w.owner_id, v.created_by) AS owner_id, w.id AS workspace_binding_id
+                COALESCE(w.owner_id, v.created_by) AS owner_id, w.id AS workspace_binding_id,
+                w.generation AS workspace_generation
          FROM bots b LEFT JOIN effective_profile_versions v ON v.id=b.current_profile_version_id
          LEFT JOIN bot_workspace_bindings w ON w.bot_id=b.id"""
 BINDING = """SELECT b.id, b.bot_id, b.runtime_instance_id, b.enabled, to_jsonb(v) AS version
@@ -109,8 +110,11 @@ BINDING = """SELECT b.id, b.bot_id, b.runtime_instance_id, b.enabled, to_jsonb(v
 
 
 def owned_bot(conn, bot_id):
-    bot = conn.execute(BOT + " WHERE b.id=%s", (bot_id,)).fetchone()
-    if bot is None or bot["owner_id"] != db.OWNER:
+    bot = conn.execute(
+        BOT + " WHERE b.id=%s AND COALESCE(w.owner_id,v.created_by)=%s",
+        (bot_id, db.OWNER),
+    ).fetchone()
+    if bot is None:
         raise HTTPException(404, "未找到可访问的成员")
     return bot
 
@@ -157,6 +161,17 @@ def require_binding(conn, bot_id, binding_id):
     return binding_view(row)
 
 
+def require_version(conn, bot_id, binding_id, version_id):
+    row = conn.execute(
+        """SELECT * FROM agent_runtime_binding_versions
+           WHERE owner_id=%s AND bot_id=%s AND binding_id=%s AND id=%s""",
+        (db.OWNER, bot_id, binding_id, version_id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "未找到此成员的固定运行版本")
+    return BindingVersion.model_validate(row, extra="ignore")
+
+
 def binding_view(row):
     return BindingView.model_validate(row, extra="ignore")
 
@@ -170,13 +185,23 @@ def preferences(conn, bot_id):
     return BindingPreferences(**(row or {}))
 
 
-def insert_version(conn, bot, binding_id, version_id, number, settings, *, legacy=None):
+def insert_version(
+    conn,
+    bot,
+    binding_id,
+    version_id,
+    number,
+    settings,
+    *,
+    configuration_source,
+    legacy=None,
+):
     conn.execute(
         """INSERT INTO agent_runtime_binding_versions
              (id,owner_id,bot_id,binding_id,version_number,display_name,purposes,
               allow_organization,project_ids,configuration_source,source_profile_version_id,
               legacy_runtime_binding_id,change_reason,created_by)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'profile',%s,%s,%s,%s)""",
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (
             version_id,
             db.OWNER,
@@ -187,6 +212,7 @@ def insert_version(conn, bot, binding_id, version_id, number, settings, *, legac
             settings.purposes,
             settings.allow_organization,
             settings.project_ids,
+            configuration_source,
             bot["current_profile_version_id"],
             legacy,
             settings.change_reason,
@@ -196,13 +222,24 @@ def insert_version(conn, bot, binding_id, version_id, number, settings, *, legac
 
 
 def create(conn, bot, instance_id, settings, *, legacy=None):
+    instance = runtime_registry.get_instance(conn, instance_id)
+    entry = runtime_registry.registered_adapter(instance)
     binding_id, version_id = uuid4(), uuid4()
     conn.execute(
         """INSERT INTO agent_runtime_bindings (id, owner_id, bot_id, runtime_instance_id, active_version_id)
            VALUES (%s, %s, %s, %s, %s)""",
         (binding_id, db.OWNER, bot["id"], instance_id, version_id),
     )
-    insert_version(conn, bot, binding_id, version_id, 1, settings, legacy=legacy)
+    insert_version(
+        conn,
+        bot,
+        binding_id,
+        version_id,
+        1,
+        settings,
+        configuration_source=entry.configuration_source,
+        legacy=legacy,
+    )
     return require_binding(conn, bot["id"], binding_id)
 
 
@@ -335,7 +372,7 @@ def publish_version(
     require_editable(bot)
     binding = require_binding(conn, bot_id, binding_id)
     authorize_scopes(conn, bot, body)
-    runtime_registry.registered_adapter(
+    entry = runtime_registry.registered_adapter(
         runtime_registry.get_instance(conn, binding.runtime_instance_id)
     )
 
@@ -344,7 +381,13 @@ def publish_version(
             raise HTTPException(409, "运行绑定版本已更新，请重新读取")
         version_id = uuid4()
         insert_version(
-            conn, bot, binding_id, version_id, body.expected_revision + 1, body
+            conn,
+            bot,
+            binding_id,
+            version_id,
+            body.expected_revision + 1,
+            body,
+            configuration_source=entry.configuration_source,
         )
         conn.execute(
             "UPDATE agent_runtime_bindings SET active_version_id=%s WHERE id=%s",
@@ -370,7 +413,7 @@ def set_preferences(bot_id: UUID, body: SetPreferences, conn: Conn, key: Require
         authorize_scopes(conn, bot, binding.version)
         instance = runtime_registry.get_instance(conn, binding.runtime_instance_id)
         runtime_registry.registered_adapter(instance)
-        if not binding.enabled or not instance["enabled"]:
+        if not binding.enabled or not runtime_registry.instance_enabled(instance):
             raise HTTPException(409, "此绑定或运行实例已停用")
 
     def save():

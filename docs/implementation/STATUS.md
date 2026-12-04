@@ -1,6 +1,8 @@
 # 实施状态
 
-**A2.0 · 执行链路基线与详细规格完成，待 Owner 验收。** 2026-12-04 开工时核对远端和本地 `main@1fcbbb16dad1a4ef3f2a4f9553cd6a770ea39742`，建立 `codex/a2-0-execution-baseline`。开发库 101 到隔离副本 104 的升级与重复启动已验证，原库仍为 101，有一条历史调用待核验。89 项定向用例和 202 个子检查通过。迁移 99 的旧历史夹具报错已单独复现，列入 A2.1 的测试准备。真实 Desktop 的只读健康检查为断连。阶段停在 A2.0 验收点。 [详细规格与四张时序图](A2_AGENT_EXECUTION_INTEGRATION.md) · [验收报告](../../reports/agent-agnostic/A2.0-acceptance.md)
+**A2.1 · AgentExecutionService 已完成定向验收，待 Owner 审查。** 2026-12-05 从实查的 `main@1fcbbb1` 建立 `codex/a2-1-execution-service`，纳入已审查的 A2.0 规格。统一规划、固定选择、幂等、租约、派发意图和原调用核验通过 68 项定向用例。历史夹具按 99→104 验证。受控逐轮已可显式注册，正式 Chat/Task 接入与中立 Session 表迁移仍按后续里程碑交付。 [验收报告](../../reports/agent-agnostic/A2.1-acceptance.md)
+
+**A2.0 · 执行链路基线与详细规格主体已通过 Owner 审查。** 2026-12-04 开工时核对远端和本地 `main@1fcbbb16dad1a4ef3f2a4f9553cd6a770ea39742`，建立 `codex/a2-0-execution-baseline`。开发库 101 到隔离副本 104 的升级与重复启动已验证，原库仍为 101，有一条历史调用待核验。89 项定向用例和 202 个子检查通过。迁移 99 的旧历史夹具报错已在 A2.1 修复。 [详细规格与四张时序图](A2_AGENT_EXECUTION_INTEGRATION.md) · [验收报告](../../reports/agent-agnostic/A2.0-acceptance.md)
 
 **A1.3 · Adapter 契约与逐轮执行已合入 main。** 合并提交 `1fcbbb1`。通用预检通过静态注册表委托 Adapter 准备。只在隔离测试注册的逐轮 Adapter 在 DSH Socket 缺席时完成两轮调用。63 项定向用例、真实 DSH 只读准备与 Chrome 界面验证通过。 [A1.3 验收、能力矩阵与实拍](../../reports/agent-agnostic/A1.3-acceptance.md)
 

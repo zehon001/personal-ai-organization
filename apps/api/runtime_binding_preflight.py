@@ -1,6 +1,8 @@
-"""Read-only selection for a new plan. Execution continues through the legacy path."""
+"""Choose one authorized runtime for a new plan and recheck pinned selections."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -8,11 +10,16 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from . import agent_runtime_bindings as bindings
-from . import db, runtime_budget, runtime_registry
+from . import core, db, runtime_budget, runtime_registry
 from .runtime_contract import AdapterError as Rejected
-from .runtime_contract import PreparedRuntime, PrepareRequest, RuntimeScope
+from .runtime_contract import (
+    PreparedRuntime,
+    PrepareRequest,
+    RuntimeErrorView,
+    RuntimeScope,
+)
 
-Choice = Literal["default", "backup", "explicit"]
+Choice = Literal["default", "backup", "explicit", "pinned"]
 
 
 class ApprovalRule(BaseModel):
@@ -27,8 +34,8 @@ class ProfileAuthorization(BaseModel):
 
 
 @dataclass(frozen=True)
-class PreflightRequest:
-    """Inputs resolved by PAO. An invocation ID refers to an existing attempt."""
+class ExecutionRequest:
+    """Trusted request assembled from PAO objects. Existing attempts are reconciled."""
 
     bot_id: UUID
     profile_version_id: UUID
@@ -38,12 +45,37 @@ class PreflightRequest:
     required_capabilities: tuple[str, ...] = ()
     risk_level: str = "R0"
     invocation_id: UUID | None = None
+    owner_id: UUID = db.OWNER
+    conversation_id: UUID | None = None
+    pao_session_id: UUID | None = None
+    deadline: datetime | None = None
 
 
-class SelectionSnapshot(PreparedRuntime):
+PreflightRequest = ExecutionRequest
+
+
+class ExecutionSelectionSnapshot(PreparedRuntime):
+    schema_version: Literal[1] = 1
     scope: Literal["organization", "project"]
     risk_level: Literal["R0"] = "R0"
     selected_by: Choice
+    policy_profile_version_id: UUID
+    agent_type_id: str
+    adapter_contract_version: int
+    workspace_generation: int | None
+    declared_capabilities: dict[str, bool]
+    observed_capabilities: dict[str, bool]
+    observed_at: datetime | None
+    preferences_revision: int | None = None
+    default_error: RuntimeErrorView | None = None
+    deadline: datetime | None = None
+
+
+def check_deadline(deadline):
+    if deadline is not None and (
+        deadline.utcoffset() is None or deadline <= datetime.now(UTC)
+    ):
+        raise Rejected("configuration_error", "执行计划的期限无效或已过期")
 
 
 def reject_existing_attempt(conn, request):
@@ -53,7 +85,8 @@ def reject_existing_attempt(conn, request):
         """SELECT i.status, i.outcome_certainty, i.dispatched_at, s.status AS session_status
            FROM agent_invocations i JOIN agent_sessions s ON s.id=i.agent_session_id
            WHERE i.id=%s AND s.owner_id=%s AND s.bot_id=%s AND s.kind=%s
-             AND s.project_id IS NOT DISTINCT FROM %s AND s.profile_version_id=%s""",
+             AND s.project_id IS NOT DISTINCT FROM %s AND s.profile_version_id=%s
+             AND (%s::uuid IS NULL OR s.id=%s)""",
         (
             request.invocation_id,
             db.OWNER,
@@ -61,6 +94,8 @@ def reject_existing_attempt(conn, request):
             request.purpose,
             request.project_id,
             request.profile_version_id,
+            request.pao_session_id,
+            request.pao_session_id,
         ),
     ).fetchone()
     if prior is None:
@@ -82,17 +117,36 @@ def reject_existing_attempt(conn, request):
 
 
 def authorize(conn, request):
-    if request.purpose not in ("chat", "task") or request.risk_level != "R0":
+    if (
+        request.owner_id != db.OWNER
+        or request.purpose not in ("chat", "task")
+        or request.risk_level != "R0"
+    ):
         raise Rejected("permission_denied", "此计划需要当前预检范围以外的授权")
     if request.purpose == "task" and request.project_id is None:
         raise Rejected("permission_denied", "任务需要获授权的项目范围")
-    if request.purpose != "task" and request.explicit_binding_id is not None:
-        raise Rejected("permission_denied", "显式绑定选择用于新任务")
+    if (
+        request.purpose == "chat"
+        and request.explicit_binding_id is not None
+        and request.conversation_id is None
+    ):
+        raise Rejected("permission_denied", "显式聊天绑定需要已授权的会话")
 
     try:
-        bot = bindings.owned_bot(conn, request.bot_id)
         if request.project_id is not None:
             db.authorize_project(conn, request.project_id, request.bot_id)
+        if request.conversation_id is not None:
+            chat = core.conversation(conn, request.conversation_id)
+            if (
+                request.purpose != "chat"
+                or chat["project_id"] != request.project_id
+                or (
+                    request.explicit_binding_id is not None
+                    and chat["bot_id"] != request.bot_id
+                )
+            ):
+                raise HTTPException(403, "调用与已授权会话不匹配")
+        bot = bindings.owned_bot(conn, request.bot_id)
     except HTTPException as error:
         raise Rejected("permission_denied", "成员或项目未授权") from error
     if bot["lifecycle"] != "active":
@@ -139,23 +193,18 @@ def publication_evidence(conn, request):
     return event["payload"] if event else {}
 
 
-def check_budget(conn):
+def check_budget(conn, *, exclude_invocation=None):
     # Selection only reads the current budget. The dispatcher owns leases and accounting.
-    spending = runtime_budget.daily_usage(conn, db.OWNER)
-    if (
-        spending["requests"] >= runtime_budget.MAX_DAILY_INVOCATIONS
-        or spending["tokens"] >= runtime_budget.MAX_DAILY_OUTPUT_TOKENS
+    if runtime_budget.daily_limit_reached(
+        conn, db.OWNER, exclude_invocation=exclude_invocation
     ):
         raise Rejected("rate_limited", "已达到组织最近 24 小时的运行调用或输出预算")
 
 
-def candidate(
-    conn, request, bot, fixed, current, binding_id, choice: Choice, observations
-):
+def binding_resources(conn, bot_id, binding_id):
     try:
-        binding = bindings.require_binding(conn, request.bot_id, binding_id)
+        binding = bindings.require_binding(conn, bot_id, binding_id)
         instance = runtime_registry.get_instance(conn, binding.runtime_instance_id)
-        adapter = runtime_registry.registered_adapter(instance)
     except HTTPException as error:
         category = (
             "permission_denied"
@@ -163,20 +212,43 @@ def candidate(
             else "configuration_error"
         )
         raise Rejected(category, "绑定或运行实例未在本次范围内登记") from error
-    version = binding.version
-    allowed_scope = (
+    return binding, instance
+
+
+def require_scope(version, request):
+    permitted = (
         version.allow_organization
         if request.project_id is None
         else request.project_id in version.project_ids
     )
-    if (
-        not binding.enabled
-        or not allowed_scope
-        or request.purpose not in version.purposes
-    ):
+    if not permitted or request.purpose not in version.purposes:
         raise Rejected("permission_denied", "运行绑定未获本次用途或范围授权")
+
+
+def adapter_for(instance):
+    try:
+        adapter = runtime_registry.registered_adapter(instance)
+    except HTTPException as error:
+        raise Rejected("configuration_error", "运行实例的执行契约未登记") from error
     if adapter.runtime is None:
         raise Rejected("configuration_error", "运行实例没有已登记的执行契约")
+    return adapter
+
+
+def candidate(
+    conn, request, bot, fixed, current, binding_id, choice: Choice, observations
+):
+    with db.transaction() if conn is None else nullcontext(conn) as reader:
+        if conn is None:
+            bot, fixed, current = authorize(reader, request)
+            check_budget(reader)
+        binding, instance = binding_resources(reader, request.bot_id, binding_id)
+        if not binding.enabled:
+            raise Rejected("permission_denied", "运行绑定已停用")
+        version = binding.version
+        require_scope(version, request)
+        evidence = publication_evidence(reader, request)
+    adapter = adapter_for(instance)
     if binding.runtime_instance_id not in observations:
         observations[binding.runtime_instance_id] = runtime_registry.refresh_health(
             instance
@@ -201,11 +273,15 @@ def candidate(
             configuration_source=version.configuration_source,
             fixed_profile=fixed,
             current_profile=current,
-            publication_evidence=publication_evidence(conn, request),
+            publication_evidence=evidence,
         ),
         health,
     )
-    if not instance["enabled"] or not health.enabled or health.status != "ready":
+    if (
+        not runtime_registry.instance_enabled(instance)
+        or not health.enabled
+        or health.status != "ready"
+    ):
         if health.error:
             raise Rejected(
                 health.error.code, health.error.message, dispatch=health.error.dispatch
@@ -219,19 +295,37 @@ def candidate(
         for key in request.required_capabilities
     ):
         raise Rejected("capability_unsupported", "运行实例的观测能力不足")
-    return SelectionSnapshot(
+    return ExecutionSelectionSnapshot(
         **scope.model_dump(),
         **prepared.model_dump(),
         configuration_source=version.configuration_source,
         scope="organization" if request.project_id is None else "project",
         selected_by=choice,
+        policy_profile_version_id=bot["current_profile_version_id"],
+        agent_type_id=instance["agent_type_id"],
+        adapter_contract_version=runtime_registry.TYPES[
+            instance["agent_type_id"]
+        ].contract_version,
+        workspace_generation=bot["workspace_generation"],
+        declared_capabilities=declared,
+        observed_capabilities=health.observed_capabilities,
+        observed_at=health.observed_at,
+        deadline=request.deadline,
     )
 
 
-def select(conn, request: PreflightRequest):
-    reject_existing_attempt(conn, request)
-    bot, fixed, current = authorize(conn, request)
-    check_budget(conn)
+def select(conn, request: ExecutionRequest):
+    """Service callers pass None so read transactions close before adapter calls."""
+    with db.transaction() if conn is None else nullcontext(conn) as reader:
+        bot, fixed, current = authorize(reader, request)
+        reject_existing_attempt(reader, request)
+        check_deadline(request.deadline)
+        check_budget(reader)
+        preferences = (
+            None
+            if request.explicit_binding_id
+            else bindings.preferences(reader, request.bot_id)
+        )
     observations = {}
     if request.explicit_binding_id:
         return candidate(
@@ -244,11 +338,10 @@ def select(conn, request: PreflightRequest):
             "explicit",
             observations,
         )
-    preferences = bindings.preferences(conn, request.bot_id)
     if preferences.default_binding_id is None:
         raise Rejected("configuration_error", "请先配置默认运行绑定")
     try:
-        return candidate(
+        selected = candidate(
             conn,
             request,
             bot,
@@ -258,6 +351,9 @@ def select(conn, request: PreflightRequest):
             "default",
             observations,
         )
+        return selected.model_copy(
+            update={"preferences_revision": preferences.revision}
+        )
     except Rejected as error:
         if (
             error.code not in ("runtime_unavailable", "capability_unsupported")
@@ -265,13 +361,81 @@ def select(conn, request: PreflightRequest):
             or preferences.backup_binding_id is None
         ):
             raise
-    return candidate(
-        conn,
-        request,
-        bot,
-        fixed,
-        current,
-        preferences.backup_binding_id,
-        "backup",
-        observations,
-    )
+        selected = candidate(
+            conn,
+            request,
+            bot,
+            fixed,
+            current,
+            preferences.backup_binding_id,
+            "backup",
+            observations,
+        )
+        return selected.model_copy(
+            update={
+                "preferences_revision": preferences.revision,
+                "default_error": error.error,
+            }
+        )
+
+
+def pinned_adapter(conn, snapshot):
+    """Resolve the exact instance and contract stored when the plan was fixed."""
+    try:
+        instance = runtime_registry.get_instance(conn, snapshot.runtime_instance_id)
+    except HTTPException as error:
+        raise Rejected("runtime_unavailable", "原运行实例无可用登记") from error
+    adapter = adapter_for(instance)
+    if (
+        instance["adapter_id"] != snapshot.adapter_id
+        or instance["agent_type_id"] != snapshot.agent_type_id
+        or runtime_registry.TYPES[instance["agent_type_id"]].contract_version
+        != snapshot.adapter_contract_version
+    ):
+        raise Rejected("configuration_error", "原运行实例或执行契约已变化")
+    if not runtime_registry.instance_enabled(instance):
+        raise Rejected("runtime_unavailable", "原运行实例当前停用")
+    return adapter.runtime
+
+
+def validate_pinned(conn, snapshot, request, *, new_plan=False):
+    bot, _, _ = authorize(conn, request)
+    if (
+        snapshot.owner_id != request.owner_id
+        or snapshot.bot_id != request.bot_id
+        or snapshot.project_id != request.project_id
+        or snapshot.purpose != request.purpose
+        or snapshot.profile_version_id != request.profile_version_id
+    ):
+        raise Rejected("permission_denied", "固定选择不属于本次授权范围")
+    if (
+        bot["current_profile_version_id"] != snapshot.policy_profile_version_id
+        or bot["workspace_binding_id"] != snapshot.workspace_binding_id
+        or bot["workspace_generation"] != snapshot.workspace_generation
+    ):
+        raise Rejected("configuration_error", "固定计划的授权版本或工作区已变化")
+    check_deadline(snapshot.deadline)
+    binding, _ = binding_resources(conn, snapshot.bot_id, snapshot.binding_id)
+    if not binding.enabled:
+        raise Rejected("permission_denied", "固定运行绑定已停用")
+    require_scope(binding.version, request)
+    try:
+        version = bindings.require_version(
+            conn, snapshot.bot_id, snapshot.binding_id, snapshot.binding_version_id
+        )
+    except HTTPException as error:
+        raise Rejected("configuration_error", "固定运行版本无法核验") from error
+    require_scope(version, request)
+    if (
+        binding.runtime_instance_id != snapshot.runtime_instance_id
+        or version.configuration_source != snapshot.configuration_source
+        or (new_plan and binding.version.id != version.id)
+        or (
+            new_plan
+            and snapshot.preferences_revision is not None
+            and bindings.preferences(conn, snapshot.bot_id).revision
+            != snapshot.preferences_revision
+        )
+    ):
+        raise Rejected("configuration_error", "所选运行绑定已变化")
+    return pinned_adapter(conn, snapshot)

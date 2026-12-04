@@ -17,7 +17,7 @@ from . import bot_studio, core, db, dsh_agent, profile_instructions
 from . import managed_workspaces as work
 from . import workspace_domain as domain
 from .agent_adapter import desktop
-from .runtime_budget import MAX_DAILY_INVOCATIONS, MAX_DAILY_OUTPUT_TOKENS, daily_usage
+from .runtime_budget import daily_limit_reached
 
 MAX_BOT_RUNNING = 4
 MAX_OWNER_RUNNING = 12
@@ -663,11 +663,23 @@ def remember_external(conn, row, state):
     return row
 
 
-def new_invocation(conn, row, text, *, chat=None, attempt=1):
-    key = f"{chat['id']}:{attempt}" if chat else f"{row['task_run_id']}:{attempt}"
+def new_invocation(
+    conn,
+    row,
+    text,
+    *,
+    chat=None,
+    attempt=1,
+    request_key=None,
+    command_version="dsh-desktop-pao/1",
+):
+    key = request_key or (
+        f"{chat['id']}:{attempt}" if chat else f"{row['task_run_id']}:{attempt}"
+    )
     item = conn.execute(
         """INSERT INTO agent_invocations(agent_session_id,chat_invocation_id,user_message_id,assistant_message_id,
-              idempotency_key,attempt,input_digest) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+              idempotency_key,attempt,input_digest,runtime_command_version)
+              VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
         (
             row["id"],
             chat["id"] if chat else None,
@@ -676,6 +688,7 @@ def new_invocation(conn, row, text, *, chat=None, attempt=1):
             key,
             attempt,
             hashlib.sha256(text.encode()).hexdigest(),
+            command_version,
         ),
     ).fetchone()
     if chat:
@@ -697,18 +710,18 @@ def invocation(conn, ident):
     return row
 
 
-def acquire(conn, item):
+def acquire(conn, item, *, claim_token=None):
     conn.execute("SELECT pg_advisory_xact_lock(71387)")
-    if os.environ.get("PAO_DSH_MAX_COST"):
+    if claim_token is None and os.environ.get("PAO_DSH_MAX_COST"):
         raise HTTPException(409, "桌面 DSH 不提供货币限额控制，已阻止有费用上限的派发")
-    spending = daily_usage(conn, db.OWNER)
-    if (
-        spending["requests"] >= MAX_DAILY_INVOCATIONS
-        or spending["tokens"] >= MAX_DAILY_OUTPUT_TOKENS
-    ):
+    if daily_limit_reached(conn, db.OWNER):
         raise HTTPException(429, "已达到组织最近 24 小时的 DSH 调用或输出预算")
     row = session(conn, item["agent_session_id"], lock=True)
-    if row["lease_id"] or row["status"] in ("closed", "unknown_outcome"):
+    if (
+        row["lease_id"]
+        or row["closed_at"]
+        or row["status"] in ("closed", "unknown_outcome")
+    ):
         return False
     active = conn.execute(
         "SELECT count(*) AS total,count(*) FILTER(WHERE bot_id=%s) AS bot FROM agent_sessions WHERE owner_id=%s AND lease_id IS NOT NULL",
@@ -725,37 +738,50 @@ def acquire(conn, item):
     ):
         return False
     if not conn.execute(
-        "UPDATE agent_invocations SET status='running',started_at=now() WHERE id=%s AND status='queued' RETURNING id",
-        (item["id"],),
+        """UPDATE agent_invocations SET status='running',started_at=now()
+           WHERE id=%s AND attempt=%s AND status='queued' AND dispatched_at IS NULL RETURNING id""",
+        (item["id"], item["attempt"]),
     ).fetchone():
         return False
     conn.execute(
         """UPDATE agent_sessions SET lease_id=%s,lease_expires_at=now()+make_interval(secs=>%s),status='running' WHERE id=%s""",
-        (item["id"], LEASE_SECONDS, row["id"]),
+        (claim_token or item["id"], LEASE_SECONDS, row["id"]),
     )
-    set_chat_state(conn, {**row, "status": "running"})
+    if claim_token is None:
+        set_chat_state(conn, {**row, "status": "running"})
     event(conn, row["id"], "invocation.started", item["id"])
     return True
 
 
-def heartbeat(conn, item):
+def heartbeat(conn, item, *, claim_token=None):
     return bool(
         conn.execute(
             """UPDATE agent_sessions SET lease_expires_at=now()+make_interval(secs=>%s) WHERE id=%s
-                   AND lease_id=%s AND status='running' RETURNING id""",
-            (LEASE_SECONDS, item["agent_session_id"], item["id"]),
+                   AND lease_id=%s AND status='running'
+                   AND (NOT %s OR lease_expires_at>clock_timestamp()) RETURNING id""",
+            (
+                LEASE_SECONDS,
+                item["agent_session_id"],
+                claim_token or item["id"],
+                claim_token is not None,
+            ),
         ).fetchone()
     )
 
 
-def finish(conn, item, status, *, tokens=0, code=None, reconciled=False):
+def finish(
+    conn, item, status, *, tokens=0, code=None, reconciled=False, claim_token=None
+):
     row = conn.execute(
         "SELECT * FROM agent_sessions WHERE id=%s FOR UPDATE",
         (item["agent_session_id"],),
     ).fetchone()
+    if claim_token is not None and row["lease_id"] != claim_token:
+        return False
     terminal = conn.execute(
         """UPDATE agent_invocations SET status=%s,ended_at=now(),outcome_certainty=%s,usage_json=%s,failure_code=%s
-            WHERE id=%s AND (status IN ('running','queued') OR (status='unknown_outcome' AND %s)) RETURNING id""",
+            WHERE id=%s AND attempt=%s
+              AND (status IN ('running','queued') OR (status='unknown_outcome' AND %s)) RETURNING id""",
         (
             status,
             {
@@ -767,12 +793,13 @@ def finish(conn, item, status, *, tokens=0, code=None, reconciled=False):
             Jsonb({"output_tokens": tokens}),
             code,
             item["id"],
+            item["attempt"],
             reconciled,
         ),
     ).fetchone()
     if not terminal:
         return False
-    if row["lease_id"] == item["id"] or (
+    if row["lease_id"] == (claim_token or item["id"]) or (
         row["lease_id"] is None
         and (row["status"] not in ("unknown_outcome", "needs_reset") or reconciled)
     ):
@@ -788,7 +815,8 @@ def finish(conn, item, status, *, tokens=0, code=None, reconciled=False):
         elif status == "failed" and code == "scope-changed":
             state, summary = "needs_reset", "原 Agent 会话需要恢复工作区或权限"
         elif status == "failed" and code == "runtime_unavailable":
-            state, summary = "runtime_unavailable", "桌面 DSH 暂不可用"
+            state = "runtime_unavailable"
+            summary = "桌面 DSH 暂不可用" if claim_token is None else "运行实例暂不可用"
         conn.execute(
             """UPDATE agent_sessions SET status=%s,lease_id=NULL,lease_expires_at=NULL,failure_code=%s,
                    failure_summary=%s WHERE id=%s AND closed_at IS NULL""",
@@ -799,11 +827,12 @@ def finish(conn, item, status, *, tokens=0, code=None, reconciled=False):
                 row["id"],
             ),
         )
-        if not row["closed_at"]:
+        if not row["closed_at"] and claim_token is None:
             set_chat_state(conn, {**row, "status": state})
     event(conn, row["id"], "invocation." + status, item["id"], output_tokens=tokens)
     if (
-        status == "completed"
+        claim_token is None
+        and status == "completed"
         and code not in dsh_agent.SESSION_UNAVAILABLE
         and row["runtime_config"].get("archive_after_run")
         and not row["scope_key"].startswith("thread:")

@@ -1,5 +1,6 @@
 """Read-only discovery for registered local Agent Runtime instances."""
 
+import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from . import db, dsh_agent
 from .dependencies import Conn
 from .dsh_runtime_adapter import dsh_runtime
 from .runtime_contract import AdapterError, AgentRuntimeAdapter, RuntimeHealth
+from .turn_based_adapter import turn_based
 
 
 class AgentProvider(BaseModel):
@@ -49,17 +51,28 @@ class RegistryAdapter:
     describe: Callable[[], dict[str, bool]]
     health: Callable[[], RuntimeHealth]
     runtime: AgentRuntimeAdapter | None = None
+    configuration_source: str = "profile"
     probe_slot: Lock = field(default_factory=Lock, compare=False, repr=False)
 
 
 DSH_PROVIDER = AgentProvider(id="dsh", display_name="DeepSeek Harness")
 DSH_TYPE = "dsh.desktop"
 DSH_ADAPTER = dsh_runtime.adapter_id
-PROVIDERS = {DSH_PROVIDER.id: DSH_PROVIDER}
+TURN_PROVIDER = AgentProvider(id="pao", display_name="PAO")
+TURN_TYPE = "pao.turn_based"
+TURN_INSTANCE_KEY = "turn-based-controlled"
+PROVIDERS = {DSH_PROVIDER.id: DSH_PROVIDER, TURN_PROVIDER.id: TURN_PROVIDER}
 ADAPTERS = {
     DSH_ADAPTER: RegistryAdapter(
         "dsh.desktop.local", dsh_runtime.describe, dsh_runtime.health, dsh_runtime
-    )
+    ),
+    turn_based.adapter_id: RegistryAdapter(
+        "pao.turn_based.local",
+        turn_based.describe,
+        turn_based.health,
+        turn_based,
+        configuration_source="turn_input",
+    ),
 }
 TYPES = {
     DSH_TYPE: AgentType(
@@ -69,7 +82,15 @@ TYPES = {
         adapter_id=DSH_ADAPTER,
         contract_version=1,
         declared_capabilities=ADAPTERS[DSH_ADAPTER].describe(),
-    )
+    ),
+    TURN_TYPE: AgentType(
+        id=TURN_TYPE,
+        provider_id=TURN_PROVIDER.id,
+        display_name="受控逐轮 Adapter",
+        adapter_id=turn_based.adapter_id,
+        contract_version=1,
+        declared_capabilities=turn_based.describe(),
+    ),
 }
 OBSERVATION_SECONDS = 30
 PROBE_TIMEOUT_SECONDS = 2
@@ -81,12 +102,37 @@ router = APIRouter(prefix="/agent-runtime", tags=["运行目录"])
 
 
 def register_adapters(conn):
-    for kind in TYPES.values():
+    for kind in agent_types():
         conn.execute(
             """INSERT INTO runtime_adapter_registrations (agent_type_id, adapter_id, connection_ref)
                VALUES (%s, %s, %s) ON CONFLICT DO NOTHING""",
             (kind.id, kind.adapter_id, ADAPTERS[kind.adapter_id].connection_ref),
         )
+    if turn_based_enabled():
+        conn.execute(
+            """INSERT INTO runtime_instances(owner_id, agent_type_id, adapter_id, instance_key,
+                                             display_name, enabled, connection_ref)
+               VALUES (%s, %s, %s, %s, %s, true, %s)
+               ON CONFLICT (owner_id, instance_key) DO NOTHING""",
+            (
+                db.OWNER,
+                TURN_TYPE,
+                turn_based.adapter_id,
+                TURN_INSTANCE_KEY,
+                TYPES[TURN_TYPE].display_name,
+                ADAPTERS[turn_based.adapter_id].connection_ref,
+            ),
+        )
+
+
+def turn_based_enabled():
+    return os.environ.get("PAO_ENABLE_TURN_BASED") == "1"
+
+
+def instance_enabled(row):
+    return row["enabled"] and (
+        row["agent_type_id"] != TURN_TYPE or turn_based_enabled()
+    )
 
 
 def register_legacy(conn):
@@ -132,7 +178,7 @@ def get_instance(conn, instance_id):
 
 def current_health(row):
     identity = row["id"]
-    if not row["enabled"]:
+    if not instance_enabled(row):
         observations.pop(identity, None)
         return RuntimeHealth(enabled=False, status="unknown", reason="disabled")
     cached = observations.get(identity)
@@ -157,7 +203,7 @@ def instance_view(row):
     health = current_health(row)
     declared = adapter.describe()
     return RuntimeInstance(
-        **row,
+        **{**row, "enabled": instance_enabled(row)},
         health=health,
         declared_capabilities=declared,
         effective_capabilities={
@@ -170,7 +216,7 @@ def instance_view(row):
 def refresh_health(row):
     adapter = registered_adapter(row)
     slot = adapter.probe_slot
-    if not row["enabled"] or not slot.acquire(blocking=False):
+    if not instance_enabled(row) or not slot.acquire(blocking=False):
         return current_health(row)
     future = None
     try:
@@ -224,12 +270,18 @@ def refresh_health(row):
 
 @router.get("/providers", response_model=list[AgentProvider])
 def providers():
-    return list(PROVIDERS.values())
+    return [
+        provider
+        for provider in PROVIDERS.values()
+        if provider.id != TURN_PROVIDER.id or turn_based_enabled()
+    ]
 
 
 @router.get("/types", response_model=list[AgentType])
 def agent_types():
-    return list(TYPES.values())
+    return [
+        kind for kind in TYPES.values() if kind.id != TURN_TYPE or turn_based_enabled()
+    ]
 
 
 @router.get("/instances", response_model=list[RuntimeInstance])

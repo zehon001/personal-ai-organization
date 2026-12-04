@@ -1,5 +1,6 @@
 import os
 from contextlib import nullcontext
+from functools import partial
 from uuid import uuid4
 
 import psycopg
@@ -7,8 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import sql
 
-from apps.api import db, profile_instructions, workspace_domain
-from apps.api.main import app
+from apps.api import db, main, profile_instructions, workspace_domain
 from tests.fixtures.desktop_dsh import stub_desktop_dsh
 from tests.fixtures.desktop_workspaces import temporary_registrations
 
@@ -40,7 +40,7 @@ def client(monkeypatch, tmp_path, request):
         with (
             temporary_registrations(tmp_path) if live else nullcontext(),
             TestClient(
-                app, base_url="http://localhost", client=("127.0.0.1", 9100)
+                main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
             ) as client,
         ):
             yield client
@@ -54,14 +54,6 @@ def client(monkeypatch, tmp_path, request):
 @pytest.fixture
 def pre_cards_client(monkeypatch, request):
     """Open an isolated revision-99 database so historical rows precede migration 100."""
-    from scripts.migrations import (
-        profile_cards,
-    )
-    from scripts.migrations import (
-        profile_instructions as instruction_migration,
-    )
-
     with monkeypatch.context() as patch:
-        patch.setattr(profile_cards, "migrate", lambda conn: None)
-        patch.setattr(instruction_migration, "migrate", lambda conn: None)
+        patch.setattr(main, "initialize", partial(main.initialize, target_version=99))
         return request.getfixturevalue("client")

@@ -251,13 +251,55 @@ def test_legacy_chat_requires_explicit_reset_and_keeps_demo_message(
     assert original["content"] == message["content"]
 
 
+def test_startup_upgrades_revision_99_to_104(pre_cards_client):
+    from apps.api.main import initialize
+
+    def ledger():
+        with db.transaction() as conn:
+            return conn.execute(
+                "SELECT * FROM pao_migrations ORDER BY version"
+            ).fetchall()
+
+    with db.transaction() as conn:
+        original = conn.execute(
+            "SELECT * FROM bot_profile_versions ORDER BY id"
+        ).fetchall()
+        assert (
+            conn.execute(
+                "SELECT to_regclass('effective_profile_versions') name"
+            ).fetchone()["name"]
+            is None
+        )
+    before = ledger()
+    assert before[-1]["version"] == 99
+    initialize()
+    after = ledger()
+    assert after[: len(before)] == before
+    assert [row["version"] for row in after[len(before) :]] == list(range(100, 105))
+    directory = pre_cards_client.get("/api/v1/agent-runtime/instances")
+    assert directory.status_code == 200
+    assert [row["agent_type_id"] for row in directory.json()] == ["dsh.desktop"]
+    initialize()
+    assert ledger() == after
+    with db.transaction() as conn:
+        assert (
+            conn.execute("SELECT * FROM bot_profile_versions ORDER BY id").fetchall()
+            == original
+        )
+
+
 def test_reporter_migrates_open_native_chat_and_routes_each_message(
     pre_cards_client, desktop_dsh
 ):
+    from apps.api.main import initialize
     from scripts.migrations import profile_cards, profile_instructions
 
     client = pre_cards_client
     with db.command() as c:
+        versions = c.execute(
+            "SELECT version FROM pao_migrations WHERE version>=99 ORDER BY version"
+        ).fetchall()
+        assert [row["version"] for row in versions] == [99]
         bot = c.execute("SELECT * FROM bots WHERE slug='dolphin-reporter'").fetchone()
         old = c.execute(
             "SELECT id FROM bot_profile_versions WHERE bot_id=%s AND version_number=1",
@@ -306,6 +348,13 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
             ).fetchone()["profile_version_id"]
             == old
         )
+
+    initialize()
+    with db.transaction() as c:
+        versions = c.execute(
+            "SELECT version FROM pao_migrations WHERE version>=99 ORDER BY version"
+        ).fetchall()
+        assert [row["version"] for row in versions] == list(range(99, 105))
 
     reset = client.post(
         f"/api/v1/conversations/{protected}/reset-agent-context",
