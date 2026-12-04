@@ -1,6 +1,8 @@
 # 实施状态
 
-**A2.1 · 统一执行核心与基础接入已交付。** 当前分支 `codex/a2-1-execution-service`，执行基线 `9bf1825`。迁移 105 让正式 Chat 和 Task 共用 PAO Invocation 账本及 Session Registry。开发库隔离副本已验证数据保全，原库仍为 101。受控原生和逐轮完成基础验收，交接时真实桌面未连接。接下来在同一分支推进 A2.2。 [验收报告](../../reports/agent-agnostic/A2.1-acceptance.md) · [架构整理](../../reports/agent-agnostic/A2.1-architecture-cleanup.md)
+**A2.2 · Session Registry 已通过定向验收。** 显式换绑固定 Binding 和 Profile 版本，失败保留原代次。覆盖 Thread 分界、固定原生映射、Worker 续接、原生失效、未知结果与关闭。51 项用例和 236 个契约子检查通过。真实 DSH 已连接，多轮实测进入 A2.3。 [验收报告](../../reports/agent-agnostic/A2.2-acceptance.md)
+
+**A2.1 · 统一执行核心与基础接入已交付。** 当前分支 `codex/a2-1-execution-service`，执行基线 `9bf1825`，收尾提交 `7bf997e`。迁移 105 让正式 Chat 和 Task 共用 PAO Invocation 账本及 Session Registry。开发库隔离副本已验证数据保全，原库仍为 101。受控原生和逐轮完成基础验收。 [验收报告](../../reports/agent-agnostic/A2.1-acceptance.md) · [架构整理](../../reports/agent-agnostic/A2.1-architecture-cleanup.md)
 
 **A2.0 · 执行链路基线与详细规格主体已通过 Owner 审查。** 2026-12-04 开工时核对远端和本地 `main@1fcbbb16dad1a4ef3f2a4f9553cd6a770ea39742`，建立 `codex/a2-0-execution-baseline`。开发库 101 到隔离副本 104 的升级与重复启动已验证，原库仍为 101，有一条历史调用待核验。89 项定向用例和 202 个子检查通过。修正后的历史用例进入 A2.1 的 99→105 定向验证。 [详细规格与四张时序图](A2_AGENT_EXECUTION_INTEGRATION.md) · [验收报告](../../reports/agent-agnostic/A2.0-acceptance.md)
 

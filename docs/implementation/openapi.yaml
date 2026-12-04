@@ -5189,6 +5189,14 @@ paths:
           minLength: 1
           maxLength: 160
           title: Idempotency-Key
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/SessionReset'
+              - type: 'null'
+              title: Body
       responses:
         '200':
           description: Successful Response
@@ -16790,6 +16798,23 @@ components:
       - provider
       - model
       title: Selection
+    SessionReset:
+      properties:
+        session_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Session Id
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
+      additionalProperties: false
+      type: object
+      title: SessionReset
     SessionView:
       properties:
         id:
@@ -16849,6 +16874,12 @@ components:
             format: uuid
           - type: 'null'
           title: Runtime Instance Id
+        runtime_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Binding Id
         runtime_binding_version_id:
           anyOf:
           - type: string
@@ -18001,19 +18032,25 @@ components:
       title: ThreadReplyPreview
     ThreadReset:
       properties:
-        bot_id:
-          type: string
-          format: uuid
-          title: Bot Id
         session_id:
           type: string
           format: uuid
           title: Session Id
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
       additionalProperties: false
       type: object
       required:
-      - bot_id
       - session_id
+      - bot_id
       title: ThreadReset
     ThreadSummary:
       properties:

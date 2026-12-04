@@ -137,6 +137,94 @@ def test_controlled_instance_is_opt_in_and_registered_once(client, monkeypatch):
     assert blocked.value.code == "runtime_unavailable"
 
 
+def test_explicit_switch_pins_selection_and_preserves_original_session(
+    client, stage, desktop_dsh, monkeypatch
+):
+    from tests.test_bot_profiles import command
+
+    request, _, turn, native = stage
+    path = f"conversations/{request.conversation_id}"
+    before = get(client, path + "/agent-session")
+    body = {"session_id": before["id"], "binding_id": native["id"]}
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            registry,
+            "refresh_health",
+            Mock(
+                return_value=RuntimeHealth(
+                    enabled=True, status="unavailable", reason="disconnected"
+                )
+            ),
+        )
+        rejected = command(client, path + "/reset-agent-context", body)
+        assert rejected.status_code == 503
+        assert get(client, path + "/agent-session") == before
+
+    service = AgentExecutionService()
+    ident = enqueue(service, stage)
+    with monkeypatch.context() as patch:
+
+        def lose_result(attempt, sink, *, active):
+            mark(attempt, sink)
+            raise AdapterError("unknown_outcome", "回执丢失", dispatch="accepted")
+
+        patch.setattr(turn_based, "invoke", lose_result)
+        with pytest.raises(AdapterError, match="结果待核验"):
+            service.execute(service.claim(ident, 1))
+        assert command(client, path + "/reset-agent-context", body).status_code == 409
+        assert (
+            command(client, f"agent-sessions/{before['id']}/close", {}).status_code
+            == 409
+        )
+        assert get(client, path + "/agent-session")["id"] == before["id"]
+        assert invocation_row(ident)["status"] == "unknown_outcome"
+
+    other = conversation(client, str(request.bot_id))
+    other_path = f"conversations/{other['id']}"
+    with monkeypatch.context() as patch:
+        probe = Mock(side_effect=AssertionError("跨 Bot 绑定不得探测"))
+        patch.setattr(registry, "refresh_health", probe)
+        denied = command(
+            client, other_path + "/reset-agent-context", {"binding_id": str(db.OWNER)}
+        )
+        assert denied.status_code == 403
+        probe.assert_not_called()
+    chosen = save(
+        client,
+        other_path + "/reset-agent-context",
+        {"binding_id": native["id"]},
+        key="initial-choice",
+    )
+    assert chosen["runtime_binding_version_id"] == native["version"]["id"]
+    assert chosen["native_session_id"] is None
+    assert (
+        command(
+            client, other_path + "/reset-agent-context", {"binding_id": turn["id"]}
+        ).status_code
+        == 409
+    )
+    switched = save(
+        client,
+        other_path + "/reset-agent-context",
+        {
+            "session_id": chosen["id"],
+            "binding_id": turn["id"],
+        },
+        key="switch-choice",
+    )
+    assert switched["generation"] == 2
+    assert switched["runtime_binding_version_id"] == turn["version"]["id"]
+    assert switched["context_snapshot_id"] != chosen["context_snapshot_id"]
+    assert get(client, f"agent-sessions/{chosen['id']}")["status"] == "closed"
+    assert (
+        get(client, other_path + "/context-boundaries")[0]["reason"] == "binding_switch"
+    )
+    resume = command(client, f"agent-sessions/{switched['id']}/resume", {})
+    assert (
+        resume.status_code == 422 and resume.json()["code"] == "capability_unsupported"
+    )
+
+
 def test_plan_and_invoke_outside_transactions_without_native_dependencies(
     stage, monkeypatch
 ):
@@ -732,6 +820,37 @@ desktop.create_session.assert_not_called()
     assert "新代次固定指令" not in str(received[-1][1])
     created.assert_called_once()
     resume.assert_called_once()
+
+    from apps.api.dsh_runtime_adapter import dsh_runtime
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            dsh_runtime,
+            "prepare_session",
+            lambda target, _: target.session.model_copy(
+                update={"native_session_id": None}
+            ),
+        )
+        assert send(client, chat, text="拒绝改写固定映射").status_code == 201
+        text_runtime.generate(None, text_runtime.claim(compatible=True))
+        assert messages(client, chat)[-1]["delivery_status"] == "failed"
+        assert get(client, path)["native_session_id"] == first["native_session_id"]
+        created.assert_called_once()
+        resume.assert_called_once()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            desktop,
+            "resume",
+            Mock(side_effect=dsh_agent.DSHErr("测试归档", code="archived")),
+        )
+        observed = command(client, f"agent-sessions/{first['id']}/resume", {})
+        assert observed.is_success and observed.json()["status"] == "needs_reset"
+        assert observed.json()["native_session_id"] == first["native_session_id"]
+        assert send(client, chat, text="普通消息不能重建").status_code == 201
+        assert text_runtime.claim(compatible=True) is None
+        assert get(client, path)["id"] == first["id"]
+        created.assert_called_once()
 
     reset = command(client, f"conversations/{chat['id']}/reset-agent-context", {})
     assert reset.is_success, reset.text

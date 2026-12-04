@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
+from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, model_validator
 
@@ -36,6 +37,7 @@ class SessionView(BaseModel):
     native_session_id: str | None
     native_workspace_id: str | None
     runtime_instance_id: UUID | None
+    runtime_binding_id: UUID | None = None
     runtime_binding_version_id: UUID | None
     runtime_adapter: str | None = None
     workspace_binding_id: UUID | None
@@ -63,6 +65,7 @@ class SessionView(BaseModel):
         return {
             **row,
             "runtime_adapter": selected.get("adapter_id"),
+            "runtime_binding_id": selected.get("binding_id"),
             "model": model,
             "resume_supported": selected.get("declared_capabilities", {}).get(
                 "resume", False
@@ -280,6 +283,18 @@ def create(
     chat_id = request.conversation_id
     if bool(chat_id) == bool(run_id):
         raise ValueError("PAO Session needs exactly one primary scope")
+    if (
+        chat_id
+        and key != "main"
+        and (
+            not key.startswith("thread:")
+            or not conn.execute(
+                "SELECT 1 FROM chat_threads WHERE id::text=%s AND conversation_id=%s",
+                (key.removeprefix("thread:"), chat_id),
+            ).fetchone()
+        )
+    ):
+        raise AdapterError("permission_denied", "分支不属于当前 PAO 会话")
     # Serialize the first generation even before a Session row exists.
     conn.execute(
         "SELECT pg_advisory_xact_lock(hashtextextended(%s,25))",
@@ -337,25 +352,34 @@ def create(
         generation=row["generation"],
         context_start_sequence=boundary,
         profile_version_id=request.profile_version_id,
-        reason="reset" if reset else "initial",
+        reason="binding_switch"
+        if request.explicit_binding_id
+        else "reset"
+        if reset
+        else "initial",
         previous_session_id=prior["id"] if prior else None,
     )
     return row
+
+
+def require_closable(conn, row):
+    if (
+        row["lease_id"]
+        or row["status"] == "unknown_outcome"
+        or conn.execute(
+            """SELECT 1 FROM agent_invocations WHERE agent_session_id=%s
+           AND status IN ('queued','running','unknown_outcome') LIMIT 1""",
+            (row["id"],),
+        ).fetchone()
+    ):
+        raise HTTPException(409, "该会话仍有未结束的调用，请先核验原请求")
 
 
 def close(conn, session_id):
     row = session(conn, session_id, lock=True)
     if row["closed_at"]:
         return row
-    if (
-        row["lease_id"]
-        or conn.execute(
-            """SELECT 1 FROM agent_invocations WHERE agent_session_id=%s
-           AND status IN ('queued','running','unknown_outcome') LIMIT 1""",
-            (session_id,),
-        ).fetchone()
-    ):
-        raise HTTPException(409, "该会话仍有未结束的调用，请先核验原请求")
+    require_closable(conn, row)
     if row["native_session_id"] and row["selection"]:
         conn.execute(
             "INSERT INTO agent_session_archives(agent_session_id) VALUES(%s) ON CONFLICT DO NOTHING",
@@ -439,10 +463,9 @@ def target(row):
     )
 
 
-def save_mapping(conn, row, mapping):
-    current = target(row).session
+def validate_mapping(current, mapping, capabilities):
     workspace = mapping.workspace
-    if mapping.pao_session_id != row["id"] or (
+    if mapping.pao_session_id != current.pao_session_id or (
         bool(current.workspace) != bool(workspace)
         or (
             workspace
@@ -451,23 +474,46 @@ def save_mapping(conn, row, mapping):
         )
     ):
         raise AdapterError("permission_denied", "Adapter 返回的原生映射不属于当前会话")
-    capabilities = row["selection"]["declared_capabilities"]
+    if (
+        current.native_session_id
+        and mapping.native_session_id != current.native_session_id
+        or current.native_workspace_id
+        and mapping.native_workspace_id != current.native_workspace_id
+        or workspace
+        and current.workspace.instructions_sha256
+        and workspace.instructions_sha256 != current.workspace.instructions_sha256
+    ):
+        raise AdapterError("permission_denied", "Adapter 不能更改已固定的原生映射")
     if not capabilities.get("native_session") and mapping.native_session_id is not None:
         raise AdapterError("configuration_error", "Adapter 未声明原生会话能力")
     if mapping.native_workspace_id is not None and not capabilities.get(
         "native_workspace"
     ):
         raise AdapterError("configuration_error", "Adapter 未声明原生工作区能力")
-    return conn.execute(
-        """UPDATE agent_sessions SET native_session_id=%s,native_workspace_id=%s,instructions_sha256=%s
-           WHERE id=%s RETURNING *""",
-        (
-            mapping.native_session_id,
-            mapping.native_workspace_id,
-            workspace.instructions_sha256 if workspace else None,
-            row["id"],
-        ),
-    ).fetchone()
+
+
+def save_mapping(conn, row, mapping):
+    validate_mapping(
+        target(row).session, mapping, row["selection"]["declared_capabilities"]
+    )
+    try:
+        with conn.transaction():
+            return conn.execute(
+                """UPDATE agent_sessions SET native_session_id=%s,native_workspace_id=%s,instructions_sha256=%s
+                   WHERE id=%s RETURNING *""",
+                (
+                    mapping.native_session_id,
+                    mapping.native_workspace_id,
+                    mapping.workspace.instructions_sha256
+                    if mapping.workspace
+                    else None,
+                    row["id"],
+                ),
+            ).fetchone()
+    except UniqueViolation as error:
+        raise AdapterError(
+            "permission_denied", "原生会话已属于另一 PAO 会话"
+        ) from error
 
 
 class ActivityView(BaseModel):

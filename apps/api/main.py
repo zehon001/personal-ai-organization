@@ -620,7 +620,7 @@ def reconcile_chat_invocation(invocation_id: UUID):
     "/agent-sessions/{session_id}/resume", response_model=agent_sessions.SessionView
 )
 def resume_agent_session(session_id: UUID):
-    return execution.inspect_session(session_id)
+    return execution.resume_session(session_id)
 
 
 @router.post(
@@ -1068,23 +1068,18 @@ def conversation_agent_session(chat_id: UUID, conn: Conn):
 )
 def provision_chat_session(chat_id: UUID, conn: Conn):
     chat = core.conversation(conn, chat_id, lock=True)
-    return chat_delivery.change_chat_session(conn, chat, reset=False)
+    return chat_delivery.provision_chat_session(conn, chat)
 
 
 @router.post(
     "/conversations/{chat_id}/reset-agent-context",
     response_model=agent_sessions.SessionView,
 )
-def reset_chat_session(chat_id: UUID, conn: Conn, key: RequiredKey):
-    chat = core.conversation(conn, chat_id, lock=True)
-    return db.once(
-        conn,
-        key,
-        f"reset-agent/{chat_id}",
-        {},
-        lambda: agent_sessions.SessionView.model_validate(
-            chat_delivery.change_chat_session(conn, chat, reset=True)
-        ),
+def reset_chat_session(
+    chat_id: UUID, key: RequiredKey, body: m.SessionReset | None = None
+):
+    return chat_delivery.reset_agent_context(
+        key, body or m.SessionReset(), chat_id=chat_id
     )
 
 
@@ -1237,20 +1232,8 @@ def read_thread(
     "/threads/{thread_id}/reset-agent-context",
     response_model=agent_sessions.SessionView,
 )
-def reset_thread_session(
-    thread_id: UUID, body: m.ThreadReset, conn: Conn, key: RequiredKey
-):
-    chat, _topic = thread_chat(conn, thread_id, lock=True)
-    chat_delivery.require_open(chat)
-
-    return db.once(
-        conn,
-        key,
-        f"reset-thread/{thread_id}",
-        body,
-        lambda: chat_delivery.reset_thread_session(conn, chat, thread_id, body),
-        required=True,
-    )
+def reset_thread_session(thread_id: UUID, body: m.ThreadReset, key: RequiredKey):
+    return chat_delivery.reset_agent_context(key, body, thread_id=thread_id)
 
 
 @router.get(

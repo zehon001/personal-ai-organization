@@ -136,15 +136,23 @@ def authorize(conn, request, *, continuing=False):
             db.authorize_project(conn, request.project_id, request.bot_id)
         if request.conversation_id is not None:
             chat = core.conversation(conn, request.conversation_id)
-            if (
-                request.purpose != "chat"
-                or chat["project_id"] != request.project_id
-                or (
-                    request.explicit_binding_id is not None
-                    and chat["bot_id"] != request.bot_id
-                )
-            ):
+            if request.purpose != "chat" or chat["project_id"] != request.project_id:
                 raise HTTPException(403, "调用与已授权会话不匹配")
+            if (
+                request.explicit_binding_id
+                and chat["bot_id"] != request.bot_id
+                and not conn.execute(
+                    """SELECT 1 FROM agent_sessions WHERE id=%s AND owner_id=%s
+                       AND conversation_id=%s AND bot_id=%s AND kind='chat'""",
+                    (
+                        request.pao_session_id,
+                        request.owner_id,
+                        chat["id"],
+                        request.bot_id,
+                    ),
+                ).fetchone()
+            ):
+                raise HTTPException(403, "提及成员的显式绑定需要原 PAO 会话")
         bot = bindings.owned_bot(conn, request.bot_id)
     except HTTPException as error:
         raise Rejected("permission_denied", "成员或项目未授权") from error

@@ -69,6 +69,11 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 
 `schemas/task-envelope.schema.json` 校验 Worker 交给 Runtime 的完整对象；`schemas/experience-card.schema.json` 校验完整经验版本。存储层继续检查外键、版本、权属、证据时效；输出验证器还须检查 output_contract 本身是受支持的 JSON Schema。前端 M1 演示不产生经验证的领域资产。
 
+## A2 PAO Session
+
+- 主线和 Thread 的 `reset-agent-context` 接受可选 `binding_id`。显式选择须与 `session_id` 所指的上一代匹配，无上一代时主线可直接选绑定。Thread 同时提供 `bot_id`。提交前预检，写入时复核当前授权和绑定版本，失败保留原代次。
+- `POST /agent-sessions/{id}/resume` 只用于已映射且声明 Resume 的原实例，无此能力返回 `capability_unsupported`。普通刷新只读。原生失效、主动关闭与待核验状态保留原映射及调用引用。
+
 ## Bot／聊天／Workspace 稳定性增量
 
 - 消息与 Thread 列表增加 `latest=true`、排他的 `before=<sequence>`，返回仍按 sequence 升序；默认 after 行为不变。主聊天增加按 `client_message_id` 精确查询，用于旧回执核验。Conversation 增加服务端 `last_activity_at`，依据用户发言及回复完成时间排序，摘要忽略生成中的占位回复。

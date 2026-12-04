@@ -65,27 +65,56 @@ def test_migrated_active_tree_can_evolve_but_sealed_source_and_receipts_cannot(c
 
 
 def test_thread_reset_is_scoped_idempotent_and_has_durable_boundary(
-    client, desktop_dsh, monkeypatch
+    client, monkeypatch
 ):
-    from apps.api import agent_sessions, dsh_agent
-    from apps.api.agent_adapter import desktop
+    from apps.api import agent_sessions, main
+    from apps.api import runtime_registry as runtime
+    from apps.api.runtime_contract import RuntimeHealth
+    from apps.api.turn_based_adapter import turn_based
     from apps.extensions import text_runtime
-    from tests.test_bwc8_recovery import conversation, post
+    from tests.test_a1_runtime_bindings import base, choices, get, payload, save
+    from tests.test_bwc8_recovery import post
+    from tests.test_phase1_chat import conversation, registry
 
-    chat, path = conversation(client)
+    monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
+    main.initialize()
+    bot = registry(client)["personal-assistant"]
+    instances = {
+        row["agent_type_id"]: row["id"]
+        for row in get(client, "agent-runtime/instances")
+    }
+    native = save(client, base(bot), payload(instances[runtime.DSH_TYPE], "原生"))
+    turn = save(client, base(bot), payload(instances[runtime.TURN_TYPE], "逐轮"))
+    revision = get(client, base(bot))["preferences"]["revision"]
+    assert choices(client, bot, turn["id"], revision=revision).is_success
+    chat = conversation(client, bot["id"])
+    path = f"conversations/{chat['id']}"
+    actual = turn_based.invoke
+    calls = []
+
+    def record(invocation, sink, *, active):
+        calls.append(invocation)
+        return actual(invocation, sink, active=active)
+
+    monkeypatch.setattr(turn_based, "invoke", record)
+
+    def finish():
+        job = text_runtime.claim(compatible=True)
+        assert job
+        text_runtime.generate(None, job)
+        assert get(client, path + "/messages")[-1]["delivery_status"] == "completed"
+
     roots = []
     for name in ("主线 A", "主线 B"):
         root = post(client, path + "/messages", {"text": name})
-        job = text_runtime.claim(compatible=True)
-        assert text_runtime.checkpoint(job[0], "completed", "旧主线回执", 1)
+        finish()
         roots.append(root)
     threads = [post(client, "messages/" + r["id"] + "/threads") for r in roots]
     for topic in threads:
         post(
             client, path + "/messages", {"text": "旧分支书签", "thread_id": topic["id"]}
         )
-        job = text_runtime.claim(compatible=True)
-        assert text_runtime.checkpoint(job[0], "completed", "旧分支回复", 1)
+        finish()
 
     def session_for(key):
         with db.transaction() as conn:
@@ -102,12 +131,19 @@ def test_thread_reset_is_scoped_idempotent_and_has_durable_boundary(
     reset_path = "threads/" + threads[0]["id"] + "/reset-agent-context"
     body = {"bot_id": chat["bot_id"], "session_id": str(before["id"])}
     with monkeypatch.context() as patch:
-
-        def unavailable(_config):
-            raise dsh_agent.DSHErr("合成离线")
-
-        patch.setattr(desktop, "create_session", unavailable)
-        assert command(client, reset_path, body).status_code == 503
+        patch.setattr(
+            runtime,
+            "refresh_health",
+            lambda _: RuntimeHealth(
+                enabled=True, status="unavailable", reason="disconnected"
+            ),
+        )
+        assert (
+            command(
+                client, reset_path, {**body, "binding_id": native["id"]}
+            ).status_code
+            == 503
+        )
     assert session_for("thread:" + threads[0]["id"])["id"] == before["id"]
     key = uuid4().hex
     reset = command(client, reset_path, body, key)
@@ -127,9 +163,9 @@ def test_thread_reset_is_scoped_idempotent_and_has_durable_boundary(
         path + "/messages",
         {"text": "重置后的当前问题", "thread_id": threads[0]["id"]},
     )
-    job = text_runtime.claim(compatible=True)
-    assert "旧分支书签" not in str(job[1]) and "旧分支回复" not in str(job[1])
-    assert text_runtime.checkpoint(job[0], "completed", "新分支回复", 1)
+    finish()
+    assert "旧分支书签" not in str(calls[-1].context)
+    assert "主线 B" not in str(calls[-1].context)
     with db.transaction() as conn:
         conn.execute(
             "UPDATE agent_sessions SET status='unknown_outcome' WHERE id=%s",

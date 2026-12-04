@@ -351,6 +351,11 @@ class AgentExecutionService:
     def prepare_native(self, claim, adapter, invocation, version, selection):
         target = invocation.target
         mapping = adapter.prepare_session(target, version)
+        sessions.validate_mapping(
+            target.session, mapping, selection.declared_capabilities
+        )
+        if mapping.native_session_id != target.session.native_session_id:
+            raise AdapterError("permission_denied", "只有原生创建可登记新会话映射")
         if not selection.declared_capabilities.get("native_session"):
             return mapping
         target = target.model_copy(update={"session": mapping})
@@ -390,32 +395,36 @@ class AgentExecutionService:
                     (item["id"],),
                 )
 
-    def inspect_session(self, session_id):
+    def resume_session(self, session_id):
         with db.transaction() as conn:
             row = authorized_row(conn, session_id)
-            if row["closed_at"] or row["lease_id"] or not row["selection"]:
-                return row
-            if not row["selection"]["declared_capabilities"].get("session_inspection"):
-                raise AdapterError(
-                    "capability_unsupported", "原运行实例不支持核验原生会话"
-                )
-            if not row["native_session_id"]:
-                return row
             sessions.require_open(row)
+            if not (
+                row["native_session_id"]
+                and row["selection"]
+                and row["selection"]["declared_capabilities"].get("resume")
+            ):
+                raise AdapterError(
+                    "capability_unsupported", "原运行实例不支持恢复原生会话"
+                )
+            if row["lease_id"]:
+                return row
             request = sessions.execution_request(conn, row)
             adapter = verify_dispatch(conn, row, request)
             target = sessions.target(row)
         try:
-            adapter.inspect_session(target)
+            adapter.resume_session(target)
         except NativeSessionInvalid:
             with db.command() as conn:
                 conn.execute(
                     """UPDATE agent_sessions SET status='needs_reset',failure_summary=%s
-                       WHERE id=%s AND native_session_id=%s AND lease_id IS NULL AND closed_at IS NULL""",
+                       WHERE id=%s AND native_session_id=%s AND last_sequence=%s
+                         AND lease_id IS NULL AND closed_at IS NULL""",
                     (
                         "原生会话已失效，请显式重置",
                         session_id,
                         target.session.native_session_id,
+                        row["last_sequence"],
                     ),
                 )
         with db.transaction() as conn:

@@ -20,7 +20,7 @@ from . import (
 )
 from .agent_execution import execution
 from .profile_schema import SERVICE_ADAPTER, SERVICE_RUNTIME, profile_for
-from .runtime_binding_preflight import ExecutionRequest
+from .runtime_binding_preflight import ExecutionRequest, select, validate_pinned
 from .runtime_contract import AdapterError
 
 MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_object('outcome_certainty',ai.outcome_certainty) AS invocation,
@@ -277,8 +277,7 @@ def session_profile(conn, bot, project, pinned_id, use_published, denial):
     return (published, policy) if use_published else (pinned, profile)
 
 
-def change_chat_session(conn, chat, *, reset):
-    chat_id = chat["id"]
+def provision_chat_session(conn, chat):
     require_open(chat)
     bot = core.active_bot(conn, chat["bot_id"], chat["project_id"])
     selected, _ = session_profile(
@@ -286,7 +285,7 @@ def change_chat_session(conn, chat, *, reset):
         bot,
         chat["project_id"],
         chat["profile_version_id"],
-        reset,
+        False,
         "聊天授权已变更",
     )
     row = agent_sessions.create(
@@ -296,62 +295,110 @@ def change_chat_session(conn, chat, *, reset):
             selected["id"],
             "chat",
             chat["project_id"],
-            conversation_id=chat_id,
+            conversation_id=chat["id"],
         ),
         title=chat["title"],
-        reset=reset,
     )
-    if selected["id"] != chat["profile_version_id"]:
+    agent_sessions.require_open(row)
+    return row
+
+
+def reset_request(conn, chat, bot, scope, body):
+    previous = agent_sessions.latest(conn, chat["id"], bot["id"], scope)
+    if (body.session_id or body.binding_id) and body.session_id != (
+        previous["id"] if previous else None
+    ):
+        raise HTTPException(409, "Agent 会话已变化，请重新读取后选择目标")
+    if previous and not previous["closed_at"]:
+        agent_sessions.require_closable(conn, previous)
+    version, _ = session_profile(
+        conn,
+        bot,
+        chat["project_id"],
+        previous["profile_version_id"] if previous else chat["profile_version_id"],
+        True,
+        "Bot 的聊天授权已变化",
+    )
+    return ExecutionRequest(
+        bot["id"],
+        version["id"],
+        "chat",
+        chat["project_id"],
+        explicit_binding_id=body.binding_id,
+        conversation_id=chat["id"],
+        pao_session_id=previous["id"] if previous else None,
+    )
+
+
+def reset_agent_context(key, body, *, chat_id=None, thread_id=None):
+    scope = f"thread:{thread_id}" if thread_id else "main"
+    route = f"reset-thread/{thread_id}" if thread_id else f"reset-agent/{chat_id}"
+
+    def load(conn, *, lock=False):
+        ident = (
+            core.row(conn, "chat_threads", thread_id)["conversation_id"]
+            if thread_id
+            else chat_id
+        )
+        chat = core.conversation(conn, ident, lock=lock)
+        require_open(chat)
+        bot = core.active_bot(
+            conn, body.bot_id if thread_id else chat["bot_id"], chat["project_id"]
+        )
+        return chat, bot
+
+    selection = None
+    if body.binding_id:
+        with db.transaction() as conn:
+            chat, bot = load(conn)
+            replay = conn.execute(
+                "SELECT 1 FROM effective_command_receipts WHERE key=%s", (key,)
+            ).fetchone()
+            request = None if replay else reset_request(conn, chat, bot, scope, body)
+        if request:
+            selection = select(request)
+
+    with db.command() as conn:
+        chat, bot = load(conn, lock=True)
+        return db.once(
+            conn,
+            key,
+            route,
+            body.model_dump(exclude_none=True),
+            lambda: apply_reset(conn, chat, bot, scope, thread_id, body, selection),
+        )
+
+
+def apply_reset(conn, chat, bot, scope, thread_id, body, selection):
+    request = reset_request(conn, chat, bot, scope, body)
+    if selection:
+        validate_pinned(conn, selection, request, new_plan=True)
+    row = agent_sessions.create(
+        conn, request, title=chat["title"], reset=True, key=scope
+    )
+    if selection:
+        row = agent_sessions.fix_selection(conn, row, selection)
+    version_id = request.profile_version_id
+    if thread_id and bot["id"] == chat["bot_id"]:
+        conn.execute(
+            "UPDATE chat_threads SET profile_version_id=%s WHERE id=%s",
+            (version_id, thread_id),
+        )
+    elif not thread_id and version_id != chat["profile_version_id"]:
         conn.execute(
             "UPDATE conversations SET profile_version_id=%s WHERE id=%s",
-            (selected["id"], chat_id),
+            (version_id, chat["id"]),
         )
         db.emit(
             conn,
             "conversation.profile.upgraded",
             "conversation",
-            chat_id,
+            chat["id"],
             project=chat["project_id"],
             payload={
                 "previous_profile_version_id": chat["profile_version_id"],
-                "profile_version_id": selected["id"],
+                "profile_version_id": version_id,
             },
-        )
-    return row
-
-
-def reset_thread_session(conn, chat, thread_id, body):
-    bot = core.active_bot(conn, body.bot_id, chat["project_id"])
-    previous = agent_sessions.current(
-        conn, chat["id"], bot["id"], f"thread:{thread_id}"
-    )
-    if not previous or previous["id"] != body.session_id:
-        raise HTTPException(409, "分支 Session 已变化，请重新读取后选择目标")
-    version, _ = session_profile(
-        conn,
-        bot,
-        chat["project_id"],
-        previous["profile_version_id"],
-        True,
-        "分支 Bot 的聊天授权已变化",
-    )
-    row = agent_sessions.create(
-        conn,
-        ExecutionRequest(
-            bot["id"],
-            version["id"],
-            "chat",
-            chat["project_id"],
-            conversation_id=chat["id"],
-        ),
-        title=chat["title"],
-        reset=True,
-        key=f"thread:{thread_id}",
-    )
-    if bot["id"] == chat["bot_id"]:
-        conn.execute(
-            "UPDATE chat_threads SET profile_version_id=%s WHERE id=%s",
-            (version["id"], thread_id),
         )
     return agent_sessions.SessionView.model_validate(row)
 

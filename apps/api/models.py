@@ -281,7 +281,12 @@ class ThreadDetail(ThreadView):
     agent_sessions: list[ThreadAgentSession] = Field(default_factory=list)
 
 
-class ThreadReset(Input):
+class SessionReset(Input):
+    session_id: UUID | None = None
+    binding_id: UUID | None = None
+
+
+class ThreadReset(SessionReset):
     bot_id: UUID
     session_id: UUID
 
