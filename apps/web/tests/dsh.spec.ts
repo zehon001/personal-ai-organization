@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { fileURLToPath } from "node:url";
-import type { Conv, DshSettings, Msg } from "../src/core-client";
+import type { AgentSession, Conv, DshSettings, Msg } from "../src/core-client";
 
 const reports = process.env.PAO_E2E_SCREENSHOTS_DIR
   ? process.env.PAO_E2E_SCREENSHOTS_DIR + "/"
@@ -62,12 +62,6 @@ test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, req
       .getByRole("combobox", { name: "成员", exact: true })
       .selectOption({ label: "Personal Assistant" });
     await page.getByLabel("会话范围").selectOption("dolphin");
-    await expect(page.getByLabel("会话运行时")).toHaveValue(
-      "DSHAgent · 跟随 DSH 默认",
-    );
-    await expect(
-      page.getByText("在 DSH 项目工作区创建只读会话。"),
-    ).toBeVisible();
     await page.getByLabel("会话名称").fill("DSH 本机会话验收");
     const created = page.waitForResponse(
       (response) =>
@@ -76,10 +70,7 @@ test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, req
     );
     await page.getByRole("button", { name: "创建会话", exact: true }).click();
     const chat = (await (await created).json()) as Conv;
-    expect(chat.dsh_session_id).toMatch(/^session-pao-/);
-    expect(chat.dsh_workspace_id).toBeTruthy();
-    expect(chat.dsh_model_id).toBe(model!.model);
-    await expect(page.getByText("会话已建立", { exact: true })).toBeVisible();
+
     const main = page.getByRole("log", { name: "会话消息" });
     const input = page.getByRole("textbox", { name: "消息", exact: true });
     await input.fill("请用一句话解释彩虹是怎样形成的。");
@@ -93,8 +84,11 @@ test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, req
         timeout: 25_000,
       })
       .toBe("completed");
-    expect((await history()).at(-1)?.content.runtime).toBe("dsh");
-    await expect(main.getByText("DSH Agent", { exact: true })).toBeVisible();
+    const session: AgentSession = await (await request.get(`/api/v1/conversations/${chat.id}/agent-session`)).json();
+    expect(session.native_session_id).toMatch(/^session-pao-/);
+    expect(session.model).toBe(model!.model);
+    expect((await history()).at(-1)?.content.runtime).toBe("agent");
+    await expect(main.getByText("Agent", { exact: true })).toBeVisible();
     await expect(
       main.locator(".message.bot").last().getByText("已完成", { exact: true }),
     ).toBeVisible();
@@ -343,11 +337,7 @@ test("Bot Studio 选择的 DSH 模型应用到沙盒和新会话", async ({
   await expect(page.locator(".chat-top")).toContainText("组织全局");
 
   await page.goto("/#/chat?bot=" + botId);
-  await expect(page.getByLabel("会话运行时")).toHaveValue(
-    "DSHAgent · " + chosen.label,
-  );
   await page.getByLabel("会话范围").selectOption("dolphin");
-  await expect(page.getByText("在 DSH 项目工作区创建只读会话。")).toBeVisible();
   await page.getByLabel("会话名称").fill("从 Studio 直接使用 DSH 模型");
   const creation = page.waitForResponse(
     (response) =>
@@ -356,8 +346,6 @@ test("Bot Studio 选择的 DSH 模型应用到沙盒和新会话", async ({
   );
   await page.getByRole("button", { name: "创建会话", exact: true }).click();
   const chat = (await (await creation).json()) as Conv;
-  expect(chat.dsh_model_id).toBe(chosen.model);
-  expect(chat.dsh_session_id).toMatch(/^session-pao-/);
   const text = page.getByRole("textbox", { name: "消息", exact: true });
   await text.fill("请用一句话问好。");
   await text.press("Enter");
@@ -366,6 +354,9 @@ test("Bot Studio 选择的 DSH 模型应用到沙盒和新会话", async ({
       .getByRole("log", { name: "会话消息" })
       .getByText("已完成", { exact: true }),
   ).toBeVisible({ timeout: 30_000 });
+  const session: AgentSession = await (await request.get(`/api/v1/conversations/${chat.id}/agent-session`)).json();
+  expect(session.native_session_id).toMatch(/^session-pao-/);
+  expect(session.model).toBe(chosen.model);
   await page.screenshot({
     path: reports + "studio-dsh-chat.png",
     animations: "disabled",

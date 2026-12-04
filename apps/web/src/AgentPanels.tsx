@@ -31,19 +31,11 @@ const labels: Record<string, string> = {
   archived: "已归档",
   missing: "原生会话缺失",
   suspended: "已暂停",
-  runtime_unavailable: "DSH 暂不可用",
+  runtime_unavailable: "运行实例暂不可用",
 };
 export function agentStatus(status: string) {
   return labels[status] ?? status;
 }
-type Binding = {
-  version_number: number;
-  enabled: boolean;
-  runtime_adapter: string;
-  selection: { provider: string; model: string };
-  permission_snapshot: AgentSession["permission_snapshot"];
-  created_at: string;
-};
 type EventRow = { sequence: number; event_type: string; created_at: string };
 export type WorkBinding = {
   id: string;
@@ -77,24 +69,10 @@ const permissionLabel = (permission: string) =>
   dshPermissionNames[permission] ?? permission;
 
 function SessionPermissions({ session }: { session: AgentSession }) {
-  const saved = session.permission_snapshot.permission;
-  const effective = session.effective_permission ?? saved;
-  return (
-    <>
-      <Info label="当前 DSH 权限">{permissionLabel(effective)}</Info>
-      {session.pending_permission && (
-        <Info label="待同步权限">
-          {permissionLabel(session.pending_permission)}
-        </Info>
-      )}
-      {session.permission_sync_error && (
-        <Info label="权限同步失败">{session.permission_sync_error}</Info>
-      )}
-      {saved !== effective && (
-        <Info label="建立时权限">{permissionLabel(saved)}</Info>
-      )}
-    </>
-  );
+  const permission = session.permission_snapshot.permission;
+  return permission ? (
+    <Info label="固定原生权限">{permissionLabel(permission)}</Info>
+  ) : null;
 }
 
 export function SessionsPanel({
@@ -160,14 +138,14 @@ export function SessionsPanel({
             {s.project_id ?? organizationScopeName} · {agentStatus(s.status)}
           </summary>
           <dl>
-            <Info label="运行时">DSH Agent · {s.model_profile_id}</Info>
+            <Info label="运行时">{s.model ?? s.runtime_adapter ?? "等待选路"}</Info>
             <SessionPermissions session={s} />
             <Info label="最近活动">{stamp(s.last_activity_at)}</Info>
             <Info label="Profile">
               <code>{s.profile_version_id}</code>
             </Info>
             <Info label="原生会话">
-              <code>{s.runtime_session_ref}</code>
+              <code>{s.native_session_id ?? s.id}</code>
             </Info>
             <Info label="恢复">
               {s.resume_supported &&
@@ -223,47 +201,6 @@ export function SessionsPanel({
   );
 }
 
-export function BindingsPanel({ botId }: { botId: string }) {
-  const rows = useData<Binding[]>("bots/" + botId + "/runtime-bindings", 4000);
-  const health = useData<{ connected: boolean; message: string | null }>(
-    "runtime/dsh/health",
-    8000,
-  );
-  return (
-    <>
-      <p role="status">
-        {health.data?.connected
-          ? "桌面 DSH 已连接"
-          : (health.data?.message ??
-            health.error?.message ??
-            "正在检查桌面 DSH")}
-      </p>
-      {rows.error && (
-        <State kind="error" body={rows.error.message} retry={rows.refresh} />
-      )}
-      {rows.data?.length === 0 && (
-        <State kind="empty" title="尚无已使用的模型绑定" />
-      )}
-      {rows.data?.map((r) => (
-        <section className="bwc-card" key={r.version_number}>
-          <header>
-            <h3>DSH Agent · v{r.version_number}</h3>
-            <Tag>{r.enabled ? "当前绑定" : "历史版本"}</Tag>
-          </header>
-          <dl>
-            <Info label="模型">{r.selection.model}</Info>
-            <Info label="提供方">{r.selection.provider}</Info>
-            <Info label="原生默认权限">
-              {permissionLabel(r.permission_snapshot.permission)}
-            </Info>
-            <Info label="建立时间">{stamp(r.created_at)}</Info>
-          </dl>
-        </section>
-      ))}
-    </>
-  );
-}
-
 const eventNames: Record<string, string> = {
   "session.created": "建立会话",
   "invocation.queued": "等待 Worker",
@@ -285,9 +222,7 @@ export function useChatAgent(conv: Conv | undefined, onReset: () => void) {
   const path = conv ? "conversations/" + conv.id : "";
   const data = useData<AgentSession | null>(
     path ? path + "/agent-session" : "",
-    conv?.status === "open" && (conv.agent_state || conv.dsh_session_id)
-      ? 5000
-      : 0,
+    conv?.status === "open" ? 5000 : 0,
   );
   const [pending, setPending] = useState("");
   const [failure, setFailure] = useState({
@@ -318,7 +253,10 @@ export function useChatAgent(conv: Conv | undefined, onReset: () => void) {
     setFailure({ path, detail: "", reset });
     try {
       const result = await api<AgentSession>(
-        path + (reset ? "/reset-agent-context" : "/agent-session"),
+        reset ? path + "/reset-agent-context"
+          : data.data?.native_session_id
+            ? "agent-sessions/" + data.data.id + "/resume"
+            : path + "/agent-session",
         {},
       );
       if (result.failure_summary)
@@ -353,9 +291,7 @@ export function ChatAgentContext({
   agent: ReturnType<typeof useChatAgent>;
 }) {
   const s = agent.data;
-  const needsReset = Boolean(
-    s || conv.dsh_session_id || conv.agent_state === null,
-  );
+  const needsReset = Boolean(s);
   const events = useData<EventRow[]>(
     s ? "agent-sessions/" + s.id + "/events" : "",
     2000,
@@ -368,15 +304,15 @@ export function ChatAgentContext({
     <section className="bwc-context" aria-label="Agent 执行详情">
       <header>
         <h3>Agent 会话</h3>
-        <Tag>{agentStatus(agent.state ?? "历史会话")}</Tag>
+        <Tag>{agentStatus(agent.state ?? "尚未开始")}</Tag>
       </header>
       {s && (
         <dl>
           <SessionPermissions session={s} />
-          <Info label="模型">{s.model_profile_id}</Info>
-          <Info label="原生 ID">
-            <code title={s.runtime_session_ref}>
-              {s.runtime_session_ref.slice(-12)}
+          <Info label="模型">{s.model ?? s.runtime_adapter ?? "等待选路"}</Info>
+          <Info label={s.native_session_id ? "原生 ID" : "PAO 会话 ID"}>
+            <code title={s.native_session_id ?? s.id}>
+              {(s.native_session_id ?? s.id).slice(-12)}
             </code>
           </Info>
           <Info label="固定引用">
@@ -509,7 +445,7 @@ export function ThreadContextControls({
           <details>
             <summary>固定 Profile</summary>
             <code>{session.profile_version_id}</code>
-            <code>{session.runtime_session_ref}</code>
+            <code>{session.native_session_id ?? session.id}</code>
             <p>重置将采用此 Bot 当前发布版本。</p>
           </details>
           <button

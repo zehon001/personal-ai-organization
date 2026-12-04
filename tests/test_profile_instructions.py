@@ -431,7 +431,9 @@ def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path
         desktop.close_session(fresh_row["runtime_config"])
 
 
-def test_migration_preserves_published_instruction_bytes_and_receipt(pre_cards_client):
+def test_migration_preserves_published_instruction_bytes_and_receipt(
+    revision_99_database,
+):
     from psycopg.types.json import Jsonb
 
     from scripts.migrations import profile_cards

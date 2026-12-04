@@ -165,7 +165,7 @@ def _inputs(conn, job, session, *, staging):
     linked = conn.execute(
         """SELECT i.user_message_id,i.reply_message_id,i.conversation_id,i.bot_id,i.attempt,
                   i.agent_invocation_id,m.thread_id,m.sender_type,a.agent_session_id,
-                  a.status AS native_status,a.outcome_certainty
+                  a.status AS native_status,a.outcome_certainty,a.claim_token
            FROM chat_invocations i JOIN messages m ON m.id=i.user_message_id
            JOIN agent_invocations a ON a.id=i.agent_invocation_id
            WHERE i.id=%s""",
@@ -209,14 +209,17 @@ def _inputs(conn, job, session, *, staging):
         not in ((expected_key,) if linked["thread_id"] else ("main", expected_key))
     ):
         raise HTTPException(403, "附件超出当前 Agent 会话范围")
-    config = agent_sessions.launch_config(current)
     if staging and (
         current["closed_at"]
-        or current["lease_id"] != linked["agent_invocation_id"]
+        or current["lease_id"] != linked["claim_token"]
+        or not linked["claim_token"]
+        or not conn.execute(
+            "SELECT %s > clock_timestamp() AS live", (current["lease_expires_at"],)
+        ).fetchone()["live"]
         or linked["native_status"] != "running"
     ):
         raise HTTPException(409, "附件暂存需要当前调用的活动会话租约")
-    generation = config.get("binding_generation")
+    generation = current["workspace_generation"]
     if generation is None:
         raise HTTPException(409, "历史会话缺少工作区代次，请重置上下文")
     if staging:

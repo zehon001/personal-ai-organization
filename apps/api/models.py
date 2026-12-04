@@ -3,7 +3,6 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
-    AliasPath,
     BaseModel,
     ConfigDict,
     Field,
@@ -71,7 +70,6 @@ class ConversationCreate(Input):
     title: Short
     project_id: Project | None = None
     scope: ConversationScope | None = None
-    runtime: Literal["dsh"] | None = None
 
     @model_validator(mode="after")
     def validate_scope(self):
@@ -95,11 +93,6 @@ class Conversation(BaseModel):
     latest_message: str | None = None
     last_activity_at: datetime | None = None
     agent_state: str | None = None
-    dsh_workspace_id: str | None = None
-    dsh_session_id: str | None = None
-    dsh_model_id: str | None = Field(
-        default=None, validation_alias=AliasPath("dsh_selection", "model")
-    )
     title: str
     status: str
     created_at: datetime
@@ -260,7 +253,8 @@ class ThreadView(BaseModel):
 class ThreadAgentSession(BaseModel):
     id: UUID
     bot_id: UUID
-    runtime_session_ref: str
+    native_session_id: str | None
+    native_workspace_id: str | None
     profile_version_id: UUID
     status: str
     failure_summary: str | None
@@ -277,6 +271,11 @@ class ThreadDetail(ThreadView):
         "unknown_outcome",
         "needs_reset",
         "closed",
+        "provisioning",
+        "running",
+        "interrupted",
+        "archived",
+        "missing",
     ]
     agent_session: ThreadAgentSession | None
     agent_sessions: list[ThreadAgentSession] = Field(default_factory=list)
@@ -328,13 +327,13 @@ class RequestView(BaseModel):
 
 
 class FromQuote(Input):
-    execution_mode: Literal["demo_receipt", "dsh_agent"] = "demo_receipt"
+    execution_mode: Literal["demo_receipt", "agent_runtime"] = "demo_receipt"
     title: Short | None = None
     objective: Text | None = None
 
 
 class TaskCreate(Input):
-    execution_mode: Literal["demo_receipt", "dsh_agent"] = "demo_receipt"
+    execution_mode: Literal["demo_receipt", "agent_runtime"] = "demo_receipt"
     input_question: Text | None = None
     approval_id: UUID | None = None
     request_id: UUID
@@ -350,7 +349,7 @@ class TaskCreate(Input):
 
 
 class TaskView(BaseModel):
-    execution_mode: Literal["demo_receipt", "local_readonly", "dsh_agent"] = (
+    execution_mode: Literal["demo_receipt", "local_readonly", "agent_runtime"] = (
         "demo_receipt"
     )
     id: UUID
@@ -375,7 +374,7 @@ class Run(BaseModel):
     id: UUID
     attempt: int
     runtime_adapter: str
-    runtime_session_ref: str
+    runtime_session_ref: str | None
     profile_version_id: UUID
     status: str
     input_snapshot: dict[str, Any]

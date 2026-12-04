@@ -104,9 +104,8 @@ def test_avatar_upload_binding_and_profile_version(client, monkeypatch, tmp_path
 
 
 def test_opaque_legacy_avatar_survives_modern_profile_save(
-    pre_cards_client, monkeypatch, tmp_path
+    revision_99_database, monkeypatch, tmp_path, request
 ):
-    client = pre_cards_client
     monkeypatch.setattr(profile_avatars, "ROOT", tmp_path / "profile-assets")
     from psycopg.types.json import Jsonb
 
@@ -133,6 +132,7 @@ def test_opaque_legacy_avatar_survives_modern_profile_save(
             (imported["id"], bot["id"]),
         )
         migrate(conn)
+    client = request.getfixturevalue("client")
     base = f"bots/{bot['id']}"
     draft = client.get(f"/api/v1/{base}/profile/draft").json()
     draft["profile"]["behavior_norms"]["lead"] = "保留原头像"

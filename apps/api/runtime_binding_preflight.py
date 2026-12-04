@@ -1,6 +1,5 @@
 """Choose one authorized runtime for a new plan and recheck pinned selections."""
 
-from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
@@ -116,7 +115,7 @@ def reject_existing_attempt(conn, request):
     raise Rejected("configuration_error", "已有调用沿用已固定的会话与绑定")
 
 
-def authorize(conn, request):
+def authorize(conn, request, *, continuing=False):
     if (
         request.owner_id != db.OWNER
         or request.purpose not in ("chat", "task")
@@ -149,8 +148,6 @@ def authorize(conn, request):
         bot = bindings.owned_bot(conn, request.bot_id)
     except HTTPException as error:
         raise Rejected("permission_denied", "成员或项目未授权") from error
-    if bot["lifecycle"] != "active":
-        raise Rejected("permission_denied", "成员目前不接收新工作")
     pinned = conn.execute(
         "SELECT profile FROM effective_profile_versions WHERE id=%s AND bot_id=%s",
         (request.profile_version_id, request.bot_id),
@@ -160,6 +157,12 @@ def authorize(conn, request):
     fixed, current = pinned["profile"], bot["profile"]
     if not isinstance(fixed, dict) or not isinstance(current, dict):
         raise Rejected("configuration_error", "无法读取成员的 Profile 配置")
+    if bot["lifecycle"] != "active" and not (
+        continuing
+        and bot["lifecycle"] == "paused"
+        and fixed.get("behavior", {}).get("interruption_policy") == "finish_running"
+    ):
+        raise Rejected("permission_denied", "成员目前不接收新工作")
     action = "chat.respond" if request.purpose == "chat" else "task.execute"
     for profile in (current, fixed):
         try:
@@ -235,25 +238,24 @@ def adapter_for(instance):
     return adapter
 
 
-def candidate(
-    conn, request, bot, fixed, current, binding_id, choice: Choice, observations
-):
-    with db.transaction() if conn is None else nullcontext(conn) as reader:
-        if conn is None:
-            bot, fixed, current = authorize(reader, request)
-            check_budget(reader)
-        binding, instance = binding_resources(reader, request.bot_id, binding_id)
+def candidate(request, binding_id, choice: Choice, observations):
+    with db.transaction() as conn:
+        bot, fixed, current = authorize(conn, request)
+        check_budget(conn)
+        binding, instance = binding_resources(conn, request.bot_id, binding_id)
         if not binding.enabled:
             raise Rejected("permission_denied", "运行绑定已停用")
         version = binding.version
         require_scope(version, request)
-        evidence = publication_evidence(reader, request)
+        evidence = publication_evidence(conn, request)
     adapter = adapter_for(instance)
     if binding.runtime_instance_id not in observations:
         observations[binding.runtime_instance_id] = runtime_registry.refresh_health(
             instance
         )
     health = observations[binding.runtime_instance_id]
+    declared = adapter.describe()
+    workspace = declared.get("working_directory")
     scope = RuntimeScope(
         owner_id=db.OWNER,
         bot_id=request.bot_id,
@@ -262,7 +264,7 @@ def candidate(
         binding_id=binding.id,
         binding_version_id=version.id,
         profile_version_id=request.profile_version_id,
-        workspace_binding_id=bot["workspace_binding_id"],
+        workspace_binding_id=bot["workspace_binding_id"] if workspace else None,
         purpose=request.purpose,
         project_id=request.project_id,
         required_capabilities=request.required_capabilities,
@@ -287,7 +289,6 @@ def candidate(
                 health.error.code, health.error.message, dispatch=health.error.dispatch
             )
         raise Rejected("runtime_unavailable", "运行实例当前不可用")
-    declared = adapter.describe()
     if any(not declared.get(key) for key in request.required_capabilities):
         raise Rejected("capability_unsupported", "运行实例未声明必需能力")
     if any(
@@ -306,7 +307,7 @@ def candidate(
         adapter_contract_version=runtime_registry.TYPES[
             instance["agent_type_id"]
         ].contract_version,
-        workspace_generation=bot["workspace_generation"],
+        workspace_generation=bot["workspace_generation"] if workspace else None,
         declared_capabilities=declared,
         observed_capabilities=health.observed_capabilities,
         observed_at=health.observed_at,
@@ -314,45 +315,26 @@ def candidate(
     )
 
 
-def select(conn, request: ExecutionRequest):
-    """Service callers pass None so read transactions close before adapter calls."""
-    with db.transaction() if conn is None else nullcontext(conn) as reader:
-        bot, fixed, current = authorize(reader, request)
-        reject_existing_attempt(reader, request)
+def select(request: ExecutionRequest):
+    """Close database transactions before probing or preparing an Adapter."""
+    with db.transaction() as conn:
+        authorize(conn, request)
+        reject_existing_attempt(conn, request)
         check_deadline(request.deadline)
-        check_budget(reader)
+        check_budget(conn)
         preferences = (
             None
             if request.explicit_binding_id
-            else bindings.preferences(reader, request.bot_id)
+            else bindings.preferences(conn, request.bot_id)
         )
     observations = {}
     if request.explicit_binding_id:
-        return candidate(
-            conn,
-            request,
-            bot,
-            fixed,
-            current,
-            request.explicit_binding_id,
-            "explicit",
-            observations,
-        )
+        return candidate(request, request.explicit_binding_id, "explicit", observations)
     if preferences.default_binding_id is None:
         raise Rejected("configuration_error", "请先配置默认运行绑定")
     try:
         selected = candidate(
-            conn,
-            request,
-            bot,
-            fixed,
-            current,
-            preferences.default_binding_id,
-            "default",
-            observations,
-        )
-        return selected.model_copy(
-            update={"preferences_revision": preferences.revision}
+            request, preferences.default_binding_id, "default", observations
         )
     except Rejected as error:
         if (
@@ -362,21 +344,10 @@ def select(conn, request: ExecutionRequest):
         ):
             raise
         selected = candidate(
-            conn,
-            request,
-            bot,
-            fixed,
-            current,
-            preferences.backup_binding_id,
-            "backup",
-            observations,
+            request, preferences.backup_binding_id, "backup", observations
         )
-        return selected.model_copy(
-            update={
-                "preferences_revision": preferences.revision,
-                "default_error": error.error,
-            }
-        )
+        selected = selected.model_copy(update={"default_error": error.error})
+    return selected.model_copy(update={"preferences_revision": preferences.revision})
 
 
 def pinned_adapter(conn, snapshot):
@@ -398,8 +369,8 @@ def pinned_adapter(conn, snapshot):
     return adapter.runtime
 
 
-def validate_pinned(conn, snapshot, request, *, new_plan=False):
-    bot, _, _ = authorize(conn, request)
+def validate_pinned(conn, snapshot, request, *, new_plan=False, authorized=None):
+    bot, _, current = authorized or authorize(conn, request)
     if (
         snapshot.owner_id != request.owner_id
         or snapshot.bot_id != request.bot_id
@@ -409,12 +380,21 @@ def validate_pinned(conn, snapshot, request, *, new_plan=False):
     ):
         raise Rejected("permission_denied", "固定选择不属于本次授权范围")
     if (
-        bot["current_profile_version_id"] != snapshot.policy_profile_version_id
-        or bot["workspace_binding_id"] != snapshot.workspace_binding_id
-        or bot["workspace_generation"] != snapshot.workspace_generation
+        new_plan
+        and bot["current_profile_version_id"] != snapshot.policy_profile_version_id
+    ) or (
+        snapshot.declared_capabilities.get("working_directory")
+        and (bot["workspace_binding_id"], bot["workspace_generation"])
+        != (snapshot.workspace_binding_id, snapshot.workspace_generation)
     ):
         raise Rejected("configuration_error", "固定计划的授权版本或工作区已变化")
-    check_deadline(snapshot.deadline)
+    check_deadline(request.deadline)
+    if any(
+        not snapshot.declared_capabilities.get(key)
+        or snapshot.observed_capabilities.get(key) is False
+        for key in request.required_capabilities
+    ):
+        raise Rejected("capability_unsupported", "固定实例缺少本轮所需能力")
     binding, _ = binding_resources(conn, snapshot.bot_id, snapshot.binding_id)
     if not binding.enabled:
         raise Rejected("permission_denied", "固定运行绑定已停用")
@@ -438,4 +418,6 @@ def validate_pinned(conn, snapshot, request, *, new_plan=False):
         )
     ):
         raise Rejected("configuration_error", "所选运行绑定已变化")
-    return pinned_adapter(conn, snapshot)
+    adapter = pinned_adapter(conn, snapshot)
+    adapter.authorize_prepared(snapshot, current)
+    return adapter

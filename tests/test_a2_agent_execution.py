@@ -5,11 +5,11 @@ from contextlib import contextmanager
 from dataclasses import replace
 from threading import Barrier
 from unittest.mock import Mock
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 
-from apps.api import db, dsh_agent, main
+from apps.api import agent_sessions, db, dsh_agent, main
 from apps.api import runtime_binding_preflight as preflight
 from apps.api import runtime_registry as registry
 from apps.api.agent_adapter import desktop
@@ -28,7 +28,7 @@ from tests.test_phase1_chat import registry as bots
 
 
 @pytest.fixture
-def stage(client, monkeypatch, tmp_path):
+def stage(client, monkeypatch):
     monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
     main.initialize()
     bot = bots(client)["personal-assistant"]
@@ -38,53 +38,29 @@ def stage(client, monkeypatch, tmp_path):
     }
     turn = save(client, base(bot), payload(instances[registry.TURN_TYPE], "逐轮验收"))
     desktop = save(client, base(bot), payload(instances[registry.DSH_TYPE], "DSH 验收"))
-    assert choices(client, bot, turn["id"], desktop["id"]).is_success
+    revision = get(client, base(bot))["preferences"]["revision"]
+    assert choices(client, bot, turn["id"], desktop["id"], revision=revision).is_success
 
-    # 104 requires a legacy reference even for this synthetic PAO session anchor.
-    # The adapter must receive no native reference or workspace from it.
-    session_id = uuid4()
-    with db.command() as conn:
-        workspace = conn.execute(
-            "SELECT id FROM bot_workspace_bindings WHERE bot_id=%s", (bot["id"],)
-        ).fetchone()["id"]
-        legacy = conn.execute(
-            """INSERT INTO bot_runtime_bindings(bot_id,version_number,workspace_binding_id,
-                       runtime_adapter,selection,permission_snapshot,enabled,created_by,change_reason)
-               VALUES(%s,99,%s,%s,'{}','{}',false,%s,'A2.1 测试锚点') RETURNING id""",
-            (bot["id"], workspace, turn_based.adapter_id, db.OWNER),
-        ).fetchone()["id"]
-        chat = conn.execute(
-            """INSERT INTO conversations(bot_id,owner_id,title,project_id,profile_version_id)
-               VALUES(%s,%s,'A2.1 测试会话','dolphin',%s) RETURNING id""",
-            (bot["id"], db.OWNER, bot["current_profile_version_id"]),
-        ).fetchone()["id"]
-        conn.execute(
-            """INSERT INTO agent_sessions(id,owner_id,bot_id,project_id,kind,scope_key,
-                       conversation_id,runtime_adapter,runtime_session_ref,workspace_binding_id,
-                       working_directory,profile_version_id,runtime_binding_version_id,
-                       model_profile_id,permission_snapshot,context_snapshot,runtime_config,status,resume_supported)
-               VALUES(%s,%s,%s,'dolphin','chat','main',%s,%s,%s,%s,%s,%s,%s,
-                      'fixture','{}','{}','{}','ready',false)""",
-            (
-                session_id,
-                db.OWNER,
-                bot["id"],
-                chat,
-                turn_based.adapter_id,
-                f"pao:{session_id}",
-                workspace,
-                str(tmp_path),
-                bot["current_profile_version_id"],
-                legacy,
-            ),
-        )
+    chat = conversation(client, bot["id"])
     request = ExecutionRequest(
         UUID(bot["id"]),
         UUID(bot["current_profile_version_id"]),
         "chat",
         "dolphin",
-        pao_session_id=session_id,
+        conversation_id=UUID(chat["id"]),
     )
+    with db.command() as conn:
+        session = agent_sessions.create(conn, request, title="A2.1 测试会话")
+        assert session["native_session_id"] is None
+        assert session["native_workspace_id"] is None
+        assert session["workspace_binding_id"] is None
+        assert (
+            conn.execute(
+                "SELECT to_regclass('bot_runtime_bindings') AS relation"
+            ).fetchone()["relation"]
+            is None
+        )
+    request = replace(request, pao_session_id=session["id"])
     return request, bot, turn, desktop
 
 
@@ -197,6 +173,10 @@ def test_plan_and_invoke_outside_transactions_without_native_dependencies(
         assert invocation.target.prepared.binding_version_id == UUID(
             binding["version"]["id"]
         )
+        assert (
+            invocation.context == ("PAO 提供的上下文",)
+            and invocation.text == "本轮正文"
+        )
         return invoke(invocation, sink, active=active)
 
     monkeypatch.setattr(db, "transaction", tracked)
@@ -206,7 +186,10 @@ def test_plan_and_invoke_outside_transactions_without_native_dependencies(
     assert plan.selected_by == "explicit" and plan.configuration_source == "turn_input"
     invocation_id = enqueue(service, stage)
     result = service.execute(service.claim(invocation_id, 1))
-    assert result.text == "PAO 提供的上下文\n本轮正文" and result.output_tokens is None
+    assert (
+        result.text == "受控逐轮回执。已收到本轮输入及 1 项上下文。"
+        and result.output_tokens is None
+    )
     assert invocation_row(invocation_id)["outcome_certainty"] == "confirmed"
     assert service.reconcile(invocation_id) == result
     no_dsh.assert_not_called()
@@ -214,7 +197,7 @@ def test_plan_and_invoke_outside_transactions_without_native_dependencies(
 
 def test_only_authorized_new_default_can_use_backup(client, stage, monkeypatch):
     request, bot, turn, desktop = stage
-    assert choices(client, bot, desktop["id"], turn["id"], revision=1).is_success
+    assert choices(client, bot, desktop["id"], turn["id"], revision=2).is_success
     probe = registry.refresh_health
 
     def offline(instance):
@@ -241,18 +224,17 @@ def test_dsh_uses_registered_adapter_with_pinned_native_scope(
 ):
     _, bot, _, binding = stage
     chat = conversation(client, bot["id"])
-    with db.transaction() as conn:
-        session = conn.execute(
-            "SELECT * FROM agent_sessions WHERE conversation_id=%s", (chat["id"],)
-        ).fetchone()
     request = ExecutionRequest(
-        session["bot_id"],
-        session["profile_version_id"],
+        UUID(bot["id"]),
+        UUID(bot["current_profile_version_id"]),
         "chat",
-        session["project_id"],
-        pao_session_id=session["id"],
+        "dolphin",
+        conversation_id=UUID(chat["id"]),
         explicit_binding_id=UUID(binding["id"]),
     )
+    with db.command() as conn:
+        session = agent_sessions.create(conn, request, title="原生测试")
+    request = replace(request, pao_session_id=session["id"])
     service = AgentExecutionService()
     invocation_id = service.enqueue(
         request, RuntimeInput(text="原生测试"), command_key="native"
@@ -260,12 +242,14 @@ def test_dsh_uses_registered_adapter_with_pinned_native_scope(
     claim = service.claim(invocation_id, 1)
 
     def run(config, request_key, prompt, active):
-        assert config["session_id"] == session["runtime_session_ref"]
-        assert config["workspace_id"] == session["native_workspace_id"]
-        assert config["workspace_path"] == session["working_directory"]
+        with db.transaction() as conn:
+            fixed = agent_sessions.session(conn, session["id"])
+        assert config["session_id"] == fixed["native_session_id"]
+        assert config["workspace_id"] == fixed["native_workspace_id"]
+        assert config["workspace_path"] == fixed["working_directory"]
         assert (
             config["permission"]
-            == session["permission_snapshot"]["permission"]
+            == fixed["selection"]["permission_snapshot"]["permission"]
             == "read-only"
         )
         assert request_key == invocation_row(invocation_id)["idempotency_key"]
@@ -329,7 +313,7 @@ def test_idempotent_replay_uses_original_receipt_after_default_changes(
     request, bot, turn, desktop = stage
     service = AgentExecutionService()
     original = enqueue(service, stage)
-    assert choices(client, bot, desktop["id"], turn["id"], revision=1).is_success
+    assert choices(client, bot, desktop["id"], turn["id"], revision=2).is_success
     plan = Mock(side_effect=AssertionError("同一请求不允许重新选路"))
     monkeypatch.setattr(service, "plan", plan)
     assert enqueue(service, stage) == original
@@ -385,14 +369,7 @@ def test_revocation_before_settlement_preserves_unknown_without_delivering_resul
     assert unknown.value.code == "unknown_outcome"
     row = invocation_row(invocation_id)
     assert row["status"] == "unknown_outcome"
-    with db.transaction() as conn:
-        assert (
-            conn.execute(
-                "SELECT 1 FROM command_receipts WHERE key=%s",
-                (row["idempotency_key"] + ":result",),
-            ).fetchone()
-            is None
-        )
+    assert row["result"] is None
     with pytest.raises(AdapterError) as denied:
         service.reconcile(invocation_id)
     assert denied.value.code == "permission_denied"
@@ -538,7 +515,7 @@ def test_lost_receipt_reconciles_original_instance_and_attempt(
     with pytest.raises(AdapterError) as unknown:
         service.execute(service.claim(invocation_id, 1))
     assert unknown.value.code == "unknown_outcome"
-    assert choices(client, bot, desktop["id"], turn["id"], revision=1).is_success
+    assert choices(client, bot, desktop["id"], turn["id"], revision=2).is_success
     selection = Mock(side_effect=AssertionError("核验不重新选路"))
     monkeypatch.setattr(preflight, "candidate", selection)
     with pytest.raises(AdapterError) as no_retry:
@@ -553,3 +530,354 @@ def test_lost_receipt_reconciles_original_instance_and_attempt(
     invoke.assert_called_once()
     reconcile.assert_called_once()
     selection.assert_not_called()
+
+
+def test_chat_and_task_share_ledger_with_no_native_resources(
+    client, stage, monkeypatch
+):
+    from apps.api import agent_worker, worker
+    from apps.extensions import text_runtime
+    from tests.test_bot_profiles import command
+    from tests.test_phase1_chat import messages, send
+
+    request, bot, binding, _ = stage
+    native = Mock(side_effect=AssertionError("逐轮 Adapter 不能调用 DSH"))
+    monkeypatch.setattr(desktop, "health_check", native)
+    monkeypatch.setattr(desktop, "create_session", native)
+    original = turn_based.invoke
+    invocations = []
+
+    def observe(invocation, sink, *, active):
+        invocations.append(invocation)
+        result = original(invocation, sink, active=active)
+        return result.model_copy(
+            update={
+                "text": "逐轮回执",
+                "cached_input_tokens": 7 if len(invocations) == 3 else None,
+            }
+        )
+
+    monkeypatch.setattr(turn_based, "invoke", observe)
+    chat = {"id": str(request.conversation_id)}
+    first = send(client, chat, text="第一轮提供项目线索")
+    assert first.status_code == 201, first.text
+    _, first_claim = text_runtime.claim(compatible=True)
+    agent_worker.run(first_claim, text_runtime.chat_input)
+    assert messages(client, chat)[-1]["delivery_status"] == "running"
+
+    response = send(client, chat, text="第二轮引用前一轮")
+    assert response.status_code == 201, response.text
+    claimed = text_runtime.claim(compatible=True)
+    assert claimed
+    text_runtime.generate(None, claimed)
+    assert messages(client, chat)[-1]["content"]["text"] == "逐轮回执"
+    text_runtime.deliver_agent_result(first_claim.invocation_id)
+
+    assert invocations[0].target.session == invocations[1].target.session
+    assert invocations[0].target.session.pao_session_id == request.pao_session_id
+    history = "\n".join(invocations[1].context)
+    assert "第一轮提供项目线索" in history and "逐轮回执" in history
+    assert any("行为规范" in line for line in invocations[1].context)
+    assert "cached_input_tokens" not in invocation_row(invocations[1].id)["usage_json"]
+
+    req = command(
+        client,
+        "requests",
+        {"project_id": "dolphin", "title": "逐轮任务", "objective": "产生可审查结果"},
+    )
+    assert req.status_code == 201, req.text
+    task = command(
+        client,
+        "tasks",
+        {
+            "request_id": req.json()["id"],
+            "assignee_bot_id": bot["id"],
+            "title": "逐轮任务",
+            "objective": "整理项目状态",
+            "execution_mode": "agent_runtime",
+        },
+    )
+    assert task.status_code == 201, task.text
+    assert worker.claim_one()
+    assert worker.finish_one()
+    assert worker.finish_one()
+    detail = get(client, f"tasks/{task.json()['id']}")
+    assert detail["status"] == "completed"
+    assert detail["artifacts"][0]["name"] == "agent-result.md"
+    with db.transaction() as conn:
+        saved = conn.execute(
+            "SELECT * FROM agent_sessions ORDER BY created_at"
+        ).fetchall()
+        assert len(saved) == 2 and {row["kind"] for row in saved} == {"chat", "task"}
+        assert all(
+            row["native_session_id"] is None and row["native_workspace_id"] is None
+            for row in saved
+        )
+        assert all(
+            row["working_directory"] is None and row["workspace_binding_id"] is None
+            for row in saved
+        )
+        assert all(
+            str(row["runtime_binding_version_id"]) == binding["version"]["id"]
+            for row in saved
+        )
+        run = next(row for row in saved if row["kind"] == "task")
+        assert run["id"] != run["task_run_id"]
+        artifact = conn.execute(
+            "SELECT session_id,invocation_id FROM artifact_sources"
+        ).fetchone()
+        assert (
+            artifact["session_id"] == run["id"]
+            and artifact["invocation_id"] == invocations[-1].id
+        )
+    assert invocation_row(invocations[-1].id)["usage_json"]["cached_input_tokens"] == 7
+    native.assert_not_called()
+
+
+def test_native_reuse_across_worker_restart_and_profile_reset(
+    client, desktop_dsh, monkeypatch
+):
+    from apps.extensions import text_runtime
+    from tests.test_bot_profiles import command
+    from tests.test_phase1_chat import messages, send
+
+    bot = bots(client)["personal-assistant"]
+    chat = conversation(client, bot["id"])
+    path = f"conversations/{chat['id']}/agent-session"
+    created = Mock(wraps=desktop.create_session)
+    resume = Mock(wraps=desktop.resume)
+    monkeypatch.setattr(desktop, "create_session", created)
+    monkeypatch.setattr(desktop, "resume", resume)
+    received = []
+
+    def invoke(config, key, prompt, active):
+        assert active()
+        received.append((config["session_id"], prompt))
+        for event in ("dispatching", "accepted", "turn.started"):
+            config["observe"](event)
+        return "首次原生回执", 4
+
+    monkeypatch.setattr(desktop, "invoke", invoke)
+    assert get(client, path) is None
+    assert send(client, chat, text="第一轮私有线索").status_code == 201
+    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    first = get(client, path)
+    assert first["native_session_id"] and first["native_workspace_id"]
+    for _ in range(3):
+        assert get(client, path)["id"] == first["id"]
+        get(client, f"conversations/{chat['id']}/messages")
+    created.assert_called_once()
+
+    assert send(client, chat, text="第二轮在新 Worker").status_code == 201
+    script = """import sys
+from unittest.mock import Mock
+from apps.api.agent_adapter import desktop
+from apps.extensions import text_runtime
+
+def resume(config):
+    assert config['session_id'] == sys.argv[1]
+    return 'ready'
+
+def invoke(config, key, prompt, active):
+    assert config['session_id'] == sys.argv[1] and active()
+    assert '第一轮私有线索' not in str(prompt)
+    for event in ('dispatching','accepted','turn.started'):
+        config['observe'](event)
+    return '重启后使用原生会话', 5
+
+desktop.create_session = Mock(side_effect=AssertionError('重启不得创建原生会话'))
+desktop.resume = resume
+desktop.invoke = invoke
+job = text_runtime.claim(compatible=True)
+assert job
+text_runtime.generate(None, job)
+desktop.create_session.assert_not_called()
+"""
+    process = subprocess.run(
+        [sys.executable, "-c", script, first["native_session_id"]],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert process.returncode == 0, process.stderr
+    assert messages(client, chat)[-1]["content"]["text"] == "重启后使用原生会话"
+    assert get(client, path)["native_session_id"] == first["native_session_id"]
+
+    profile_path = f"bots/{bot['id']}/profile"
+    draft = get(client, profile_path + "/draft")
+    draft["profile"]["behavior_norms"]["lead"] = "新代次固定指令"
+    saved = command(
+        client,
+        profile_path + "/draft",
+        {"expected_revision": draft["revision"], "profile": draft["profile"]},
+        method="PUT",
+    )
+    assert saved.is_success, saved.text
+    published = command(
+        client,
+        profile_path + "/publish",
+        {
+            "expected_revision": saved.json()["revision"],
+            "change_reason": "验证固定指令",
+        },
+    )
+    assert published.is_success, published.text
+    assert send(client, chat, text="第三轮继续原生对话").status_code == 201
+    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    third = get(client, path)
+    assert third["profile_version_id"] == first["profile_version_id"]
+    assert third["native_session_id"] == first["native_session_id"] == received[-1][0]
+    assert "第一轮私有线索" not in str(received[-1][1])
+    assert "新代次固定指令" not in str(received[-1][1])
+    created.assert_called_once()
+    resume.assert_called_once()
+
+    reset = command(client, f"conversations/{chat['id']}/reset-agent-context", {})
+    assert reset.is_success, reset.text
+    new = reset.json()
+    assert (
+        new["generation"] == first["generation"] + 1
+        and new["native_session_id"] is None
+    )
+    assert new["profile_version_id"] == published.json()["id"]
+    assert new["context_start_sequence"] > first["context_start_sequence"]
+    assert send(client, chat, text="新代次首轮").status_code == 201
+    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    assert get(client, path)["native_session_id"] != first["native_session_id"]
+    assert created.call_count == 2
+
+
+def test_dispatched_cancel_preserves_active_worker_fence(stage, monkeypatch):
+    from apps.api import execution_ledger
+
+    service = AgentExecutionService()
+    ident = enqueue(service, stage)
+    second = enqueue(service, stage, key="next-turn")
+
+    def cancelled(attempt, sink, *, active):
+        mark(attempt, sink)
+        with db.command() as conn:
+            item, row = execution_ledger.load(conn, ident)
+            token = item["claim_token"]
+            assert execution_ledger.cancel(conn, ident) == "unknown_outcome"
+            updated, session = execution_ledger.load(conn, ident)
+            assert updated["cancel_requested_at"] is not None
+            assert (
+                updated["claim_token"]
+                == session["lease_id"]
+                == row["lease_id"]
+                == token
+            )
+        assert not active()
+        assert service.claim(second, 1) is None
+        raise AdapterError("unknown_outcome", "取消结果待核验", dispatch="accepted")
+
+    monkeypatch.setattr(turn_based, "invoke", cancelled)
+    with pytest.raises(AdapterError) as original:
+        service.execute(service.claim(ident, 1))
+    assert original.value.code == "unknown_outcome"
+    assert invocation_row(ident)["status"] == "unknown_outcome"
+
+
+def test_104_imports_unknown_receipt_without_a_second_dispatch(
+    isolated_database, monkeypatch
+):
+    from uuid import uuid4
+
+    from psycopg.types.json import Jsonb
+
+    main.initialize(target_version=104)
+    session_id, invocation_id = uuid4(), uuid4()
+    native_id, ws = f"session-pao-{session_id}", "original-workspace"
+    with db.command() as conn:
+        bot = conn.execute(
+            "SELECT * FROM bots WHERE slug='personal-assistant'"
+        ).fetchone()
+        workspace = conn.execute(
+            "SELECT id,generation FROM bot_workspace_bindings WHERE bot_id=%s",
+            (bot["id"],),
+        ).fetchone()
+        chat = conn.execute(
+            """INSERT INTO conversations(bot_id,owner_id,title,project_id,profile_version_id)
+               VALUES (%s,%s,'历史核验','dolphin',%s) RETURNING id""",
+            (bot["id"], db.OWNER, bot["current_profile_version_id"]),
+        ).fetchone()
+        model = {"provider": "fixture", "model": "original", "reasoning": None}
+        permission = {"preset": dsh_agent.PRESET, "permission": "read-only"}
+        old = conn.execute(
+            """INSERT INTO bot_runtime_bindings(bot_id,version_number,workspace_binding_id,runtime_adapter,
+                   selection,permission_snapshot,created_by,change_reason)
+               VALUES (%s,1,%s,'dsh-desktop',%s,%s,%s,'原生历史夹具') RETURNING id""",
+            (bot["id"], workspace["id"], Jsonb(model), Jsonb(permission), db.OWNER),
+        ).fetchone()
+        conn.execute(
+            """INSERT INTO agent_sessions(id,owner_id,bot_id,project_id,kind,scope_key,conversation_id,
+                 runtime_adapter,runtime_session_ref,native_workspace_id,workspace_binding_id,working_directory,
+                 profile_version_id,runtime_binding_version_id,model_profile_id,permission_snapshot,context_snapshot,
+                 runtime_config,status)
+               VALUES (%s,%s,%s,'dolphin','chat','main',%s,'dsh-desktop',%s,%s,%s,'/original/workspace',
+                 %s,%s,'original',%s,'{}',%s,'ready')""",
+            (
+                session_id,
+                db.OWNER,
+                bot["id"],
+                chat["id"],
+                native_id,
+                ws,
+                workspace["id"],
+                bot["current_profile_version_id"],
+                old["id"],
+                Jsonb(permission),
+                Jsonb(
+                    {
+                        "selection": model,
+                        "permission": "read-only",
+                        "binding_generation": workspace["generation"],
+                    }
+                ),
+            ),
+        )
+        conn.execute(
+            """INSERT INTO agent_invocations(id,agent_session_id,idempotency_key,attempt,input_digest,
+                   status,outcome_certainty,started_at,dispatched_at)
+               VALUES (%s,%s,'original-receipt',4,'recorded-input','unknown_outcome','unknown',now(),now())""",
+            (invocation_id, session_id),
+        )
+        intent = conn.execute("SELECT dispatched_at FROM agent_invocations").fetchone()[
+            "dispatched_at"
+        ]
+
+    main.initialize()
+    main.initialize()
+    assert invocation_row(invocation_id)["dispatched_at"] == intent
+    assert invocation_row(invocation_id)["status"] == "unknown_outcome"
+    with db.transaction() as conn:
+        row = agent_sessions.session(conn, session_id)
+        assert (
+            row["native_session_id"] == native_id and row["native_workspace_id"] == ws
+        )
+        assert row["runtime_binding_version_id"] == old["id"]
+        assert (
+            conn.execute(
+                "SELECT to_regclass('bot_runtime_bindings') AS relation"
+            ).fetchone()["relation"]
+            is None
+        )
+
+    probe = Mock(side_effect=AssertionError("迁移的核验只能使用原请求"))
+    monkeypatch.setattr(desktop, "invoke", probe)
+    monkeypatch.setattr(preflight, "candidate", probe)
+
+    def receipt(config, key):
+        assert config["session_id"] == native_id and config["workspace_id"] == ws
+        assert key == "original-receipt" and config["selection"] == model
+        return "原调用确认", 9
+
+    read = Mock(side_effect=receipt)
+    monkeypatch.setattr(desktop, "result", read)
+    result = AgentExecutionService().reconcile(invocation_id)
+    assert result.text == "原调用确认" and result.attempt == 4
+    assert invocation_row(invocation_id)["outcome_certainty"] == "confirmed"
+    read.assert_called_once()
+    probe.assert_not_called()

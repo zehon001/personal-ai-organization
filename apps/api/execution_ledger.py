@@ -1,27 +1,30 @@
-"""Invocation receipts and fences backed by the existing PAO ledger."""
+"""The durable PAO Invocation queue, attempt fence and execution receipts."""
 
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from . import agent_sessions as sessions
-from . import db
-from . import runtime_binding_preflight as preflight
+from . import db, runtime_budget
+from .runtime_binding_preflight import ExecutionRequest
 from .runtime_contract import (
     AdapterError,
-    ExecutionTarget,
     RuntimeInput,
     RuntimeInvocation,
     RuntimeResult,
-    RuntimeSession,
-    WorkspaceView,
 )
 
-COMMAND_VERSION = "pao-execution/1"
+LEASE_SECONDS = 45
+MAX_BOT_RUNNING = 4
+MAX_OWNER_RUNNING = 12
+REQUEST = TypeAdapter(ExecutionRequest)
 
 
 @dataclass(frozen=True)
@@ -31,200 +34,266 @@ class ExecutionClaim:
     token: UUID
 
 
-class QueuedExecution(BaseModel):
-    invocation_id: UUID
-    selection: preflight.ExecutionSelectionSnapshot
-    session: RuntimeSession
-    payload: RuntimeInput
-
-    def invocation(self, item):
-        return RuntimeInvocation(
-            **self.payload.model_dump(),
-            id=self.invocation_id,
-            attempt=item["attempt"],
-            idempotency_key=item["idempotency_key"],
-            target=ExecutionTarget(prepared=self.selection, session=self.session),
-        )
+class InvocationView(BaseModel):
+    id: UUID
+    agent_session_id: UUID
+    assistant_message_id: UUID | None
+    status: str
+    attempt: int
+    outcome_certainty: str
+    failure_code: str | None
+    usage_json: dict
+    last_event_sequence: int
 
 
-def lock_scope(conn, session_id):
-    scope = conn.execute(
-        """SELECT id, bot_id, profile_version_id, kind, project_id, conversation_id,
-                  task_run_id, status, closed_at, lease_id, lease_expires_at
-           FROM agent_sessions WHERE id=%s AND owner_id=%s FOR UPDATE""",
-        (session_id, db.OWNER),
-    ).fetchone()
-    if scope is None:
-        raise AdapterError("permission_denied", "未找到已授权的 PAO 会话")
-    return scope
-
-
-def authorize_scope(conn, scope):
-    request = preflight.ExecutionRequest(
-        scope["bot_id"],
-        scope["profile_version_id"],
-        scope["kind"],
-        scope["project_id"],
-        conversation_id=scope["conversation_id"],
-        pao_session_id=scope["id"],
-    )
-    preflight.authorize(conn, request)
-    if (
-        scope["task_run_id"]
-        and not conn.execute(
-            """SELECT 1 FROM task_runs r JOIN tasks t ON t.id=r.task_id
-           JOIN requests q ON q.id=t.request_id
-           WHERE r.id=%s AND r.profile_version_id=%s AND q.owner_id=%s
-             AND t.assignee_bot_id=%s AND t.project_id=%s""",
-            (
-                scope["task_run_id"],
-                request.profile_version_id,
-                request.owner_id,
-                request.bot_id,
-                request.project_id,
-            ),
-        ).fetchone()
-    ):
-        raise AdapterError("permission_denied", "任务运行与本会话的授权不匹配")
-    return request
-
-
-def authorized_session(conn, session_id):
-    scope = lock_scope(conn, session_id)
-    request = authorize_scope(conn, scope)
-    try:
-        return sessions.session(conn, session_id), request
-    except HTTPException as error:
-        raise AdapterError("permission_denied", "会话授权已变化") from error
-
-
-def runtime_session(row, snapshot):
-    if (
-        row["runtime_adapter"] != snapshot.adapter_id
-        or row["workspace_binding_id"] != snapshot.workspace_binding_id
-    ):
-        raise AdapterError("configuration_error", "会话和固定的执行绑定不匹配")
-    native = snapshot.declared_capabilities.get("native_session", False)
-    workspace = None
-    if snapshot.declared_capabilities.get("working_directory"):
-        digest = row["runtime_config"].get("agents_md_sha256")
-        if not digest:
-            raise AdapterError("configuration_error", "会话缺少已登记的工作区指令摘要")
-        workspace = WorkspaceView(
-            binding_id=row["workspace_binding_id"],
-            directory=row["working_directory"],
-            instructions_sha256=digest,
-            native_workspace_id=row["native_workspace_id"],
-        )
-    return RuntimeSession(
-        pao_session_id=row["id"],
-        native_session_id=row["runtime_session_ref"] if native else None,
-        workspace=workspace,
-        title=row["runtime_config"].get("title", "Agent 会话"),
-    )
-
-
-def receipt(conn, key):
-    row = conn.execute(
-        "SELECT response FROM command_receipts WHERE key=%s", (key,)
-    ).fetchone()
-    return row["response"] if row else None
-
-
-def session_selection(conn, session_id):
-    row = conn.execute(
-        """SELECT idempotency_key FROM agent_invocations
-           WHERE agent_session_id=%s AND runtime_command_version=%s LIMIT 1""",
-        (session_id, COMMAND_VERSION),
-    ).fetchone()
-    if row is None:
-        return None
-    stored = receipt(conn, row["idempotency_key"])
-    if not stored:
-        raise AdapterError("configuration_error", "会话缺少已固定的执行选择")
-    return preflight.ExecutionSelectionSnapshot.model_validate(stored["selection"])
-
-
-def lock_invocation(conn, invocation_id):
+def get(conn, invocation_id):
     item = conn.execute(
-        """SELECT i.* FROM agent_invocations i JOIN agent_sessions s ON s.id=i.agent_session_id
-           WHERE i.id=%s AND i.runtime_command_version=%s AND s.owner_id=%s FOR UPDATE OF i""",
-        (invocation_id, COMMAND_VERSION, db.OWNER),
+        "SELECT * FROM agent_invocations WHERE id=%s", (invocation_id,)
     ).fetchone()
-    if item is None:
-        raise AdapterError("configuration_error", "调用不属于此执行服务")
+    if not item:
+        raise HTTPException(404, "未找到 Agent 调用")
+    sessions.session(conn, item["agent_session_id"])
     return item
 
 
 def load(conn, invocation_id):
-    item = lock_invocation(conn, invocation_id)
-    session, request = authorized_session(conn, item["agent_session_id"])
-    value = receipt(conn, item["idempotency_key"])
-    if not value:
-        raise AdapterError("configuration_error", "调用缺少固定执行回执")
-    queued = QueuedExecution.model_validate(value)
+    item = conn.execute(
+        """SELECT i.* FROM agent_invocations i JOIN agent_sessions s ON s.id=i.agent_session_id
+           WHERE i.id=%s AND s.owner_id=%s FOR UPDATE OF i""",
+        (invocation_id, db.OWNER),
+    ).fetchone()
+    if not item:
+        raise AdapterError("permission_denied", "未找到属于当前所有者的调用")
+    row = conn.execute(
+        "SELECT * FROM agent_sessions WHERE id=%s FOR UPDATE",
+        (item["agent_session_id"],),
+    ).fetchone()
+    return item, row
+
+
+def prior(conn, key, digest):
+    item = conn.execute(
+        "SELECT * FROM agent_invocations WHERE idempotency_key=%s", (key,)
+    ).fetchone()
+    if item and item["input_digest"] != digest:
+        raise AdapterError("configuration_error", "同一命令键已用于不同输入")
+    return item
+
+
+def signature(request, payload, attempt, chat):
+    body = jsonable_encoder((request, payload, attempt, chat["id"] if chat else None))
+    return hashlib.sha256(
+        json.dumps(body, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+def enqueue(conn, row, request, payload, *, key, attempt, chat=None):
+    digest = signature(request, payload, attempt, chat)
+    if saved := prior(conn, key, digest):
+        return saved
+    sessions.require_open(row)
     if (
-        queued.invocation_id != item["id"]
-        or queued.session.pao_session_id != session["id"]
+        row["task_run_id"]
+        and conn.execute(
+            "SELECT 1 FROM agent_invocations WHERE agent_session_id=%s", (row["id"],)
+        ).fetchone()
     ):
-        raise AdapterError("configuration_error", "固定执行回执与调用不匹配")
-    return item, session, request, queued
+        raise AdapterError("configuration_error", "一个任务 Run 只接受一次调用")
+    item = conn.execute(
+        """INSERT INTO agent_invocations(agent_session_id,chat_invocation_id,user_message_id,
+                  assistant_message_id,idempotency_key,attempt,input_digest,request,runtime_input,created_at)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,clock_timestamp()) RETURNING *""",
+        (
+            row["id"],
+            chat["id"] if chat else None,
+            chat["user_message_id"] if chat else None,
+            chat["reply_message_id"] if chat else None,
+            key,
+            attempt,
+            digest,
+            Jsonb(REQUEST.dump_python(request, mode="json")),
+            Jsonb(payload.model_dump(mode="json")) if payload is not None else None,
+        ),
+    ).fetchone()
+    if chat:
+        conn.execute(
+            "UPDATE chat_invocations SET agent_invocation_id=%s WHERE id=%s",
+            (item["id"], chat["id"]),
+        )
+    sessions.event(conn, row["id"], "invocation.queued", item["id"], attempt=attempt)
+    return item
 
 
-def lease_live(session):
-    return (
-        session["lease_id"] is not None
-        and session["lease_expires_at"] is not None
-        and session["lease_expires_at"] > datetime.now(UTC)
+def runtime_invocation(item, row):
+    value = (
+        RuntimeInput.model_validate(item["runtime_input"])
+        if item["runtime_input"]
+        else RuntimeInput(text="")
+    )
+    return RuntimeInvocation(
+        **value.model_dump(),
+        target=sessions.target(row),
+        id=item["id"],
+        attempt=item["attempt"],
+        idempotency_key=item["idempotency_key"],
     )
 
 
-def require_fence(item, session, claim, *, status="running"):
-    statuses = ("running", "unknown_outcome") if status == "reconciling" else (status,)
+def lease_live(row):
+    return row["lease_id"] is not None and row["lease_expires_at"] > datetime.now(UTC)
+
+
+def require_fence(item, row, claim, *, reconciling=False):
+    allowed = ("running", "unknown_outcome") if reconciling else ("running",)
     if (
-        item["id"] != claim.invocation_id
-        or item["attempt"] != claim.attempt
-        or item["status"] not in statuses
-        or session["closed_at"] is not None
-        or session["lease_id"] != claim.token
-        or not lease_live(session)
+        (item["id"], item["attempt"], item["claim_token"], row["lease_id"])
+        != (claim.invocation_id, claim.attempt, claim.token, claim.token)
+        or item["status"] not in allowed
+        or row["closed_at"] is not None
+        or not lease_live(row)
     ):
         raise AdapterError("execution_failed", "原调用的执行租约已失效")
 
 
-def assign_lease(conn, session, token):
+def set_lease(conn, item, row, token):
+    conn.execute(
+        "UPDATE agent_invocations SET claim_token=%s WHERE id=%s", (token, item["id"])
+    )
     conn.execute(
         """UPDATE agent_sessions SET lease_id=%s,
-                     lease_expires_at=clock_timestamp()+make_interval(secs=>%s)
-           WHERE id=%s""",
-        (token, sessions.LEASE_SECONDS, session["id"]),
+               lease_expires_at=clock_timestamp()+make_interval(secs=>%s) WHERE id=%s""",
+        (token, LEASE_SECONDS, row["id"]),
+    )
+    return ExecutionClaim(item["id"], item["attempt"], token)
+
+
+def heartbeat(conn, row):
+    conn.execute(
+        "UPDATE agent_sessions SET lease_expires_at=clock_timestamp()+make_interval(secs=>%s) WHERE id=%s",
+        (LEASE_SECONDS, row["id"]),
     )
 
 
-def finish(conn, item, claim, status, *, result=None, error=None):
-    if not sessions.finish(
-        conn,
-        item,
-        status,
-        tokens=result.output_tokens if result else error.error.output_tokens,
-        code=error.code if error else None,
-        reconciled=item["status"] == "unknown_outcome",
-        claim_token=claim.token,
+def head(conn, item):
+    return not conn.execute(
+        """SELECT 1 FROM agent_invocations WHERE agent_session_id=%s
+           AND ((status='queued' AND (created_at,id)<(%s,%s))
+                OR (status IN ('running','unknown_outcome') AND id<>%s)) LIMIT 1""",
+        (item["agent_session_id"], item["created_at"], item["id"], item["id"]),
+    ).fetchone()
+
+
+def claim(conn, item, row):
+    if row["lease_id"] or not head(conn, item):
+        return None
+    concurrency = conn.execute(
+        """SELECT count(*) FILTER(WHERE bot_id=%s) AS bot, count(*) AS owner
+           FROM agent_sessions WHERE owner_id=%s AND lease_expires_at>clock_timestamp()""",
+        (row["bot_id"], row["owner_id"]),
+    ).fetchone()
+    if (
+        concurrency["bot"] >= MAX_BOT_RUNNING
+        or concurrency["owner"] >= MAX_OWNER_RUNNING
     ):
-        raise AdapterError("execution_failed", "原调用已结束或失去执行租约")
-    if result is not None:
+        return None
+    if runtime_budget.daily_limit_reached(conn, row["owner_id"]):
+        raise AdapterError("rate_limited", "已达到组织最近 24 小时的执行预算")
+    claim = set_lease(conn, item, row, uuid4())
+    conn.execute(
+        "UPDATE agent_invocations SET status='running',started_at=clock_timestamp() WHERE id=%s",
+        (item["id"],),
+    )
+    conn.execute("UPDATE agent_sessions SET status='running' WHERE id=%s", (row["id"],))
+    sessions.event(
+        conn, row["id"], "invocation.started", item["id"], attempt=item["attempt"]
+    )
+    return claim
+
+
+def dispatch_intent(conn, item):
+    if (
+        item["dispatched_at"]
+        or not conn.execute(
+            """UPDATE agent_invocations SET dispatched_at=clock_timestamp()
+           WHERE id=%s AND dispatched_at IS NULL RETURNING id""",
+            (item["id"],),
+        ).fetchone()
+    ):
+        raise AdapterError("unknown_outcome", "原调用已记录派发意图")
+
+
+def finish(conn, item, row, status, *, result=None, error=None, session_status=None):
+    certainty = (
+        "unknown"
+        if status == "unknown_outcome"
+        else "confirmed"
+        if result
+        else "failed"
+    )
+    tokens = (
+        result.output_tokens if result else error.error.output_tokens if error else None
+    )
+    usage = {} if tokens is None else {"output_tokens": tokens}
+    if result and result.cached_input_tokens is not None:
+        usage["cached_input_tokens"] = result.cached_input_tokens
+    code = error.code if error else None
+    conn.execute(
+        """UPDATE agent_invocations SET status=%s,outcome_certainty=%s,ended_at=clock_timestamp(),
+               failure_code=%s,usage_json=%s,result=%s,error=%s,claim_token=NULL
+           WHERE id=%s""",
+        (
+            status,
+            certainty,
+            code,
+            Jsonb(usage),
+            Jsonb(result.model_dump(mode="json")) if result else None,
+            Jsonb(error.error.model_dump(mode="json")) if error else None,
+            item["id"],
+        ),
+    )
+    if (row["lease_id"] and row["lease_id"] == item["claim_token"]) or (
+        not row["lease_id"] and item["status"] in ("running", "unknown_outcome")
+    ):
         conn.execute(
-            "INSERT INTO command_receipts(key,signature,response) VALUES (%s,%s,%s)",
-            (result_key(item), str(item["id"]), Jsonb(result.model_dump(mode="json"))),
+            """UPDATE agent_sessions SET status=%s,lease_id=NULL,lease_expires_at=NULL,
+                   failure_code=%s,failure_summary=%s WHERE id=%s AND closed_at IS NULL""",
+            (
+                session_status
+                or ("unknown_outcome" if status == "unknown_outcome" else "ready"),
+                code,
+                error.error.message if error else None,
+                row["id"],
+            ),
         )
+    sessions.event(
+        conn,
+        row["id"],
+        "invocation." + status,
+        item["id"],
+        attempt=item["attempt"],
+        failure_code=code,
+    )
 
 
-def result_key(item):
-    return f"{item['idempotency_key']}:result"
+def cancel(conn, invocation_id):
+    item, row = load(conn, invocation_id)
+    if item["status"] not in ("queued", "running"):
+        return item["status"]
+    if item["dispatched_at"]:
+        if item["claim_token"] == row["lease_id"] and lease_live(row):
+            conn.execute(
+                "UPDATE agent_invocations SET cancel_requested_at=coalesce(cancel_requested_at,now()) WHERE id=%s",
+                (invocation_id,),
+            )
+            return "unknown_outcome"
+        error = AdapterError("unknown_outcome", "取消后需核验原调用")
+        finish(conn, item, row, "unknown_outcome", error=error)
+        return "unknown_outcome"
+    finish(conn, item, row, "interrupted")
+    return "interrupted"
 
 
-def settled_result(conn, item):
-    value = receipt(conn, result_key(item))
-    if value is None:
-        raise AdapterError("configuration_error", "已完成调用缺少原结果回执")
-    return RuntimeResult.model_validate(value)
+def settled_result(item):
+    if item["result"] is None:
+        raise AdapterError("configuration_error", "原调用缺少可核验的结果回执")
+    return RuntimeResult.model_validate(item["result"])

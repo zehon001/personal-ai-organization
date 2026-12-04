@@ -6,8 +6,10 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
-from apps.api import agent_sessions, chat_attachments, db
+from apps.api import agent_sessions, chat_attachments, db, execution_ledger
 from apps.api import workspace_files as fs
+from apps.api.agent_execution import execution, saved_request
+from apps.api.runtime_contract import RuntimeResult
 from apps.extensions import text_runtime
 from tests.test_bot_profiles import command
 from tests.test_phase1_chat import conversation, registry, send
@@ -33,10 +35,24 @@ def queued(client, *, bot=None, chat=None, thread=None):
             text_runtime.JOB_SELECT + " WHERE j.message_id=%s",
             (sent.json()["assistant_message_ids"][0],),
         ).fetchone()
-        item = agent_sessions.invocation(conn, job["agent_invocation_id"])
-        assert agent_sessions.acquire(conn, item)
-        session = agent_sessions.session(conn, item["agent_session_id"])
+    session = acquire(job)
     return chat, sent.json(), job, session
+
+
+def acquire(job):
+    claim = execution.claim(job["agent_invocation_id"], job["attempt"])
+    assert claim
+    with db.transaction() as conn:
+        item, row = execution_ledger.load(conn, claim.invocation_id)
+        request = saved_request(conn, item, row)
+    adapter, invocation, version, selection = execution.prepare(
+        claim, request, text_runtime.chat_input
+    )
+    mapping = execution.prepare_native(claim, adapter, invocation, version, selection)
+    with db.command() as conn:
+        item, row = execution_ledger.load(conn, claim.invocation_id)
+        execution_ledger.require_fence(item, row, claim)
+        return agent_sessions.save_mapping(conn, row, mapping)
 
 
 def stage(job, session):
@@ -46,8 +62,16 @@ def stage(job, session):
 
 def finish(job, session, status="completed"):
     with db.command() as conn:
-        item = agent_sessions.invocation(conn, job["agent_invocation_id"])
-        assert agent_sessions.finish(conn, item, status)
+        item, row = execution_ledger.load(conn, job["agent_invocation_id"])
+        execution_ledger.dispatch_intent(conn, item)
+        result = (
+            RuntimeResult(
+                invocation_id=item["id"], attempt=item["attempt"], text="测试回执"
+            )
+            if status == "completed"
+            else None
+        )
+        execution_ledger.finish(conn, item, row, status, result=result)
         chat_attachments.cleanup_inputs(conn, job, session)
 
 
@@ -100,8 +124,8 @@ def test_unknown_turn_keeps_inputs_until_reconciled_and_retry_rehydrates(client)
     finish(job, session, "unknown_outcome")
     assert all((cwd / item["path"]).exists() for item in refs)
     with db.command() as conn:
-        item = agent_sessions.invocation(conn, job["agent_invocation_id"])
-        assert agent_sessions.finish(conn, item, "failed", reconciled=True)
+        item, row = execution_ledger.load(conn, job["agent_invocation_id"])
+        execution_ledger.finish(conn, item, row, "failed")
         chat_attachments.cleanup_inputs(conn, job, session)
         conn.execute(
             "UPDATE chat_invocations SET status='failed' WHERE id=%s",
@@ -118,17 +142,18 @@ def test_unknown_turn_keeps_inputs_until_reconciled_and_retry_rehydrates(client)
         new = conn.execute(
             text_runtime.JOB_SELECT + " WHERE j.message_id=%s", (job["message_id"],)
         ).fetchone()
-        item = agent_sessions.invocation(conn, new["agent_invocation_id"])
-        assert agent_sessions.acquire(conn, item)
-        current = agent_sessions.session(conn, item["agent_session_id"])
+    current = acquire(new)
     assert stage(new, current) == refs
 
 
 def test_foreign_bot_conversation_thread_and_revoked_acl_cannot_stage(client):
     chat, sent, job, session = queued(client)
     other = conversation(client, registry(client)["dolphin-investigator"]["id"])
+    foreign_id = command(
+        client, f"conversations/{other['id']}/agent-session", {}
+    ).json()["id"]
     with db.transaction() as conn:
-        foreign = agent_sessions.current(conn, other["id"], other["bot_id"])
+        foreign = agent_sessions.session(conn, foreign_id)
     for forged, selected in (
         ({**job, "conversation_id": other["id"]}, session),
         ({**job, "bot_id": other["bot_id"]}, session),
@@ -154,10 +179,8 @@ def test_foreign_bot_conversation_thread_and_revoked_acl_cannot_stage(client):
     assert rejected.value.status_code == 403
     # A trusted terminal cleanup can revoke the old files even after project access was removed.
     with db.command() as conn:
-        item = conn.execute(
-            "SELECT * FROM agent_invocations WHERE id=%s", (job["agent_invocation_id"],)
-        ).fetchone()
-        assert agent_sessions.finish(conn, item, "failed")
+        item, row = execution_ledger.load(conn, job["agent_invocation_id"])
+        execution_ledger.finish(conn, item, row, "failed")
         chat_attachments.cleanup_inputs(conn, job, session)
     assert all(
         not (Path(session["working_directory"]) / item["path"]).exists()

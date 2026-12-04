@@ -59,8 +59,6 @@ def upgrade_service_seed(conn, slug, reason):
 
 
 def upgrade_reporter_chat(conn):
-    from apps.api import agent_sessions
-
     upgraded = upgrade_service_seed(
         conn, "dolphin-reporter", "报表成员的普通对话使用 DSH，报表命令查询项目数据"
     )
@@ -88,7 +86,15 @@ def upgrade_reporter_chat(conn):
             "SELECT * FROM agent_sessions WHERE conversation_id=%s AND bot_id=%s AND closed_at IS NULL FOR UPDATE",
             (chat["id"], bot["id"]),
         ).fetchall():
-            agent_sessions.close(conn, row)
+            conn.execute(
+                "UPDATE agent_sessions SET status='closed',closed_at=now() WHERE id=%s",
+                (row["id"],),
+            )
+            if row["native_workspace_id"]:
+                conn.execute(
+                    "INSERT INTO agent_session_archives(agent_session_id) VALUES(%s) ON CONFLICT DO NOTHING",
+                    (row["id"],),
+                )
         conn.execute(
             """UPDATE conversations SET profile_version_id=%s,agent_state='provisioning',
                dsh_workspace_id=NULL,dsh_session_id=NULL,dsh_selection=NULL WHERE id=%s""",

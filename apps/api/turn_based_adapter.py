@@ -24,6 +24,7 @@ class TurnBasedAdapter(AgentRuntimeAdapter):
             "interrupt": False,
             "reconcile": False,
             "native_attachments": False,
+            "file_input": True,
             "file_tools": False,
             "vision": False,
             "token_usage": False,
@@ -49,6 +50,7 @@ class TurnBasedAdapter(AgentRuntimeAdapter):
         self.check_scope(target.prepared, target.prepared.configuration_source)
         if (
             target.session.native_session_id
+            or target.session.native_workspace_id
             or target.session.workspace
             or invocation.attachments
         ):
@@ -64,7 +66,7 @@ class TurnBasedAdapter(AgentRuntimeAdapter):
         return RuntimeResult(
             invocation_id=invocation.id,
             attempt=invocation.attempt,
-            text="\n".join((*invocation.context, invocation.text)),
+            text=f"受控逐轮回执。已收到本轮输入及 {len(invocation.context)} 项上下文。",
         )
 
 

@@ -58,6 +58,10 @@ class AdapterError(Exception):
         return self.error.code
 
 
+class NativeSessionInvalid(AdapterError):
+    """The original native mapping was confirmed unusable by the Adapter."""
+
+
 class RuntimeHealth(BaseModel):
     enabled: bool
     status: HealthStatus
@@ -113,8 +117,7 @@ class WorkspaceView(BaseModel):
 
     binding_id: UUID
     directory: str
-    instructions_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
-    native_workspace_id: str | None = None
+    instructions_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")] | None = None
 
 
 class RuntimeSession(BaseModel):
@@ -122,6 +125,7 @@ class RuntimeSession(BaseModel):
 
     pao_session_id: UUID
     native_session_id: str | None = None
+    native_workspace_id: str | None = None
     workspace: WorkspaceView | None = None
     title: str = "Agent 会话"
 
@@ -172,6 +176,7 @@ class RuntimeResult(BaseModel):
     text: str
     output_tokens: int | None = None
     status: Literal["completed"] = "completed"
+    cached_input_tokens: Annotated[int, Field(ge=0)] | None = None
 
 
 EventSink = Callable[[RuntimeEvent], None]
@@ -203,6 +208,20 @@ class AgentRuntimeAdapter(ABC):
     ) -> RuntimeResult:
         """Invoke a PAO-claimed attempt. Retries and reconciliation belong to PAO."""
         ...
+
+    def authorize_prepared(
+        self, prepared: PreparedRuntime, current_profile: dict
+    ) -> None:
+        """Pure policy check before dispatching a fixed binding."""
+
+    def prepare_session(
+        self, target: ExecutionTarget, profile_version: dict
+    ) -> RuntimeSession:
+        """Stage the fixed Session inputs needed by this Adapter."""
+        return target.session
+
+    def release_inputs(self, invocation: RuntimeInvocation) -> None:
+        """Revoke invocation-scoped runtime inputs after a confirmed terminal state."""
 
     def create_session(self, target: ExecutionTarget) -> RuntimeSession:
         raise unsupported("运行实例不支持创建原生会话")

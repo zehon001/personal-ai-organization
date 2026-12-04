@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, HttpError, useData } from "./core-client";
-import { BindingsPanel } from "./AgentPanels";
 import { Info, State, Tag } from "./ui";
 import "./runtime-bindings.css";
 
@@ -16,7 +15,6 @@ type Version = VersionSettings & {
   id: string;
   version_number: number;
   source_profile_version_id: string;
-  legacy_runtime_binding_id: string | null;
   created_at: string;
 };
 type Binding = {
@@ -440,7 +438,6 @@ function VersionHistory({
               <time dateTime={version.created_at}>
                 {new Date(version.created_at).toLocaleString("zh-CN")}
               </time>
-              {version.legacy_runtime_binding_id && <Tag>兼容登记</Tag>}
               <VersionDetails version={version} projects={projects} />
             </li>
           ))}
@@ -463,7 +460,6 @@ export function RuntimeBindingPanel({
   const directory = useData<Directory>(base);
   const instances = useData<Instance[]>("agent-runtime/instances");
   const [editor, setEditor] = useState<Binding | null | undefined>(undefined);
-  const [legacyOpen, setLegacyOpen] = useState(false);
   const data = directory.data;
   const editable = data?.editable === true && !readOnly;
 
@@ -560,13 +556,6 @@ export function RuntimeBindingPanel({
           ))}
         </>
       )}
-      <details
-        className="bwc-card"
-        onToggle={(event) => setLegacyOpen(event.currentTarget.open)}
-      >
-        <summary>既有运行绑定历史</summary>
-        {legacyOpen && <BindingsPanel botId={botId} />}
-      </details>
     </div>
   );
 }

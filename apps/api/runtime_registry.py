@@ -301,6 +301,8 @@ def instance(instance_id: UUID, conn: Conn, response: Response):
 
 
 @router.get("/instances/{instance_id}/health", response_model=RuntimeHealth)
-def health(instance_id: UUID, conn: Conn, response: Response):
+def health(instance_id: UUID, response: Response):
+    with db.transaction() as conn:
+        row = get_instance(conn, instance_id)
     response.headers["Cache-Control"] = "no-store"
-    return refresh_health(get_instance(conn, instance_id))
+    return refresh_health(row)

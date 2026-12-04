@@ -56,13 +56,13 @@ function chatLink(id: string, options: Record<string, string> = {}) {
 const agentNotices: Record<string, [string, string]> = {
   archived: [
     "Agent 会话已在 DSH 归档",
-    "发送消息可建立新的 Agent 会话，聊天记录仍可查看。",
+    "重置上下文后可继续聊天。",
   ],
   missing: [
     "DSH 中找不到 Agent 会话",
-    "发送消息可建立新的 Agent 会话，聊天记录仍可查看。",
+    "重置上下文后可继续聊天。",
   ],
-  runtime_unavailable: ["DSH 暂不可用", "连接恢复后可继续聊天。"],
+  runtime_unavailable: ["运行实例暂不可用", "连接恢复后可继续聊天。"],
   provisioning: ["正在建立 Agent 会话", "你可以先编辑消息。"],
   unknown_outcome: ["Agent 执行结果待核验", "请先核对上一轮执行结果。"],
   needs_reset: ["Agent 会话需要重置", "重置后将建立新的 Agent 会话。"],
@@ -220,7 +220,7 @@ export default function ChatTimeline({
     4000,
   );
   const health = useData<{ connected: boolean }>(
-    topicId && (conv.agent_state || conv.dsh_session_id || topic?.agent_session)
+    topicId && (conv.agent_state || topic?.agent_session)
       ? "runtime/dsh/health"
       : "",
     8000,
@@ -611,9 +611,9 @@ export default function ChatTimeline({
         )}
         {(invocation || state) && (
           <div className="model-state">
-            <Tag tone={m.content.runtime === "dsh" ? "violet" : "blue"}>
-              {m.content.runtime === "dsh"
-                ? "DSH Agent"
+            <Tag tone={["dsh", "agent"].includes(m.content.runtime ?? "") ? "violet" : "blue"}>
+              {["dsh", "agent"].includes(m.content.runtime ?? "")
+                ? "Agent"
                 : m.content.source === "local_model"
                   ? "Local Text"
                   : m.content.source === "DEMO"
@@ -623,7 +623,27 @@ export default function ChatTimeline({
                       : "Deterministic Service"}
             </Tag>
             {invocation?.outcome_certainty === "unknown" && (
-              <strong>结果待核验</strong>
+              <>
+                <strong>结果待核验</strong>
+                {invocation.agent_invocation_id && (
+                  <button
+                    type="button"
+                    className="text-action"
+                    disabled={busy}
+                    onClick={() =>
+                      void command(async () => {
+                        await api(
+                          "agent-invocations/" + invocation.agent_invocation_id + "/reconcile",
+                          {},
+                        );
+                        refreshMessages();
+                      })
+                    }
+                  >
+                    核验原调用
+                  </button>
+                )}
+              </>
             )}
             {(m.content.report_progress !== false ||
               state === "failed" ||
@@ -720,7 +740,7 @@ export default function ChatTimeline({
                       {
                         title: m.content.text?.slice(0, 80),
                         objective: m.content.text,
-                        execution_mode: "dsh_agent",
+                        execution_mode: "agent_runtime",
                       },
                       "console-quote-" + m.id,
                     );
@@ -947,7 +967,7 @@ export default function ChatTimeline({
           <div className="notice chat-archive-note">
             <span>此会话已归档，消息仅供查看。</span>
             <button type="button" className="button" onClick={newConversation}>
-              新建 DSH 会话
+              新建会话
             </button>
           </div>
         ) : (
@@ -955,25 +975,20 @@ export default function ChatTimeline({
             <AgentNotice
               state={agent.state}
               action={
-                (agent.recoverable ||
-                  agent.state === "needs_reset" ||
-                  agent.state === "unknown_outcome") && (
+                (agent.recoverable || agent.state === "needs_reset") && (
                   <button
                     className="button"
                     type="button"
                     disabled={agent.busy || bot.lifecycle !== "active"}
-                    onClick={() => {
-                      if (agent.state === "unknown_outcome") refreshMessages();
-                      else void agent.change(agent.state === "needs_reset");
-                    }}
+                    onClick={() => void agent.change(
+                      ["needs_reset", "archived", "missing"].includes(agent.state ?? ""),
+                    )}
                   >
                     {agent.busy
                       ? "正在连接…"
-                      : agent.state === "unknown_outcome"
-                        ? "核对结果"
-                        : agent.state === "needs_reset"
-                          ? "重置 Agent 上下文"
-                          : "重试连接"}
+                      : ["needs_reset", "archived", "missing"].includes(agent.state ?? "")
+                        ? "重置 Agent 上下文"
+                        : "检查会话"}
                   </button>
                 )
               }
@@ -986,8 +1001,7 @@ export default function ChatTimeline({
               connected={messages.connected}
               blocked={
                 !messages.data ||
-                agent.state === "unknown_outcome" ||
-                agent.state === "needs_reset"
+                ["unknown_outcome", "needs_reset", "missing", "archived"].includes(agent.state ?? "")
               }
               sent={(m) => {
                 mainScroll.current.follow = true;

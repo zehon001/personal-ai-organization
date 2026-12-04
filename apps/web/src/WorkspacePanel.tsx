@@ -19,7 +19,6 @@ type WorkspaceSettings = {
   directory: string | null;
   session_title: string;
   archive_after_run: boolean;
-  reuse_session: boolean;
 };
 type Workspace = WorkspaceSettings & {
   active_directory: string;
@@ -601,8 +600,8 @@ export function WorkspacePanel({
                   </WorkspaceRow>
                   <WorkspaceRow
                     id="workspace-session-title"
-                    label="会话标题"
-                    hint="留空 = 自动生成「Bot 名称 · 对话标题」"
+                    label="沙盒会话标题"
+                    hint="留空使用 Bot 名称和沙盒测试标题"
                   >
                     <input
                       id="workspace-session-title"
@@ -624,15 +623,15 @@ export function WorkspacePanel({
                   </WorkspaceRow>
                   <WorkspaceRow
                     id="workspace-archive"
-                    label="执行完毕归档会话"
-                    hint="完成后归档 DSH 会话，保留 STATE.md 与记忆"
+                    label="测试结束后归档沙盒"
+                    hint="保留沙盒工作目录和测试记录"
                   >
                     <button
                       id="workspace-archive"
                       className="studio-workspace-switch"
                       type="button"
                       role="switch"
-                      aria-label="执行完毕归档会话"
+                      aria-label="测试结束后归档沙盒"
                       aria-checked={data.archive_after_run}
                       aria-describedby="workspace-archive-hint"
                       disabled={disabled}
@@ -640,30 +639,6 @@ export function WorkspacePanel({
                         void save(
                           { archive_after_run: !data.archive_after_run },
                           "会话归档设置已保存",
-                        )
-                      }
-                    >
-                      <span aria-hidden="true" />
-                    </button>
-                  </WorkspaceRow>
-                  <WorkspaceRow
-                    id="workspace-reuse"
-                    label="复用会话"
-                    hint="关闭后每次执行都会新建 DSH 会话"
-                  >
-                    <button
-                      id="workspace-reuse"
-                      className="studio-workspace-switch"
-                      type="button"
-                      role="switch"
-                      aria-label="复用会话"
-                      aria-checked={data.reuse_session}
-                      aria-describedby="workspace-reuse-hint"
-                      disabled={disabled}
-                      onClick={() =>
-                        void save(
-                          { reuse_session: !data.reuse_session },
-                          "会话复用设置已保存",
                         )
                       }
                     >

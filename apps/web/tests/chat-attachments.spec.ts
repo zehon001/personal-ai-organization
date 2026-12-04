@@ -30,7 +30,6 @@ const conv: Conv = {
   is_default: true,
   profile_version_id: "profile-v1",
   agent_state: "ready",
-  dsh_session_id: "native-attachment-session",
 };
 const historical: MessageAttachment = {
   id: "historical-attachment",

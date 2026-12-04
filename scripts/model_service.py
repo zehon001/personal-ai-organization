@@ -9,10 +9,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 
-from apps.api import agent_sessions, chat_images, db
+from apps.api import chat_images, db, execution_ledger
 from apps.api.main import initialize
 from apps.extensions import sandbox, text_runtime
-from apps.extensions.text_runtime import claim, generate, recover_native_jobs
+from apps.extensions.text_runtime import claim, generate, recover_agent_jobs
 
 LOG = logging.getLogger(__name__)
 
@@ -82,22 +82,22 @@ def recover_failed(recovering):
 
 def main():
     concurrency = int(os.environ.get("PAO_CHAT_CONCURRENCY", "4"))
-    if not 1 <= concurrency <= agent_sessions.MAX_OWNER_RUNNING:
+    if not 1 <= concurrency <= execution_ledger.MAX_OWNER_RUNNING:
         sys.exit(
-            f"PAO_CHAT_CONCURRENCY must be between 1 and {agent_sessions.MAX_OWNER_RUNNING}"
+            f"PAO_CHAT_CONCURRENCY must be between 1 and {execution_ledger.MAX_OWNER_RUNNING}"
         )
     initialize()
     with psycopg.connect(db.dsn(), autocommit=True) as lock:
         if not lock.execute("SELECT pg_try_advisory_lock(71314)").fetchone()[0]:
-            sys.exit("DSH 对话 Worker 已在运行")
-        recovering = recover_native_jobs() + sandbox.recover_native_jobs()
+            sys.exit("Agent 对话 Worker 已在运行")
+        recovering = recover_agent_jobs() + sandbox.recover_native_jobs()
         stopped = threading.Event()
         pulse = threading.Thread(target=heartbeat, args=(stopped,), daemon=True)
         pulse.start()
-        cleaned, synchronized, recovered = 0, 0, 0
+        cleaned, recovered = 0, 0
         pending = {}
         prefer_trial = False
-        print(f"DSH 对话 Worker 已就绪，并发 {concurrency}", flush=True)
+        print(f"Agent 对话 Worker 已就绪，并发 {concurrency}", flush=True)
         try:
             with ThreadPoolExecutor(
                 max_workers=concurrency, thread_name_prefix="pao-chat"
@@ -115,10 +115,6 @@ def main():
                             future, prefer_trial = dispatch(pool, prefer_trial, pending)
                             if not future:
                                 break
-                        if time.monotonic() - synchronized > 2:
-                            with db.command() as conn:
-                                agent_sessions.sync_chat_permission(conn)
-                            synchronized = time.monotonic()
                     except psycopg.Error:
                         LOG.exception("Worker database access deferred")
                     time.sleep(0.1 if pending else 0.5)

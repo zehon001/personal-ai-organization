@@ -314,9 +314,8 @@ def test_profile_active_card_metadata_and_stable_slug(client, desktop_dsh):
 
 
 def test_old_split_profile_read_save_and_publish_preserves_history(
-    pre_cards_client, desktop_dsh
+    revision_99_database, desktop_dsh, request
 ):
-    client = pre_cards_client
     ident = uuid5(db.OWNER, "sdk-qa")
     path = f"bots/{ident}/profile"
     api = "/api/v1/" + path
@@ -424,6 +423,7 @@ def test_old_split_profile_read_save_and_publish_preserves_history(
         assert archived["original"]["profile"] == split
         assert archived["original"]["dirty"] and archived["original"]["revision"] == 5
 
+    client = request.getfixturevalue("client")
     draft = client.get(api + "/draft").json()
     from copy import deepcopy
 

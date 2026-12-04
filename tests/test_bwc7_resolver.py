@@ -41,8 +41,12 @@ def test_existing_foreign_directory_refuses_even_repair(client):
         assert sentinel.read_text() == "留存"
 
 
-def test_missing_native_directory_requires_explicit_reset(client, desktop_dsh):
+def test_missing_native_directory_requires_explicit_reset(
+    client, desktop_dsh, monkeypatch
+):
     from apps.api import agent_sessions as ledger
+    from apps.api.agent_adapter import desktop
+    from apps.extensions import text_runtime
 
     bot = next(
         b["id"]
@@ -54,6 +58,17 @@ def test_missing_native_directory_requires_explicit_reset(client, desktop_dsh):
         "conversations",
         {"project_id": "dolphin", "bot_id": bot, "title": "目录归属"},
     ).json()
+
+    def reply(config, key, prompt, active):
+        assert active()
+        config["observe"]("dispatching")
+        return "原会话已登记", 1
+
+    monkeypatch.setattr(desktop, "invoke", reply)
+    assert command(
+        client, f"conversations/{chat['id']}/messages", {"text": "建立原生会话"}
+    ).is_success
+    text_runtime.generate(None, text_runtime.claim(compatible=True))
     with db.transaction() as c:
         old = ledger.current(c, chat["id"], bot)
         path = Path(old["working_directory"])
@@ -63,15 +78,15 @@ def test_missing_native_directory_requires_explicit_reset(client, desktop_dsh):
         assert row["status"] == "needs_reset" and not path.exists()
         assert (
             row["working_directory"],
-            row["runtime_session_ref"],
+            row["native_session_id"],
             row["native_workspace_id"],
         ) == (
             old["working_directory"],
-            old["runtime_session_ref"],
+            old["native_session_id"],
             old["native_workspace_id"],
         )
     fresh = command(
         client, f"conversations/{chat['id']}/reset-agent-context", {}
     ).json()
-    assert fresh["status"] == "ready" and fresh["id"] != str(old["id"])
+    assert fresh["status"] == "provisioning" and fresh["id"] != str(old["id"])
     assert not path.exists()

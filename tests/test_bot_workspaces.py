@@ -45,7 +45,7 @@ def test_workspace_build_and_reset_preserve_sources_and_selected_parent(
     assert client.get("/api/v1/" + path).json()["active_directory"] == str(old)
 
 
-def test_workspace_policy_redirects_runs_and_prevents_changes_while_queued(
+def test_queued_turn_protects_workspace_and_sandbox_policy_does_not_rotate_chat(
     client, desktop_dsh, monkeypatch
 ):
     bot = registry(client)["personal-assistant"]
@@ -57,13 +57,18 @@ def test_workspace_policy_redirects_runs_and_prevents_changes_while_queued(
             method="PATCH",
             data={
                 "session_title": "原生标题",
-                "reuse_session": False,
                 "archive_after_run": True,
             },
         ).status_code
         == 200
     )
-    native = Mock(return_value=("模拟 DSH 回复", 1))
+
+    def invoke(config, key, prompt, active):
+        assert active()
+        config["observe"]("dispatching")
+        return "模拟 DSH 回复", 1
+
+    native = Mock(side_effect=invoke)
     monkeypatch.setattr(dsh_agent, "native_turn", native)
     chat = command(
         client,
@@ -84,12 +89,11 @@ def test_workspace_policy_redirects_runs_and_prevents_changes_while_queued(
         assert job is not None
         text_runtime.generate(None, job)
     first, second = [call.args[0] for call in native.call_args_list]
-    assert first["session_id"] == chat["dsh_session_id"]
-    assert second["session_id"] != first["session_id"]
-    assert first["workspace_path"] != second["workspace_path"]
-    assert first["archive_after_run"] and second["archive_after_run"]
-    assert second["title"] == "原生标题"
+    session = client.get(f"/api/v1/conversations/{chat['id']}/agent-session").json()
+    assert first["session_id"] == second["session_id"] == session["native_session_id"]
+    assert first["workspace_path"] == second["workspace_path"]
+    assert second["title"] == "PAO 标题"
     assert not client.get(endpoint).json()["busy"]
     assert (Path(second["workspace_path"]) / "STATE.md").read_text(
         encoding="utf-8"
-    ).count("对话执行完成") == 1
+    ).count("对话执行完成") == 2

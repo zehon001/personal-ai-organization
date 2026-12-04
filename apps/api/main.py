@@ -12,7 +12,6 @@ from uuid import UUID
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     FastAPI,
     File,
     Form,
@@ -40,6 +39,7 @@ from . import (
     core,
     db,
     dsh_agent,
+    execution_ledger,
     gates,
     managed_workspaces,
     plugins,
@@ -54,13 +54,15 @@ from . import (
 )
 from . import workspace_models as workspace_view
 from .agent_adapter import Capabilities, desktop
+from .agent_execution import execution
 from .dependencies import Conn, Key, RequiredKey
 from .runtime import adapter
+from .runtime_contract import AdapterError
 from .workspace_routes import router as file_router
 
 
-def initialize(*, target_version: Literal[99] | None = None):
-    """Apply startup migrations. Historical fixtures can stop at revision 99."""
+def initialize(*, target_version: Literal[99, 102, 103, 104] | None = None):
+    """Apply startup migrations, with checkpoints for isolated migration tests."""
     with db.transaction() as conn:
         db.migrate(conn)
         extensions.migrate(conn)
@@ -158,6 +160,8 @@ def initialize(*, target_version: Literal[99] | None = None):
             )
             runtime_registry.register_legacy(conn)
             conn.execute("INSERT INTO pao_migrations(version) VALUES(102)")
+        if target_version == 102:
+            return
         if not conn.execute(
             "SELECT 1 FROM pao_migrations WHERE version=103"
         ).fetchone():
@@ -168,14 +172,26 @@ def initialize(*, target_version: Literal[99] | None = None):
             )
             conn.execute("INSERT INTO pao_migrations(version) VALUES(103)")
         runtime_registry.register_adapters(conn)
+        if target_version == 103:
+            return
         if not conn.execute(
             "SELECT 1 FROM pao_migrations WHERE version=104"
         ).fetchone():
             conn.execute(
                 Path(__file__).with_name("104_agent_runtime_bindings.sql").read_text()
             )
-            agent_runtime_bindings.register_legacy(conn)
+            from scripts.migrations.runtime_bindings import migrate as register_bindings
+
+            register_bindings(conn)
             conn.execute("INSERT INTO pao_migrations(version) VALUES(104)")
+        if target_version == 104:
+            return
+        if not conn.execute(
+            "SELECT 1 FROM pao_migrations WHERE version=105"
+        ).fetchone():
+            from scripts.migrations.pao_execution import migrate as migrate_execution
+
+            migrate_execution(conn)
 
 
 @asynccontextmanager
@@ -254,6 +270,19 @@ async def local_owner(request, next_handler):
             "resource-access",
         )
     return response
+
+
+@app.exception_handler(AdapterError)
+async def execution_error(_request: Request, error: AdapterError):
+    status = {
+        "permission_denied": 403,
+        "rate_limited": 429,
+        "runtime_unavailable": 503,
+        "capability_unsupported": 422,
+    }.get(error.code, 409)
+    return JSONResponse(
+        {"detail": error.error.message, "code": error.code}, status_code=status
+    )
 
 
 @app.exception_handler(RequestValidationError)
@@ -512,18 +541,6 @@ def agent_activity(conn: Conn):
 
 
 @router.get(
-    "/bots/{bot_id}/runtime-bindings",
-    response_model=list[agent_sessions.RuntimeBindingView],
-)
-def bot_runtime_bindings(bot_id: UUID, conn: Conn):
-    core.row(conn, "bots", bot_id)
-    return conn.execute(
-        "SELECT * FROM bot_runtime_bindings WHERE bot_id=%s AND created_by=%s ORDER BY version_number DESC LIMIT 100",
-        (bot_id, db.OWNER),
-    ).fetchall()
-
-
-@router.get(
     "/conversations/{chat_id}/linked-tasks",
     response_model=list[agent_sessions.LinkedTask],
 )
@@ -559,7 +576,7 @@ def bot_sessions(
 
 @router.get("/agent-sessions/{session_id}", response_model=agent_sessions.SessionView)
 def get_agent_session(session_id: UUID, conn: Conn):
-    return agent_sessions.reconcile(conn, agent_sessions.session(conn, session_id))
+    return agent_sessions.session(conn, session_id)
 
 
 @router.get(
@@ -576,45 +593,50 @@ def agent_session_events(
 
 
 @router.get(
-    "/agent-invocations/{invocation_id}", response_model=agent_sessions.InvocationView
+    "/agent-invocations/{invocation_id}", response_model=execution_ledger.InvocationView
 )
 def agent_invocation(invocation_id: UUID, conn: Conn):
-    return agent_sessions.invocation(conn, invocation_id)
+    return execution_ledger.get(conn, invocation_id)
+
+
+@router.post(
+    "/agent-invocations/{invocation_id}/reconcile",
+    response_model=execution_ledger.InvocationView,
+)
+def reconcile_chat_invocation(invocation_id: UUID):
+    from apps.extensions import text_runtime
+
+    with db.transaction() as conn:
+        item = execution_ledger.get(conn, invocation_id)
+        if item["chat_invocation_id"] is None:
+            raise HTTPException(409, "任务调用请从原任务提交回执指纹")
+    execution.reconcile(invocation_id)
+    text_runtime.deliver_agent_result(invocation_id)
+    with db.transaction() as conn:
+        return execution_ledger.get(conn, invocation_id)
 
 
 @router.post(
     "/agent-sessions/{session_id}/resume", response_model=agent_sessions.SessionView
 )
-def resume_agent_session(session_id: UUID, conn: Conn):
-    row = agent_sessions.reconcile(
-        conn, agent_sessions.session(conn, session_id, lock=True)
-    )
-    if row["status"] in ("archived", "missing") or (
-        row["status"] == "runtime_unavailable" and row["native_workspace_id"]
-    ):
-        return row
-    if row["lease_id"] or row["closed_at"] or row["status"] == "unknown_outcome":
-        raise HTTPException(409, "当前会话不可恢复，请查看执行状态")
-    agent_sessions.runnable(conn, row)
-    if row["native_workspace_id"] and agent_sessions.chat_permission_pending(conn, row):
-        raise HTTPException(409, "正在同步此会话的已发布权限")
-    return agent_sessions.provision(conn, row)
+def resume_agent_session(session_id: UUID):
+    return execution.inspect_session(session_id)
 
 
 @router.post(
     "/agent-invocations/{invocation_id}/cancel",
-    response_model=agent_sessions.InvocationView,
+    response_model=execution_ledger.InvocationView,
 )
 def cancel_agent_invocation(invocation_id: UUID, conn: Conn):
     from apps.extensions import text_runtime
 
-    item = agent_sessions.invocation(conn, invocation_id)
+    item = execution_ledger.get(conn, invocation_id)
     if item["assistant_message_id"]:
         job = conn.execute(
             text_runtime.JOB_SELECT + " WHERE j.message_id=%s FOR UPDATE OF j",
             (item["assistant_message_id"],),
         ).fetchone()
-        if job["agent_invocation_id"] == item["id"]:
+        if job and job["agent_invocation_id"] == item["id"]:
             text_runtime.stop_job(conn, job)
     elif item["status"] in ("queued", "running"):
         row = agent_sessions.session(conn, item["agent_session_id"])
@@ -623,7 +645,7 @@ def cancel_agent_invocation(invocation_id: UUID, conn: Conn):
         core.apply_action(
             conn, task, "cancel", m.Action(reason="所有者停止 Agent 调用")
         )
-    return agent_sessions.invocation(conn, invocation_id)
+    return execution_ledger.get(conn, invocation_id)
 
 
 @router.post(
@@ -632,7 +654,12 @@ def cancel_agent_invocation(invocation_id: UUID, conn: Conn):
 def interrupt_agent_session(session_id: UUID, conn: Conn):
     row = agent_sessions.session(conn, session_id)
     if row["lease_id"]:
-        cancel_agent_invocation(row["lease_id"], conn)
+        item = conn.execute(
+            "SELECT id FROM agent_invocations WHERE agent_session_id=%s AND claim_token=%s",
+            (session_id, row["lease_id"]),
+        ).fetchone()
+        if item:
+            cancel_agent_invocation(item["id"], conn)
     return agent_sessions.session(conn, session_id)
 
 
@@ -640,9 +667,7 @@ def interrupt_agent_session(session_id: UUID, conn: Conn):
     "/agent-sessions/{session_id}/close", response_model=agent_sessions.SessionView
 )
 def close_agent_session(session_id: UUID, conn: Conn):
-    return agent_sessions.close(
-        conn, agent_sessions.session(conn, session_id, lock=True)
-    )
+    return agent_sessions.close(conn, session_id)
 
 
 @router.get("/bots/{bot_id}/workspace", response_model=bot_workspaces.WorkspaceView)
@@ -941,7 +966,6 @@ def publish_profile(
     body: studio.Publish,
     conn: Conn,
     key: RequiredKey,
-    background: BackgroundTasks,
 ):
     bot = core.row(conn, "bots", bot_id, lock=True)
     result = db.once(
@@ -953,8 +977,6 @@ def publish_profile(
             studio.confirm_publication(conn, bot, body)
         ),
     )
-    if default_chat := result.get("default_conversation_id"):
-        background.add_task(studio.provision_default_conversation, default_chat)
     return result
 
 
@@ -967,7 +989,6 @@ def restore_profile(
     body: studio.Publish,
     conn: Conn,
     key: RequiredKey,
-    background: BackgroundTasks,
 ):
     bot = core.row(conn, "bots", bot_id, lock=True)
     result = db.once(
@@ -979,8 +1000,6 @@ def restore_profile(
             studio.confirm_publication(conn, bot, body, version_id)
         ),
     )
-    if default_chat := result.get("default_conversation_id"):
-        background.add_task(studio.provision_default_conversation, default_chat)
     return result
 
 
@@ -1001,7 +1020,6 @@ def lifecycle(
     body: m.Lifecycle,
     conn: Conn,
     key: RequiredKey,
-    background: BackgroundTasks,
 ):
     bot = core.row(conn, "bots", bot_id, lock=True)
 
@@ -1012,10 +1030,6 @@ def lifecycle(
         body,
         lambda: studio.change_lifecycle(conn, bot, body),
     )
-    if body.lifecycle == "active" and (
-        default_chat := result.get("default_conversation_id")
-    ):
-        background.add_task(studio.provision_default_conversation, default_chat)
     return result
 
 
@@ -1029,7 +1043,7 @@ def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
     if body.project_id is not None:
         db.authorize_project(conn, body.project_id, body.bot_id)
     if key is None:
-        raise HTTPException(422, "创建 DSH 会话需要 Idempotency-Key")
+        raise HTTPException(422, "创建会话需要 Idempotency-Key")
 
     return db.once(
         conn,
@@ -1046,7 +1060,7 @@ def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
 )
 def conversation_agent_session(chat_id: UUID, conn: Conn):
     chat = core.conversation(conn, chat_id)
-    return agent_sessions.observe_chat(conn, chat)
+    return agent_sessions.latest(conn, chat_id, chat["bot_id"])
 
 
 @router.post(
@@ -1248,9 +1262,10 @@ def context_boundaries(chat_id: UUID, conn: Conn, thread_id: UUID | None = None)
     if thread_id:
         chat_delivery.thread(conn, chat, thread_id)
     rows = conn.execute(
-        """SELECT s.id,s.bot_id,b.display_name,s.profile_version_id,e.summary,e.created_at,e.sequence
+        """SELECT s.id,s.bot_id,b.display_name,s.profile_version_id,v.version_number,e.summary,e.created_at,e.sequence
            FROM agent_runtime_events e JOIN agent_sessions s ON s.id=e.agent_session_id
-           JOIN bots b ON b.id=s.bot_id LEFT JOIN current_bot_memberships m ON m.bot_id=s.bot_id AND m.project_id=s.project_id
+           JOIN bots b ON b.id=s.bot_id JOIN bot_profile_versions v ON v.id=s.profile_version_id
+           LEFT JOIN current_bot_memberships m ON m.bot_id=s.bot_id AND m.project_id=s.project_id
            WHERE s.owner_id=%s AND s.conversation_id=%s AND e.event_type='session.created'
              AND ((%s::text IS NULL AND s.scope_key NOT LIKE 'thread:%%') OR s.scope_key=%s)
              AND (s.project_id IS NULL OR m.bot_id IS NOT NULL)
@@ -1269,7 +1284,7 @@ def context_boundaries(chat_id: UUID, conn: Conn, thread_id: UUID | None = None)
             "bot_id": r["bot_id"],
             "bot_name": r["display_name"],
             "profile_version_id": r["profile_version_id"],
-            "profile_version_number": r["summary"]["profile_version_number"],
+            "profile_version_number": r["version_number"],
             "reason": r["summary"]["reason"],
             "created_at": r["created_at"],
         }
@@ -1444,8 +1459,33 @@ def reopen(task_id: UUID, body: m.Action, conn: Conn, key: RequiredKey):
 
 
 @router.post("/tasks/{task_id}/reconcile", response_model=m.TaskView)
-def reconcile(task_id: UUID, body: m.Reconcile, conn: Conn, key: RequiredKey):
-    return action(conn, task_id, "reconcile", body, key)
+def reconcile(task_id: UUID, body: m.Reconcile, key: RequiredKey):
+    from . import task_agent
+
+    with db.command() as conn:
+        task = core.row(conn, "tasks", task_id, lock=True)
+        if (
+            task["execution_mode"] != task_agent.MODE
+            or body.outcome != "verified_receipt"
+        ):
+            return action(conn, task_id, "reconcile", body, key)
+        if conn.execute(
+            "SELECT 1 FROM effective_command_receipts WHERE key=%s", (key,)
+        ).fetchone():
+            return db.once(conn, key, f"reconcile/{task_id}", body, lambda: task)
+        if task["status"] != "unknown_outcome":
+            raise HTTPException(409, "仅可核对未知执行结果")
+        original = task_agent.receipt_target(conn, task)
+        if not original or not body.receipt_checksum:
+            raise HTTPException(422, "需要当前 Run 与外部保存的回执校验和")
+    task_agent.check_receipt(original["id"], body.receipt_checksum)
+    with db.command() as conn:
+
+        def deliver():
+            task_agent.project_result(conn, original["id"])
+            return core.row(conn, "tasks", task_id)
+
+        return db.once(conn, key, f"reconcile/{task_id}", body, deliver)
 
 
 @router.get("/tasks/{task_id}/timeline", response_model=list[m.Event])

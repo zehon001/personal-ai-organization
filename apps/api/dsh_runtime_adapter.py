@@ -14,6 +14,7 @@ from .runtime_contract import (
     DispatchState,
     EventSink,
     ExecutionTarget,
+    NativeSessionInvalid,
     Preparation,
     PreparedRuntime,
     PrepareRequest,
@@ -58,7 +59,9 @@ def native_error(
         )
     if error.status_code == 429:
         return AdapterError("rate_limited", "DSH 达到调用限制")
-    if error.code in ("archived", "missing", "timeout", "bridge/unavailable"):
+    if error.code in ("archived", "missing"):
+        return NativeSessionInvalid("runtime_unavailable", "原生会话已失效，请显式重置")
+    if error.code in ("timeout", "bridge/unavailable"):
         return AdapterError("runtime_unavailable", "原生会话或运行实例当前不可用")
     if (
         configuration
@@ -94,6 +97,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
             "reconcile": True,
             "permission_update": capabilities.supports_permission_mode,
             "native_attachments": True,
+            "file_input": True,
             "streaming": capabilities.supports_streaming,
             "resume": capabilities.supports_resume,
             "interrupt": capabilities.supports_interrupt,
@@ -154,7 +158,11 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
             raise AdapterError(
                 "configuration_error", "无法读取 DSH 模型或原生权限配置"
             ) from error
-        if request.scope.purpose == "chat" and "deterministic_service" in modes:
+        if (
+            request.scope.purpose == "chat"
+            and request.scope.project_id
+            and "deterministic_service" in modes
+        ):
             raise AdapterError(
                 "configuration_error", "当前或固定 Profile 配置为固定服务聊天"
             )
@@ -168,11 +176,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
             if request.scope.purpose == "chat"
             else dsh_agent.PERMISSION
         )
-        published = current.dsh_permission or dsh_agent.PERMISSION
-        if dsh_agent.PERMISSION_MODES.index(
-            permission
-        ) > dsh_agent.PERMISSION_MODES.index(published):
-            raise AdapterError("permission_denied", "当前 Profile 已收窄原生权限")
+        self.check_permission(permission, current)
         if (
             permission == dsh_agent.DANGER_PERMISSION
             and request.publication_evidence.get("confirm_danger_full_access")
@@ -218,6 +222,63 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
             native_configuration=config,
         )
 
+    def check_permission(self, permission, policy):
+        published = policy.dsh_permission or dsh_agent.PERMISSION
+        if permission not in dsh_agent.PERMISSION_MODES or (
+            dsh_agent.PERMISSION_MODES.index(permission)
+            > dsh_agent.PERMISSION_MODES.index(published)
+        ):
+            raise AdapterError("permission_denied", "当前 Profile 已收窄原生权限")
+
+    def authorize_prepared(self, prepared, current_profile):
+        try:
+            model = Model.model_validate(current_profile.get("model", {}))
+            mode = Runtime.model_validate(
+                current_profile.get("runtime", {})
+            ).response_mode
+        except ValidationError as error:
+            raise AdapterError(
+                "configuration_error", "无法读取当前 Profile 原生权限"
+            ) from error
+        if (
+            prepared.purpose == "chat"
+            and mode == "deterministic_service"
+            and prepared.project_id
+        ):
+            raise AdapterError("permission_denied", "当前 Profile 仅允许固定服务聊天")
+        self.check_permission(prepared.permission_snapshot.get("permission"), model)
+
+    def prepare_session(self, target, profile_version):
+        session = target.session
+        workspace = session.workspace
+        if workspace is None:
+            raise AdapterError("configuration_error", "DSH 会话缺少已授权目录")
+        if workspace.instructions_sha256:
+            return session
+        try:
+            content = profile_instructions.published(
+                {"id": target.prepared.bot_id}, profile_version
+            )
+            digest = profile_instructions.write_file(workspace.directory, content)
+        except dsh_agent.DSHErr as error:
+            raise native_error(error) from error
+        return session.model_copy(
+            update={
+                "workspace": workspace.model_copy(
+                    update={"instructions_sha256": digest}
+                ),
+            }
+        )
+
+    def release_inputs(self, invocation):
+        if invocation.attachments:
+            try:
+                dsh_agent.release_attachments(
+                    self.session_config(invocation.target), invocation.idempotency_key
+                )
+            except dsh_agent.DSHErr as error:
+                raise native_error(error) from error
+
     def session_config(self, target, *, creating=False):
         prepared, session = target.prepared, target.session
         workspace = session.workspace
@@ -231,7 +292,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
         if session.native_session_id not in (None, expected):
             raise AdapterError("permission_denied", "DSH 原生会话与 PAO 会话映射不一致")
         if not creating and (
-            not session.native_session_id or not workspace.native_workspace_id
+            not session.native_session_id or not session.native_workspace_id
         ):
             raise AdapterError("configuration_error", "DSH 原生会话或工作区映射缺失")
         permission = prepared.permission_snapshot.get("permission")
@@ -246,7 +307,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
         return {
             "selection": selection,
             "session_id": expected,
-            "workspace_id": workspace.native_workspace_id,
+            "workspace_id": session.native_workspace_id,
             "workspace_path": workspace.directory,
             "project_id": prepared.project_id,
             "title": session.title,
@@ -275,11 +336,11 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
             raise native_error(error) from error
         if not isinstance(workspace_id, str) or not workspace_id:
             raise AdapterError("execution_failed", "DSH 未返回原生工作区映射")
-        workspace = target.session.workspace.model_copy(
-            update={"native_workspace_id": workspace_id}
-        )
         return target.session.model_copy(
-            update={"native_session_id": config["session_id"], "workspace": workspace}
+            update={
+                "native_session_id": config["session_id"],
+                "native_workspace_id": workspace_id,
+            }
         )
 
     def inspect_session(self, target: ExecutionTarget) -> str:

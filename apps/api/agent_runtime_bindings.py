@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, model_validator
 
-from . import db, dsh_agent, runtime_registry
+from . import db, runtime_registry
 from . import models as m
 from .dependencies import Conn, RequiredKey
 
@@ -67,7 +67,6 @@ class BindingVersion(VersionSettings):
     version_number: int
     configuration_source: str
     source_profile_version_id: UUID
-    legacy_runtime_binding_id: UUID | None
     created_by: UUID
     created_at: datetime
 
@@ -194,14 +193,13 @@ def insert_version(
     settings,
     *,
     configuration_source,
-    legacy=None,
 ):
     conn.execute(
         """INSERT INTO agent_runtime_binding_versions
              (id,owner_id,bot_id,binding_id,version_number,display_name,purposes,
               allow_organization,project_ids,configuration_source,source_profile_version_id,
-              legacy_runtime_binding_id,change_reason,created_by)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+              change_reason,created_by)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (
             version_id,
             db.OWNER,
@@ -214,14 +212,13 @@ def insert_version(
             settings.project_ids,
             configuration_source,
             bot["current_profile_version_id"],
-            legacy,
             settings.change_reason,
             db.OWNER,
         ),
     )
 
 
-def create(conn, bot, instance_id, settings, *, legacy=None):
+def create(conn, bot, instance_id, settings):
     instance = runtime_registry.get_instance(conn, instance_id)
     entry = runtime_registry.registered_adapter(instance)
     binding_id, version_id = uuid4(), uuid4()
@@ -238,59 +235,8 @@ def create(conn, bot, instance_id, settings, *, legacy=None):
         1,
         settings,
         configuration_source=entry.configuration_source,
-        legacy=legacy,
     )
     return require_binding(conn, bot["id"], binding_id)
-
-
-def register_legacy(conn):
-    instance = conn.execute(
-        """SELECT id FROM runtime_instances WHERE owner_id=%s AND instance_key='dsh-desktop'
-           AND agent_type_id=%s AND adapter_id=%s""",
-        (db.OWNER, runtime_registry.DSH_TYPE, runtime_registry.DSH_ADAPTER),
-    ).fetchone()
-    if not instance:
-        return
-    for bot in conn.execute(
-        BOT
-        + """ WHERE COALESCE(w.owner_id,v.created_by)=%s AND v.id IS NOT NULL
-                  AND b.lifecycle NOT IN ('draft','retired','archived')""",
-        (db.OWNER,),
-    ):
-        profile = bot["profile"]
-        runtime = profile.get("runtime") or {}
-        if runtime.get("response_mode") == "deterministic_service":
-            continue
-        previous = conn.execute(
-            """SELECT id FROM bot_runtime_bindings WHERE bot_id=%s AND created_by=%s
-               AND enabled AND runtime_adapter=%s""",
-            (bot["id"], db.OWNER, runtime_registry.DSH_ADAPTER),
-        ).fetchone()
-        adapter = runtime.get("runtime_adapter_id")
-        if adapter != dsh_agent.ADAPTER and not (adapter is None and previous):
-            continue
-        denied = (profile.get("permissions") or {}).get("action_denylist", [])
-        projects = [project["id"] for project in owner_projects(conn, bot)]
-        chat = "chat.respond" not in denied
-        task = bool(projects) and "task.execute" not in denied
-        purposes = [
-            purpose for purpose, allowed in (("chat", chat), ("task", task)) if allowed
-        ]
-        if purposes:
-            settings = VersionSettings(
-                display_name="兼容运行绑定",
-                purposes=purposes,
-                allow_organization=chat,
-                project_ids=projects,
-                change_reason="从已发布的 DSH 配置登记",
-            )
-            create(
-                conn,
-                bot,
-                instance["id"],
-                settings,
-                legacy=previous["id"] if previous else None,
-            )
 
 
 def note_version(conn, action, binding):

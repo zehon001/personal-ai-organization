@@ -4,13 +4,13 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
 from apps.api import (
-    agent_sessions,
     bot_workspaces,
     chat_images,
     chat_prompt,
     chat_registry,
     db,
     dsh_agent,
+    execution_ledger,
     profile_instructions,
 )
 from apps.api.agent_adapter import desktop
@@ -33,9 +33,9 @@ def claim(*, local=True):
                ORDER BY t.created_at LIMIT 1 FOR UPDATE OF t SKIP LOCKED""",
             (
                 local,
-                agent_sessions.MAX_BOT_RUNNING,
+                execution_ledger.MAX_BOT_RUNNING,
                 db.OWNER,
-                agent_sessions.MAX_OWNER_RUNNING,
+                execution_ledger.MAX_OWNER_RUNNING,
             ),
         ).fetchone()
         if job:
@@ -146,11 +146,15 @@ def native_trial(job, messages, snapshot):
             {**config, "observe": observe}, f"preview-{job['id']}", messages, active
         )
     except dsh_agent.DSHErr:
-        bot_workspaces.record_run(job["bot_id"], config, "沙盒执行失败")
+        bot_workspaces.record_run(
+            job["bot_id"], config.get("workspace_path"), "沙盒执行失败"
+        )
         raise
     if not answer or not active():
         raise HTTPException(409, "DSH 沙盒已停止")
-    bot_workspaces.record_run(job["bot_id"], config, "沙盒执行完成")
+    bot_workspaces.record_run(
+        job["bot_id"], config.get("workspace_path"), "沙盒执行完成"
+    )
     return answer[0]
 
 

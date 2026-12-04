@@ -245,7 +245,7 @@ def change_lifecycle(conn, bot, body):
         (body.lifecycle, bot["id"]),
     ).fetchone()
     if body.lifecycle == "active":
-        activate_workspace(conn, changed, published, profile)
+        activate_workspace(conn, changed, published)
     db.emit(
         conn,
         "bot.lifecycle.updated",
@@ -267,7 +267,7 @@ def default_conversation_id(conn, bot_id):
     return row["id"] if row else None
 
 
-def activate_workspace(conn, bot, version, profile):
+def activate_workspace(conn, bot, version):
     from . import managed_workspaces
 
     managed_workspaces.reconcile(conn, bot["id"])
@@ -276,28 +276,11 @@ def activate_workspace(conn, bot, version, profile):
             conn,
             bot,
             version,
-            profile,
             ident=uuid5(bot["id"], f"default-conversation:{db.OWNER}"),
             title=f"与 {bot['display_name']} 聊天",
             project=None,
             is_default=True,
         )
-
-
-def provision_default_conversation(chat_id):
-    with db.command() as conn:
-        chat = core.conversation(conn, chat_id, lock=True)
-        if (
-            not chat["is_default"]
-            or chat["agent_state"] != "provisioning"
-            or chat["status"] != "open"
-        ):
-            return
-        bot = core.row(conn, "bots", chat["bot_id"])
-        if bot["lifecycle"] != "active":
-            return
-        version = lookup_version(conn, bot, chat["profile_version_id"])
-        core.provision_conversation(conn, chat, bot, version, profile_for(version))
 
 
 class DraftRevision(m.Input):
@@ -650,7 +633,7 @@ def activate_version(conn, bot, version, value, *, confirm_danger=False):
         ),
     ).fetchone()
     if changed["lifecycle"] == "active" and bot["lifecycle"] != "active":
-        activate_workspace(conn, changed, version, value)
+        activate_workspace(conn, changed, version)
     db.emit(
         conn,
         "bot.profile.updated",

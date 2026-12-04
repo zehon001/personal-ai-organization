@@ -78,7 +78,7 @@ def turn_instance(client, monkeypatch):
         {
             "default_binding_id": str(binding_id),
             "backup_binding_id": None,
-            "expected_revision": 0,
+            "expected_revision": 1,
         },
         method="PUT",
     )
@@ -108,7 +108,7 @@ def test_independent_turns_through_registry_binding_and_contract(
     )
     with registry.ADAPTERS[registry.DSH_ADAPTER].probe_slot, db.transaction() as conn:
         before = fingerprints(conn)
-        plan = preflight.select(conn, request)
+        plan = preflight.select(request)
         assert (
             plan.runtime_instance_id == instance_id
             and plan.binding_version_id == version_id
@@ -140,10 +140,14 @@ def test_independent_turns_through_registry_binding_and_contract(
             text="第二轮",
             context=("PAO 提供的上下文",),
         )
-        assert adapter.invoke(first, events.append).text == "第一轮"
+        assert (
+            adapter.invoke(first, events.append).text
+            == "受控逐轮回执。已收到本轮输入及 0 项上下文。"
+        )
         result = adapter.invoke(second, events.append)
         assert (
-            result.status == "completed" and result.text == "PAO 提供的上下文\n第二轮"
+            result.status == "completed"
+            and result.text == "受控逐轮回执。已收到本轮输入及 1 项上下文。"
         )
         assert (result.invocation_id, result.attempt, result.output_tokens) == (
             second.id,
@@ -168,7 +172,6 @@ def test_independent_turns_through_registry_binding_and_contract(
             assert denied.value.code == "capability_unsupported"
         with pytest.raises(AdapterError) as needed:
             preflight.select(
-                conn,
                 preflight.PreflightRequest(
                     request.bot_id,
                     request.profile_version_id,
@@ -287,7 +290,7 @@ def test_dsh_contract_wraps_original_session_attachments_and_receipts(
     monkeypatch.setattr(dsh_agent, "verify_scope", verify)
     native = dsh_runtime.create_session(desktop_target)
     assert native.native_session_id == f"session-pao-{native.pao_session_id}"
-    assert native.workspace.native_workspace_id == "native-workspace"
+    assert native.native_workspace_id == "native-workspace"
     assert create.call_args.kwargs["directory"] == native.workspace.directory
     target = desktop_target.model_copy(update={"session": native})
     assert (
@@ -416,13 +419,10 @@ def test_dsh_contract_wraps_original_session_attachments_and_receipts(
 
 
 def test_dsh_post_dispatch_errors_require_original_receipt(desktop_target, monkeypatch):
-    workspace = desktop_target.session.workspace.model_copy(
-        update={"native_workspace_id": "native-workspace"}
-    )
     session = desktop_target.session.model_copy(
         update={
             "native_session_id": f"session-pao-{desktop_target.session.pao_session_id}",
-            "workspace": workspace,
+            "native_workspace_id": "native-workspace",
         }
     )
     target = desktop_target.model_copy(update={"session": session})

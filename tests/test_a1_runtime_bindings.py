@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
-from apps.api import db, dsh_agent, main
+from apps.api import agent_runtime_bindings, db, dsh_agent, main
 from apps.api import runtime_binding_preflight as preflight
 from tests.test_a1_runtime_registry import fingerprints
 from tests.test_bot_profiles import command
@@ -71,7 +71,14 @@ def request(bot, **values):
 def member(client):
     bots = registry(client)
     (instance,) = get(client, "agent-runtime/instances")
-    return bots["personal-assistant"], bots["dolphin-investigator"], instance["id"]
+    members = (bots["personal-assistant"], bots["dolphin-investigator"])
+    # Exercise creation of a preference row independently from 105's imported defaults.
+    with db.command() as conn:
+        conn.execute(
+            "DELETE FROM bot_agent_runtime_preferences WHERE bot_id=ANY(%s::uuid[])",
+            ([member["id"] for member in members],),
+        )
+    return *members, instance["id"]
 
 
 @pytest.fixture
@@ -278,9 +285,9 @@ def test_two_bots_share_real_instance_with_separate_profile_workspace_and_scope(
     assert choices(client, other, secondary["id"]).is_success
     with db.transaction() as conn:
         before = fingerprints(conn)
-        first = preflight.select(conn, request(bot))
+        first = preflight.select(request(bot))
         second = preflight.select(
-            conn, replace(request(other), purpose="chat", project_id=None)
+            replace(request(other), purpose="chat", project_id=None)
         )
         assert first.runtime_instance_id == second.runtime_instance_id == UUID(instance)
         assert first.bot_id != second.bot_id
@@ -297,7 +304,7 @@ def test_two_bots_share_real_instance_with_separate_profile_workspace_and_scope(
         assert first.permission_snapshot["permission"] == "read-only"
         with pytest.raises(preflight.Rejected) as denied:
             preflight.select(
-                conn, replace(request(bot), explicit_binding_id=UUID(secondary["id"]))
+                replace(request(bot), explicit_binding_id=UUID(secondary["id"]))
             )
         assert denied.value.code == "permission_denied"
         assert fingerprints(conn) == before
@@ -323,35 +330,28 @@ def test_fallback_is_limited_to_two_preflight_errors(
     evaluate = preflight.candidate
     calls = []
 
-    def controlled(
-        conn, intent, owner_bot, fixed, current, ident, selected_by, observations
-    ):
+    def controlled(intent, ident, selected_by, observations):
         calls.append(ident)
         if ident == UUID(first["id"]):
             raise preflight.Rejected(code, "受控的默认绑定预检结果", dispatch=dispatch)
-        return evaluate(
-            conn, intent, owner_bot, fixed, current, ident, selected_by, observations
-        )
+        return evaluate(intent, ident, selected_by, observations)
 
     monkeypatch.setattr(preflight, "candidate", controlled)
-    with db.transaction() as conn:
-        if can_fallback:
-            result = preflight.select(conn, request(bot))
-            assert result.selected_by == "backup" and result.binding_id == UUID(
-                backup["id"]
-            )
-        else:
-            with pytest.raises(preflight.Rejected) as rejected:
-                preflight.select(conn, request(bot))
-            assert rejected.value.code == code
-        assert calls == [UUID(first["id"])] + (
-            [UUID(backup["id"])] if can_fallback else []
+    if can_fallback:
+        result = preflight.select(request(bot))
+        assert result.selected_by == "backup" and result.binding_id == UUID(
+            backup["id"]
         )
-        calls.clear()
-        intent = request(bot, explicit_binding_id=UUID(first["id"]))
-        with pytest.raises(preflight.Rejected) as explicit:
-            preflight.select(conn, intent)
-        assert explicit.value.code == code and calls == [UUID(first["id"])]
+    else:
+        with pytest.raises(preflight.Rejected) as rejected:
+            preflight.select(request(bot))
+        assert rejected.value.code == code
+    assert calls == [UUID(first["id"])] + ([UUID(backup["id"])] if can_fallback else [])
+    calls.clear()
+    intent = request(bot, explicit_binding_id=UUID(first["id"]))
+    with pytest.raises(preflight.Rejected) as explicit:
+        preflight.select(intent)
+    assert explicit.value.code == code and calls == [UUID(first["id"])]
 
 
 def test_permission_denials_never_enter_fallback(client, pair, monkeypatch):
@@ -362,17 +362,17 @@ def test_permission_denials_never_enter_fallback(client, pair, monkeypatch):
     save(client, f"{base(bot)}/{first['id']}/versions", changed)
     health = Mock(side_effect=AssertionError("范围拒绝必须先于探测"))
     monkeypatch.setattr(preflight.runtime_registry, "refresh_health", health)
+    with pytest.raises(preflight.Rejected) as wrong_purpose:
+        preflight.select(request(bot))
+    assert wrong_purpose.value.code == "permission_denied"
     with db.transaction() as conn:
-        with pytest.raises(preflight.Rejected) as wrong_purpose:
-            preflight.select(conn, request(bot))
-        assert wrong_purpose.value.code == "permission_denied"
         conn.execute(
             "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='dolphin'",
             (db.OWNER,),
         )
-        with pytest.raises(preflight.Rejected) as revoked:
-            preflight.select(conn, request(bot))
-        assert revoked.value.code == "permission_denied"
+    with pytest.raises(preflight.Rejected) as revoked:
+        preflight.select(request(bot))
+    assert revoked.value.code == "permission_denied"
     health.assert_not_called()
 
 
@@ -385,8 +385,8 @@ def test_shared_unavailable_runtime_cannot_be_reprobed_as_backup(
     )
     health = Mock(return_value=unavailable)
     monkeypatch.setattr(preflight.runtime_registry, "refresh_health", health)
-    with db.transaction() as conn, pytest.raises(preflight.Rejected) as rejected:
-        preflight.select(conn, request(bot))
+    with pytest.raises(preflight.Rejected) as rejected:
+        preflight.select(request(bot))
     assert rejected.value.code == "runtime_unavailable"
     health.assert_called_once()
 
@@ -418,14 +418,14 @@ def test_native_preflight_keeps_configuration_permission_and_budget_errors(
     evaluate = Mock(wraps=preflight.candidate)
     monkeypatch.setattr(preflight, "candidate", evaluate)
     capabilities = ("file_tools",) if restriction == "permission" else ()
-    with db.transaction() as conn, pytest.raises(preflight.Rejected) as rejected:
-        preflight.select(conn, request(bot, required_capabilities=capabilities))
+    with pytest.raises(preflight.Rejected) as rejected:
+        preflight.select(request(bot, required_capabilities=capabilities))
     assert rejected.value.code == code
     if restriction == "budget":
         evaluate.assert_not_called()
     else:
         evaluate.assert_called_once()
-        assert evaluate.call_args.args[5] == UUID(first["id"])
+        assert evaluate.call_args.args[1] == UUID(first["id"])
 
 
 def test_existing_session_and_unknown_outcome_keep_original_history(
@@ -463,7 +463,7 @@ def test_existing_session_and_unknown_outcome_keep_original_history(
             invocation_id=attempt["id"],
         )
         with pytest.raises(preflight.Rejected) as rejected:
-            preflight.select(conn, intent)
+            preflight.select(intent)
         assert rejected.value.code == "unknown_outcome"
         assert (
             conn.execute(
@@ -475,24 +475,20 @@ def test_existing_session_and_unknown_outcome_keep_original_history(
     probe.assert_not_called()
 
 
-def test_104_registration_resumes_without_changing_legacy_tables(client, member):
-    bot, _, _ = member
+def test_104_registration_resumes_without_changing_legacy_tables(isolated_database):
+    main.initialize(target_version=103)
     with db.transaction() as conn:
-        conn.execute(
-            "DROP TABLE bot_agent_runtime_preferences, agent_runtime_binding_versions, agent_runtime_bindings"
-        )
-        conn.execute("DROP INDEX runtime_instances_owner_id")
-        conn.execute("DELETE FROM pao_migrations WHERE version=104")
         before = fingerprints(conn)
-    main.initialize()
-    registered = get(client, base(bot))
-    assert (
-        registered["bindings"]
-        and registered["preferences"]["default_binding_id"] is None
-    )
-    main.initialize()
-    assert get(client, base(bot)) == registered
+        bot = conn.execute(
+            "SELECT id FROM bots WHERE slug='personal-assistant'"
+        ).fetchone()["id"]
+    main.initialize(target_version=104)
     with db.transaction() as conn:
+        registered = agent_runtime_bindings.list_bindings(bot, conn)
+        assert registered.bindings and registered.preferences.default_binding_id is None
+    main.initialize(target_version=104)
+    with db.transaction() as conn:
+        assert agent_runtime_bindings.list_bindings(bot, conn) == registered
         assert fingerprints(conn) == before
         assert (
             conn.execute(

@@ -57,10 +57,9 @@ def inventory():
                 except FileNotFoundError:
                     roots[k] = {"exists": False}
             refs = conn.execute(
-                """SELECT runtime_session_ref ref,native_workspace_id ws,working_directory cwd,kind FROM agent_sessions WHERE bot_id=%s
-                    UNION ALL SELECT dsh_session_id,dsh_workspace_id,NULL,'legacy-chat' FROM conversations c WHERE bot_id=%s AND dsh_session_id IS NOT NULL
-                    AND NOT EXISTS (SELECT FROM agent_sessions s WHERE s.runtime_session_ref=c.dsh_session_id) ORDER BY ref""",
-                (bot["id"], bot["id"]),
+                """SELECT native_session_id ref,native_workspace_id ws,working_directory cwd,kind FROM agent_sessions
+                   WHERE bot_id=%s AND native_session_id IS NOT NULL ORDER BY ref""",
+                (bot["id"],),
             ).fetchall()
             projections = []
             for s in refs:

@@ -39,9 +39,6 @@ export interface Conv {
   last_activity_at?: string | null;
   created_at?: string;
   updated_at?: string;
-  dsh_workspace_id?: string | null;
-  dsh_session_id?: string | null;
-  dsh_model_id?: string | null;
 }
 export type AgentSession = {
   id: string;
@@ -49,18 +46,17 @@ export type AgentSession = {
   scope_key?: string;
   conversation_id: string | null;
   task_run_id: string | null;
-  runtime_session_ref: string;
+  native_session_id: string | null;
   project_id: string | null;
   status: AgentSessionStatus;
   last_activity_at: string;
   profile_version_id: string;
-  model_profile_id: string;
+  model: string | null;
+  runtime_adapter: string | null;
+  generation: number;
   resume_supported: boolean;
   failure_summary: string | null;
-  effective_permission?: string | null;
-  pending_permission?: string | null;
-  permission_sync_error?: string | null;
-  permission_snapshot: { permission: string };
+  permission_snapshot: { permission?: string };
   context_snapshot: { skill_version_ids?: string[]; knowledge_refs?: string[] };
 };
 
@@ -188,6 +184,7 @@ export interface Msg {
     bot_name: string;
     status: string;
     failure_reason: string | null;
+    agent_invocation_id?: string | null;
     outcome_certainty?: string | null;
     attempt: number;
   };
@@ -226,7 +223,7 @@ export interface Topic {
   agent_session?: {
     id: string;
     bot_id: string;
-    runtime_session_ref: string;
+    native_session_id: string | null;
     profile_version_id: string;
     status: AgentSessionStatus;
     failure_summary: string | null;

@@ -3044,52 +3044,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DomainError'
-  /api/v1/bots/{bot_id}/runtime-bindings:
-    get:
-      summary: Bot Runtime Bindings
-      operationId: bot_runtime_bindings_api_v1_bots__bot_id__runtime_bindings_get
-      parameters:
-      - name: bot_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Bot Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/RuntimeBindingView'
-                title: Response Bot Runtime Bindings Api V1 Bots  Bot Id  Runtime Bindings Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/conversations/{chat_id}/linked-tasks:
     get:
       summary: Linked Tasks
@@ -3371,7 +3325,50 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apps__api__agent_sessions__InvocationView'
+                $ref: '#/components/schemas/apps__api__execution_ledger__InvocationView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-invocations/{invocation_id}/reconcile:
+    post:
+      summary: Reconcile Chat Invocation
+      operationId: reconcile_chat_invocation_api_v1_agent_invocations__invocation_id__reconcile_post
+      parameters:
+      - name: invocation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Invocation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apps__api__execution_ledger__InvocationView'
         '403':
           description: 本机或项目访问限制
           content:
@@ -3457,7 +3454,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/apps__api__agent_sessions__InvocationView'
+                $ref: '#/components/schemas/apps__api__execution_ledger__InvocationView'
         '403':
           description: 本机或项目访问限制
           content:
@@ -11481,12 +11478,6 @@ components:
           type: string
           format: uuid
           title: Source Profile Version Id
-        legacy_runtime_binding_id:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Legacy Runtime Binding Id
         created_by:
           type: string
           format: uuid
@@ -11508,7 +11499,6 @@ components:
       - version_number
       - configuration_source
       - source_profile_version_id
-      - legacy_runtime_binding_id
       - created_by
       - created_at
       title: BindingVersion
@@ -12387,21 +12377,6 @@ components:
           - type: string
           - type: 'null'
           title: Agent State
-        dsh_workspace_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Dsh Workspace Id
-        dsh_session_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Dsh Session Id
-        dsh_model_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Dsh Model Id
         title:
           type: string
           title: Title
@@ -12454,12 +12429,6 @@ components:
             - project
           - type: 'null'
           title: Scope
-        runtime:
-          anyOf:
-          - type: string
-            const: dsh
-          - type: 'null'
-          title: Runtime
       additionalProperties: false
       type: object
       required:
@@ -13615,7 +13584,7 @@ components:
           type: string
           enum:
           - demo_receipt
-          - dsh_agent
+          - agent_runtime
           title: Execution Mode
           default: demo_receipt
         title:
@@ -16291,7 +16260,9 @@ components:
           type: string
           title: Runtime Adapter
         runtime_session_ref:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Runtime Session Ref
         profile_version_id:
           type: string
@@ -16431,43 +16402,6 @@ components:
       additionalProperties: false
       type: object
       title: Runtime
-    RuntimeBindingView:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        version_number:
-          type: integer
-          title: Version Number
-        runtime_adapter:
-          type: string
-          title: Runtime Adapter
-        enabled:
-          type: boolean
-          title: Enabled
-        selection:
-          additionalProperties: true
-          type: object
-          title: Selection
-        permission_snapshot:
-          additionalProperties: true
-          type: object
-          title: Permission Snapshot
-        created_at:
-          type: string
-          format: date-time
-          title: Created At
-      type: object
-      required:
-      - id
-      - version_number
-      - runtime_adapter
-      - enabled
-      - selection
-      - permission_snapshot
-      - created_at
-      title: RuntimeBindingView
     RuntimeErrorView:
       properties:
         code:
@@ -16866,18 +16800,27 @@ components:
           type: string
           format: uuid
           title: Bot Id
+        owner_id:
+          type: string
+          format: uuid
+          title: Owner Id
+        kind:
+          type: string
+          title: Kind
         project_id:
           anyOf:
           - type: string
           - type: 'null'
           title: Project Id
-        kind:
-          type: string
-          title: Kind
         scope_key:
           type: string
           title: Scope Key
-          default: main
+        generation:
+          type: integer
+          title: Generation
+        context_start_sequence:
+          type: integer
+          title: Context Start Sequence
         conversation_id:
           anyOf:
           - type: string
@@ -16890,31 +16833,48 @@ components:
             format: uuid
           - type: 'null'
           title: Task Run Id
+        native_session_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Native Session Id
+        native_workspace_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Native Workspace Id
+        runtime_instance_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Instance Id
+        runtime_binding_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Binding Version Id
         runtime_adapter:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Runtime Adapter
-        runtime_session_ref:
-          type: string
-          title: Runtime Session Ref
-        owner_id:
-          type: string
-          format: uuid
-          title: Owner Id
         workspace_binding_id:
-          type: string
-          format: uuid
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
           title: Workspace Binding Id
         profile_version_id:
           type: string
           format: uuid
           title: Profile Version Id
-        runtime_binding_version_id:
-          type: string
-          format: uuid
-          title: Runtime Binding Version Id
-        model_profile_id:
-          type: string
-          title: Model Profile Id
+        model:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model
         context_snapshot_id:
           type: string
           format: uuid
@@ -16927,34 +16887,14 @@ components:
           additionalProperties: true
           type: object
           title: Permission Snapshot
-        effective_permission:
-          anyOf:
-          - type: string
-            enum:
-            - read-only
-            - workspace-write
-            - danger-full-access
-          - type: 'null'
-          title: Effective Permission
-        pending_permission:
-          anyOf:
-          - type: string
-            enum:
-            - read-only
-            - workspace-write
-            - danger-full-access
-          - type: 'null'
-          title: Pending Permission
-        permission_sync_error:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Permission Sync Error
+          default: {}
+        resume_supported:
+          type: boolean
+          title: Resume Supported
+          default: false
         status:
           type: string
           title: Status
-          description: 原生会话状态包含 ready、running、archived、missing、interrupted、runtime_unavailable、unknown_outcome 和
-            provisioning。历史状态兼容读取。
         last_sequence:
           type: integer
           title: Last Sequence
@@ -16966,15 +16906,6 @@ components:
           type: string
           format: date-time
           title: Last Activity At
-        resume_supported:
-          type: boolean
-          title: Resume Supported
-        last_resume_verified_at:
-          anyOf:
-          - type: string
-            format: date-time
-          - type: 'null'
-          title: Last Resume Verified At
         failure_summary:
           anyOf:
           - type: string
@@ -16984,26 +16915,26 @@ components:
       required:
       - id
       - bot_id
-      - project_id
+      - owner_id
       - kind
+      - project_id
+      - scope_key
+      - generation
+      - context_start_sequence
       - conversation_id
       - task_run_id
-      - runtime_adapter
-      - runtime_session_ref
-      - owner_id
+      - native_session_id
+      - native_workspace_id
+      - runtime_instance_id
+      - runtime_binding_version_id
       - workspace_binding_id
       - profile_version_id
-      - runtime_binding_version_id
-      - model_profile_id
       - context_snapshot_id
       - context_snapshot
-      - permission_snapshot
       - status
       - last_sequence
       - created_at
       - last_activity_at
-      - resume_supported
-      - last_resume_verified_at
       - failure_summary
       title: SessionView
     SetPreferences:
@@ -17574,7 +17505,7 @@ components:
           type: string
           enum:
           - demo_receipt
-          - dsh_agent
+          - agent_runtime
           title: Execution Mode
           default: demo_receipt
         input_question:
@@ -17639,7 +17570,7 @@ components:
           enum:
           - demo_receipt
           - local_readonly
-          - dsh_agent
+          - agent_runtime
           title: Execution Mode
           default: demo_receipt
         id:
@@ -17757,7 +17688,7 @@ components:
           enum:
           - demo_receipt
           - local_readonly
-          - dsh_agent
+          - agent_runtime
           title: Execution Mode
           default: demo_receipt
         id:
@@ -17937,9 +17868,16 @@ components:
           type: string
           format: uuid
           title: Bot Id
-        runtime_session_ref:
-          type: string
-          title: Runtime Session Ref
+        native_session_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Native Session Id
+        native_workspace_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Native Workspace Id
         profile_version_id:
           type: string
           format: uuid
@@ -17956,7 +17894,8 @@ components:
       required:
       - id
       - bot_id
-      - runtime_session_ref
+      - native_session_id
+      - native_workspace_id
       - profile_version_id
       - status
       - failure_summary
@@ -18001,6 +17940,11 @@ components:
           - unknown_outcome
           - needs_reset
           - closed
+          - provisioning
+          - running
+          - interrupted
+          - archived
+          - missing
           title: Runtime State
         agent_session:
           anyOf:
@@ -18460,10 +18404,6 @@ components:
           maxLength: 120
           title: Session Title
           default: ''
-        reuse_session:
-          type: boolean
-          title: Reuse Session
-          default: true
         archive_after_run:
           type: boolean
           title: Archive After Run
@@ -18484,10 +18424,6 @@ components:
           maxLength: 120
           title: Session Title
           default: ''
-        reuse_session:
-          type: boolean
-          title: Reuse Session
-          default: true
         archive_after_run:
           type: boolean
           title: Archive After Run
@@ -18573,55 +18509,6 @@ components:
       - path
       - text
       title: WriteInput
-    apps__api__agent_sessions__InvocationView:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        agent_session_id:
-          type: string
-          format: uuid
-          title: Agent Session Id
-        assistant_message_id:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Assistant Message Id
-        status:
-          type: string
-          title: Status
-        attempt:
-          type: integer
-          title: Attempt
-        outcome_certainty:
-          type: string
-          title: Outcome Certainty
-        failure_code:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Failure Code
-        usage_json:
-          additionalProperties: true
-          type: object
-          title: Usage Json
-        last_event_sequence:
-          type: integer
-          title: Last Event Sequence
-      type: object
-      required:
-      - id
-      - agent_session_id
-      - assistant_message_id
-      - status
-      - attempt
-      - outcome_certainty
-      - failure_code
-      - usage_json
-      - last_event_sequence
-      title: InvocationView
     apps__api__bot_studio__VersionView:
       properties:
         id:
@@ -18682,6 +18569,55 @@ components:
       - created_by
       - created_at
       title: VersionView
+    apps__api__execution_ledger__InvocationView:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        agent_session_id:
+          type: string
+          format: uuid
+          title: Agent Session Id
+        assistant_message_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Assistant Message Id
+        status:
+          type: string
+          title: Status
+        attempt:
+          type: integer
+          title: Attempt
+        outcome_certainty:
+          type: string
+          title: Outcome Certainty
+        failure_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Failure Code
+        usage_json:
+          additionalProperties: true
+          type: object
+          title: Usage Json
+        last_event_sequence:
+          type: integer
+          title: Last Event Sequence
+      type: object
+      required:
+      - id
+      - agent_session_id
+      - assistant_message_id
+      - status
+      - attempt
+      - outcome_certainty
+      - failure_code
+      - usage_json
+      - last_event_sequence
+      title: InvocationView
     apps__api__models__Artifact:
       properties:
         id:

@@ -1,6 +1,5 @@
 from dataclasses import replace
 from datetime import datetime
-from pathlib import Path
 from threading import Event
 from time import monotonic
 from unittest.mock import Mock
@@ -62,26 +61,21 @@ def test_registry_resolves_static_provider_type_and_instance_without_probing(
     probe.assert_not_called()
 
 
-def test_migration_and_legacy_registration_are_idempotent(client, monkeypatch):
+def test_migration_and_legacy_registration_are_idempotent(
+    isolated_database, monkeypatch
+):
     probe = Mock(side_effect=AssertionError("migration must not probe DSH"))
     monkeypatch.setattr(dsh_agent, "rpc", probe)
 
+    main.initialize(target_version=102)
     with db.transaction() as conn:
-        conn.execute("DELETE FROM pao_migrations WHERE version IN (102, 103, 104)")
-        conn.execute(
-            "DROP TABLE bot_agent_runtime_preferences, agent_runtime_binding_versions, agent_runtime_bindings"
-        )
-        conn.execute("DROP TABLE runtime_instances, runtime_adapter_registrations")
-        conn.execute(
-            Path(main.__file__).with_name("102_runtime_registry.sql").read_text()
-        )
-        registry.register_legacy(conn)
-        conn.execute("INSERT INTO pao_migrations(version) VALUES(102)")
         before = fingerprints(conn)
-    original = read(client, "/instances")
+        original = registry.get_instance(
+            conn, conn.execute("SELECT id FROM runtime_instances").fetchone()["id"]
+        )
 
-    main.initialize()
-    main.initialize()
+    main.initialize(target_version=104)
+    main.initialize(target_version=104)
     with db.transaction() as conn:
         registry.register_legacy(conn)
         versions = conn.execute(
@@ -95,7 +89,7 @@ def test_migration_and_legacy_registration_are_idempotent(client, monkeypatch):
             == 1
         )
         assert fingerprints(conn) == before
-    assert len(original) == 1 and read(client, "/instances") == original
+        assert registry.get_instance(conn, original["id"]) == original
     probe.assert_not_called()
 
 
@@ -162,7 +156,7 @@ def test_new_static_registration_works_without_a_schema_change(client, monkeypat
             conn.execute(
                 "SELECT max(version) AS version FROM pao_migrations"
             ).fetchone()["version"]
-            == 104
+            == 105
         )
 
     path = f"/instances/{row['id']}"
@@ -186,7 +180,6 @@ def fingerprints(conn):
         "dsh_agent_settings",
         "agent_sessions",
         "agent_invocations",
-        "bot_runtime_bindings",
         "conversations",
         "messages",
         "task_runs",

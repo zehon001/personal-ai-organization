@@ -652,7 +652,7 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
     });
     expect(response.ok()).toBeTruthy();
     return (await response.json()) as {
-      agent_session: { id: string; runtime_session_ref: string };
+      agent_session: { id: string; native_session_id: string };
       messages: Msg[];
       summary: { latest_reply: { sender_name: string; summary: string } };
     };
@@ -660,10 +660,9 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   const firstTurn = await detail();
   expect(firstTurn.messages).toHaveLength(2);
   const nativeSession = firstTurn.agent_session;
-  expect(nativeSession.runtime_session_ref).toMatch(/^session-pao-/);
-  expect(nativeSession.runtime_session_ref).not.toBe(
-    conversation.dsh_session_id,
-  );
+  expect(nativeSession.native_session_id).toMatch(/^session-pao-/);
+  const mainSession = await (await request.get(`/api/v1/conversations/${conversation.id}/agent-session`)).json();
+  expect(nativeSession.native_session_id).not.toBe(mainSession?.native_session_id);
   await expect(observerRoot.getByText(/讨论 · 2 条回复/)).toBeVisible();
   await expect(observerRoot).toContainText(
     firstTurn.summary.latest_reply.sender_name,

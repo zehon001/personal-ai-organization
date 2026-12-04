@@ -11,9 +11,11 @@ from pydantic import ValidationError
 
 from apps.extensions import automation, growth
 
-from . import agent_sessions, core, gates, task_agent
+from . import agent_worker, core, gates, task_agent
+from . import runtime_binding_preflight as preflight
 from .db import authorize_project, command, transaction
 from .runtime import adapter, deliver_output, demo_receipt, snapshot
+from .runtime_contract import AdapterError
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +56,24 @@ def claim_one():
             task = core.change_status(conn, task, "assigned", "worker")
         run_id = uuid4()
         envelope = snapshot(task, bot["current_profile_version_id"], run_id)
+        if task["execution_mode"] == task_agent.MODE:
+            envelope = task_agent.execution_snapshot(envelope)
+            try:
+                preflight.authorize(
+                    conn,
+                    preflight.ExecutionRequest(
+                        bot["id"],
+                        bot["current_profile_version_id"],
+                        "task",
+                        task["project_id"],
+                    ),
+                )
+            except AdapterError as error:
+                core.change_status(
+                    conn, task, "blocked", "worker", reason=error.error.message
+                )
+                core.sync_request(conn, task["request_id"])
+                return True
         if conn.execute(
             "SELECT to_regclass('asset_adoptions') AS table_name"
         ).fetchone()["table_name"]:
@@ -67,12 +87,11 @@ def claim_one():
                 )
             ]
         try:
-            plan = None
-            if task["execution_mode"] == "dsh_agent":
-                plan = task_agent.plan(conn, task, bot, envelope, run_id)
-                binding = ("dsh-desktop", f"session-pao-{run_id}")
-            else:
-                binding = automation.bind_snapshot(conn, task, envelope)
+            binding = (
+                (task_agent.RUN_ADAPTER, None)
+                if task["execution_mode"] == task_agent.MODE
+                else automation.bind_snapshot(conn, task, envelope)
+            )
         except HTTPException as error:
             core.change_status(
                 conn, task, "blocked", "worker", reason=str(error.detail)
@@ -95,8 +114,6 @@ def claim_one():
             ),
         )
         conn.execute("UPDATE tasks SET attempt=%s WHERE id=%s", (attempt, task["id"]))
-        if plan:
-            task_agent.register(conn, task, bot, envelope, run_id, plan, attempt)
         running = core.change_status(conn, task, "running", "worker")
         gates.refresh(conn, running)
         return True
@@ -108,7 +125,7 @@ def finish_one():
     with transaction() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(71305)")
         task = conn.execute(
-            "SELECT * FROM tasks WHERE status='running' AND execution_mode<>'dsh_agent' ORDER BY updated_at,id LIMIT 1 FOR UPDATE SKIP LOCKED"
+            "SELECT * FROM tasks WHERE status='running' AND execution_mode<>'agent_runtime' ORDER BY updated_at,id LIMIT 1 FOR UPDATE SKIP LOCKED"
         ).fetchone()
         if not task:
             return False
@@ -242,16 +259,12 @@ def main():
                 triggered = automation.tick(conn)
                 resumed = gates.resume_waiting(conn)
                 reviewed = growth.tick(conn)
-            with command() as conn:
-                archived = agent_sessions.deliver_archive(conn)
-            with command() as conn:
-                synchronized = agent_sessions.sync_chat_permission(conn)
+            archived = agent_worker.deliver_archive()
             work = finish_one()
             claimed = claim_one()
             delivered = deliver_events()
             if not (
                 archived
-                or synchronized
                 or reviewed
                 or resumed
                 or triggered

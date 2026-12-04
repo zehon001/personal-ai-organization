@@ -7,18 +7,21 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
 from . import (
+    agent_runtime_bindings,
     agent_sessions,
     bot_studio,
     bot_workspaces,
     chat_attachments,
     chat_images,
     chat_prompt,
-    chat_registry,
     core,
     db,
-    dsh_agent,
+    execution_ledger,
 )
+from .agent_execution import execution
 from .profile_schema import SERVICE_ADAPTER, SERVICE_RUNTIME, profile_for
+from .runtime_binding_preflight import ExecutionRequest
+from .runtime_contract import AdapterError
 
 MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_object('outcome_certainty',ai.outcome_certainty) AS invocation,
  COALESCE((SELECT jsonb_agg(to_jsonb(a)-'content' ORDER BY a.scanned_at,a.id)
@@ -59,12 +62,11 @@ def create_conversation(conn, body, key):
     profile = bot_studio.profile_for(version)
     if not profile_allowed(profile, body.project_id):
         raise HTTPException(403, "此会话未获 Bot Profile 授权")
-    ident = uuid5(db.OWNER, f"dsh-chat:{key}:{body.bot_id}:{body.project_id}")
+    ident = uuid5(db.OWNER, f"chat:{key}:{body.bot_id}:{body.project_id}")
     return core.new_conversation(
         conn,
         bot,
         version,
-        profile,
         ident=ident,
         title=body.title,
         project=body.project_id,
@@ -73,9 +75,14 @@ def create_conversation(conn, body, key):
 
 def conversations(conn):
     return conn.execute(
-        """SELECT c.*, CASE WHEN latest.activity_at IS NULL THEN NULL ELSE COALESCE(NULLIF(left(latest.content->>'text',120),''),latest.attachment_name,'图片消息') END AS latest_message,
+        """SELECT c.*, s.status AS agent_state, CASE WHEN latest.activity_at IS NULL THEN NULL ELSE COALESCE(NULLIF(left(latest.content->>'text',120),''),latest.attachment_name,'图片消息') END AS latest_message,
                   GREATEST(c.created_at,latest.activity_at) AS last_activity_at
            FROM conversations c
+           LEFT JOIN LATERAL (
+               SELECT status FROM agent_sessions
+               WHERE conversation_id=c.id AND bot_id=c.bot_id AND scope_key='main'
+               ORDER BY generation DESC LIMIT 1
+           ) s ON true
            LEFT JOIN LATERAL (
                SELECT m.content,GREATEST(m.created_at,i.completed_at) activity_at,
                    (SELECT a.name FROM message_attachments a WHERE a.message_id=m.id ORDER BY a.scanned_at,a.id LIMIT 1) attachment_name
@@ -223,7 +230,7 @@ def thread_sessions(conn, chat, topic):
 
 def thread_state(conn, chat, topic):
     sessions = thread_sessions(conn, chat, topic)
-    session = agent_sessions.reconcile(conn, sessions[0] if sessions else None)
+    session = sessions[0] if sessions else None
     unavailable = conn.execute(
         """SELECT i.runtime_snapshot->>'runtime_unavailable'='true' AS unavailable
            FROM messages m JOIN chat_invocations i ON i.reply_message_id=m.id
@@ -238,13 +245,12 @@ def thread_state(conn, chat, topic):
         "running",
         "interrupted",
         "runtime_unavailable",
+        "provisioning",
     ):
         return session["status"], session
     if chat["status"] == "archived" or (session and session["closed_at"]):
         return "closed", session
-    if (unavailable and unavailable["unavailable"]) or (
-        session and not session["native_workspace_id"]
-    ):
+    if unavailable and unavailable["unavailable"]:
         return "runtime_unavailable", session
     return ("available" if session else "not_started"), session
 
@@ -275,7 +281,7 @@ def change_chat_session(conn, chat, *, reset):
     chat_id = chat["id"]
     require_open(chat)
     bot = core.active_bot(conn, chat["bot_id"], chat["project_id"])
-    selected, profile = session_profile(
+    selected, _ = session_profile(
         conn,
         bot,
         chat["project_id"],
@@ -283,15 +289,18 @@ def change_chat_session(conn, chat, *, reset):
         reset,
         "聊天授权已变更",
     )
-    try:
-        row = agent_sessions.chat_anchor(
-            conn, chat, bot, selected, profile, reset=reset
-        )
-    except dsh_agent.DSHErr:
-        previous = agent_sessions.latest_external(conn, chat_id, bot["id"])
-        if reset or previous is None:
-            raise
-        return previous
+    row = agent_sessions.create(
+        conn,
+        ExecutionRequest(
+            bot["id"],
+            selected["id"],
+            "chat",
+            chat["project_id"],
+            conversation_id=chat_id,
+        ),
+        title=chat["title"],
+        reset=reset,
+    )
     if selected["id"] != chat["profile_version_id"]:
         conn.execute(
             "UPDATE conversations SET profile_version_id=%s WHERE id=%s",
@@ -318,7 +327,7 @@ def reset_thread_session(conn, chat, thread_id, body):
     )
     if not previous or previous["id"] != body.session_id:
         raise HTTPException(409, "分支 Session 已变化，请重新读取后选择目标")
-    version, profile = session_profile(
+    version, _ = session_profile(
         conn,
         bot,
         chat["project_id"],
@@ -326,12 +335,16 @@ def reset_thread_session(conn, chat, thread_id, body):
         True,
         "分支 Bot 的聊天授权已变化",
     )
-    row = agent_sessions.chat_anchor(
+    row = agent_sessions.create(
         conn,
-        chat,
-        bot,
-        version,
-        profile,
+        ExecutionRequest(
+            bot["id"],
+            version["id"],
+            "chat",
+            chat["project_id"],
+            conversation_id=chat["id"],
+        ),
+        title=chat["title"],
         reset=True,
         key=f"thread:{thread_id}",
     )
@@ -340,19 +353,10 @@ def reset_thread_session(conn, chat, thread_id, body):
             "UPDATE chat_threads SET profile_version_id=%s WHERE id=%s",
             (version["id"], thread_id),
         )
-    else:
-        conn.execute(
-            """INSERT INTO chat_recipient_sessions(conversation_id,bot_id,session_id,profile_version_id)
-            VALUES(%s,%s,%s,%s) ON CONFLICT(conversation_id,bot_id,session_id)
-            DO UPDATE SET profile_version_id=excluded.profile_version_id""",
-            (chat["id"], bot["id"], thread_id, version["id"]),
-        )
     return agent_sessions.SessionView.model_validate(row)
 
 
-def recipient(
-    conn, chat, bot_id, topic=None, *, mention=False, pin=False, existing_version=None
-):
+def recipient(conn, chat, bot_id, topic=None, *, mention=False, existing_version=None):
     bot = conn.execute("SELECT * FROM bots WHERE id=%s", (bot_id,)).fetchone()
     if not bot:
         raise HTTPException(403 if mention else 404, DENIAL)
@@ -366,38 +370,22 @@ def recipient(
     policy = profile_for(latest)
     if not profile_allowed(policy, chat["project_id"]):
         raise HTTPException(403, "项目或聊天动作已被 Bot Profile 禁止")
+    key = f"thread:{topic['id']}" if topic else "main"
+    bound = agent_sessions.latest(conn, chat["id"], bot_id, key)
     if existing_version:
         pinned = existing_version
+    elif bound:
+        pinned = bound["profile_version_id"]
     elif bot_id == chat["bot_id"]:
         pinned = (topic or chat)["profile_version_id"]
     else:
-        session_id = (topic or chat)["id"]
-        preserved = topic and agent_sessions.current(
-            conn, chat["id"], bot_id, f"thread:{session_id}"
-        )
-        scoped = (
-            preserved
-            or conn.execute(
-                """SELECT profile_version_id FROM chat_recipient_sessions
-               WHERE conversation_id=%s AND bot_id=%s AND session_id=%s""",
-                (chat["id"], bot_id, session_id),
-            ).fetchone()
-        )
-        if topic and not scoped:
-            # Older branches sometimes used a Conversation-wide recipient pin.
-            scoped = conn.execute(
-                """SELECT i.profile_version_id FROM messages m JOIN chat_invocations i ON i.reply_message_id=m.id
-                   WHERE m.conversation_id=%s AND m.thread_id=%s AND i.bot_id=%s
-                   ORDER BY m.sequence LIMIT 1""",
-                (chat["id"], session_id, bot_id),
-            ).fetchone()
-        pinned = scoped["profile_version_id"] if scoped else latest["id"]
-        if pin:
-            conn.execute(
-                """INSERT INTO chat_recipient_sessions(conversation_id,bot_id,session_id,profile_version_id)
-                   VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-                (chat["id"], bot_id, session_id, pinned),
-            )
+        previous = conn.execute(
+            """SELECT i.profile_version_id FROM chat_invocations i JOIN messages m ON m.id=i.user_message_id
+               WHERE i.conversation_id=%s AND i.bot_id=%s AND m.thread_id IS NOT DISTINCT FROM %s::uuid
+               ORDER BY m.sequence LIMIT 1""",
+            (chat["id"], bot_id, topic["id"] if topic else None),
+        ).fetchone()
+        pinned = previous["profile_version_id"] if previous else latest["id"]
     if pinned == latest["id"]:
         version, profile = latest, policy
     else:
@@ -405,45 +393,15 @@ def recipient(
         profile = profile_for(version)
         if not profile_allowed(profile, chat["project_id"]):
             raise HTTPException(403, "项目不在当前会话的固定版本授权范围")
-    # New native sessions use the current permission even when chat content pins an older Profile.
-    runtime_profile = profile.model_copy(
-        update={
-            "model": profile.model.model_copy(
-                update={"dsh_permission": policy.model.dsh_permission}
-            )
-        }
+    may_execute = (
+        profile.runtime.response_mode != "deterministic_service"
+        or chat["project_id"] is None
     )
-    if (
-        chat["project_id"] is None
-        and profile.runtime.response_mode == "deterministic_service"
-    ):
-        runtime_profile = runtime_profile.model_copy(
-            update={
-                "runtime": profile.runtime.model_copy(
-                    update={"response_mode": "model_runtime"}
-                )
-            }
-        )
-    routes, errors = chat_registry.inspect_route(conn, runtime_profile)
-    if (
-        not routes
-        and (topic or not mention)
-        and runtime_profile.runtime.response_mode != "deterministic_service"
-    ):
-        bound = agent_sessions.current(
-            conn, chat["id"], bot_id, f"thread:{topic['id']}" if topic else "main"
-        )
-        if bound:
-            from .agent_adapter import desktop
-
-            state = desktop.health_check()
-            selected = bound["runtime_config"]["selection"]
-            if state.connected and any(
-                m.provider == selected["provider"] and m.model == selected["model"]
-                for m in state.models
-            ):
-                return bot, version, profile, [bound["runtime_config"]]
-    return bot, version, profile, routes if not errors else []
+    preferences = agent_runtime_bindings.preferences(conn, bot_id)
+    has_runtime = may_execute and bool(
+        (bound and bound["selection"]) or preferences.default_binding_id
+    )
+    return bot, version, profile, has_runtime
 
 
 def picker(conn, chat, topic=None):
@@ -460,7 +418,7 @@ def picker(conn, chat, topic=None):
             )
         except HTTPException:
             continue
-        available = bool(routes)
+        available = routes
         if available or profile.runtime.response_mode != "model_runtime":
             result.append(
                 {
@@ -537,7 +495,7 @@ def event(conn, chat, message, kind="message.created", invocation=None):
     )
 
 
-def response(conn, chat, user, target, *, attempt):
+def response(conn, chat, user, target):
     bot, version, profile, routes = target
     mode = profile.runtime.response_mode
     text = user["content"]["text"]
@@ -577,59 +535,43 @@ def response(conn, chat, user, target, *, attempt):
             None,
         )
     if routes:
+        scope_key = f"thread:{user['thread_id']}" if user["thread_id"] else "main"
         try:
-            session = agent_sessions.for_message(
-                conn, chat, user, bot, version, profile, routes[0], attempt
+            row = agent_sessions.create(
+                conn,
+                ExecutionRequest(
+                    bot["id"],
+                    version["id"],
+                    "chat",
+                    chat["project_id"],
+                    conversation_id=chat["id"],
+                ),
+                key=scope_key,
+                title=chat["title"],
+                boundary=user["sequence"],
             )
-            route = {
-                **agent_sessions.launch_config(session),
-                "agent_session_id": str(session["id"]),
-            }
-        except HTTPException as exc:
+            agent_sessions.require_open(row)
+        except AdapterError as error:
             return (
-                {"text": str(exc.detail), "source": "system"},
-                {"runtime_unavailable": True},
+                {"text": error.error.message, "source": "system"},
+                {"agent_error": error.code},
                 "failed",
-                str(exc.detail),
-            )
-        if user.get("attachments"):
-            dsh_agent.require_attachment_support(route)
-            attachments = conn.execute(
-                """SELECT id,name,mime_type,byte_size,checksum FROM message_attachments
-                   WHERE message_id=%s ORDER BY scanned_at,id""",
-                (user["id"],),
-            ).fetchall()
-            # Validate the actual pinned references before committing the message or queued reply.
-            chat_prompt.dsh_prompt(
-                profile,
-                text,
-                project=chat["project_id"],
-                authorized_refs=session["context_snapshot"],
-                include_project=True,
-                attachments=attachments,
+                error.error.message,
             )
         return (
             {
-                "text": "等待 DSH…",
+                "text": "等待 Agent…",
                 "source": "local_model",
-                "runtime": "dsh",
-                "model": route["model"],
+                "runtime": "agent",
                 "generation_state": "queued",
                 "profile_version_id": str(version["id"]),
                 "show_model_badge": profile.appearance.show_model_badge,
                 "report_progress": profile.behavior.report_progress,
             },
-            route,
+            {"runtime_adapter_id": "pao-agent", "agent_session_id": str(row["id"])},
             "queued",
             None,
         )
-    key = f"thread:{user['thread_id']}" if user["thread_id"] else "main"
-    row = agent_sessions.reconcile(
-        conn, agent_sessions.current(conn, chat["id"], bot["id"], key)
-    )
-    if row and row["status"] in ("unknown_outcome", "needs_reset"):
-        detail = row["failure_summary"] or "当前 Agent 会话不可用"
-        return {"text": detail, "source": "system"}, {}, "failed", detail
     return (
         {"text": "模型连接当前不可用，可在恢复后重试。", "source": "system"},
         {"runtime_unavailable": True},
@@ -642,9 +584,7 @@ def invoke(conn, chat, user, target, *, sequence=None, prior=None):
     from apps.extensions.text_runtime import enqueue
 
     bot, version, profile, _ = target
-    result, route, status, error = response(
-        conn, chat, user, target, attempt=prior["attempt"] + 1 if prior else 1
-    )
+    result, route, status, error = response(conn, chat, user, target)
     if prior:
         if prior["runtime_snapshot"].get("project_context_used"):
             route["project_context_used"] = True
@@ -687,16 +627,22 @@ def invoke(conn, chat, user, target, *, sequence=None, prior=None):
             ),
         ).fetchone()
     if status == "queued":
-        if route.get("agent_session_id"):
-            item = agent_sessions.new_invocation(
-                conn,
-                agent_sessions.session(conn, route["agent_session_id"]),
-                user["content"]["text"],
-                chat=invocation,
-                attempt=invocation["attempt"],
-            )
-            invocation["agent_invocation_id"] = item["id"]
-        enqueue(conn, invocation, route)
+        row = agent_sessions.session(conn, route["agent_session_id"])
+        required = ("file_input",) if user.get("attachments") else ()
+        request = ExecutionRequest(
+            row["bot_id"],
+            row["profile_version_id"],
+            "chat",
+            row["project_id"],
+            conversation_id=row["conversation_id"],
+            pao_session_id=row["id"],
+            required_capabilities=required,
+        )
+        item = execution.submit(
+            conn, row, request, attempt=invocation["attempt"], chat=invocation
+        )
+        invocation["agent_invocation_id"] = item["id"]
+        enqueue(conn, invocation, {"model": "Agent"})
     event(
         conn,
         chat,
@@ -709,7 +655,7 @@ def invoke(conn, chat, user, target, *, sequence=None, prior=None):
 
 def require_open(chat):
     if chat["status"] != "open":
-        raise HTTPException(409, "该会话已归档，请新建 DSH 会话")
+        raise HTTPException(409, "该会话已归档，请新建会话")
 
 
 def send(conn, chat, data):
@@ -749,8 +695,7 @@ def send(conn, chat, data):
             raise HTTPException(422, "提及位置超出消息文本")
     recipients = [UUID(b["bot_id"]) for b in mentions] or [chat["bot_id"]]
     targets = [
-        recipient(conn, chat, b, topic, mention=bool(mentions), pin=True)
-        for b in recipients
+        recipient(conn, chat, b, topic, mention=bool(mentions)) for b in recipients
     ]
     attachment_inputs = [
         *data.attachments,
@@ -782,10 +727,7 @@ def send(conn, chat, data):
         images
         and not data.allow_unread_images
         and any(
-            chat["dsh_session_id"]
-            or not routes
-            or not routes[0]["vision"]
-            or profile.runtime.response_mode != "model_runtime"
+            routes or profile.runtime.response_mode != "model_runtime"
             for _, _, profile, routes in targets
         )
     ):
@@ -851,7 +793,7 @@ def retry(conn, chat, invocation_id):
     if prior["runtime_snapshot"].get("outcome_uncertain"):
         raise HTTPException(409, "原生结果待核验，禁止重放")
     if prior["agent_invocation_id"]:
-        item = agent_sessions.invocation(conn, prior["agent_invocation_id"])
+        item = execution_ledger.get(conn, prior["agent_invocation_id"])
         if item["outcome_certainty"] == "unknown":
             raise HTTPException(409, "原生结果待核验，禁止重放")
     user = readable_message(conn, chat, prior["user_message_id"])

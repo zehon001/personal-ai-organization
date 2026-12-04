@@ -128,21 +128,25 @@
 
 ### ADR-A2-02 · PAO Session 和可空原生映射
 
-继续用 `agent_sessions.id` 表达 PAO 会话。新 Task Run 与 PAO Session 分别生成 UUID，原生 Session 和 Workspace 分别可空。实例、Binding 版本、Profile、Workspace 代次、能力、上下文和授权快照固定。旧 DSH ID 和绑定留作原记录的兼容投影及回执定位。开放 DSH Chat 的权限同步仍须回读实际值并独立留痕。 [账本](A2_AGENT_EXECUTION_INTEGRATION.md#3-pao-sessionnative-sessioninvocation-与-task-run) · [迁移](A2_AGENT_EXECUTION_INTEGRATION.md#11-数据库迁移和历史兼容)
+继续用 `agent_sessions.id` 表达 PAO 会话。新 Task Run 与 PAO Session 分别生成 UUID，原生 Session 和 Workspace 分别可空。实例、Binding 版本、Profile、Workspace 代次、能力、上下文和授权快照固定。可验证的旧 DSH ID 保存在原 Session，相关绑定导入 A1 历史版本并用于原回执定位。原生权限收窄时暂停旧代次执行，明确重置后按现行权限准备。 [账本](A2_AGENT_EXECUTION_INTEGRATION.md#3-pao-sessionnative-sessioninvocation-与-task-run) · [迁移](A2_AGENT_EXECUTION_INTEGRATION.md#11-数据库迁移和历史兼容)
 
 每个代次最多一个有效 Native Session 映射，连续对话沿原映射。普通消息、页面刷新和 Worker 重启不会重建会话。明确重置、明确切换 Agent 或确认原生会话失效后，才按历史分界建立新代次，固定当时获授权的发布版 Profile，保留旧代次的原版本及映射。 [复用与换代](A2_AGENT_EXECUTION_INTEGRATION.md#原生会话复用与代次)
 
 原生会话创建时加载稳定指令，后续只传本轮输入与必要的授权上下文。无原生会话时沿用现有 Context Builder 和 Context Snapshot 逐轮构造输入。权限撤销和安全策略更新优先于会话及缓存复用。Prompt Cache 由 Agent Runtime 或模型服务管理，PAO 只记底层实报，缺失为 `unknown`。 [Prompt 注入](A2_AGENT_EXECUTION_INTEGRATION.md#稳定-prompt-注入) · [缓存边界](A2_AGENT_EXECUTION_INTEGRATION.md#prompt-cache-边界)
 
-### ADR-A2-03 · 按调用区分执行协议与事件
+### ADR-A2-03 · 统一 Invocation 与业务投递
 
-增量迁移由启动事务和版本账本保护。切换前停旧 API 和 Worker，逐 lane 开启中立执行。调用按协议、原请求身份和领取令牌处理。历史结果待核验时，兼容处理器经原 Adapter 只查原回执。执行事件与业务状态同事务入现有 Outbox，SSE 沿原游标和 ACL。回退以已能读取并核验两种协议的版本为恢复点。 [事件](A2_AGENT_EXECUTION_INTEGRATION.md#8-runtime-event-协议) · [切换与回退](A2_AGENT_EXECUTION_INTEGRATION.md#16-切换回退和风险)
+正式 Chat 和 Task 以 `agent_invocations` 记录调用、冻结输入、领取、派发意图和结果。`chat_invocations`、`text_jobs` 及 Task Run 负责各自交付投影。结果以原请求确认后，由交付入口幂等保存消息或产物并追加 Outbox。 [A2 实施规格](A2_AGENT_EXECUTION_INTEGRATION.md)
 
 ### ADR-A2.1-01 · 在现有账本固定执行
 
-2026-12-05。A2.1 复用现有 Session 租约、Invocation 和命令回执。内部调用按 `pao-execution/1` 标识，调用和不可变选择在同事务提交。领取令牌在进入执行时消费，原生提交前落派发意图。续跑与核验使用原实例、版本、attempt 和请求键。外部方法在数据库事务之外调用。A2.2 再建立中立 Session 身份和原生映射字段。
+2026-12-05。A2.1 原实现新增 `pao-execution/1` 并把快照存于命令收据。Owner 审查后，迁移 105 把快照和收据归入正式 Session/Invocation，历史调用身份保持可核验。 [原阶段证据](../../reports/agent-agnostic/A2.1-acceptance.md)
 
-受控逐轮实例由 `PAO_ENABLE_TURN_BASED=1` 显式注册，Binding 配置来源由 Registry 决定。历史测试由真实迁移入口固定到 99，再经正常启动升级至 104。正式 Chat 和 Task 入口按 A2.3、A2.4 验收。 [A2.1 实现与证据](../../reports/agent-agnostic/A2.1-acceptance.md)
+### ADR-A2.1-02 · Session Registry 提前作为执行基础
+
+A2.1 提交 105 与两个正式 Agent 入口。Session Registry 拥有组织身份、代次、固定 Profile 和映射，Ledger 拥有唯一执行账本与租约，原生生命周期由 Adapter 实现。保全已有原生标识、调用键、回执、消息及产物。将 087 的相关 DSH 绑定版本导入 A1 历史版本目录，移除旧表、旧绑定接口和 Conversation 的旧列。
+
+到 A2.2 时继续验收既有 Registry。A2.3 和 A2.4 在相同执行核心上完善领域交互及证据。升级前停止旧进程并验证隔离副本。权限收窄时阻断旧会话派发，明确重置后按当前策略建立新代次。 [架构整理报告](../../reports/agent-agnostic/A2.1-architecture-cleanup.md)
 
 ## 历史实施决策
 

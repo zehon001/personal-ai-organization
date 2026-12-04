@@ -188,21 +188,22 @@ def promote(
 def deliver(conn, task, run, output, kind):
     bot = task["assignee_bot_id"]
     session = conn.execute(
-        "SELECT id FROM agent_sessions WHERE task_run_id=%s", (run["id"],)
+        "SELECT * FROM agent_sessions WHERE task_run_id=%s", (run["id"],)
     ).fetchone()
-    if not session:
+    working_session = session and session["working_directory"]
+    if not working_session:
         work.execution_directory(conn, bot, task["project_id"], "task", run["id"])
     scope = gate.authorize(
-        conn, bot, task["project_id"], session["id"] if session else None
+        conn, bot, task["project_id"], session["id"] if working_session else None
     )
-    scope.actor, scope.run_id = "worker", run["id"]
+    scope.actor, scope.run_id, scope.session = "worker", run["id"], session
     if session:
         invocation = conn.execute(
             """SELECT id FROM agent_invocations WHERE agent_session_id=%s AND status='completed' AND outcome_certainty='confirmed'""",
             (scope.sid,),
         ).fetchone()
         if not invocation:
-            raise HTTPException(409, "缺少已确认原生调用")
+            raise HTTPException(409, "缺少已确认 Agent 调用")
         scope.invocation = invocation["id"]
     return commit_output(
         conn,

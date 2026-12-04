@@ -146,9 +146,13 @@ def physical(scope, path):
         return ("shared", rest[0], namespace, *rest[1:])
     if head == "quarantine":
         return (".pao", "quarantine", namespace, *rest)
-    if head in AREAS and scope.run_id and not scope.session:
+    if (
+        head in AREAS
+        and scope.run_id
+        and not (scope.session or {}).get("working_directory")
+    ):
         return (*work.session_parts("task", scope.run_id), head, *rest)
-    if head in AREAS and scope.session:
+    if head in AREAS and scope.session and scope.session["working_directory"]:
         cwd = Path(scope.session["working_directory"])
         root = domain.location(scope.row)
         if not cwd.is_relative_to(root / "sessions"):
@@ -722,7 +726,7 @@ def issue_capability(conn, scope, invocation):
         not scope.sid
         or not conn.execute(
             """SELECT 1 FROM agent_invocations i JOIN agent_sessions s ON s.id=i.agent_session_id
-          WHERE s.id=%s AND s.lease_id=i.id AND i.id=%s AND i.status='running'
+          WHERE s.id=%s AND s.lease_id=i.claim_token AND i.id=%s AND i.status='running'
             AND s.closed_at IS NULL AND s.lease_expires_at>now()""",
             (scope.sid, invocation),
         ).fetchone()
@@ -763,7 +767,7 @@ def revoke_capability(conn, scope, invocation):
 def capability(conn, token, invocation, operation, path):
     row = conn.execute(
         """SELECT c.* FROM workspace_file_capabilities c JOIN agent_invocations i ON i.id=c.invocation_id
-        JOIN agent_sessions s ON s.id=c.session_id AND s.id=i.agent_session_id AND s.lease_id=i.id WHERE c.digest=%s
+        JOIN agent_sessions s ON s.id=c.session_id AND s.id=i.agent_session_id AND s.lease_id=i.claim_token WHERE c.digest=%s
         AND c.owner_id=%s AND c.invocation_id=%s AND i.status='running' AND s.closed_at IS NULL AND s.lease_expires_at>now()
         AND c.revoked_at IS NULL AND c.expires_at>now() FOR UPDATE OF c""",
         (hashlib.sha256(token.encode()).hexdigest(), db.OWNER, invocation),

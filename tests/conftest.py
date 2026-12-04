@@ -1,6 +1,5 @@
 import os
 from contextlib import nullcontext
-from functools import partial
 from uuid import uuid4
 
 import psycopg
@@ -19,7 +18,7 @@ def desktop_dsh(monkeypatch):
 
 
 @pytest.fixture
-def client(monkeypatch, tmp_path, request):
+def isolated_database(monkeypatch, tmp_path):
     monkeypatch.setattr(
         workspace_domain, "LEGACY_STUDIO_ROOT", (tmp_path / "workspaces").resolve()
     )
@@ -29,21 +28,8 @@ def client(monkeypatch, tmp_path, request):
         admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
     monkeypatch.setenv("PAO_WORKSPACE_ROOT", str((tmp_path / "managed").resolve()))
     monkeypatch.setenv("PGOPTIONS", "-c search_path=" + schema)
-    live = (
-        request.module.__name__.endswith("test_bwc_live")
-        and os.environ.get("PAO_BWC_LIVE") == "1"
-    ) or (
-        request.module.__name__.endswith("test_studio_browser")
-        and os.environ.get("PAO_STUDIO_LIVE_DSH") == "1"
-    )
     try:
-        with (
-            temporary_registrations(tmp_path) if live else nullcontext(),
-            TestClient(
-                main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
-            ) as client,
-        ):
-            yield client
+        yield
     finally:
         with psycopg.connect(db.dsn(), autocommit=True) as admin:
             admin.execute(
@@ -52,8 +38,23 @@ def client(monkeypatch, tmp_path, request):
 
 
 @pytest.fixture
-def pre_cards_client(monkeypatch, request):
-    """Open an isolated revision-99 database so historical rows precede migration 100."""
-    with monkeypatch.context() as patch:
-        patch.setattr(main, "initialize", partial(main.initialize, target_version=99))
-        return request.getfixturevalue("client")
+def client(isolated_database, tmp_path, request):
+    live = (
+        request.module.__name__.endswith("test_bwc_live")
+        and os.environ.get("PAO_BWC_LIVE") == "1"
+    ) or (
+        request.module.__name__.endswith("test_studio_browser")
+        and os.environ.get("PAO_STUDIO_LIVE_DSH") == "1"
+    )
+    with (
+        temporary_registrations(tmp_path) if live else nullcontext(),
+        TestClient(
+            main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
+        ) as client,
+    ):
+        yield client
+
+
+@pytest.fixture
+def revision_99_database(isolated_database):
+    main.initialize(target_version=99)

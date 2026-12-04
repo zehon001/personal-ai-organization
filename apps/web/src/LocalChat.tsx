@@ -3,21 +3,15 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Cable, ChevronRight, MessageSquare, Search, X } from "lucide-react";
 import {
   api,
-  DSH_DEFAULT_MODEL,
-  DSH_DEFAULT_PERMISSION,
-  dshPermissionNames,
-  dshReady,
   organizationScopeName,
   useData,
   type Conv,
-  type DshSettings,
   type LocalBot,
 } from "./core-client";
 import { Avatar, Info, Panel, Section, State } from "./ui";
 import {
   asValues,
   profileActiveRole,
-  profileModelSelection,
   profileAvatarSrc,
   profileIdentity,
   profileRoleDescription,
@@ -45,7 +39,6 @@ export default function LocalChat({
     [botId, setBotId] = useState(query.get("bot") ?? ""),
     [project, setProject] = useState(""),
     [title, setTitle] = useState("");
-  const dsh = useData<DshSettings>(adding ? "plugins/dsh-agent" : "");
   const [problem, setProblem] = useState(""),
     [saving, setSaving] = useState(false),
     [search, setSearch] = useState("");
@@ -115,13 +108,26 @@ export default function LocalChat({
       ? "bots/" + formBot.id + "/profile"
       : "",
   );
-  const { modelRef, permissionMode } = profileModelSelection(
-    formProfile.data?.profile,
+  const bindingDirectory = useData<{
+    preferences: { default_binding_id: string | null };
+    bindings: {
+      id: string;
+      enabled: boolean;
+      version: {
+        display_name: string;
+        purposes: string[];
+        allow_organization: boolean;
+        project_ids: string[];
+      };
+    }[];
+  }>(adding && formBot ? `bots/${formBot.id}/agent-runtime-bindings` : "");
+  const defaultBinding = bindingDirectory.data?.bindings.find(
+    ({ id, enabled, version }) =>
+      enabled &&
+      id === bindingDirectory.data?.preferences.default_binding_id &&
+      version.purposes.includes("chat") &&
+      (project ? version.project_ids.includes(project) : version.allow_organization),
   );
-  const selectedModel = dsh.data?.models.find(
-    (model) => model.profile_id === modelRef,
-  );
-  const nativeReady = dshReady(dsh.data, modelRef);
   const projects = useData<{ id: string; title: string }[]>(
     adding && formBot ? "projects?bot_id=" + formBot.id : "",
   );
@@ -197,7 +203,6 @@ export default function LocalChat({
       bot_id: formBot.id,
       scope: project ? "project" : "organization",
       project_id: selectedProject?.id ?? null,
-      runtime: "dsh",
     };
     const hash = JSON.stringify(body);
     if (req.current?.hash !== hash)
@@ -263,47 +268,13 @@ export default function LocalChat({
                 ))}
               </select>
             </label>
-            <label>
-              会话运行时
-              <input
-                value={
-                  "DSHAgent · " +
-                  (modelRef === DSH_DEFAULT_MODEL
-                    ? "跟随 DSH 默认"
-                    : (selectedModel?.label ?? "已保存模型"))
-                }
-                readOnly
-              />
-            </label>
-            <p className="chat-create-hint" role="status">
-              {nativeReady && formProfile.data
-                ? !dsh.data?.permissions.includes(permissionMode)
-                  ? `当前 DSH 暂不支持已发布的权限 ${permissionMode}。`
-                  : permissionMode === DSH_DEFAULT_PERMISSION
-                    ? project
-                      ? "在 DSH 项目工作区创建只读会话。"
-                      : "在 Bot 独立工作区创建只读会话。"
-                    : `在独立的 DSH 会话工作区建立会话，权限为${dshPermissionNames[permissionMode] ?? permissionMode}。`
-                : dsh.data?.message ||
-                  dsh.error?.message ||
-                  (dsh.data
-                    ? "Bot 的 DSH 模型暂不可用。"
-                    : "正在读取 DSHAgent 状态…")}
-              {!nativeReady && (dsh.data || dsh.error) && (
-                <>
-                  <button
-                    className="text-action"
-                    type="button"
-                    onClick={dsh.refresh}
-                  >
-                    重新连接
-                  </button>
-                  <a className="text-action" href={href("plugins")}>
-                    插件配置
-                  </a>
-                </>
-              )}
-            </p>
+            <Info label="默认运行绑定">
+              {defaultBinding?.version.display_name ??
+                (bindingDirectory.data ? "当前范围未配置" : "读取中")}
+            </Info>
+            {bindingDirectory.error && (
+              <Pending error={bindingDirectory.error} retry={bindingDirectory.refresh} />
+            )}
             <label>
               会话名称
               <input
@@ -427,7 +398,7 @@ export default function LocalChat({
                       aria-current={c.id === selected?.id ? "page" : undefined}
                       href={href("chat/" + c.id)}
                     >
-                      {c.dsh_session_id ? (
+                      {c.agent_state ? (
                         <Cable size={16} />
                       ) : (
                         <MessageSquare size={16} />

@@ -32,7 +32,6 @@ LOG = logging.getLogger(__name__)
 class WorkspaceSettings(m.Input):
     directory: str | None = Field(default=None, max_length=4096)
     session_title: str = Field(default="", max_length=120)
-    reuse_session: bool = True
     archive_after_run: bool = False
 
 
@@ -146,21 +145,18 @@ def save(conn, bot, patch):
     if "session_title" in changes:
         changes["session_title"] = changes["session_title"].strip()
     settings = {**old, **changes}
-    invalidates_session = any(
-        old[key] != settings[key] for key in ("reuse_session", "archive_after_run")
-    )
+    sandbox_changed = old["archive_after_run"] != settings["archive_after_run"]
     conn.execute(
-        """INSERT INTO bot_workspaces(bot_id,directory,session_title,reuse_session,archive_after_run,generation)
-           VALUES(%s,%s,%s,%s,%s,%s)
+        """INSERT INTO bot_workspaces(bot_id,directory,session_title,archive_after_run,generation)
+           VALUES(%s,%s,%s,%s,%s)
            ON CONFLICT(bot_id) DO UPDATE SET directory=excluded.directory,session_title=excluded.session_title,
-               reuse_session=excluded.reuse_session,archive_after_run=excluded.archive_after_run,generation=excluded.generation""",
+               archive_after_run=excluded.archive_after_run,generation=excluded.generation""",
         (
             bot_id,
             settings["directory"],
             settings["session_title"],
-            settings["reuse_session"],
             settings["archive_after_run"],
-            old["generation"] + invalidates_session,
+            old["generation"] + sandbox_changed,
         ),
     )
     return view(conn, bot_id)
@@ -260,8 +256,8 @@ def reset(conn, bot):
     return view(conn, bot["id"])
 
 
-def record_run(bot_id, config, outcome):
-    if not config.get("workspace_path"):
+def record_run(bot_id, directory, outcome):
+    if not directory:
         return
     try:
         with db.command() as conn:
@@ -273,7 +269,7 @@ def record_run(bot_id, config, outcome):
                 or row["status"] != "ready"
             ):
                 return
-            path = Path(config["workspace_path"])
+            path = Path(directory)
             root = domain.location(row)
             if not path.is_relative_to(root / "sessions"):
                 return

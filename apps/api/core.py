@@ -49,47 +49,14 @@ def conversation(conn, ident, *, lock=False):
     return chat
 
 
-def new_conversation(
-    conn, bot, version, profile, *, ident, title, project, is_default=False
-):
-    chat = conn.execute(
-        """INSERT INTO conversations(id,bot_id,owner_id,title,project_id,profile_version_id,agent_state,is_default)
-           VALUES(%s,%s,%s,%s,%s,%s,'provisioning',%s) RETURNING *""",
+def new_conversation(conn, bot, version, *, ident, title, project, is_default=False):
+    conn.execute(
+        """INSERT INTO conversations(id,bot_id,owner_id,title,project_id,profile_version_id,is_default)
+           VALUES(%s,%s,%s,%s,%s,%s,%s)""",
         (ident, bot["id"], OWNER, title, project, version["id"], is_default),
-    ).fetchone()
-    if not is_default:
-        provision_conversation(conn, chat, bot, version, profile)
+    )
     emit(conn, "conversation.created", "conversation", ident, project=project)
     return conversation(conn, ident)
-
-
-def provision_conversation(conn, chat, bot, version, profile):
-    from . import agent_sessions, chat_delivery, dsh_agent
-
-    project = chat["project_id"]
-    if chat_delivery.profile_allowed(profile, project):
-        try:
-            with conn.transaction():
-                agent_sessions.chat_anchor(conn, chat, bot, version, profile)
-            return
-        except HTTPException as exc:
-            if not isinstance(exc, dsh_agent.DSHErr) and exc.status_code not in (
-                409,
-                422,
-                503,
-            ):
-                raise
-    conn.execute(
-        "UPDATE conversations SET agent_state='runtime_unavailable' WHERE id=%s",
-        (chat["id"],),
-    )
-    emit(
-        conn,
-        "conversation.agent_unavailable",
-        "conversation",
-        chat["id"],
-        project=project,
-    )
 
 
 def organization_service_request(slug, text):
@@ -261,8 +228,8 @@ def new_task(conn, data, key):
             data.objective,
             req["priority"],
             Jsonb(
-                ["按目标生成有来源的 DSH Agent 交付物"]
-                if data.execution_mode == "dsh_agent"
+                ["按目标生成有来源的 Agent 交付物"]
+                if data.execution_mode == "agent_runtime"
                 and "acceptance_criteria" not in data.model_fields_set
                 else data.acceptance_criteria
             ),
@@ -418,12 +385,12 @@ def apply_action(conn, task, action, body):
             ).fetchone()
             if not run or run["runtime_adapter"] not in (
                 adapter.name,
-                "dsh-desktop",
+                "pao-agent",
                 "builtin.document_excerpt",
                 "builtin.report_snapshot",
             ):
                 raise HTTPException(409, "须先核对执行结果")
-            if run["runtime_adapter"] == "dsh-desktop":
+            if run["runtime_adapter"] == "pao-agent":
                 from . import task_agent
 
                 status = task_agent.interrupt(conn, run)
@@ -455,6 +422,8 @@ def apply_action(conn, task, action, body):
     else:
         if current != "unknown_outcome":
             raise HTTPException(409, "仅可核对未知执行结果")
+        if task["execution_mode"] == "agent_runtime":
+            raise HTTPException(409, "Agent 原调用需要可核验的原始回执")
         if body.outcome == "verified_receipt":
             from apps.extensions import automation
 
@@ -467,10 +436,6 @@ def apply_action(conn, task, action, body):
             ).fetchone()
             if not run or not body.receipt_checksum:
                 raise HTTPException(422, "需要当前 Run 与外部保存的回执校验和")
-            if run["runtime_adapter"] == "dsh-desktop":
-                from .task_agent import reconcile_receipt
-
-                return reconcile_receipt(conn, task, run, body.receipt_checksum)
             if run["runtime_adapter"] == adapter.name:
                 try:
                     output = demo_receipt(conn, run)

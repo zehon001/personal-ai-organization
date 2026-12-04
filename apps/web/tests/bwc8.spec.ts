@@ -21,7 +21,6 @@ const conv: Conv = {
   is_default: true,
   profile_version_id: "profile-v1",
   agent_state: "ready",
-  dsh_session_id: "native-original",
 };
 const profile = {
   role_card: { identity: { slug: bot.slug, display_name: bot.display_name } },
@@ -111,7 +110,7 @@ test("首发无项目 Bot 自动打开默认聊天，也能另建全局会话", 
   expect(manualCreations).toBe(1);
 });
 
-test("外部归档可重试且保留草稿和历史，结果未知时禁止再次发送", async ({ page }) => {
+test("外部归档需要重置且保留草稿，结果未知时禁止再次发送", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   let session: AgentSession = {
@@ -120,11 +119,13 @@ test("外部归档可重试且保留草稿和历史，结果未知时禁止再�
     kind: "chat",
     task_run_id: null,
     project_id: null,
-    runtime_session_ref: "native-original",
+    native_session_id: "native-original",
     status: "ready",
     last_activity_at: stamp,
     profile_version_id: version.id,
-    model_profile_id: "dsh-default",
+    model: "dsh-default",
+    runtime_adapter: "dsh-desktop",
+    generation: 1,
     resume_supported: true,
     failure_summary: null,
     permission_snapshot: { permission: "read-only" },
@@ -153,10 +154,10 @@ test("外部归档可重试且保留草稿和历史，结果未知时禁止再�
       case "/api/v1/conversations/" + conv.id + "/stream":
         return route.fulfill({ contentType: "text/event-stream", body: ": connected\n\n" });
       case "/api/v1/conversations/" + conv.id + "/agent-session":
-        if (request.method() === "POST") {
-          retries++;
-          return route.fulfill({ status: 503, json: { detail: "桌面 DSH 连接失败，请重试。" } });
-        }
+        return route.fulfill({ json: session });
+      case "/api/v1/conversations/" + conv.id + "/reset-agent-context":
+        retries++;
+        session = { ...session, id: "agent-successor", native_session_id: null, status: "ready", generation: 2 };
         return route.fulfill({ json: session });
       case "/api/v1/conversations/" + conv.id + "/messages":
         if (request.method() === "POST") {
@@ -170,7 +171,7 @@ test("外部归档可重试且保留草稿和历史，结果未知时禁止再�
             content: { text: body.content_json[0].text },
           };
           history.push(message);
-          session = { ...session, id: "agent-successor", runtime_session_ref: "native-successor", status: "ready" };
+          session = { ...session, native_session_id: "native-successor", status: "ready" };
           return route.fulfill({ status: 201, json: message });
         }
         return route.fulfill({ json: history.filter((m) => m.sequence > Number(url.searchParams.get("after"))) });
@@ -186,8 +187,10 @@ test("外部归档可重试且保留草稿和历史，结果未知时禁止再�
   await draft.fill("继续整理下一章。");
   session = { ...session, status: "archived" };
   await expect(page.getByText("Agent 会话已在 DSH 归档", { exact: true })).toBeVisible({ timeout: 7500 });
-  await page.getByRole("button", { name: "重试连接", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("桌面 DSH 连接失败，请重试。");
+  await expect(send).toBeDisabled();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "重置 Agent 上下文", exact: true }).first().click();
+  await expect.poll(() => retries).toBe(1);
   await expect(draft).toHaveValue("继续整理下一章。");
   await page.reload();
   await expect(draft).toHaveValue("继续整理下一章。");
@@ -204,7 +207,6 @@ test("外部归档可重试且保留草稿和历史，结果未知时禁止再�
   session = { ...session, status: "unknown_outcome" };
   await expect(page.getByText("Agent 执行结果待核验", { exact: true })).toBeVisible({ timeout: 7500 });
   await expect(send).toBeDisabled();
-  await page.getByRole("button", { name: "核对结果", exact: true }).click();
   await expect(draft).toHaveValue("保留这段草稿。");
   expect(sends).toBe(1);
   expect(retries).toBe(1);
