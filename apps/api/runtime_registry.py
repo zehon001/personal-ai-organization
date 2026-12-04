@@ -49,7 +49,14 @@ class RuntimeHealth(BaseModel):
     reason: HealthReason | None = None
     observed_at: datetime | None = None
     expires_at: datetime | None = None
-    observed_capabilities: dict[str, bool] = Field(default_factory=dict)
+    observed_capabilities: dict[str, bool] = Field(
+        default_factory=dict,
+        description="permission_mode 表示支持配置原生权限模式。具体模式见 observed_permission_modes。",
+    )
+    observed_permission_modes: list[str] | None = Field(
+        default=None,
+        description="当前观测到的可选原生权限模式。null 表示无有效观测，空数组表示观测到没有可选模式。",
+    )
 
 
 class RuntimeInstance(BaseModel):
@@ -98,17 +105,16 @@ def probe_dsh():
         reason=None if has_models else "no_models",
         observed_capabilities={
             "model_override": has_models,
-            "permission_mode": any(
-                mode in ("workspace-write", dsh_agent.DANGER_PERMISSION)
-                for mode in result.permissions
-            ),
+            "permission_mode": True,
         },
+        observed_permission_modes=result.permissions,
     )
 
 
 DSH_PROVIDER = AgentProvider(id="dsh", display_name="DeepSeek Harness")
 DSH_TYPE = "dsh.desktop"
 DSH_ADAPTER = "dsh-desktop"
+PROVIDERS = {DSH_PROVIDER.id: DSH_PROVIDER}
 ADAPTERS = {DSH_ADAPTER: RegistryAdapter("dsh.desktop.local", describe_dsh, probe_dsh)}
 TYPES = {
     DSH_TYPE: AgentType(
@@ -128,6 +134,15 @@ probe_executor = ThreadPoolExecutor(
     max_workers=1, thread_name_prefix="pao-runtime-probe"
 )
 router = APIRouter(prefix="/agent-runtime", tags=["运行目录"])
+
+
+def register_adapters(conn):
+    for kind in TYPES.values():
+        conn.execute(
+            """INSERT INTO runtime_adapter_registrations (agent_type_id, adapter_id, connection_ref)
+               VALUES (%s, %s, %s) ON CONFLICT DO NOTHING""",
+            (kind.id, kind.adapter_id, ADAPTERS[kind.adapter_id].connection_ref),
+        )
 
 
 def register_legacy(conn):
@@ -183,7 +198,12 @@ def current_health(row):
     if monotonic() < deadline:
         return health
     return health.model_copy(
-        update={"status": "unknown", "reason": "expired", "observed_capabilities": {}}
+        update={
+            "status": "unknown",
+            "reason": "expired",
+            "observed_capabilities": {},
+            "observed_permission_modes": None,
+        }
     )
 
 
@@ -243,7 +263,7 @@ def refresh_health(row):
 
 @router.get("/providers", response_model=list[AgentProvider])
 def providers():
-    return [DSH_PROVIDER]
+    return list(PROVIDERS.values())
 
 
 @router.get("/types", response_model=list[AgentType])

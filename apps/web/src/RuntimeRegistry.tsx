@@ -25,6 +25,7 @@ type RuntimeInstance = {
     observed_at: string | null;
     expires_at: string | null;
     observed_capabilities: Record<string, boolean>;
+    observed_permission_modes: string[] | null;
   };
 };
 
@@ -44,7 +45,7 @@ const capabilityNames: Record<string, string> = {
   interrupt: "中断运行",
   working_directory: "指定工作目录",
   model_override: "选择模型",
-  permission_mode: "切换原生权限",
+  permission_mode: "配置原生权限模式",
   file_tools: "文件工具",
   tool_events: "工具事件",
   structured_output: "结构化输出",
@@ -88,6 +89,7 @@ function InstanceCard({
     return () => window.clearTimeout(timer);
   }, [expiry, health.status]);
   const expired = health.reason === "expired" || expiry === expiredAt;
+  const permissionModes = expired ? null : health.observed_permission_modes;
   const status = expired ? "unknown" : health.status;
   const reason = expired ? "expired" : health.reason;
   const statusText = !instance.enabled
@@ -158,6 +160,11 @@ function InstanceCard({
           ) : (
             "—"
           )}
+        </Info>
+        <Info label="可选原生权限模式">
+          {permissionModes
+            ? permissionModes.join("、") || "无可选模式"
+            : "未观测"}
         </Info>
       </dl>
       <table className="runtime-capabilities" aria-label="实例能力">

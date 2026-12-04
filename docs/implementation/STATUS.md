@@ -1,6 +1,6 @@
 # 实施状态
 
-**A1.1 · 运行目录定向验收通过，待 Owner 审查。** 2026-12-04，从 `f87269d` 建立 `codex/a1-1-runtime-registry`。迁移 102 在隔离副本登记 DSH Desktop，原开发库保持 101，93 张历史表的行数、全行指纹及结构一致。新增五个只读 API 和「插件 → 运行目录」，23 项定向用例通过。Chrome 使用受控桥接验证未检测、可用、过期和离线，使用真实 DSH Desktop 验证只读健康与旧入口。正式聊天发送、原请求重放与权限回读使用受控回归。A1.2 待 Owner 确认。 [A1.1 验收、API 样例和截图](../../reports/agent-agnostic/A1.1-acceptance.md)
+**A1.1 · Owner 主体审查通过，两项修正已定向验收。** 2026-12-04，分支为 `codex/a1-1-runtime-registry`。迁移 103 用组合外键引用静态注册记录，隔离升级保留 94 张已有表的数据及 DSH 实例 UUID，原开发库仍为 101。目录独立展示权限配置能力和观测到的模式，只有 `read-only` 时仍显示支持配置。26 项定向用例、Chrome 操作和真实 Desktop 只读权限目录核对通过。A1.2 待 Owner 确认。 [A1.1 验收、API 样例和截图](../../reports/agent-agnostic/A1.1-acceptance.md)
 
 **A0 · Owner 已审阅架构决策并批准 A1 开工。** 2026-12-04，审计基线为 `f87269d`。正式决策纳入可配置 Agent Binding、Profile 与原生配置分离、静态 Capability、空白安装及可选 Demo Pack。逐轮 Adapter 的隔离集成和端到端验收分别归 A1.3 与 A2，空白库验收归 A5，A6 接入 Codex。 [A0 阶段报告](../architecture/AGENT_AGNOSTIC_AUDIT.md) · [架构决策](DECISIONS.md#a0-架构决策) · [正式路线](PLAN.md#a1a6-正式实施路线) · [需求追踪](TRACEABILITY.md#a0-架构决策与验收追踪)
 

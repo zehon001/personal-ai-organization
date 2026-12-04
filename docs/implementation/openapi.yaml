@@ -15962,6 +15962,15 @@ components:
             type: boolean
           type: object
           title: Observed Capabilities
+          description: permission_mode 表示支持配置原生权限模式。具体模式见 observed_permission_modes。
+        observed_permission_modes:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Observed Permission Modes
+          description: 当前观测到的可选原生权限模式。null 表示无有效观测，空数组表示观测到没有可选模式。
       type: object
       required:
       - enabled

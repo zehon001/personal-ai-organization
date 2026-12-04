@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 from threading import Event
 from time import monotonic
 from unittest.mock import Mock
@@ -49,6 +50,7 @@ def test_registry_resolves_static_provider_type_and_instance_without_probing(
         "observed_at": None,
         "expires_at": None,
         "observed_capabilities": {},
+        "observed_permission_modes": None,
     }
     assert read(client, f"/instances/{item['id']}") == item
     assert {"owner_id", "connection_ref"}.isdisjoint(item)
@@ -60,28 +62,36 @@ def test_registry_resolves_static_provider_type_and_instance_without_probing(
 
 
 def test_migration_and_legacy_registration_are_idempotent(client, monkeypatch):
-    before = read(client, "/instances")
     probe = Mock(side_effect=AssertionError("migration must not probe DSH"))
     monkeypatch.setattr(dsh_agent, "rpc", probe)
 
-    main.initialize()
     with db.transaction() as conn:
-        conn.execute("DELETE FROM pao_migrations WHERE version=102")
-        conn.execute("DROP TABLE runtime_instances")
+        conn.execute("DELETE FROM pao_migrations WHERE version IN (102, 103)")
+        conn.execute("DROP TABLE runtime_instances, runtime_adapter_registrations")
+        conn.execute(
+            Path(main.__file__).with_name("102_runtime_registry.sql").read_text()
+        )
+        registry.register_legacy(conn)
+        conn.execute("INSERT INTO pao_migrations(version) VALUES(102)")
+        before = fingerprints(conn)
+    original = read(client, "/instances")
+
     main.initialize()
-    migrated = read(client, "/instances")
-    assert len(migrated) == 1
-    assert migrated[0]["instance_key"] == before[0]["instance_key"]
     main.initialize()
     with db.transaction() as conn:
         registry.register_legacy(conn)
+        versions = conn.execute(
+            "SELECT version FROM pao_migrations WHERE version >= 102 ORDER BY version"
+        ).fetchall()
+        assert versions == [{"version": 102}, {"version": 103}]
         assert (
             conn.execute(
-                "SELECT count(*) AS count FROM pao_migrations WHERE version=102"
+                "SELECT count(*) AS count FROM runtime_adapter_registrations"
             ).fetchone()["count"]
             == 1
         )
-    assert read(client, "/instances") == migrated
+        assert fingerprints(conn) == before
+    assert len(original) == 1 and read(client, "/instances") == original
     probe.assert_not_called()
 
 
@@ -110,13 +120,59 @@ def test_instance_is_unique_per_owner_and_foreign_ids_are_hidden(client, monkeyp
 
 @pytest.mark.parametrize("column", ["agent_type_id", "adapter_id", "connection_ref"])
 def test_storage_rejects_unregistered_implementation_or_connection(client, column):
-    with pytest.raises(psycopg.errors.CheckViolation), db.transaction() as conn:
+    with pytest.raises(psycopg.errors.ForeignKeyViolation), db.transaction() as conn:
         conn.execute(
             sql.SQL("UPDATE runtime_instances SET {}=%s").format(
                 sql.Identifier(column)
             ),
             ("not.registered",),
         )
+
+
+def test_new_static_registration_works_without_a_schema_change(client, monkeypatch):
+    existing = instance_path(client)
+    provider = registry.AgentProvider(id="fixture", display_name="Fixture")
+    kind = registry.AgentType(
+        id="fixture.local",
+        provider_id=provider.id,
+        display_name="Fixture local",
+        adapter_id="fixture-adapter",
+        contract_version=1,
+        declared_capabilities={},
+    )
+    probe = Mock(return_value=registry.RuntimeHealth(enabled=True, status="ready"))
+    implementation = registry.RegistryAdapter("fixture.local.connection", dict, probe)
+    monkeypatch.setitem(registry.PROVIDERS, provider.id, provider)
+    monkeypatch.setitem(registry.TYPES, kind.id, kind)
+    monkeypatch.setitem(registry.ADAPTERS, kind.adapter_id, implementation)
+    main.initialize()
+
+    with db.transaction() as conn:
+        row = conn.execute(
+            """INSERT INTO runtime_instances(owner_id, agent_type_id, adapter_id,
+                                             connection_ref, instance_key, display_name)
+               VALUES(%s, %s, %s, %s, 'fixture', 'Fixture') RETURNING id""",
+            (db.OWNER, kind.id, kind.adapter_id, implementation.connection_ref),
+        ).fetchone()
+        assert (
+            conn.execute(
+                "SELECT max(version) AS version FROM pao_migrations"
+            ).fetchone()["version"]
+            == 103
+        )
+
+    path = f"/instances/{row['id']}"
+    assert provider.model_dump() in read(client, "/providers")
+    assert kind.model_dump() in read(client, "/types")
+    assert read(client, existing)["agent_type_id"] == registry.DSH_TYPE
+    assert read(client, path)["agent_type_id"] == kind.id
+    assert read(client, path + "/health")["status"] == "ready"
+
+    monkeypatch.delitem(registry.ADAPTERS, kind.adapter_id)
+    for suffix in ("", "/health"):
+        response = client.get(f"{API}{path}{suffix}")
+        assert response.status_code == 409
+    probe.assert_called_once_with()
 
 
 def fingerprints(conn):
@@ -143,15 +199,18 @@ def fingerprints(conn):
     return result
 
 
-def test_probe_narrows_declared_capabilities_and_has_no_native_or_database_side_effects(
-    client, monkeypatch, tmp_path
+@pytest.mark.parametrize(
+    "modes", [["read-only"], ["read-only", "workspace-write", "danger-full-access"]]
+)
+def test_probe_reports_permission_configuration_and_options_without_side_effects(
+    client, monkeypatch, tmp_path, modes
 ):
     model_catalog = {
         "routableProviders": ["unit"],
         "groups": [{"id": "unit", "models": [{"id": "text"}]}],
         "default": {"provider": "unit", "model": "text"},
     }
-    permission_catalog = {"options": [{"value": "read-only"}]}
+    permission_catalog = {"options": [{"value": mode} for mode in modes]}
     replies = {
         "session/modelCatalog": model_catalog,
         "permissionPresets/catalog": permission_catalog,
@@ -180,12 +239,13 @@ def test_probe_narrows_declared_capabilities_and_has_no_native_or_database_side_
     )
     assert health["observed_capabilities"] == {
         "model_override": True,
-        "permission_mode": False,
+        "permission_mode": True,
     }
+    assert health["observed_permission_modes"] == modes
     item = read(client, path)
     assert item["health"] == health
     assert item["declared_capabilities"]["permission_mode"] is True
-    assert item["effective_capabilities"]["permission_mode"] is False
+    assert item["effective_capabilities"]["permission_mode"] is True
     assert item["effective_capabilities"]["model_override"] is True
     assert item["effective_capabilities"]["interrupt"] is None
     assert [call.args[0] for call in rpc.call_args_list] == list(replies)
@@ -226,6 +286,7 @@ def test_disconnection_is_redacted_and_does_not_remove_the_instance(
     health = read(client, path + "/health")
     assert health["status"] == "unavailable" and health["reason"] == "disconnected"
     assert health["observed_at"] is not None and health["observed_capabilities"] == {}
+    assert health["observed_permission_modes"] is None
     assert "sensitive" not in str(health)
     assert read(client, path)["enabled"] is True
 
@@ -239,6 +300,7 @@ def test_disabled_instance_is_registered_without_spawning_a_probe(client, monkey
     health = read(client, path + "/health")
     assert not health["enabled"] and health["reason"] == "disabled"
     assert health["status"] == "unknown" and health["observed_at"] is None
+    assert health["observed_permission_modes"] is None
     assert read(client, path)["health"] == health
     probe.assert_not_called()
 
@@ -249,6 +311,7 @@ def test_ready_observation_expires_in_list_and_detail(client, desktop_dsh, monke
     path = instance_path(client)
     health = read(client, path + "/health")
     assert health["status"] == "ready"
+    assert health["observed_permission_modes"] == ["read-only"]
 
     now[0] += registry.OBSERVATION_SECONDS
     item = read(client, path)
@@ -256,7 +319,9 @@ def test_ready_observation_expires_in_list_and_detail(client, desktop_dsh, monke
     assert item["health"]["reason"] == "expired"
     assert item["health"]["observed_at"] == health["observed_at"]
     assert item["health"]["observed_capabilities"] == {}
+    assert item["health"]["observed_permission_modes"] is None
     assert item["effective_capabilities"]["model_override"] is None
+    assert item["effective_capabilities"]["permission_mode"] is None
     assert read(client, "/instances") == [item]
 
 
@@ -290,6 +355,7 @@ def test_probe_timeout_drops_late_result_and_does_not_queue_more_native_reads(
         assert probe_started.is_set()
         assert health["status"] == "unavailable" and health["reason"] == "timeout"
         assert health["observed_at"] is not None
+        assert health["observed_permission_modes"] is None
         assert read(client, path + "/health") == health
         probe.assert_called_once()
     finally:

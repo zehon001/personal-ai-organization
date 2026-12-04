@@ -100,9 +100,9 @@
 
 ### ADR-A1.1-01 · 静态运行目录与实例健康
 
-**目录与归属** Provider 与 Agent Type 由服务端静态登记。PostgreSQL 为 Owner 保存独立 Runtime Instance，按 Owner 与实例键唯一。迁移 102 读取旧 DSH Runtime Profile 并在新增表登记 `dsh.desktop` 的本机实例。数据库约束和静态 Registry 校验 Type、Adapter 与连接引用的组合，公共接口只接收实例 UUID。DSH 的旧配置、权限和正式执行继续由现有路径处理。 [迁移 102](../../apps/api/102_runtime_registry.sql) · [Registry 实现](../../apps/api/runtime_registry.py)
+**目录与归属** Provider 与 Agent Type 由服务端静态登记。PostgreSQL 为 Owner 保存独立 Runtime Instance，按 Owner 与实例键唯一。迁移 102 从旧 DSH Runtime Profile 登记本机实例。增量迁移 103 用组合外键引用已获准的 Type、Adapter 和连接标识。应用启动从静态 Registry 同步新登记，探测前再次按当前代码校验，已撤出代码的登记即使仍被历史实例引用，也会被拒绝。公共接口只接收实例 UUID。DSH 的配置、权限和正式执行继续由既有路径处理。 [迁移 103](../../apps/api/103_runtime_adapter_registrations.sql) · [Registry 实现](../../apps/api/runtime_registry.py)
 
-**健康与能力** 上次观测仅保存在服务进程内，时效为 30 秒，重启后回到未检测。显式检测最多等候 2 秒，同一桥接同时只执行一次探测，超时后的迟到结果舍弃。列表与详情读取有效观测，过期返回 `unknown` 并保留最近观测时间。Adapter 静态声明、实机观测及收窄后的有效能力分别返回。只读模型和权限目录提供观测，原生权限切换能力的观测结果无权更改已生效的权限。 [API 契约](openapi.yaml) · [验收证据](../../reports/agent-agnostic/A1.1-acceptance.md)
+**健康与能力** 上次观测仅保存在服务进程内，时效为 30 秒，重启后回到未检测。显式检测最多等候 2 秒，同一桥接同时只执行一次探测，超时后的迟到结果舍弃。列表与详情读取有效观测，过期返回 `unknown` 并保留最近观测时间。`permission_mode` 表示支持配置原生权限模式，只有 `read-only` 时仍支持配置。`observed_permission_modes` 单独返回当前观察到的可选模式，`null` 表示无有效观测。生效权限继续由原配置和调用路径核验。 [API 契约](openapi.yaml) · [验收证据](../../reports/agent-agnostic/A1.1-acceptance.md)
 
 ## 历史实施决策
 

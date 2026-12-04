@@ -6,7 +6,7 @@ Owner 已批准 A1 开工。A1.1 定向验收通过，A1.2 待 Owner 确认。�
 
 A1.1 交付可查询的运行目录，A1.2 交付独立的 Bot Binding 容器、版本及授权预检，A1.3 交付 Adapter 契约与最小集成。每单元可以在其前置单元完成后独立验收。A1 通过新接口和旁路结构增加能力。正式 Chat、Task、隐含默认值、旧 DSH 路由和 Worker 派发继续沿用现行路径。执行解耦归 A2，原生配置迁移归 A3，领域扩展装配归 A4。
 
-- 102 和 103 是当前 101 基线后的新迁移编号。如果核准基线后续已有增量迁移，按顺序调整 A1 新迁移编号，保存已执行版本原文及历史行为。
+- A1.1 使用迁移 102 和 103，A1.2 预留 104。后续按顺序追加迁移，保存已执行版本原文及历史行为。
 - DSH 是唯一需要对接的真实 Adapter。Codex、Claude、Cursor 接入和动态插件市场均在 A1 范围之外。逐轮 Adapter 仅登记在测试 Registry。
 - 历史 Session、Message、Task Run、Artifact、现有 Workspace 和原生映射保留原数据。A1 不回写这些行，也不重写已经执行的 SQL Migration。现有 `bot_runtime_bindings` 及其引用继续使用迁移 087 和 089 的语义。
 - A1 验证使用隔离 PostgreSQL 与临时 Workspace。原库及其 DSH 会话供只读对照，真实新会话验证如需写入则使用专用验收对象。Dolphin 生产资源无操作入口。证据只保存脱敏的版本、计数、指纹、能力和状态结果。 [当前 Session 约束](../../apps/api/087_agent_sessions.sql) · [历史不可变约束](../../apps/api/089_session_history.sql) · [DSH 既有契约](CONTRACTS.md#bwc-运行契约)
@@ -16,14 +16,14 @@ A1.1 交付可查询的运行目录，A1.2 交付独立的 Bot Binding 容器、
 |项目|实施与验收契约|
 |---|---|
 |数据模型|`AgentProvider` 和 `AgentType` 为内置静态目录。Type 关联 Provider、`adapter_id` 与契约版本。`RuntimeInstance` 保存 UUID、Owner、Type、稳定实例键、显示名、启用状态和内部连接引用。按 Owner/实例键唯一。声明能力和探测结果独立，实例不在线时仍能从目录读取声明。|
-|数据库迁移|在当前 101 后追加 `102_runtime_registry.sql`，只新建 `runtime_instances` 及其约束。对使用现有 Desktop 配置的存量安装登记一项稳定的兼容 Instance，重复初始化复用同一 ID。使用已知的本机连接配置，迁移只读旧结构并写新增表。有效性和健康不在迁移事务内探测，也不注册原生 Session 或 Workspace。|
-|API|在 `/api/v1/agent-runtime` 下新增只读 `GET /providers`、`GET /types`、`GET /instances`、`GET /instances/{instance_id}` 和 `GET /instances/{instance_id}/health`。实例详情给出声明及已观测能力，健康给出启用状态、`ready`、`unavailable` 或 `unknown`、观测时间及脱敏原因。未探测时为 `unknown`，断连和停用分别可见。沿用旧 `/runtime/dsh/*`、`/runtime-adapters` 与 `/plugins/dsh-agent` 的形状及行为。|
+|数据库迁移|`102_runtime_registry.sql` 从旧配置登记一项稳定的 Desktop Instance。`103_runtime_adapter_registrations.sql` 保留已登记实例，用组合外键约束 Type、Adapter 和连接标识。服务启动从静态 Registry 幂等同步可登记组合。迁移只涉及运行目录，原生 Session 与 Workspace 沿用既有创建路径。|
+|API|在 `/api/v1/agent-runtime` 下新增只读 `GET /providers`、`GET /types`、`GET /instances`、`GET /instances/{instance_id}` 和 `GET /instances/{instance_id}/health`。健康给出观测时间、状态与脱敏原因。`permission_mode` 表示支持配置原生权限模式，`observed_permission_modes` 列出有效观测中的可选模式。沿用旧 `/runtime/dsh/*`、`/runtime-adapters` 与 `/plugins/dsh-agent` 的形状及行为。|
 |Service|Registry 通过稳定 Type ID 解析静态目录，按可信 Owner 查询已登记实例。按需调用限时只读探测，按实例返回结果，单个失败保留该实例及检查状态。复用当前 DSH 健康读取，Registry 列表可在实例离线时使用。|
 |Adapter 接口|先接入 `describe(instance)` 与 `health(instance)` 的只读契约。A1.1 从现有 Desktop 探测实现获得状态，A1.3 完成统一端口。声明能力可被实例观测收窄。探测仅访问受控工作环境。|
 |前端入口|在现有管理界面增设「运行目录」只读入口，展示 Provider、Type、实例、启用及健康。用不同状态区分此处未登记、未探测与暂不可用。DSH 插件及原生设置继续由原入口提供。|
 |安全边界|沿用本机 Owner 入口与权限检查，服务端确定实例归属。公开 DTO 只返回元数据和脱敏诊断，连接细节及凭据由 Adapter 管理。探测仅针对已登记实例，不从请求体接收任意地址、路径或凭据。|
 |定向测试|核对 Provider/Type 关联、实例 ID 与隔离、重复初始化、未知或跨 Owner 实例、健康就绪/断连/超时、声明能力与观测冲突。通过受控 DSH 接口验证探测只读，浏览器验证目录的就绪和离线状态。 [测试清单](#定向验证清单)|
-|迁移与回滚策略|在隔离库模拟 101→102 和重复启动，核对存量表列及数据指纹。回滚恢复旧 API/UI 装配，已追加的 Instance 数据保留，原 DSH 路径不依赖新表。|
+|迁移与回滚策略|在隔离库模拟 101→102→103 和重复启动，核对存量表数据、迁移账本及实例 UUID。回滚恢复旧 API/UI 装配，保留数据库中的目录及登记记录。原 DSH 执行仍由既有路径处理。|
 |Definition of Done|静态目录、实例详情和健康能从正常 API 读取，未知或不可达实例可区分。迁移可重放，历史行及原目录契约保持一致。界面实操截图与定向结果已收录。|
 
 ## A1.2 Binding 版本与授权
@@ -31,7 +31,7 @@ A1.1 交付可查询的运行目录，A1.2 交付独立的 Bot Binding 容器、
 |项目|实施与验收契约|
 |---|---|
 |数据模型|新增 `agent_runtime_bindings`（稳定 Binding ID、Owner、Bot、Runtime Instance、启用状态及生效版本指针）、`agent_runtime_binding_versions`（版本 ID、序号、用途、范围限制、配置来源及审计元数据）与 `bot_agent_runtime_preferences`（同一 Bot 的默认/备用指针和修订）。Binding Version 追加写入，默认与备用需属同一 Bot、合法且彼此不同。一个 Instance 可供不同 Bot 的 Binding 引用。默认未选时新目录显示待配置。|
-|数据库迁移|在 102 后追加 `103_agent_runtime_bindings.sql`。按同 Owner、同 Bot、同 Binding 的外键或事务校验约束归属，版本序号按 Binding 唯一。只从能明确识别为 DSH 的现行发布配置或运行绑定登记兼容关联。归属不明确的成员保留原执行路径，在迁移结果中列明。回填只写新增结构，既有 Session 外键继续指向旧 `bot_runtime_bindings`。|
+|数据库迁移|在 103 后追加计划中的 `104_agent_runtime_bindings.sql`。按同 Owner、同 Bot、同 Binding 的外键或事务校验约束归属，版本序号按 Binding 唯一。只从能明确识别为 DSH 的现行发布配置或运行绑定登记兼容关联。归属不明确的成员保留原执行路径，在迁移结果中列明。回填只写新增结构，既有 Session 外键继续指向旧 `bot_runtime_bindings`。|
 |API|新增 `GET/POST /api/v1/bots/{bot_id}/agent-runtime-bindings` 及其 `/{binding_id}/versions` 的 GET 和 POST。`PUT /api/v1/bots/{bot_id}/agent-runtime-preferences` 接受 `default_binding_id`、`backup_binding_id` 与 `expected_revision`。列表返回指针、修订和版本摘要。写命令复用幂等回执和修订冲突检查，两条选择在同一事务中更新。旧 `/bots/{bot_id}/runtime-bindings` 继续返回旧记录。Task 的 Binding 入参和生产选路归 A2。|
 |Service|Binding Service 校验当前 Owner、目标 Bot、实例、用途及有效范围。基于服务端的执行请求和固定 Profile 生成可校验的选择快照，包含 Bot、Instance、Binding Version、Profile Version、配置来源及本次组织授权。快照的有效值用当前策略和既有配置解析。A1 通过服务验收核对固定版本，A2 才将快照接入新 Session/Invocation。|
 |Adapter 接口|绑定预检从 Registry 读取实例能力和健康。可评估默认与备用，按七类错误决定是否允许备用。DSH 所用原生模型、权限、工具和 Session 参数仍来自旧 Profile 或运行快照。新版本登记兼容来源及约束，A3 才接管原生字段。 [配置归属](../architecture/AGENT_DOMAIN_MODEL.md#binding-版本与配置所有权)|

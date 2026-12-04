@@ -17,12 +17,12 @@ A0 的证据为源码审计、既有验收对照及本轮文档复核。下表�
 
 ## A1 开工与验收追踪
 
-Owner 已批准 A1 开工。A1.1 定向验收通过并提交审查，A1.2 待 Owner 确认。 [A1 方案](A1_RUNTIME_REGISTRY.md) · [基线核对](../architecture/AGENT_AGNOSTIC_AUDIT.md#a1-实施基线)
+Owner 已通过 A1.1 主体审查，两项修正已定向验收。A1.2 待 Owner 确认。 [A1 方案](A1_RUNTIME_REGISTRY.md) · [基线核对](../architecture/AGENT_AGNOSTIC_AUDIT.md#a1-实施基线)
 
 |工作单元|需求与决策|定向验收与保留条件|
 |---|---|---|
-|[A1.1](A1_RUNTIME_REGISTRY.md#a11-providertypeinstance-和-registry)|REQ-02/03/14 · ADR-A0-01、ADR-A0-05、[ADR-A1.1-01](DECISIONS.md#adr-a11-01--静态运行目录与实例健康)|已通过定向验收。覆盖静态关系、Owner 隔离、重复初始化、探测状态及超时、能力收窄、Session/Workspace 无副作用和旧 DSH 聊天/权限回归。隔离迁移 102 保留 93 张历史表和实例 UUID。真实 Desktop 通过目录和旧健康 API 的只读检查。 [A1.1 验收](../../reports/agent-agnostic/A1.1-acceptance.md)|
-|[A1.2](A1_RUNTIME_REGISTRY.md#a12-binding-版本与授权)|REQ-02/04/05/13/14 · ADR-A0-01、[ADR-A0-07](DECISIONS.md#adr-a0-07--a1-binding-容器与-a3-配置所有权)、ADR-A0-09|同 Bot 多 Binding，默认/备用、版本快照、越权拒绝和 Instance 共享隔离。迁移 103 保留旧 `bot_runtime_bindings` 和历史实体指纹。原生配置所有权在 A3 切换。|
+|[A1.1](A1_RUNTIME_REGISTRY.md#a11-providertypeinstance-和-registry)|REQ-02/03/14 · ADR-A0-01、ADR-A0-05、[ADR-A1.1-01](DECISIONS.md#adr-a11-01--静态运行目录与实例健康)|已通过定向验收。102→103 保留 94 张已有表的数据及 DSH 实例 UUID。第二种受控 Adapter 通过静态注册进入目录，未获准组合及撤出代码的登记均被拒绝。覆盖 Owner 隔离、探测有效期、只有 `read-only`、多个权限模式及旧 DSH 聊天和权限回归。 [A1.1 验收](../../reports/agent-agnostic/A1.1-acceptance.md)|
+|[A1.2](A1_RUNTIME_REGISTRY.md#a12-binding-版本与授权)|REQ-02/04/05/13/14 · ADR-A0-01、[ADR-A0-07](DECISIONS.md#adr-a0-07--a1-binding-容器与-a3-配置所有权)、ADR-A0-09|同 Bot 多 Binding，默认/备用、版本快照、越权拒绝和 Instance 共享隔离。计划迁移 104 保留旧 `bot_runtime_bindings` 和历史实体指纹。原生配置所有权在 A3 切换。|
 |[A1.3](A1_RUNTIME_REGISTRY.md#a13-adapter-契约dsh-兼容和逐轮验证)|REQ-02/04/05/14 · ADR-A0-06、ADR-A0-08、ADR-A0-09|Registry→Binding→Adapter 最小集成，七类错误与逐轮能力反馈。保留 DSH 原生 Session、权限读回、Context Builder、历史指令和原请求恢复回归。正式 Chat/Task 切换归 A2。|
 
 ## 历史需求与验收记录

@@ -148,9 +148,21 @@ def initialize():
         if not conn.execute(
             "SELECT 1 FROM pao_migrations WHERE version=102"
         ).fetchone():
-            conn.execute(Path(__file__).with_name("102_runtime_registry.sql").read_text())
+            conn.execute(
+                Path(__file__).with_name("102_runtime_registry.sql").read_text()
+            )
             runtime_registry.register_legacy(conn)
             conn.execute("INSERT INTO pao_migrations(version) VALUES(102)")
+        if not conn.execute(
+            "SELECT 1 FROM pao_migrations WHERE version=103"
+        ).fetchone():
+            conn.execute(
+                Path(__file__)
+                .with_name("103_runtime_adapter_registrations.sql")
+                .read_text()
+            )
+            conn.execute("INSERT INTO pao_migrations(version) VALUES(103)")
+        runtime_registry.register_adapters(conn)
 
 
 @asynccontextmanager
