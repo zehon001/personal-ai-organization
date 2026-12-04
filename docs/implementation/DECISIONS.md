@@ -10,7 +10,7 @@
 
 **决策** 一个 Bot 可以配置多个 Agent Runtime Binding。已配置 Agent 的 Bot 有一个默认 Binding，可另设一个备用 Binding。一个 Runtime Instance 可以通过各自的 Binding 服务多个 Bot，按 Bot 和执行范围隔离上下文、文件与权限。Task 可显式指定该负责 Bot 在当前任务范围内获准使用的 Binding。自动选择只执行预先配置的确定性规则。
 
-**影响** 已有 Session 使用固定 Binding Version。显式切换 Agent 启动新的 PAO Session 代次，沿用同一 Bot Identity、Profile Version、Memory、Knowledge 与 Artifact 的身份、版本和原有归属。`unknown_outcome` 将原调用留给原实例核验，冻结自动换 Agent 和重复派发。 [绑定选择与会话模型](../architecture/AGENT_DOMAIN_MODEL.md#多个-agent-与选择规则) · [A1](PLAN.md#a1-运行目录绑定和-adapter-契约) · [A2](PLAN.md#a2-sessionchat-与-task-执行解耦)
+**影响** 已有代次使用固定 Binding Version 和 Profile Version。显式切换 Agent 启动新的 PAO Session 代次，沿用同一 Bot Identity，保留 Memory、Knowledge 与 Artifact 的身份、版本和归属。Profile 按 A2 的代次规则固定。`unknown_outcome` 将原调用留给原实例核验，冻结自动换 Agent 和重复派发。 [绑定选择与会话模型](../architecture/AGENT_DOMAIN_MODEL.md#多个-agent-与选择规则) · [A1](PLAN.md#a1-运行目录绑定和-adapter-契约) · [A2 代次规则](#adr-a2-02--pao-session-和可空原生映射)
 
 ### ADR-A0-02 · Profile 与 Adapter 原生配置分离
 
@@ -129,6 +129,10 @@
 ### ADR-A2-02 · PAO Session 和可空原生映射
 
 继续用 `agent_sessions.id` 表达 PAO 会话。新 Task Run 与 PAO Session 分别生成 UUID，原生 Session 和 Workspace 分别可空。实例、Binding 版本、Profile、Workspace 代次、能力、上下文和授权快照固定。旧 DSH ID 和绑定留作原记录的兼容投影及回执定位。开放 DSH Chat 的权限同步仍须回读实际值并独立留痕。 [账本](A2_AGENT_EXECUTION_INTEGRATION.md#3-pao-sessionnative-sessioninvocation-与-task-run) · [迁移](A2_AGENT_EXECUTION_INTEGRATION.md#11-数据库迁移和历史兼容)
+
+每个代次最多一个有效 Native Session 映射，连续对话沿原映射。普通消息、页面刷新和 Worker 重启不会重建会话。明确重置、明确切换 Agent 或确认原生会话失效后，才按历史分界建立新代次，固定当时获授权的发布版 Profile，保留旧代次的原版本及映射。 [复用与换代](A2_AGENT_EXECUTION_INTEGRATION.md#原生会话复用与代次)
+
+原生会话创建时加载稳定指令，后续只传本轮输入与必要的授权上下文。无原生会话时沿用现有 Context Builder 和 Context Snapshot 逐轮构造输入。权限撤销和安全策略更新优先于会话及缓存复用。Prompt Cache 由 Agent Runtime 或模型服务管理，PAO 只记底层实报，缺失为 `unknown`。 [Prompt 注入](A2_AGENT_EXECUTION_INTEGRATION.md#稳定-prompt-注入) · [缓存边界](A2_AGENT_EXECUTION_INTEGRATION.md#prompt-cache-边界)
 
 ### ADR-A2-03 · 按调用区分执行协议与事件
 

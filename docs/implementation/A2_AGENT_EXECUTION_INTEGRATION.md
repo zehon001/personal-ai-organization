@@ -90,20 +90,26 @@ sequenceDiagram
 |账本|字段与不变量|
 |---|---|
 |PAO Session `agent_sessions`|PAO 在任何原生调用前生成 `id: UUID`。固定 `owner_id`、`bot_id`、`project_id?`、`kind`、`scope_key`、`conversation_id?` 或 `task_run_id?`、`runtime_instance_id`、`runtime_adapter`、`adapter_contract_version`、`binding_id`、`binding_version_id`、`profile_version_id`、`workspace_binding_id` 和 `workspace_generation`、`context_snapshot_id/JSON`、`permission_snapshot`、`adapter_capability_snapshot`。保留状态、`lease_id/expires_at`、`last_sequence` 和各时间戳。|
-|Chat 归属|同一 `(conversation_id, bot_id, scope_key)` 至多一个开放 Session，沿用 `open_chat_scope`。主线 `main`，独立 Thread 用 `thread:<id>`，无历史或隔离提及用 `message:<id>:<attempt>`。Context Snapshot 保存 `previous_session_id?`、分界 `context_start_sequence` 和 `generation_reason`。本轮继续使用原 Profile 和 Binding Version。显式换绑先验证新计划，旧代次排空后在同一事务结束旧代次、建立新代次并记下分界。|
-|Native Session 映射|`native_session_id` 与 `native_workspace_id` 各自可空。提交的原生会话引用按 `runtime_instance_id + native_namespace + native_session_id` 做部分唯一，命名空间由 Adapter 解释，历史原生标识仍查原字段。一次资源准备只登记一组已核验映射。逐轮 Session 由 PAO 调用与上下文维持，原生字段为空。|
+|Chat 归属|同一 `(conversation_id, bot_id, scope_key)` 至多一个开放 Session，沿用 `open_chat_scope`。主线 `main`，独立 Thread 用 `thread:<id>`，无历史或隔离提及用 `message:<id>:<attempt>`。Context Snapshot 保存 `previous_session_id?`、分界 `context_start_sequence` 和 `generation_reason`。同一代次继续使用原 Profile 和 Binding Version。换代先验证新计划，旧代次排空后在同一事务结束旧代次、建立新代次并记下分界。|
+|Native Session 映射|一个 PAO Session 代次最多对应一个有效 Native Session 映射。`native_session_id` 与 `native_workspace_id` 各自可空。提交的原生会话引用按 `runtime_instance_id + native_namespace + native_session_id` 做部分唯一，命名空间由 Adapter 解释，历史原生标识仍查原字段。逐轮 Session 由 PAO 调用与上下文维持，原生字段为空。|
 |Agent Invocation `agent_invocations`|记录 `id`、`agent_session_id`、`chat_invocation_id?`、Message 或经 Session 关联的 Run、`attempt`、固定 `idempotency_key`、`input_digest`、`runtime_command_version`、`execution_protocol`、`execution_selection_snapshot`、`invocation_context_snapshot?`、`dispatch_permission_snapshot?`、`dispatch_phase`、派发时间与回执证据、`result_snapshot?`、`delivery_state`、`usage_json`、失败码、确定性和序号。输入与快照只写一次，已确认结果不可覆写，未知状态只能经原记录对账推进。Chat attempt 唯一约束沿用 `(chat_invocation_id, attempt)`。每个 Task Run 一个 Session，中立 Task Invocation 以 `agent_session_id` 做部分唯一。|
 |Task Run `task_runs`|由 PAO 为每个已选路的 Task attempt 生成独立 Run UUID。Session 另生成 UUID 并以唯一 `task_run_id` 关联。Run 固定 Profile 和 `input_snapshot`，带 PAO Session/Invocation 与 Binding 版本引用、运行器来源、状态及用量。历史 Run 中 ID 恰与 Session 相同的记录照原关联读取。|
 
-Session 生命周期为 `provisioning → ready → running → ready`。失败后按原因进入 `runtime_unavailable`、`needs_reset` 或 `unknown_outcome`，已确认故障可保留 `failed` 诊断。空闲可关闭为 `closed`，有排队、租约、原生准备待核验或未知调用时拒绝关闭和换绑。原生归档或缺失由 Adapter 给出经过核验的事实，PAO 再决定开启新代次。历史状态读取继续可辨认。
+Session 生命周期为 `provisioning → ready → running → ready`。失败后按原因进入 `runtime_unavailable`、`needs_reset` 或 `unknown_outcome`，已确认故障可保留 `failed` 诊断。空闲可关闭为 `closed`，有排队、租约、原生准备待核验或未知调用时拒绝关闭和换代。历史状态读取继续可辨认。
+
+### 原生会话复用与代次
+
+- 支持原生 Session 的 Adapter 在正常连续对话中优先复用同一有效 Native Session。首次执行可为从未绑定的代次建立原生映射。后续普通消息、页面刷新和 Worker 重启只读取、核验或继续原映射，不触发 Session 重建。
+- 已有映射只在明确重置、明确切换 Agent，或 Adapter 确认原生会话已经失效时才能建立替代映射。PAO 按现有重置、切换或恢复流程创建新代次、记录历史分界，并在新代次登记新映射。原映射和历史保留。连接中断、探测超时和回执未知均不足以确认失效。
+- 发布 Profile 不改变已打开代次固定的版本。明确重置或按上述规则创建新代次时，固定当时生效且获授权的发布版 Profile。有新发布版本时，新代次采用该版本，历史代次继续按原版本和分界回读。
 
 ## 4. Chat 执行流程
 
-1. 创建 Conversation 时固定 Bot、拥有者、Scope 与 Profile。可选指定主线 `binding_id`，先校验归属、用途和范围。现有自动建立的默认组织会话走相同组织逻辑。Session 在首次 Agent 消息或主动建立会话时生成。一个 Conversation 的 Binding 提示仅作用于主线接收 Bot，其他 Bot 与 Thread 必须各自授权和选路。
-2. 提交消息时先解析主线、Thread、引用、结构化提及与附件，逐一鉴权。幂等重放先验证当前可见性，再返回原 Message、回复和调用 ID。确定性命中的分支使用原服务和原来源。真正进入 Agent 分支时，从原 Session 读取固定版本，或调用统一预检选择新 Binding。使用短读事务取得材料，限时探测和只读 `prepare` 后在写事务中复核 ACL、Profile/Binding/Workspace 修订与幂等竞争。
+1. 创建 Conversation 时固定 Bot、拥有者、Scope 与 Profile。可选指定主线 `binding_id`，先校验归属、用途和范围。现有自动建立的默认组织会话走相同组织逻辑。尚未建立执行会话时，可在首次 Agent 消息或主动建立会话时生成初始 Session。一个 Conversation 的 Binding 提示仅作用于主线接收 Bot，其他 Bot 与 Thread 必须各自授权和选路。
+2. 提交消息时先解析主线、Thread、引用、结构化提及与附件，逐一鉴权。幂等重放先验证当前可见性，再返回原 Message、回复和调用 ID。确定性命中的分支使用原服务和原来源。进入 Agent 分支时，当前代次从原 Session 读取固定版本。只有建立初始代次或按第 3 节换代时才调用统一预检选择 Binding。使用短读事务取得材料，限时探测和只读 `prepare` 后在写事务中复核 ACL、Profile/Binding/Workspace 修订与幂等竞争。
 3. 在一次写事务内登记 Message、附件关联、回复占位、`chat_invocations`、已选中计划的 PAO Session 与 `agent_invocations`、排队记录和 Outbox。已合法接收的文本遇运行不可用或预算限制时保留 Message 和带规范错误的 Chat Invocation。无合格 Session 时 Agent Invocation ID 可空，绝不生成占位原生 ID。输入或 Scope 拒绝按既有 4xx 返回。附件所需能力不足时保留草稿，返回可判别错误。只有既有「仅保存图片」选择才可保存不传给 Agent 的图片。
-4. Chat Worker 按主线或 Thread 及 Bot 的 Session 排序领用。重新核验引用、ACL、限额与租约，准备 Workspace 授权视图和 Context Snapshot。DSH 继续使用原生历史及固定指令文件。逐轮实现从 PAO 按 scope、分界和预算取得已确认历史。执行服务经 Adapter 投递，结算同事务写回原占位回复、Invocation 状态和 Outbox。
-5. 刷新先拉取可授权的会话、消息及调用状态，再按 `Last-Event-ID` 或保存游标续传。停止通过原调用操作。显式单次重试使用原用户消息及附件，创建新 attempt。未知或已派发且未确认的原调用转对账入口。换绑和 Profile 重置各自留下分界与版本。
+4. Chat Worker 按主线或 Thread 及 Bot 的 Session 排序领用。重新核验引用、ACL、限额与租约，准备 Workspace 授权视图和 Context Snapshot。原生连续对话包括 Worker 重启后的后续轮次，均在原有效映射继续。逐轮实现按第 10 节从 PAO 构造本轮输入。执行服务经 Adapter 投递，结算同事务写回原占位回复、Invocation 状态和 Outbox。
+5. 普通刷新只读取已授权的会话、消息及调用状态，再按 `Last-Event-ID` 或保存游标续传。停止通过原调用操作。显式单次重试使用原用户消息及附件，创建新 attempt。未知或已派发且未确认的原调用转对账入口。换绑和 Profile 重置按第 3 节的新代次规则推进。
 
 ### 目标 Chat 时序
 
@@ -126,7 +132,11 @@ sequenceDiagram
     W->>E: 领取 Chat Invocation
     E->>DB: 复核 ACL、领取租约、冻结输入
     opt Adapter 提供原生会话
-        E->>A: 建立或续接原生映射
+        alt 新代次首次建立映射
+            E->>A: 创建原生会话并注入固定指令
+        else 已有有效映射
+            E->>A: 复用原 Native Session ID
+        end
     end
     E->>A: invoke 固定调用
     A->>E: 派发前握手
@@ -146,7 +156,7 @@ sequenceDiagram
 1. 直接创建、引用消息创建均接收可选 `binding_id`，在 Task 上保存请求身份和选择，校验 Owner、负责 Bot、项目、用途与 Binding 归属。依赖、输入和审批继续由 `gates` 和 Task 状态机处理。等待阶段无派发和 Workspace 授权，绑定变动后须再次确认当前有效配置。
 2. Worker 从现有按优先级/时间队列领取候选，推进 `assigned`，核对依赖、Gates、Task 归属、固定 Profile、版本和输出要求。探测退出写事务，回到写事务时比较 Task 当前 attempt、状态、输入修订和 ACL。预检不合格进入带结构化原因的 `blocked`，记录选择拒绝，禁止切换到 DEMO 或其它业务模式。
 3. 成功时一次事务写入下一 attempt、独立 `task_runs`、PAO Session、Agent Invocation、选择快照和 Outbox。Task Envelope 沿用 `task_id/request_id/correlation_id/idempotency_key`，固定 `workspace_id`、`working_scope`、Input Artifact/Skill/Knowledge/Memory 引用、目标、验收条件、输入答复、`allowed_tools/denied_actions`、截止时间和 Output Contract。R0 Task 的组织侧执行目录可由 PAO 交付写入，Adapter 的原生工作区权限仍为只读。
-4. 同一执行服务领取 Invoke，复核预算/Gates 及当前授权并执行。结果通过通用 `agent-result.md` Markdown 验证，来源来自实际执行投影。经 `runtime.deliver_output → Workspace Gateway/Artifact` 用 Run 和文件名稳定定位 stage，登记来源、哈希、Evidence 和版本。结构化结果或文件仅在 Capability/Output Contract 声明且验证后交付，逐轮 Adapter 直接返回受控文本，PAO 负责写产物。
+4. 同一执行服务领取 Invoke，复核预算/Gates 及当前授权并执行。Worker 恢复沿原 Run 的 Session 和有效原生映射，新 Run 使用自己的 Session。结果通过通用 `agent-result.md` Markdown 验证，来源来自实际执行投影。经 `runtime.deliver_output → Workspace Gateway/Artifact` 用 Run 和文件名稳定定位 stage，登记来源、哈希、Evidence 和版本。结构化结果或文件仅在 Capability/Output Contract 声明且验证后交付，逐轮 Adapter 直接返回受控文本，PAO 负责写产物。
 5. 已确认的结果先固定在原 Invocation 上，以私有 `result_snapshot` 保存回执、校验和及已验证内容，并将 `delivery_state` 置为 `pending`。交付事务核对该记录，提交 Artifact/Evidence 后将交付标为 `delivered`，更新 Invocation、Run、Task、Request、反思和 Outbox。文件提交失败保留可重试的交付错误，沿原结果和 stage 继续。Workspace Artifact 校验由已获确认的回执及领取令牌驱动。
 
 ### 目标 Task 时序
@@ -203,7 +213,7 @@ sequenceDiagram
 |---|---|
 |`describe`、`health`|沿用 A1 Registry。能力键分开表达 `native_session`、`native_workspace`、`session_inspection`、`session_close`、`resume`、`interrupt`、`reconcile`、`streaming`、`tool_events`、`file_tools`、`native_attachments`、`vision`、`token_usage` 和原生权限。静态声明为上限，实例观测可收窄。轮次事件和文本增量分开表述。|
 |`prepare(PrepareRequest, RuntimeHealth)`|A1 Scope、固定/当前 Profile、发布证据加 Requirements、有效组织 Policy、Budget、可选非句柄 Workspace 视图。返回 `Preparation` 的权限、有效原生配置、能力证据和限制。有限时只读检查，无会话创建、工具授予或权限更新。|
-|`create_session/inspect_session/resume_session/close_session(ExecutionTarget)`|按能力调用。PAO 先提交 Session 及操作身份，创建以 PAO UUID 为幂等输入，只有验证原生归属后保存标识。超时沿原准备操作查询或保留待核验状态。无原生 Session 的 Adapter 在本地 Registry 直接就绪。|
+|`create_session/inspect_session/resume_session/close_session(ExecutionTarget)`|按能力调用。新代次首次创建时，PAO 先提交 Session 及操作身份，以 PAO UUID 为幂等输入并按第 10 节注入固定指令。验证原生归属后保存标识。后续核验和续接沿同一 Native Session ID，超时沿原操作查询或保留待核验状态。无原生 Session 的 Adapter 在本地 Registry 直接就绪。|
 |`invoke(RuntimeInvocation, sink, active)`|固定 Invocation ID、attempt、原请求键、PAO Session、可空 Native Ref、限时和有效预算。输入含当前文本、带来源的结构化上下文、可选授权附件描述符和 Workspace 视图。首次可能提交原生轮次前须经 `sink.before_dispatch` 同步握手。A1 的 `dispatching` 回调在内部转为该握手。未持有匹配租约、或账本已登记意图即停止提交。|
 |`RuntimeResult`|校验 `invocation_id/attempt` 与派发证据。状态为 `accepted`（仅回执）或已确认的 `completed/failed/interrupted`。结果可含 `text`、`artifact_refs`、`model_id?`、`usage?`、`receipt_ref?` 或规范 `error?`。已接收缺终态时按原 ref 追踪，回执不足返回 `unknown_outcome`。未知或未报告用量以空值保存。|
 |`reconcile(InvocationRef)`、`interrupt(InvocationRef)`|只接收从账本构造的原 Session、实例、版本、请求键和 attempt。`reconcile` 区分原终态、明确未接收和无充分证据。 `interrupt` 区分 `requested`、`confirmed` 和待核验。能力缺失返回 `capability_unsupported`。 |
@@ -240,17 +250,29 @@ sequenceDiagram
 |已写意图，Interrupt 不支持或尚无法核实|返回 `409 capability_unsupported` 或 `runtime_unavailable` 的规范错误，保留调用状态。UI 显示继续等待或按原请求核验。|
 |进程退出、网络断连或派发提交确认丢失|按原领取令牌和派发证据处理。确认没有意图且已回收租约时，按可恢复错误登记安全重试。同一 Session 只有一个有效执行令牌。意图存在或提交结论不明时先读回账本，转原调用核验。|
 |`unknown_outcome`|以原 Invocation/Instance/Binding/attempt/request key 复核。只读回调查证据，确认为已提交时幂等结算原结果，确证未接收则记录原失败及证据，随后经原授权流程新建 attempt。无法查询时保持未知，提供 Owner 核验入口与授权审计，禁止按主观判断重跑。|
-|无 Resume 或原生会话已丢失|显式原生 Resume 无能力时返回 `capability_unsupported`。逐轮自然续聊在原 PAO Session 用授权历史重建。需原生连续性的会话仅在原调用均有确定结果、当前 Scope 合格时创建新代次。DSH 已验证外部归档时可沿原 Binding 建新映射，漂移或目录丢失时要求显式重置。|
+|无原生 Session 或无 Resume|显式原生 Resume 无能力时返回 `capability_unsupported`。无原生 Session 的 Adapter 在原 PAO Session 中通过 Context Builder 逐轮续接。仅缺 Resume 能力不触发原生映射替换。|
+|原生会话不可用或失效|暂时不可用时保留原映射，继续核验或报告不可用。确认 DSH 外部归档或会话丢失时，沿原 Binding 的恢复流程按第 3 节创建新代次。漂移或工作目录丢失仍要求显式重置。有未知结果的原调用继续按原请求对账。|
 
 派发阶段在账本上为 `not_dispatched → intent_recorded → accepted → terminal`，持久化确认可以补记缺失的中间阶段。调用状态为 `queued → running → completed/failed/interrupted/unknown_outcome`，审批与文件交付状态另存。取消、结果提交和租约回收比较 `invocation_id + attempt + claim_token`。暂停成员时按现有 `finish_running` 策略处理已领取且仍有授权的调用。流断开只影响展示。失权时马上停止新领取和文件授权，将已派发工作留给具备权限的对账者处理。
 
 ## 10. Workspace、Profile 和权限快照
 
 - 继续使用 `managed_workspaces.execution_directory`、`workspace_domain` 与 File Gateway。新 Chat 目录按既有 `sessions/chat/<conversation-id>/<pao-session-id>` 分配。Task 按 `sessions/task/<run-id>` 分配。Thread 和不同 Bot 得到各自的 Session 目录，逻辑根、代次、项目和文件归属均复核。PAO 保有隔离执行目录，Adapter 可以不看到目录或原生 Workspace。
-- `SessionContextSnapshot` 保存 `schema_version`、Context/Workspace ID、generation、Profile、Scope、主线/Thread/接收 Bot、上下文分界、必需来源及授权引用 ID/版本、指令摘要和回读依据。入队时 `input_digest` 覆盖已提交 Message 或 Task Envelope 的输入与引用。领取后在 `invocation_context_snapshot` 固定已授权的引用、已确认历史的 ID/顺序/摘要、Task 输入与资产引用，并对 Adapter 实际接收的冻结输入另记 `rendered_input_digest`。重建只读取同范围、同接收 Bot，且在分界内的授权记录，根据 `context_sections`、历史条数和输入预算裁剪。角色卡、行为规范和当前输入始终提供。
-- 原生 DSH 继续读取对应 Profile Version 的固定 `AGENTS.md`，按 cwd 和已核验 SHA-256 加载。新轮只传授权本轮资料与必要引用。逐轮实现接收由 PAO 生成的角色、规范及历史上下文。原生历史、可用模型和数据访问条件不满足时明确报错。
+- `SessionContextSnapshot` 保存 `schema_version`、Context/Workspace ID、generation、Profile、Scope、主线/Thread/接收 Bot、上下文分界、必需来源及授权引用 ID/版本、指令摘要和回读依据。入队时 `input_digest` 覆盖已提交 Message 或 Task Envelope 的输入与引用。领取后在 `invocation_context_snapshot` 固定已授权的引用、已确认历史的 ID/顺序/摘要、Task 输入与资产引用，并对 Adapter 实际接收的冻结输入另记 `rendered_input_digest`。从 PAO 构造上下文时只读取同范围、同接收 Bot 且在分界内的授权记录，根据 `context_sections`、历史条数和输入预算裁剪。
 - `PermissionSnapshot` 固定 `policy_profile_version_id`、Scope、审批/政策证据、`risk_level`、`allowed_tools`、`denied_actions`、Workspace 读写能力和 Adapter 有效沙箱摘要。创建快照独立于每轮一次性写入的 `dispatch_permission_snapshot`。新 DSH Chat 的 Adapter 准备取固定 Profile 的指令和模型、当前发布的原生模式及该版本的 Owner 确认。开放 DSH Chat 的发布权限同步经 Adapter 保存意图并回读实际值，原初快照不可改写。已有排队消息等待同步，派发用最新可核验授权与原选择快照，实际权限追加审计。DSH 完全访问确认按生效发布版本查证。Task 的原生只读与零工具保持固定。
 - 附件元数据含 ID、文件类型、大小、SHA-256、来源作用域及授权过期时间。PAO 负责检查与隔离 input 副本，DSH Adapter 负责会话能力探测、原生附件清单、授权、回执和撤销。确认终态清理临时副本，未知时保留核验所需证据，撤权立即撤销访问。历史附件保留在原消息。产物只登记经现有 Gateway 校验的内容。
+
+### 稳定 Prompt 注入
+
+- **有 Native Session。** 创建时注入固定 Profile Version 对应的角色卡、行为规范及已授权的稳定组织指令。DSH 继续通过已核验 cwd 和 SHA-256 对应的 `AGENTS.md` 加载。正常后续轮次仅传当前输入与必要的动态授权上下文，不重复发送完整历史或原生会话已持有的稳定指令。
+- **无 Native Session。** 每轮使用现有 Context Builder，按固定 Profile Version 构造稳定指令，结合当前已授权的历史、工作状态及本轮输入。上下文依据现有 Context Snapshot 和第 3 节的分界生成。
+- **当前授权优先。** 每轮在读取上下文、复用会话或缓存之前复核当前 ACL 和安全策略。权限撤销、安全策略更新或无法确保原生历史符合现行权限时，阻断受影响的复用和派发，并返回现有授权或恢复状态。固定 Profile、历史快照及缓存均不能延长旧授权。
+
+### Prompt Cache 边界
+
+PAO 优先复用有效 Native Session，按固定 Profile 和当前有效授权保持稳定 Prompt 前缀，避免重复提交原生历史。Prompt Cache 由 Agent Runtime 或模型服务管理。PAO 沿用现有 Context Builder 和 Context Snapshot，不建设独立 Context Cache Service，也不引入 Redis、向量数据库或其它缓存基础设施。
+
+仅当底层回执或运行观测提供真实统计时记录缓存数据及其来源。统计缺失、能力不支持或来源无法确认时，按 `unknown` 呈现。真实报告的零值可照实记录，复用的 Session ID、稳定前缀和响应耗时不得用于推算命中率。
 
 ## 11. 数据库迁移和历史兼容
 
@@ -275,7 +297,7 @@ sequenceDiagram
 |入口|新的读写或动作|
 |---|---|
 |`POST /conversations`、`POST /conversations/{id}/messages`|建聊接受 `binding_id?`。发送沿用 `client_message_id/Idempotency-Key`，返回原 `assistant_message_ids/invocation_ids`，新增可空中立 `execution` 投影。旧 `runtime:"dsh"` 作为兼容的运行类型要求，经 Registry/Binder 校验。|
-|`GET/POST /conversations/{id}/agent-session`、`POST /conversations/{id}/reset-agent-context`、`POST /threads/{id}/reset-agent-context`|GET 读组织账本。续接、重置或换绑委托执行服务，支持 `binding_id?` 和旧 Session ID 比对。切换保持既有 Profile 锁和历史分界。要求刷新 Profile 时另按明确重置操作。缺能力和待核验返回结构化错误。|
+|`GET/POST /conversations/{id}/agent-session`、`POST /conversations/{id}/reset-agent-context`、`POST /threads/{id}/reset-agent-context`|GET 只读组织账本。续接复用同一代次及原 Profile 版本。重置或明确换绑按第 3 节创建并固定新代次，支持 `binding_id?` 和旧 Session ID 比对。缺能力和待核验返回结构化错误。|
 |`GET /bots/{bot_id}/sessions`、`GET /agent-sessions/{id}`、`GET /agent-invocations/{id}`|统一 `execution` 含来源、实例/Agent、模型、状态、可用动作和规范错误。 `native_session_id/native_workspace_id` 可空。高级诊断与旧 `dsh_*` 或 `runtime_session_ref` 兼容字段从同一授权事实投影。|
 |`/agent-sessions/{id}/resume\|interrupt\|close`、`/agent-invocations/{id}/cancel`、`/messages/{id}/stop`、`/conversations/{id}/invocations/{invocation_id}/retry`|按原 Session 或 Invocation 委托执行服务。只有 Stop/Resume 等预期动作能力足够时执行。统一返回当前执行状态或 `{code,message,dispatch,recovery_action}`。新增原 `POST /agent-invocations/{id}/reconcile` 作为有幂等操作键的核验命令。|
 |`POST /tasks`、`POST /messages/{id}/create-task`|`execution_mode:"agent_runtime"`、`binding_id?`。旧 `"dsh_agent"` 请求仍识别为要求 DSH 类型的 Agent 执行。持有显式 Binding 的任务重新分派时要求显式更换或清除旧 Binding。|
@@ -291,7 +313,7 @@ Worker 在一个可复核的事务领取 `queued` 行，先锁领域父级，再
 |LocalChat 与 ChatTimeline|新建时从 Bot 的 A1 Binding API 展示已获该 Scope 的执行入口。主线和 Thread 按本次 `execution` 展示实际 Agent、已知模型、来源、排队/运行/结束及操作。保持草稿、引用恢复、附件预览和引用到 Task。无原生能力时依据服务器动作给出下一步。|
 |AgentPanels 与 Task 详情|显示 `queued/running/waiting_approval/completed/failed/interrupted/unknown_outcome`，分别对应排队、执行中、等待审批、完成、失败、已停止、结果待核验。展示可用的工具活动、审批入口、Artifact、Run 和来源。已发停止请求显示「停止请求已提交」直到原调用确认。高级详情展示授权可见的原生诊断及权限。|
 |失败恢复|`configuration_error` 给出配置入口，`capability_unsupported` 说明所需能力并保留输入，`permission_denied` 提示检查项目与用途授权，`rate_limited` 显示可获知的退避，`runtime_unavailable` 允许查看实例状态。 `unknown_outcome` 只显示「核验原请求」及证据回读。缺 Interrupt 的运行不显示可停止成功的假状态。|
-|来源和恢复|DSH、受控逐轮、Local Text、确定性服务、DEMO 依据服务端 `source_kind` 显示。模型和用量缺省时按未知呈现。刷新先读已授权快照再接续 SSE，按 cursor 和稳定事件 ID 去重，已确认终态优先。保持窄屏 Thread、分页、滚动和历史操作。|
+|来源和恢复|DSH、受控逐轮、Local Text、确定性服务、DEMO 依据服务端 `source_kind` 显示。模型、用量和缓存统计缺省时按未知呈现。刷新先读已授权快照再接续 SSE，按 cursor 和稳定事件 ID 去重，已确认终态优先。保持窄屏 Thread、分页、滚动和历史操作。|
 
 ## 14. 安全边界
 
@@ -307,28 +329,28 @@ Worker 在一个可复核的事务领取 `queued` 行，先锁领域父级，再
 |里程碑 / 分支|实施任务与定向测试|验收标准|
 |---|---|---|
 |A2.0 · `codex/a2-0-execution-baseline`|审计实际 SHA、八段执行链、直接调用、只读开发库与隔离 104、绘制当前及目标 Chat/Task 时序。定向 A1 Registry/Binding/Adapter、Chat/Task 恢复、Workspace/Artifact、SSE/Outbox、DSH 权限及 OpenAPI。|基线、迁移、历史未决调用和测试结果可复核，已知问题单列。交规格和报告，Owner 审验。|
-|A2.1 · `codex/a2-1-execution-service`|建立协调层、统一预检和 Adapter 协议演进。提升受控逐轮静态装配，梳理迁移 99 测试 fixture 的启动边界。定向 `test_a1_runtime_bindings`、`test_a1_agent_adapter_contract` 和新增 claim/错误/fallback 单测。|Chat/Task 的计划只有一个选择实现。断言七类错误、权限先于探测、实例复用、原 attempt 对账、作用域及预算。在 99 的专项历史测试能执行原断言。|
-|A2.2 · `codex/a2-2-session-registry`|迁移 105、Session 快照和历史/Native 兼容投影。定向 Session/Invocation、`test_bwc8_recovery`、`test_bwc7_resolver`；测试 101/104 升级、全新初始化、失败回滚和重启。|独立 PAO UUID、主线/Thread/Run 的所有权、可空 Native ID、禁止越权换绑、隔离目录和历史指纹验证通过。|
-|A2.3 · `codex/a2-3-chat-integration`|迁移 106，正常 Chat API、真实 Chat Worker、Thread/提及、显式 Binding、附件、停止、刷新、恢复。定向 Chat Delivery、`test_chat_attachment_files`、Worker 失效与 `bwc8/chat-attachments/chat-stability-local` 的相关浏览器场景。|同一受控 API 正式多轮，在 DSH Socket 缺席且监测零原生调用下通过。DSH stub 多轮兼容，真实 DSH 结果单列。无 Resume/Interrupt、重放幂等、结果待核验及权限用例通过。|
-|A2.4 · `codex/a2-4-task-integration`|迁移 107，Task/引用/Worker/Gates/取消/原请求对账接入。定向 Task Worker、`test_bwc_recovery`、`test_bwc7_artifacts` 和新增显式 Binding、审批/撤权、Artifact 重试、旧 Worker 写栅栏。|Run、Session 和 Workspace 独立，固定版本/权限；正式 API 和真实 Worker 的逐轮结果经 Gateway 登记并可刷新回读。不同类型任务保持真实来源。|
-|A2.5 · `codex/a2-5-runtime-events`|迁移 108，事件归一、同事务 Outbox、SSE 重连、界面与错误动作。定向 `test_transport`、Event/ACL/cursor/去重、OpenAPI 和受影响 Chat/Task 浏览器操作。|事件顺序和幂等、迟到结果、权限/审批边界、停止状态和高级诊断经验证。按第 16 节演练切换及回退，两个 lane 的真实完成状态可核对。|
+|A2.1 · `codex/a2-1-execution-service`|建立协调层、统一预检和 Adapter 协议演进。提升受控逐轮静态装配，梳理迁移 99 测试 fixture 的启动边界。定向 `test_a1_runtime_bindings`、`test_a1_agent_adapter_contract` 和新增 claim/错误/fallback 单测。|Chat/Task 的计划只有一个选择实现。断言七类错误、权限先于探测、实例复用、原 attempt 对账、作用域及预算。已有有效 Native Session 时沿原映射，计划和普通领取不会创建替代映射。无原生能力的调用可沿 PAO 输入执行。在 99 的专项历史测试能执行原断言。|
+|A2.2 · `codex/a2-2-session-registry`|迁移 105、Session 快照和历史/Native 兼容投影。定向 Session/Invocation、`test_bwc8_recovery`、`test_bwc7_resolver`，验证 101/104 升级、全新初始化、失败回滚和重启。|独立 PAO UUID、主线/Thread/Run 的所有权、可空 Native ID、禁止越权换绑、隔离目录和历史指纹验证通过。每个代次最多一个有效映射。重置、切换或确认原生失效后，按历史分界建立新代次并固定当时获授权的发布版 Profile。|
+|A2.3 · `codex/a2-3-chat-integration`|迁移 106，正常 Chat API、真实 Chat Worker、Thread/提及、显式 Binding、附件、停止、刷新、恢复。定向 Chat Delivery、`test_chat_attachment_files`、Worker 失效与 `bwc8/chat-attachments/chat-stability-local` 的相关浏览器场景。|DSH 连续三轮使用同一 Native Session ID，Worker 重启和普通刷新均不会新增映射。核对创建时的稳定指令与续轮的动态输入。正式逐轮 Chat 每轮从 PAO 上下文继续，在 DSH Socket 缺席时仍无原生调用。保留无 Resume/Interrupt、重放幂等、待核验及权限用例，DSH 受控多轮与真实运行分别留证。|
+|A2.4 · `codex/a2-4-task-integration`|迁移 107，Task/引用/Worker/Gates/取消/原请求对账接入。定向 Task Worker、`test_bwc_recovery`、`test_bwc7_artifacts` 和新增显式 Binding、审批/撤权、Artifact 重试、旧 Worker 写栅栏。|Run、Session 和 Workspace 独立且固定版本/权限。同一 Run 恢复沿有效原生映射，逐轮 Task 沿现有 Context Builder 取得工作状态和输入。正式 API 和真实 Worker 的逐轮结果经 Gateway 登记并可刷新回读。不同类型任务保持真实来源。|
+|A2.5 · `codex/a2-5-runtime-events`|迁移 108，事件归一、同事务 Outbox、SSE 重连、界面与错误动作。定向 `test_transport`、Event/ACL/cursor/去重、OpenAPI 和受影响 Chat/Task 浏览器操作。|事件顺序和幂等、迟到结果、权限/审批边界、停止状态和高级诊断经验证。缓存统计只记录底层实报，缺失保持 `unknown`。按第 16 节演练切换及回退，两个 lane 的真实完成状态可核对。|
 |A2.6 · `codex/a2-6-acceptance`|隔离环境走下面 13 条联合验收，真实 DSH 与逐轮分别留证。复用 `test_bwc_live` 的多轮、权限、独立任务与恢复用例并补当前执行链断言。|每项有实际 API/Worker/界面证据和结果，缺测条目保留待验并列明原因。|
 
 |A2.6 验收|可核验断言|
 |---|---|
-|1. DSH 原生多轮|相同 PAO Session 和原生 Session，第二轮回忆首轮合成标记，调用键一轮一个。|
-|2. 逐轮多轮|经过正式 Chat API 和独立 Chat Worker，重启后同 PAO Session 能从快照恢复，两轮原生引用均为空。|
+|1. DSH 原生多轮|连续三轮使用同一 PAO 代次和 Native Session ID。第一轮后重启 Worker，第二轮后普通刷新页面，创建计数均不增加，后两轮仍能引用首轮合成标记。每轮使用独立调用键，并核对固定指令只在创建时注入，续轮只传当前输入和必要的授权上下文。|
+|2. 逐轮多轮|经过正式 Chat API 和独立 Chat Worker，重启后仍沿同一 PAO Session。每轮用现有 Context Builder 读取固定指令、已授权的历史和工作状态及当前输入。各轮原生引用均为空。|
 |3. 两类 Adapter 交替服务|两个 Bot 交替回复，账本、来源、ACL、目录和模型各自独立。|
-|4. 同 Bot 不同 Binding|选择两个合法 Binding，从不同 Conversation 或已验证代次分别建立独立 Session，各自固定 Binding Version。|
+|4. 同 Bot 不同 Binding 与 Profile 换代|选择两个合法 Binding，从不同 Conversation 或已验证的新代次分别建立独立 Session，各自固定 Binding Version。发布新 Profile 后核对原代次续轮保留旧版本，明确重置或切换后的新代次采用新发布且获授权的版本，并留下历史分界。|
 |5. Task 显式 Binding|真实 Task Worker 使用指定实例、独立 Session/Run/Invocation，保存只读快照和可回读产物。|
 |6. 安全备用|默认实例在预检离线或缺所需能力，唯一获授权备用成功。原默认无派发记录。|
-|7. 权限拒绝|项目撤权、跨 Bot Binding、不允许用途或审批失效，备用探测和派发均为零。|
+|7. 权限拒绝|项目撤权、跨 Bot Binding、不允许用途或审批失效，备用探测和派发均为零。权限撤销及安全策略变更后，既有原生 Session、历史和缓存均需通过当前授权才能复用。|
 |8. 未知结果|提交后丢失回执，重启、重试、换默认、重置均无二次派发。按原实例与请求回执结算同一条。|
-|9. 无 Resume|显式 Resume 清晰失败，自然续聊从当前授权快照重建；跨 Thread/Bot 的历史不可读取。|
+|9. 无 Resume|显式 Resume 返回能力限制。无原生 Session 的续聊从当前授权快照构造本轮上下文，跨 Thread/Bot 的历史不可读取。|
 |10. 无 Interrupt|派发后显示限制且能完成，本地排队仍可取消，未知时保持实际状态。|
 |11. Workspace 隔离|主线、Thread、另一个 Bot 和 Task Run 的目录/代次各自隔离，越权与符号链接失败，合法产物哈希一致。|
 |12. 历史保真|旧 DSH Session、Invocation、Message、Task Run、Artifact、Evidence 和原生标识按原身份回读，核对迁移前后原列。|
-|13. DSH 原生权限|真实 Desktop 回读原模式、cwd、Scope 和发布确认；现有 Chat 权限同步继续有待处理/生效记录，R0 Task 仍只读。|
+|13. DSH 原生权限与缓存统计|真实 Desktop 回读原模式、cwd、Scope 和发布确认。现有 Chat 权限同步继续有待处理/生效记录，R0 Task 仍只读。核对底层提供的缓存统计及来源，缺失时保持 `unknown`，无推算命中率。|
 
 ## 16. 切换、回退和风险
 

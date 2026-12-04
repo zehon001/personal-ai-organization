@@ -27,17 +27,17 @@ A1.1、A1.2、A1.3 已依次通过 `3c912b8`、`7220744`、`1fcbbb1` 合入 `mai
 
 ## A2 执行链路接入与验收追踪
 
-A2.0 已通过 Owner 主体审查。A2.1 定向验收完成，待 Owner 审查。A2.2–A2.6 行记录后续验收。 [详细规格](A2_AGENT_EXECUTION_INTEGRATION.md) · [A2.0 验收](../../reports/agent-agnostic/A2.0-acceptance.md) · [A2.1 验收](../../reports/agent-agnostic/A2.1-acceptance.md)
+A2.0 已通过 Owner 主体审查。A2.1 已有定向验收证据，待 Owner 审查。会话复用、Prompt 和缓存澄清纳入 A2.1–A2.6 原验收范围，新增的核验条件按下表跟踪。 [详细规格](A2_AGENT_EXECUTION_INTEGRATION.md) · [A2.0 验收](../../reports/agent-agnostic/A2.0-acceptance.md) · [A2.1 验收](../../reports/agent-agnostic/A2.1-acceptance.md)
 
 |阶段|需求与决策|证据和验收|
 |---|---|---|
 |A2.0 · 执行基线|REQ-02/04/05/13/14 · [A2 决策](DECISIONS.md#a2-实施决策)|八个执行环节、正式 DSH 调用、四张时序图、101→104 隔离升级和历史未知调用保真已通过 Owner 主体审查。|
-|A2.1 · 执行服务|REQ-02/04/05/14 · ADR-A0-08/09、[ADR-A2.1-01](DECISIONS.md#adr-a21-01--在现有账本固定执行)|统一选路、原请求核验、受控逐轮注册、领取竞争和数据库故障通过定向测试。99→104 与原报表业务断言通过。本阶段以现有账本验证内部入口，正式 Chat/Task 接入待后续。 [阶段证据](../../reports/agent-agnostic/A2.1-acceptance.md)|
-|A2.2 · Session Registry|REQ-02/04/05/13/14 · ADR-A2-02|PAO UUID、原生映射可空、归属/租约、Scope 隔离、旧数据回读以及迁移失败原子回滚。|
-|A2.3 · 正式 Chat|REQ-03/04/13/14 · ADR-A2-01/02|通过正式 Chat/Thread、双 Adapter、文件附件、刷新、停止、重试和原请求核验。|
-|A2.4 · 正式 Task|REQ-05/10/13/14 · ADR-A2-01/02/03|通过 Worker 显式 Binding、独立 Run/Session/Workspace、审批门槛、Artifact、Evidence 和旧版领取隔离。|
-|A2.5 · 事件和状态|REQ-03/04/05/13 · ADR-A2-03|通过通用事件、SSE 游标、事件去重、权限、UI 状态和阶段切换/回退。|
-|A2.6 · 联合验收|REQ-02/03/04/05/10/13/14 · ADR-A0-06、ADR-A2-01/02/03|运行 13 条联合验收。真实 DSH、受控逐轮、隔离历史库与工作区证据分别查验。 [验收清单](A2_AGENT_EXECUTION_INTEGRATION.md#15-里程碑定向测试和出口)|
+|A2.1 · 执行服务|REQ-02/04/05/14 · ADR-A0-08/09、[ADR-A2.1-01](DECISIONS.md#adr-a21-01--在现有账本固定执行)|沿用统一选路、原请求核验、受控逐轮注册、领取竞争、数据库故障及 99→104 的已有证据。补充核验固定计划沿原 Native Session 映射，普通领取不重建，权限先于原生复用。 [阶段证据](../../reports/agent-agnostic/A2.1-acceptance.md)|
+|A2.2 · Session Registry|REQ-02/04/05/13/14 · [ADR-A2-02](DECISIONS.md#adr-a2-02--pao-session-和可空原生映射)|PAO UUID、归属/租约、Scope 隔离、旧数据回读及迁移失败原子回滚。每代最多一个有效原生映射，逐轮映射为空。核对合法换代、历史分界及新代次固定的发布版 Profile。|
+|A2.3 · 正式 Chat|REQ-03/04/13/14 · ADR-A2-01/02|在正式 Chat/Thread 复核双 Adapter、文件附件、停止、重试和原请求。DSH 三轮固定同一 Native Session ID，重启和普通刷新无新增映射。首轮稳定指令、续轮动态输入及无原生 Session 的逐轮上下文分别核验。|
+|A2.4 · 正式 Task|REQ-05/10/13/14 · ADR-A2-01/02/03|核对 Worker 显式 Binding、独立 Run/Session/Workspace、审批、Artifact、Evidence 和旧版领取隔离。同一 Run 恢复沿原映射，无原生 Session 通过现有 Context Builder 注入获授权的工作状态和输入。|
+|A2.5 · 事件和状态|REQ-03/04/05/13 · ADR-A2-02/03|核对通用事件、SSE 游标、去重、权限、UI 状态和阶段切换/回退。缓存统计保留底层来源，缺失显示 `unknown`。|
+|A2.6 · 联合验收|REQ-02/03/04/05/10/13/14 · ADR-A0-06、ADR-A2-01/02/03|按现有 13 条联合验收分别查证真实 DSH 三轮、重启、刷新、换代 Profile、逐轮上下文和缓存未知，保留原有历史库和工作区证据。 [验收清单](A2_AGENT_EXECUTION_INTEGRATION.md#15-里程碑定向测试和出口)|
 
 ## 历史需求与验收记录
 
