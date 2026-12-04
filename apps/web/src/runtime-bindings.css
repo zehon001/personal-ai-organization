@@ -3,6 +3,18 @@
   gap: 12px;
 }
 
+.runtime-binding-choice {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.runtime-binding-choice select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+
 .studio-runtime-bindings .binding-selects {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   margin: 12px 0;

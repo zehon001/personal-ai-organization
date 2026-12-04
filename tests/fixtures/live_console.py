@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -19,6 +20,9 @@ from tests.fixtures.desktop_workspaces import temporary_registrations
 
 def serve(role, root, port):
     workspace_domain.LEGACY_STUDIO_ROOT = root / "studio"
+    mode = os.environ.get("PAO_E2E_A2_MODE")
+    if mode == "turn" or role == "offline":
+        dsh_agent.SOCKET = root / "unavailable.sock"
     if role == "task":
         from apps.api.worker import main
 
@@ -33,9 +37,22 @@ def serve(role, root, port):
 
     from apps.api.main import app
 
-    if role == "offline":
-        dsh_agent.SOCKET = root / "unavailable.sock"
     dist = Path("apps/web/dist").resolve(strict=True)
+
+    if mode and role == "api":
+
+        @app.post("/_test/restart-chat-worker", include_in_schema=False)
+        def restart_chat_worker():
+            from fastapi import HTTPException
+
+            pid_file = root / "chat-worker.pid"
+            before = pid_file.read_text()
+            (root / "restart-chat-worker").touch()
+            for _ in range(120):
+                if pid_file.read_text() != before:
+                    return {"restarted": True}
+                Event().wait(0.1)
+            raise HTTPException(504, "Chat Worker 未重启")
 
     @app.get("/bots/{bot_id}/studio", include_in_schema=False)
     def studio(bot_id: str):
@@ -56,14 +73,15 @@ def run(port):
     name = "pao_bwc_browser_" + uuid4().hex
     with TemporaryDirectory(prefix="pao-bwc-browser-") as tmp:
         root = Path(tmp).resolve()
+        mode = os.environ.get("PAO_E2E_A2_MODE")
         with (
-            temporary_registrations(root),
+            nullcontext() if mode == "turn" else temporary_registrations(root),
             psycopg.connect(
                 **{**params, "dbname": "postgres"}, autocommit=True
             ) as admin,
         ):
             admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
-            children = []
+            children = {}
             try:
                 env = {
                     **os.environ,
@@ -71,28 +89,40 @@ def run(port):
                     "PAO_WORKSPACE_ROOT": str(root / "managed"),
                 }
                 env.pop("PAO_TEST_DSH_TOKEN", None)
-                for role in ("task", "chat", "offline", "api"):
-                    children.append(
-                        subprocess.Popen(
-                            [
-                                sys.executable,
-                                "-m",
-                                "tests.fixtures.live_console",
-                                role,
-                                str(root),
-                                str(port + (role == "offline")),
-                            ],
-                            env=env,
-                        )
+                if mode:
+                    env["PAO_ENABLE_TURN_BASED"] = "1"
+
+                def start(role):
+                    children[role] = subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-m",
+                            "tests.fixtures.live_console",
+                            role,
+                            str(root),
+                            str(port + (role == "offline")),
+                        ],
+                        env=env,
                     )
+                    if mode and role == "chat":
+                        (root / "chat-worker.pid").write_text(str(children[role].pid))
+
+                for role in ("task", "chat", "offline", "api"):
+                    start(role)
                 while not stopped.wait(0.25):
-                    if any(proc.poll() is not None for proc in children):
+                    restart = root / "restart-chat-worker"
+                    if mode and restart.exists():
+                        restart.unlink()
+                        children["chat"].terminate()
+                        children["chat"].wait(timeout=8)
+                        start("chat")
+                    if any(proc.poll() is not None for proc in children.values()):
                         raise RuntimeError("隔离测试服务提前退出")
             finally:
-                for proc in children:
+                for proc in children.values():
                     if proc.poll() is None:
                         proc.terminate()
-                for proc in children:
+                for proc in children.values():
                     try:
                         proc.wait(timeout=8)
                     except subprocess.TimeoutExpired:

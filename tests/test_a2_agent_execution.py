@@ -870,6 +870,14 @@ desktop.create_session.assert_not_called()
 def test_dispatched_cancel_preserves_active_worker_fence(stage, monkeypatch):
     from apps.api import execution_ledger
 
+    registered = registry.ADAPTERS[turn_based.adapter_id]
+    monkeypatch.setitem(
+        registry.ADAPTERS,
+        turn_based.adapter_id,
+        replace(
+            registered, describe=lambda: {**registered.describe(), "interrupt": True}
+        ),
+    )
     service = AgentExecutionService()
     ident = enqueue(service, stage)
     second = enqueue(service, stage, key="next-turn")
@@ -897,6 +905,40 @@ def test_dispatched_cancel_preserves_active_worker_fence(stage, monkeypatch):
         service.execute(service.claim(ident, 1))
     assert original.value.code == "unknown_outcome"
     assert invocation_row(ident)["status"] == "unknown_outcome"
+
+
+def test_chat_stops_queued_turn_but_preserves_dispatched_turn_without_interrupt(
+    client, stage, monkeypatch
+):
+    from apps.extensions import text_runtime
+    from tests.test_bot_profiles import command
+    from tests.test_phase1_chat import messages, send
+
+    request, *_ = stage
+    chat = {"id": str(request.conversation_id)}
+    assert send(client, chat, text="尚未开始的逐轮消息").status_code == 201
+    reply = messages(client, chat)[-1]
+    stop = f"messages/{reply['id']}/stop"
+    assert command(client, stop, {}).json()["status"] == "cancelled"
+    assert text_runtime.claim(compatible=True) is None
+    retry = f"conversations/{chat['id']}/invocations/{reply['invocation']['id']}/retry"
+    assert command(client, retry, {}).is_success
+
+    def invoke(attempt, sink, *, active):
+        mark(attempt, sink)
+        result = command(client, stop, {})
+        assert result.status_code == 422
+        assert result.json()["code"] == "capability_unsupported"
+        assert active()
+        return RuntimeResult(
+            invocation_id=attempt.id, attempt=attempt.attempt, text="原轮次完成"
+        )
+
+    monkeypatch.setattr(turn_based, "invoke", invoke)
+    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    final = messages(client, chat)[-1]
+    assert final["id"] == reply["id"] and final["delivery_status"] == "completed"
+    assert final["content"]["text"] == "原轮次完成"
 
 
 def test_104_imports_unknown_receipt_without_a_second_dispatch(

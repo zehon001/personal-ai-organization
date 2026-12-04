@@ -57,6 +57,15 @@
 .bwc-context details {
   margin-top: 8px;
 }
+.chat-binding-choice {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  justify-items: stretch;
+}
+.chat-binding-choice button {
+  justify-self: start;
+}
 .bwc-context summary svg {
   vertical-align: middle;
   margin-right: 6px;

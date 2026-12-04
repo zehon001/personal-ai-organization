@@ -40,6 +40,52 @@ type Directory = {
 const purposeNames = { chat: "聊天", task: "任务" };
 const shortId = (id: string) => id.slice(0, 8);
 
+export function RuntimeBindingSelect({
+  botId,
+  projectId,
+  purpose,
+  value,
+  onChange,
+  disabled,
+}: {
+  botId: string;
+  projectId: string | null;
+  purpose: Purpose;
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  const directory = useData<Directory>(
+    botId ? `bots/${botId}/agent-runtime-bindings` : "",
+  );
+  const options = directory.data?.bindings?.filter(
+    (binding) =>
+      binding.enabled &&
+      binding.version.purposes.includes(purpose) &&
+      (projectId === null
+        ? binding.version.allow_organization
+        : binding.version.project_ids.includes(projectId)),
+  );
+  return (
+    <label className="runtime-binding-choice">
+      <span>运行绑定</span>
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled || !options?.length}
+      >
+        <option value="">使用 Bot 默认绑定</option>
+        {options?.map((binding) => (
+          <option key={binding.id} value={binding.id}>
+            {binding.version.display_name} · v{binding.version.version_number}
+          </option>
+        ))}
+      </select>
+      {directory.error && <small role="alert">{directory.error.message}</small>}
+    </label>
+  );
+}
+
 function useCommand() {
   const last = useRef<{ signature: string; key: string } | null>(null);
   const [pending, setPending] = useState(false);

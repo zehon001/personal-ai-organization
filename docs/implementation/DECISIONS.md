@@ -152,6 +152,10 @@ A2.2 在既有 Registry 上补全会话验收，A2.3 和 A2.4 在相同执行核
 
 显式 Binding 使用现有 A1 预检，结束读事务后准备 Adapter。写事务重新校验范围及选中的版本，并比较原 PAO Session，再原子地关闭旧代次与固定新选择。普通重置使用当前发布版和下一轮的默认选择。Thread 的命令作用于指定成员和分支。原生失效保留映射，显式 Resume 以原实例声明的能力为准。 [A2.2 验收](../../reports/agent-agnostic/A2.2-acceptance.md)
 
+### ADR-A2.3-01 · 聊天重试和原生能力
+
+重试属于原用户消息及原 Session 代次，显式重置或换绑后继续使用新消息。未派发的调用可停止。已派发时，仅声明 Interrupt 的原实例可接收停止请求，无 Interrupt 时保留运行并返回能力限制。原生附件每次尝试独立授权并在确认终态后释放。 [A2.3 验收](../../reports/agent-agnostic/A2.3-acceptance.md)
+
 ## 历史实施决策
 
 **Foundation Cleanup 1.0 · 必需上下文** Local Text 系统消息和 DSH 指令文件共用生效角色卡与行为规范。补充指令按展开后的完整正文去重，DSH 已固化的历史指令按原文恢复。`context_sections` 选择可选来源，执行所需的授权范围仍由服务端提供。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)

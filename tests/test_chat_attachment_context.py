@@ -114,16 +114,18 @@ def test_current_attachments_reach_native_file_rpc_without_history_or_other_scop
     calls = []
     prepared = []
     released = []
+    instructions = []
 
     def call(method, payload):
         calls.append((method, copy.deepcopy(payload)))
         if method == "session/prepareAttachments":
             with db.transaction() as conn:
                 row = conn.execute(
-                    "SELECT * FROM agent_sessions WHERE runtime_session_ref=%s",
+                    "SELECT * FROM agent_sessions WHERE native_session_id=%s",
                     (payload["sessionId"],),
                 ).fetchone()
             cwd = Path(row["working_directory"])
+            instructions.append((cwd / "AGENTS.md").read_bytes())
             files = []
             for item in payload["files"]:
                 path = cwd / item["path"]
@@ -171,14 +173,14 @@ def test_current_attachments_reach_native_file_rpc_without_history_or_other_scop
         client_message_id=str(uuid4()),
     )
     assert own.status_code == 201, own.text
+    assert session_for(first, bot)["working_directory"] is None
+    complete(client, first)
     row = session_for(first, bot)
     cwd = Path(row["working_directory"])
-    agents_before = (cwd / "AGENTS.md").read_bytes()
-    complete(client, first)
     prompt_calls = [payload for method, payload in calls if method == "session/prompt"]
     assert len(prompt_calls) == 1
     actual = prompt_calls[0]
-    assert actual["sessionId"] == row["runtime_session_ref"]
+    assert actual["sessionId"] == row["native_session_id"]
     visible = actual["content"][0]["text"]
     assert visible.endswith("读取这两份资料")
     for internal in (
@@ -206,7 +208,7 @@ def test_current_attachments_reach_native_file_rpc_without_history_or_other_scop
     transport = json.dumps(calls, ensure_ascii=False)
     assert "纸鸢七三" not in transport and "海风六八" not in transport
     assert all(not item["source_path"].exists() for item in prepared)
-    assert (cwd / "AGENTS.md").read_bytes() == agents_before
+    assert instructions == [(cwd / "AGENTS.md").read_bytes()]
     assert not any(path.is_file() for path in (cwd / "input").rglob("*"))
     assert (
         client.get(
@@ -235,7 +237,7 @@ def test_current_attachments_reach_native_file_rpc_without_history_or_other_scop
         ]
         assert all(item["type"] == "text" for item in latest["content"])
         assert "本轮资料.txt" not in latest["content"][0]["text"]
-        assert latest["sessionId"] != row["runtime_session_ref"]
+        assert latest["sessionId"] != row["native_session_id"]
     assert len(prepared) == 2
 
 
@@ -252,7 +254,7 @@ def test_native_upload_failure_is_explicit_and_retry_reuses_message_attachments(
             prepare_calls.append(copy.deepcopy(payload))
             with db.transaction() as conn:
                 row = conn.execute(
-                    "SELECT * FROM agent_sessions WHERE runtime_session_ref=%s",
+                    "SELECT * FROM agent_sessions WHERE native_session_id=%s",
                     (payload["sessionId"],),
                 ).fetchone()
             staged_files.extend(
@@ -303,7 +305,7 @@ def test_native_upload_failure_is_explicit_and_retry_reuses_message_attachments(
     text_runtime.generate(None, claimed)
     failed = messages(client, chat)[-1]
     assert failed["delivery_status"] == "failed", failed
-    assert "测试原生附件上传失败" in failed["content"]["text"]
+    assert "原生附件上传失败" in failed["content"]["text"]
     assert prompt_calls == []
     assert len(release_calls) == 1
     assert all(not path.exists() for path in staged_files)
@@ -327,7 +329,6 @@ def test_native_upload_failure_is_explicit_and_retry_reuses_message_attachments(
     )
     assert prepare_calls[0]["files"] == prepare_calls[1]["files"]
     assert [item["requestId"] for item in release_calls] == [
-        prepare_calls[0]["requestId"],
         prepare_calls[0]["requestId"],
         prepare_calls[1]["requestId"],
     ]
@@ -478,7 +479,7 @@ def test_live_desktop_reads_current_attachment(client, monkeypatch, tmp_path):
         assert nonce not in transport and markdown_nonce not in transport
         row = session_for(chat, bot)
         reads = tool_reads(
-            events[row["runtime_session_ref"]], native_prompt["requestId"]
+            events[row["native_session_id"]], native_prompt["requestId"]
         )
         assert reads, (
             "DSH must actually call its attachment reader, not infer from prompt text"
@@ -512,7 +513,7 @@ def test_live_desktop_reads_current_attachment(client, monkeypatch, tmp_path):
             event["data"]["message"]["source"]["callId"]: event["data"]["message"].get(
                 "isError", False
             )
-            for record in events[row["runtime_session_ref"]]["records"]
+            for record in events[row["native_session_id"]]["records"]
             if (event := record.get("event", {})).get("type") == "tool/result"
         }
         assert all(
@@ -546,4 +547,4 @@ def test_live_desktop_reads_current_attachment(client, monkeypatch, tmp_path):
                 )
                 + "\n"
             )
-        desktop.close_session(row["runtime_config"])
+        assert command(client, f"agent-sessions/{row['id']}/close", {}).is_success

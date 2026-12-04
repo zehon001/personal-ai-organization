@@ -45,6 +45,8 @@ def native_error(
         )
     if error.code in ("bridge/unsupported-operation", "attachments-unsupported"):
         return AdapterError("capability_unsupported", "当前 DSH 桥接不支持所需操作")
+    if error.code == "bridge/upload-failed":
+        return AdapterError("runtime_unavailable", "原生附件上传失败，可沿原消息重试")
     if error.code in (
         "scope-changed",
         "bridge/session-scope",

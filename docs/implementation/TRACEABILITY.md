@@ -34,7 +34,7 @@ A2.0 已通过 Owner 主体审查。A2.1 已交付 105、Session Registry 基础
 |A2.0 · 执行基线|REQ-02/04/05/13/14 · [A2 决策](DECISIONS.md#a2-实施决策)|八个执行环节、正式 DSH 调用、四张时序图、101→104 隔离升级和历史未知调用保真已通过 Owner 主体审查。|
 |A2.1 · 执行核心与 Registry|REQ-02/04/05/13/14 · ADR-A0-08/09 · [ADR-A2.1-02](DECISIONS.md#adr-a21-02--session-registry-提前作为执行基础)|105 迁移、单一账本、正式 Chat 与 Task、受控原生三轮复用和重启、逐轮无原生资源、固定 Profile、幂等、权限及原请求核验已验证。真实桌面列入联合验收。 [定向证据](../../reports/agent-agnostic/A2.1-acceptance.md)|
 |A2.2 · Session Registry 验收|REQ-02/04/05/13/14 · [ADR-A2.2-01](DECISIONS.md#adr-a22-01--显式换绑与恢复)|定向验收换绑及失败回滚、Thread 隔离、固定映射、原生失效、无 Resume 与未知结果保护。 [验收报告](../../reports/agent-agnostic/A2.2-acceptance.md)|
-|A2.3 · 正式 Chat|REQ-03/04/13/14 · ADR-A2-01/02|在正式 Chat/Thread 复核双 Adapter、文件附件、停止、重试和原请求。DSH 三轮固定同一 Native Session ID，重启和普通刷新无新增映射。首轮稳定指令、续轮动态输入及无原生 Session 的逐轮上下文分别核验。|
+|A2.3 · 正式 Chat|REQ-03/04/13/14 · ADR-A2-01/02|双模式实拍通过。真实 DSH 三轮固定同一原生 ID，Worker 重启和普通刷新后继续。受控逐轮在无 Socket 下经正式 API 和 Worker 完成多轮、换绑及附件。定向核验重试分界、停止能力和原请求。 [验收与实拍](../../reports/agent-agnostic/A2.3-acceptance.md)|
 |A2.4 · 正式 Task|REQ-05/10/13/14 · ADR-A2-01/02/03|核对 Worker 显式 Binding、独立 Run/Session/Workspace、审批、Artifact、Evidence 和共享领取和结果投递恢复。同一 Run 恢复沿原映射，无原生 Session 通过现有 Context Builder 注入获授权的工作状态和输入。|
 |A2.5 · 事件和状态|REQ-03/04/05/13 · ADR-A2-02/03|核对通用事件、SSE 游标、去重、权限、UI 状态和部署预演与恢复。缓存统计保留底层来源，缺失显示 `unknown`。|
 |A2.6 · 联合验收|REQ-02/03/04/05/10/13/14 · ADR-A0-06、ADR-A2-01/02/03|按现有 13 条联合验收分别查证真实 DSH 三轮、重启、刷新、换代 Profile、逐轮上下文和缓存未知，保留原有历史库和工作区证据。 [验收清单](A2_AGENT_EXECUTION_INTEGRATION.md#15-里程碑定向测试和出口)|

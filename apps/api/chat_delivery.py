@@ -839,12 +839,20 @@ def retry(conn, chat, invocation_id):
         raise HTTPException(409, "只有失败或停止的调用可重试")
     if prior["runtime_snapshot"].get("outcome_uncertain"):
         raise HTTPException(409, "原生结果待核验，禁止重放")
+    item = None
     if prior["agent_invocation_id"]:
         item = execution_ledger.get(conn, prior["agent_invocation_id"])
         if item["outcome_certainty"] == "unknown":
             raise HTTPException(409, "原生结果待核验，禁止重放")
     user = readable_message(conn, chat, prior["user_message_id"])
     topic = thread(conn, chat, user["thread_id"]) if user["thread_id"] else None
+    scope = f"thread:{user['thread_id']}" if topic else "main"
+    session = agent_sessions.latest(conn, chat["id"], prior["bot_id"], scope)
+    if session and (
+        user["sequence"] < session["context_start_sequence"]
+        or (item and item["agent_session_id"] != session["id"])
+    ):
+        raise HTTPException(409, "本轮属于旧会话，如需继续请发送新消息")
     target = recipient(
         conn, chat, prior["bot_id"], topic, existing_version=prior["profile_version_id"]
     )

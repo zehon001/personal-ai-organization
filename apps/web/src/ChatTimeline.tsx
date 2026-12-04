@@ -219,24 +219,12 @@ export default function ChatTimeline({
       : "",
     4000,
   );
-  const health = useData<{ connected: boolean }>(
-    topicId && (conv.agent_state || topic?.agent_session)
-      ? "runtime/dsh/health"
-      : "",
-    8000,
-  );
-  const runtimeState = topic?.runtime_state;
-  const threadState =
-    runtimeState && agentNotices[runtimeState]
-      ? runtimeState
-      : health.data?.connected === false
-        ? "runtime_unavailable"
-        : runtimeState;
+  const threadState = topic?.runtime_state;
   const sessionLabel =
-    runtimeState === "unknown_outcome" ||
-    runtimeState === "needs_reset" ||
-    runtimeState === "closed"
-      ? agentStatus(runtimeState)
+    threadState === "unknown_outcome" ||
+    threadState === "needs_reset" ||
+    threadState === "closed"
+      ? agentStatus(threadState)
       : topic?.agent_session
         ? "Agent · " + agentStatus(topic.agent_session.status)
         : "Agent 未启动";
@@ -1136,6 +1124,7 @@ export default function ChatTimeline({
               <ThreadContextControls
                 topic={topic}
                 members={reg}
+                projectId={conv.project_id}
                 changed={refreshMessages}
               />
             )}
@@ -1152,20 +1141,7 @@ export default function ChatTimeline({
               <p className="notice">此会话已归档，讨论仅供查看。</p>
             )}
             {!archivedConversation && (
-              <AgentNotice
-                state={threadState}
-                action={
-                  threadState === "unknown_outcome" && (
-                    <button
-                      className="button"
-                      type="button"
-                      onClick={refreshMessages}
-                    >
-                      核对结果
-                    </button>
-                  )
-                }
-              />
+              <AgentNotice state={threadState} />
             )}
           </>
         ) : topicId ? (
@@ -1197,8 +1173,8 @@ export default function ChatTimeline({
                   blocked={
                     id !== topicId ||
                     !topic ||
-                    runtimeState === "unknown_outcome" ||
-                    runtimeState === "needs_reset"
+                    threadState === "unknown_outcome" ||
+                    threadState === "needs_reset"
                   }
                   sent={() => {
                     replyScroll.current.follow = true;

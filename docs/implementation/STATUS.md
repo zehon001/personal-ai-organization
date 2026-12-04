@@ -1,5 +1,7 @@
 # 实施状态
 
+**A2.3 · 正式 Chat 已通过双模式验收。** 真实 DSH 经 Chrome 三轮、Worker 重启和普通刷新后持续复用原生会话，另通过 @Bot、独立 Thread 和原生文本附件。断开 DSH 的受控逐轮流程通过正式 API、Worker 和界面完成多轮及显式换绑。38 项定向用例通过。下一阶段补全 Task 显式 Binding、Gate 与产物恢复。 [验收与实拍](../../reports/agent-agnostic/A2.3-acceptance.md)
+
 **A2.2 · Session Registry 已通过定向验收。** 显式换绑固定 Binding 和 Profile 版本，失败保留原代次。覆盖 Thread 分界、固定原生映射、Worker 续接、原生失效、未知结果与关闭。51 项用例和 236 个契约子检查通过。真实 DSH 已连接，多轮实测进入 A2.3。 [验收报告](../../reports/agent-agnostic/A2.2-acceptance.md)
 
 **A2.1 · 统一执行核心与基础接入已交付。** 当前分支 `codex/a2-1-execution-service`，执行基线 `9bf1825`，收尾提交 `7bf997e`。迁移 105 让正式 Chat 和 Task 共用 PAO Invocation 账本及 Session Registry。开发库隔离副本已验证数据保全，原库仍为 101。受控原生和逐轮完成基础验收。 [验收报告](../../reports/agent-agnostic/A2.1-acceptance.md) · [架构整理](../../reports/agent-agnostic/A2.1-architecture-cleanup.md)

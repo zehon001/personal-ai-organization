@@ -280,6 +280,12 @@ def cancel(conn, invocation_id):
     if item["status"] not in ("queued", "running"):
         return item["status"]
     if item["dispatched_at"]:
+        if row["selection"] and not row["selection"]["declared_capabilities"].get(
+            "interrupt"
+        ):
+            raise AdapterError(
+                "capability_unsupported", "当前 Agent 已开始执行，其运行实例不支持中断"
+            )
         if item["claim_token"] == row["lease_id"] and lease_live(row):
             conn.execute(
                 "UPDATE agent_invocations SET cancel_requested_at=coalesce(cancel_requested_at,now()) WHERE id=%s",

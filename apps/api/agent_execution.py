@@ -124,9 +124,13 @@ def settle(claim, result, error, *, reconciling=False):
                 row,
                 "failed",
                 error=error,
-                session_status="needs_reset"
-                if isinstance(error, NativeSessionInvalid)
-                else None,
+                session_status=(
+                    "needs_reset"
+                    if isinstance(error, NativeSessionInvalid)
+                    else "runtime_unavailable"
+                    if error.code == "runtime_unavailable"
+                    else None
+                ),
             )
     raise error
 

@@ -1,0 +1,274 @@
+import { expect, test, type APIResponse } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import type { AgentSession, Conv, LocalBot, Msg } from "../src/core-client";
+
+const mode = process.env.PAO_E2E_A2_MODE;
+const reports =
+  process.env.PAO_E2E_SCREENSHOTS_DIR ??
+  fileURLToPath(new URL("../../../reports/agent-agnostic/", import.meta.url));
+const v1 = "/api/v1/";
+
+async function json<T>(response: APIResponse): Promise<T> {
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return response.json() as Promise<T>;
+}
+
+test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request }) => {
+  test.skip(!mode, "需要独立 API、数据库和 Worker");
+  test.setTimeout(240_000);
+  mkdirSync(reports, { recursive: true });
+  const bots = await json<LocalBot[]>(await request.get(v1 + "bots"));
+  const bot = bots.find((item) => item.slug === "personal-assistant")!;
+  const secondary = bots.find((item) => item.slug === "dolphin-investigator")!;
+  const instances = await json<{ id: string; agent_type_id: string }[]>(
+    await request.get(v1 + "agent-runtime/instances"),
+  );
+  const instance = instances.find(
+    (item) => item.agent_type_id === "pao.turn_based",
+  )!;
+  async function turnBinding(
+    member: LocalBot,
+    displayName: string,
+    makeDefault = false,
+  ) {
+    const directory = "bots/" + member.id + "/agent-runtime-bindings";
+    const binding = await json<{ id: string; version: { id: string } }>(
+      await request.post(v1 + directory, {
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        data: {
+          runtime_instance_id: instance.id,
+          display_name: displayName,
+          purposes: ["chat", "task"],
+          allow_organization: true,
+          project_ids: ["dolphin"],
+          change_reason: "A2 合成流程",
+        },
+      }),
+    );
+    if (makeDefault) {
+      const config = await json<{ preferences: { revision: number } }>(
+        await request.get(v1 + directory),
+      );
+      await json(
+        await request.put(
+          v1 + "bots/" + member.id + "/agent-runtime-preferences",
+          {
+            headers: { "Idempotency-Key": crypto.randomUUID() },
+            data: {
+              default_binding_id: binding.id,
+            backup_binding_id: null,
+              expected_revision: config.preferences.revision,
+            },
+          },
+        ),
+      );
+    }
+    return binding;
+  }
+  const binding = await turnBinding(
+    mode === "turn" ? bot : secondary,
+    "受控逐轮验收",
+    true,
+  );
+  const alternative =
+    mode === "turn" ? await turnBinding(bot, "第二个逐轮绑定") : null;
+  if (mode === "turn") {
+    expect(
+      (
+        await json<{ connected: boolean }>(
+          await request.get(v1 + "runtime/dsh/health"),
+        )
+      ).connected,
+    ).toBe(false);
+  }
+
+  await page.goto("/#/chat");
+  await page
+    .getByRole("button", { name: "新建 Bot 或会话", exact: true })
+    .click();
+  await page.getByRole("button", { name: "新建会话", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "成员", exact: true })
+    .selectOption(bot.id);
+  await page.getByLabel("会话范围").selectOption("dolphin");
+  await page.getByLabel("会话名称").fill("A2 合成会话");
+  const created = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(v1 + "conversations") &&
+      response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "创建会话", exact: true }).click();
+  const chat = (await (await created).json()) as Conv;
+  expect(chat.id).toBeTruthy();
+
+  const path = v1 + "conversations/" + chat.id;
+  const session = async () =>
+    json<AgentSession>(await request.get(path + "/agent-session"));
+  const history = async () =>
+    json<Msg[]>(await request.get(path + "/messages?scope=main"));
+  const log = page.getByRole("log", { name: "会话消息" });
+  const input = page.getByRole("textbox", { name: "消息", exact: true });
+  const panels = page.getByRole("region", { name: "Agent 执行详情" });
+  page.on("dialog", (dialog) => dialog.accept());
+  if (mode === "turn") {
+    await panels.getByLabel("运行绑定").selectOption(binding.id);
+    await panels.getByRole("button", { name: "应用运行绑定" }).click();
+    await expect
+      .poll(async () => (await session())?.runtime_binding_version_id)
+      .toBe(binding.version.id);
+  }
+
+  async function send(text: string, round: number) {
+    await input.fill(text);
+    const submitted = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(path + "/messages") &&
+        response.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    const response = await submitted;
+    expect(response.status(), await response.text()).toBe(201);
+    await expect
+      .poll(
+        async () => {
+          const replies = (await history()).filter(
+            (item) => item.sender_type === "bot",
+          );
+          return [
+            replies.length,
+            replies.at(-1)?.delivery_status,
+            replies.at(-1)?.content.text,
+          ];
+        },
+        { timeout: 120_000 },
+      )
+      .toEqual([round, "completed", expect.any(String)]);
+    await expect(
+      log.locator(".message.bot").last().getByText("已完成", { exact: true }),
+    ).toBeVisible();
+    return (await history()).at(-1)!;
+  }
+
+  const marker = "PAO-A2-6827";
+  const recall = "请只回复这次会话之前提供的合成校验词。";
+  const firstReply = await send(`请记住合成校验词 ${marker}，并原样复述。`, 1);
+  const first = await session();
+  expect(first.runtime_adapter).toBe(
+    mode === "turn" ? "turn-based" : "dsh-desktop",
+  );
+  if (mode === "desktop") {
+    expect(first.native_session_id).toMatch(/^session-pao-/);
+    expect(first.permission_snapshot.permission).toBe("read-only");
+    expect(firstReply.content.text).toContain(marker);
+  } else {
+    expect(first.native_session_id).toBeNull();
+    expect(firstReply.content.text).toContain("受控逐轮回执");
+  }
+
+  await json(await request.post("/_test/restart-chat-worker"));
+  const second = await send(recall, 2);
+  await page.reload();
+  expect((await session()).id).toBe(first.id);
+  if (mode === "desktop") {
+    await page.getByRole("button", { name: "提及 Bot", exact: true }).click();
+    await page
+      .getByRole("option", { name: new RegExp(secondary.display_name) })
+      .click();
+    const mentioned = await send("请接收这条验收消息。", 3);
+    expect(mentioned.sender_id).toBe(secondary.id);
+    expect(mentioned.content.text).toContain("受控逐轮回执");
+    const secondarySessions = await json<AgentSession[]>(
+      await request.get(v1 + "bots/" + secondary.id + "/sessions"),
+    );
+    expect(
+      secondarySessions.find((row) => row.conversation_id === chat.id),
+    ).toMatchObject({
+      native_session_id: null, runtime_adapter: "turn-based",
+    });
+  }
+  const third = await send(recall, mode === "desktop" ? 4 : 3);
+  const finalSession = await session();
+  expect(finalSession.id).toBe(first.id);
+  expect(finalSession.native_session_id).toBe(first.native_session_id);
+  expect(finalSession.generation).toBe(first.generation);
+  for (const reply of [second, third]) {
+    expect(reply.content.text).toContain(
+      mode === "turn" ? "受控逐轮回执" : marker,
+    );
+  }
+  const events = await json<{ event_type: string }[]>(
+    await request.get(v1 + "agent-sessions/" + first.id + "/events"),
+  );
+  expect(
+    events.filter((event) => event.event_type === "session.created"),
+  ).toHaveLength(1);
+  await page.screenshot({
+    path: reports + "/a2-3-chat-" + mode + ".png",
+    animations: "disabled",
+  });
+
+  if (mode === "turn") {
+    await panels.getByLabel("运行绑定").selectOption(alternative!.id);
+    await panels.getByRole("button", { name: "切换运行绑定" }).click();
+    await expect
+      .poll(async () => (await session()).runtime_binding_version_id)
+      .toBe(alternative!.version.id);
+    expect((await session()).generation).toBe(first.generation + 1);
+    await send("显式换代后的当前轮次。", 4);
+  }
+
+  const root = log.locator(".message.owner").first();
+  await root.getByRole("button", { name: "消息操作", exact: true }).click();
+  await root
+    .getByRole("button", { name: "在 Thread 中讨论", exact: true })
+    .click();
+  const thread = page.getByRole("region", { name: "Thread" });
+  await expect(thread).toBeVisible();
+  await expect(page).toHaveURL(/thread=/);
+  const threadId = new URLSearchParams(page.url().split("?")[1]).get("thread");
+  expect(threadId).toBeTruthy();
+  const fileName = "a2-thread.txt";
+  const fileMarker = "PAO-FILE-6245";
+  await thread.getByLabel("选择 Thread 附件").setInputFiles({
+    name: fileName,
+    mimeType: "text/plain",
+    buffer: Buffer.from(fileMarker),
+  });
+  await thread
+    .getByRole("textbox", { name: "Thread 消息", exact: true })
+    .fill("请读取随消息上传的文件，只回复文件中的合成校验词。");
+  await thread
+    .getByRole("button", { name: "发送 Thread 消息", exact: true })
+    .click();
+  await expect(thread.getByText("已完成", { exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  if (mode === "desktop")
+    await expect(thread.getByText(fileMarker, { exact: true })).toBeVisible();
+  const detail = await json<{ agent_session: AgentSession; messages: Msg[] }>(
+    await request.get(v1 + "threads/" + threadId),
+  );
+  expect(detail.agent_session.id).not.toBe(first.id);
+  expect(
+    detail.agent_session.native_session_id === first.native_session_id,
+  ).toBe(mode === "turn");
+  expect(
+    detail.messages.some((message) =>
+      message.attachments?.some((file) => file.name === fileName),
+    ),
+  ).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(
+    thread.getByRole("textbox", { name: "Thread 消息", exact: true }),
+  ).toBeVisible();
+  await expect(thread.getByText("运行实例暂不可用", { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+  await page.screenshot({
+    path: reports + "/a2-3-thread-" + mode + ".png",
+    animations: "disabled",
+  });
+});

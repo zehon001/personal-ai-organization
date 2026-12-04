@@ -1,12 +1,10 @@
 import { defineConfig } from "@playwright/test";
 import { existsSync } from "node:fs";
 
-const live = [
-  "PAO_E2E_LOCAL",
-  "PAO_E2E_DSH",
-  "PAO_E2E_BWC",
-  "PAO_BWC7_LIVE",
-].some((flag) => process.env[flag] === "1");
+const live =
+  ["PAO_E2E_LOCAL", "PAO_E2E_DSH", "PAO_E2E_BWC", "PAO_BWC7_LIVE"].some(
+    (flag) => process.env[flag] === "1",
+  ) || ["desktop", "turn"].includes(process.env.PAO_E2E_A2_MODE ?? "");
 const testPort = Number(process.env.PAO_E2E_TEST_PORT ?? 18975);
 if (!Number.isInteger(testPort) || testPort < 1024 || testPort > 65534) {
   throw new Error("测试端口必须在 1024 到 65534 之间");
