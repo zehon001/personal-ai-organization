@@ -204,7 +204,7 @@ Owner、Bot、Project ACL、当前 Profile 及 Task Gates 先于检索和 Agent 
 |里程碑|范围与出口|
 |---|---|
 |A2.0 · 执行基线|已完成依赖、历史迁移和源码基线，Owner 已审查。|
-|A2.1 · 执行核心与 Session Registry 基础|105、统一账本、正式 Chat 与 Task 入口、原生生命周期、受控逐轮。验证 99/104/101 升级、原数据指纹、原请求核验、多轮、权限、并发和故障窗口。Owner 审查后才能推进。|
+|A2.1 · 执行核心与 Session Registry 基础|已交付 105、统一账本、正式 Chat 与 Task 入口、原生生命周期及受控逐轮。99/104/101 升级、历史保全和受控运行见阶段验收。A2.2～A2.6 在同一分支补全验证并独立提交。 [A2.1 验收](../../reports/agent-agnostic/A2.1-acceptance.md)|
 |A2.2 · Session Registry 验收|在现有 Registry 上验收换绑、转换失败、历史分界和 Scope 隔离，确认旧工具和查询可在新字段下运行。|
 |A2.3 · Chat 接入验收|显式绑定、Thread、附件、停止、重置及真实 Desktop 多轮。核对页面刷新和 Worker 重启后沿原映射。|
 |A2.4 · Task 接入验收|显式 Binding、Gate、Task Run 对账与产物异常恢复。|

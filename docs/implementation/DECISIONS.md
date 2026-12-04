@@ -140,13 +140,13 @@
 
 ### ADR-A2.1-01 · 在现有账本固定执行
 
-2026-12-05。A2.1 原实现新增 `pao-execution/1` 并把快照存于命令收据。Owner 审查后，迁移 105 把快照和收据归入正式 Session/Invocation，历史调用身份保持可核验。 [原阶段证据](../../reports/agent-agnostic/A2.1-acceptance.md)
+2026-12-05。迁移 105 将固定选择和执行回执归入正式 Session/Invocation，历史调用身份保持可核验。前序提交 `a74b04a` 的 `pao-execution/1` 与私有命令回执已收敛。 [A2.1 验收](../../reports/agent-agnostic/A2.1-acceptance.md)
 
 ### ADR-A2.1-02 · Session Registry 提前作为执行基础
 
 A2.1 提交 105 与两个正式 Agent 入口。Session Registry 拥有组织身份、代次、固定 Profile 和映射，Ledger 拥有唯一执行账本与租约，原生生命周期由 Adapter 实现。保全已有原生标识、调用键、回执、消息及产物。将 087 的相关 DSH 绑定版本导入 A1 历史版本目录，移除旧表、旧绑定接口和 Conversation 的旧列。
 
-到 A2.2 时继续验收既有 Registry。A2.3 和 A2.4 在相同执行核心上完善领域交互及证据。升级前停止旧进程并验证隔离副本。权限收窄时阻断旧会话派发，明确重置后按当前策略建立新代次。 [架构整理报告](../../reports/agent-agnostic/A2.1-architecture-cleanup.md)
+A2.2 在既有 Registry 上补全会话验收，A2.3 和 A2.4 在相同执行核心上完善领域交互及证据。A2.1～A2.6 共用实施分支，各阶段独立提交。升级前停止旧进程并验证隔离副本。权限收窄时阻断旧会话派发，明确重置后按当前策略建立新代次。 [架构整理报告](../../reports/agent-agnostic/A2.1-architecture-cleanup.md)
 
 ## 历史实施决策
 
