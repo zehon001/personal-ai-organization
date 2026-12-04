@@ -61,7 +61,7 @@ from .runtime_contract import AdapterError
 from .workspace_routes import router as file_router
 
 
-def initialize(*, target_version: Literal[99, 102, 103, 104] | None = None):
+def initialize(*, target_version: Literal[99, 102, 103, 104, 105] | None = None):
     """Apply startup migrations, with checkpoints for isolated migration tests."""
     with db.transaction() as conn:
         db.migrate(conn)
@@ -192,6 +192,15 @@ def initialize(*, target_version: Literal[99, 102, 103, 104] | None = None):
             from scripts.migrations.pao_execution import migrate as migrate_execution
 
             migrate_execution(conn)
+        if target_version == 105:
+            return
+        if not conn.execute(
+            "SELECT 1 FROM pao_migrations WHERE version=106"
+        ).fetchone():
+            conn.execute(
+                Path(__file__).with_name("106_task_runtime_binding.sql").read_text()
+            )
+            conn.execute("INSERT INTO pao_migrations(version) VALUES(106)")
 
 
 @asynccontextmanager
@@ -1337,13 +1346,16 @@ def draft_image(attachment_id: UUID, conversation_id: UUID, conn: Conn):
 
 def quote(message_id, body, conn, key, with_task):
     message = core.row(conn, "messages", message_id)
-    core.conversation(conn, message["conversation_id"])
+    chat = core.conversation(conn, message["conversation_id"])
+    message = chat_delivery.readable_message(conn, chat, message_id)
+    if body.binding_id and not with_task:
+        raise HTTPException(422, "运行绑定适用于 Agent 任务")
     return db.once(
         conn,
         key,
         f"quote/{message_id}/{with_task}",
-        body,
-        lambda: core.quoted(conn, message_id, body, key, with_task),
+        body.model_dump(exclude={"binding_id"} if body.binding_id is None else None),
+        lambda: core.quoted(conn, message, chat, body, key, with_task),
     )
 
 
@@ -1391,7 +1403,13 @@ def tasks(conn: Conn):
 def new_task(body: m.TaskCreate, conn: Conn, key: RequiredKey):
     req = core.row(conn, "requests", body.request_id)
     db.authorize_project(conn, req["project_id"], body.assignee_bot_id)
-    return db.once(conn, key, "tasks", body, lambda: core.new_task(conn, body, key))
+    return db.once(
+        conn,
+        key,
+        "tasks",
+        body.model_dump(exclude={"binding_id"} if body.binding_id is None else None),
+        lambda: core.new_task(conn, body, key),
+    )
 
 
 @router.get("/tasks/{task_id}", response_model=m.TaskDetail)
@@ -1412,11 +1430,15 @@ def link(task_id: UUID, body: m.Dependencies, conn: Conn, key: RequiredKey):
 
 def action(conn, task_id, name, body, key):
     task = core.row(conn, "tasks", task_id, lock=True)
+    if isinstance(body, m.Assign) and "binding_id" not in body.model_fields_set:
+        signature = body.model_dump(exclude={"binding_id"})
+    else:
+        signature = body
     return db.once(
         conn,
         key,
         f"{name}/{task_id}",
-        body,
+        signature,
         lambda: core.apply_action(conn, task, name, body),
     )
 

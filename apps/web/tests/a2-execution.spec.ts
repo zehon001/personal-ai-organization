@@ -1,7 +1,13 @@
 import { expect, test, type APIResponse } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { AgentSession, Conv, LocalBot, Msg } from "../src/core-client";
+import type {
+  AgentSession,
+  Conv,
+  LocalBot,
+  Msg,
+  Task,
+} from "../src/core-client";
 
 const mode = process.env.PAO_E2E_A2_MODE;
 const reports =
@@ -57,7 +63,7 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
             headers: { "Idempotency-Key": crypto.randomUUID() },
             data: {
               default_binding_id: binding.id,
-            backup_binding_id: null,
+              backup_binding_id: null,
               expected_revision: config.preferences.revision,
             },
           },
@@ -184,7 +190,8 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
     expect(
       secondarySessions.find((row) => row.conversation_id === chat.id),
     ).toMatchObject({
-      native_session_id: null, runtime_adapter: "turn-based",
+      native_session_id: null,
+      runtime_adapter: "turn-based",
     });
   }
   const third = await send(recall, mode === "desktop" ? 4 : 3);
@@ -263,12 +270,140 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
   await expect(
     thread.getByRole("textbox", { name: "Thread 消息", exact: true }),
   ).toBeVisible();
-  await expect(thread.getByText("运行实例暂不可用", { exact: true })).toHaveCount(0);
+  await expect(
+    thread.getByText("运行实例暂不可用", { exact: true }),
+  ).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     390,
   );
   await page.screenshot({
     path: reports + "/a2-3-thread-" + mode + ".png",
+    animations: "disabled",
+  });
+});
+
+test("A2 任务引用显式绑定并打开真实交付物", async ({ page, request }) => {
+  test.skip(!mode, "需要独立 Task Worker");
+  test.setTimeout(180_000);
+  mkdirSync(reports, { recursive: true });
+  const bots = await json<LocalBot[]>(await request.get(v1 + "bots"));
+  const bot = bots.find((item) => item.slug === "personal-assistant")!;
+  const directory = v1 + "bots/" + bot.id + "/agent-runtime-bindings";
+  const instances = await json<{ id: string; agent_type_id: string }[]>(
+    await request.get(v1 + "agent-runtime/instances"),
+  );
+  const turn = instances.find(
+    (item) => item.agent_type_id === "pao.turn_based",
+  )!;
+  const desktop = instances.find(
+    (item) => item.agent_type_id === "dsh.desktop",
+  )!;
+  const controlled = await json<{ id: string; version: { id: string } }>(
+    await request.post(directory, {
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      data: {
+        runtime_instance_id: turn.id,
+        display_name: "A2 受控逐轮",
+        purposes: ["chat", "task"],
+        allow_organization: false,
+        project_ids: ["dolphin"],
+        change_reason: "A2 Task 合成验收",
+      },
+    }),
+  );
+  const bindings = await json<{
+    bindings: {
+      id: string;
+      runtime_instance_id: string;
+      version: { id: string; purposes: string[] };
+    }[];
+  }>(await request.get(directory));
+  const binding =
+    mode === "turn"
+      ? controlled
+      : bindings.bindings.find(
+          (item) =>
+            item.runtime_instance_id === desktop.id &&
+            item.version.purposes.includes("task"),
+        )!;
+  const chat = await json<Conv>(
+    await request.post(v1 + "conversations", {
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      data: { bot_id: bot.id, title: "A2 任务引用", project_id: "dolphin" },
+    }),
+  );
+  await json(
+    await request.post(
+      v1 + "conversations/" + chat.id + "/reset-agent-context",
+      {
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        data: { binding_id: controlled.id },
+      },
+    ),
+  );
+
+  await page.goto("/#/chat/" + chat.id);
+  const marker = "PAO-TASK-4631";
+  await page
+    .getByRole("textbox", { name: "消息", exact: true })
+    .fill("请交付只包含合成校验词 " + marker + " 的 Markdown 文本。");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  const source = page
+    .getByRole("log", { name: "会话消息" })
+    .locator(".message.owner")
+    .first();
+  await source.getByRole("button", { name: "消息操作", exact: true }).click();
+  await source.getByRole("button", { name: "引用为任务", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "引用为任务" });
+  await dialog.getByLabel("运行绑定").selectOption(binding.id);
+  if (mode === "turn")
+    await page.screenshot({ path: reports + "/a2-4-task-choice.png" });
+  const created = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/create-task") &&
+      response.request().method() === "POST",
+  );
+  await dialog.getByRole("button", { name: "创建任务", exact: true }).click();
+  const response = await created;
+  expect(response.status(), await response.text()).toBe(201);
+  const task = (await response.json()) as Task;
+  expect(task.binding_id).toBe(binding.id);
+  await source.getByRole("link", { name: "查看关联任务" }).click();
+  await expect(page).toHaveURL(new RegExp("tasks/" + task.id + "$"));
+  const taskPath = v1 + "tasks/" + task.id;
+  await expect
+    .poll(async () => (await json<Task>(await request.get(taskPath))).status, {
+      timeout: 90_000,
+    })
+    .toBe("completed");
+  const detail = await json<Task>(await request.get(taskPath));
+  const run = detail.runs?.[0];
+  expect(run?.runtime_binding_version_id).toBe(binding.version.id);
+  expect(run?.pao_session_id).toBeTruthy();
+  expect(run?.pao_session_id).not.toBe(run?.id);
+  expect(run?.agent_invocation_id).toBeTruthy();
+  const session = await json<AgentSession>(
+    await request.get(v1 + "agent-sessions/" + run?.pao_session_id),
+  );
+  expect(session.task_run_id).toBe(run?.id);
+  if (mode === "desktop") {
+    expect(session.native_session_id).toMatch(/^session-pao-/);
+    expect(session.permission_snapshot.permission).toBe("read-only");
+  } else {
+    expect(session.native_session_id).toBeNull();
+  }
+  await page.getByText("打开交付物 · agent-result.md", { exact: true }).click();
+  await expect(
+    mode === "desktop" ? page.getByText(marker, { exact: true }) : page.getByText(/受控逐轮回执/),
+  ).toBeVisible();
+  await page
+    .getByText("运行记录 · " + run?.runtime_source, { exact: true })
+    .click();
+  await expect(
+    page.getByText(run?.pao_session_id ?? "", { exact: true }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: reports + "/a2-4-task-" + mode + ".png",
     animations: "disabled",
   });
 });

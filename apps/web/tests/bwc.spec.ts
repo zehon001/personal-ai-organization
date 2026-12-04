@@ -50,6 +50,7 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
     .getByRole("button", { name: "消息操作", exact: true })
     .click();
   await page.getByRole("button", { name: "引用为任务", exact: true }).click();
+  await page.getByRole("dialog", { name: "引用为任务" }).getByRole("button", { name: "创建任务" }).click();
   await page.getByRole("link", { name: "查看关联任务", exact: true }).click();
   await page
     .getByText("打开交付物 · agent-result.md", { exact: true })

@@ -236,6 +236,14 @@ def require_scope(version, request):
         raise Rejected("permission_denied", "运行绑定未获本次用途或范围授权")
 
 
+def authorized_binding(conn, request, binding_id):
+    binding, instance = binding_resources(conn, request.bot_id, binding_id)
+    if not binding.enabled:
+        raise Rejected("permission_denied", "运行绑定已停用")
+    require_scope(binding.version, request)
+    return binding, instance
+
+
 def adapter_for(instance):
     try:
         adapter = runtime_registry.registered_adapter(instance)
@@ -250,11 +258,8 @@ def candidate(request, binding_id, choice: Choice, observations):
     with db.transaction() as conn:
         bot, fixed, current = authorize(conn, request)
         check_budget(conn)
-        binding, instance = binding_resources(conn, request.bot_id, binding_id)
-        if not binding.enabled:
-            raise Rejected("permission_denied", "运行绑定已停用")
+        binding, instance = authorized_binding(conn, request, binding_id)
         version = binding.version
-        require_scope(version, request)
         evidence = publication_evidence(conn, request)
     adapter = adapter_for(instance)
     if binding.runtime_instance_id not in observations:

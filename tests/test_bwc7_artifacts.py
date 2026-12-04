@@ -2,13 +2,25 @@ import hashlib
 from pathlib import Path
 
 from apps.api import agent_sessions, db
+from apps.api.agent_adapter import desktop
+from apps.extensions import text_runtime
 from tests.test_bot_profiles import command
 from tests.test_bwc7_files import ready
 
 
-def test_promotion_origin_version_integrity_and_access(client, desktop_dsh):
+def test_promotion_origin_version_integrity_and_access(
+    client, desktop_dsh, monkeypatch
+):
     base, scope, root = ready(client)
     bot = base.split("/")[1]
+
+    def invoke(config, key, prompt, active):
+        assert active()
+        config["observe"]("dispatching")
+        config["observe"]("accepted")
+        return "受控产物定位回执", 3
+
+    monkeypatch.setattr(desktop, "invoke", invoke)
 
     def session():
         c = command(
@@ -16,6 +28,17 @@ def test_promotion_origin_version_integrity_and_access(client, desktop_dsh):
             "conversations",
             {"project_id": "dolphin", "bot_id": bot, "title": "产物测试"},
         ).json()
+        assert (
+            command(
+                client,
+                f"conversations/{c['id']}/messages",
+                {"text": "准备合成产物范围"},
+            ).status_code
+            == 201
+        )
+        job = text_runtime.claim(compatible=True)
+        assert job
+        text_runtime.generate(None, job)
         with db.transaction() as conn:
             return agent_sessions.current(conn, c["id"], bot)
 

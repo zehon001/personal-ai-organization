@@ -172,6 +172,7 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
     .getByRole("button", { name: "消息操作", exact: true })
     .click();
   await page.getByRole("button", { name: "引用为任务" }).click();
+  await page.getByRole("dialog", { name: "引用为任务" }).getByRole("button", { name: "创建任务" }).click();
   await page.getByRole("link", { name: "查看关联任务" }).click();
   await expect(page.getByRole("heading", { name: "事件时间线" })).toBeVisible();
   await expect(page.getByText(/打开交付物/)).toBeVisible({ timeout: 20000 });

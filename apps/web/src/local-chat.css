@@ -1050,6 +1050,29 @@
   overflow-wrap: anywhere;
 }
 
+.task-quote-dialog {
+  width: min(420px, calc(100% - 32px));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  color: inherit;
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+
+.task-quote-dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.task-quote-dialog h3,
+.task-quote-dialog p {
+  margin: 0;
+}
+
+.task-quote-dialog button {
+  min-height: 44px;
+}
+
 .phase-chat .messages {
   overflow-anchor: none;
 }

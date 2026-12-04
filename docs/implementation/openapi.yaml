@@ -11010,6 +11010,12 @@ components:
           type: string
           format: uuid
           title: Assignee Bot Id
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
       additionalProperties: false
       type: object
       required:
@@ -13595,6 +13601,12 @@ components:
           - agent_runtime
           title: Execution Mode
           default: demo_receipt
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
         title:
           anyOf:
           - type: string
@@ -16272,6 +16284,40 @@ components:
           - type: string
           - type: 'null'
           title: Runtime Session Ref
+        pao_session_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Pao Session Id
+        agent_invocation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Invocation Id
+        agent_invocation_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Agent Invocation Status
+        runtime_instance_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Instance Id
+        runtime_binding_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Binding Version Id
+        runtime_source:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Runtime Source
         profile_version_id:
           type: string
           format: uuid
@@ -17539,6 +17585,12 @@ components:
           - agent_runtime
           title: Execution Mode
           default: demo_receipt
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
         input_question:
           anyOf:
           - type: string
@@ -17608,6 +17660,12 @@ components:
           type: string
           format: uuid
           title: Id
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
         request_id:
           type: string
           format: uuid
@@ -17726,6 +17784,12 @@ components:
           type: string
           format: uuid
           title: Id
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
         request_id:
           type: string
           format: uuid

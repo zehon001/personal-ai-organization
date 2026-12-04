@@ -1,5 +1,7 @@
 # 实施状态
 
+**A2.4 · 正式 Task 已通过双模式验收。** 迁移 106 保存显式 Binding。审批、补充信息和工作区验证进入现有任务链路，结果恢复沿原 Run 和 Invocation。37 项后端用例、236 个契约子检查及真实 DSH、受控逐轮 Chrome 交付通过。下一阶段收敛统一事件和状态。 [验收与实拍](../../reports/agent-agnostic/A2.4-acceptance.md)
+
 **A2.3 · 正式 Chat 已通过双模式验收。** 真实 DSH 经 Chrome 三轮、Worker 重启和普通刷新后持续复用原生会话，另通过 @Bot、独立 Thread 和原生文本附件。断开 DSH 的受控逐轮流程通过正式 API、Worker 和界面完成多轮及显式换绑。38 项定向用例通过。下一阶段补全 Task 显式 Binding、Gate 与产物恢复。 [验收与实拍](../../reports/agent-agnostic/A2.3-acceptance.md)
 
 **A2.2 · Session Registry 已通过定向验收。** 显式换绑固定 Binding 和 Profile 版本，失败保留原代次。覆盖 Thread 分界、固定原生映射、Worker 续接、原生失效、未知结果与关闭。51 项用例和 236 个契约子检查通过。真实 DSH 已连接，多轮实测进入 A2.3。 [验收报告](../../reports/agent-agnostic/A2.2-acceptance.md)

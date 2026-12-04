@@ -722,6 +722,160 @@ def test_chat_and_task_share_ledger_with_no_native_resources(
     native.assert_not_called()
 
 
+def test_task_explicit_binding_gate_and_delivery_recovery(
+    client, stage, monkeypatch, tmp_path
+):
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    from apps.api import gates, task_agent, worker
+    from apps.extensions import assets
+    from apps.extensions.pilot import import_report
+    from tests.test_bot_profiles import command
+    from tests.test_pilot_changes import example
+
+    _, bot, turn, native = stage
+    assert choices(client, bot, native["id"], turn["id"], revision=2).is_success
+    req = save(
+        client,
+        "requests",
+        {"project_id": "dolphin", "title": "核验任务", "objective": "整理合成材料"},
+    )
+    fixture = tmp_path / "synthetic-counts.json"
+    fixture.write_text(json.dumps(example()))
+    with db.transaction() as conn:
+        assert import_report(conn, fixture, "archive")
+    report = get(client, "pilot/reports?project_id=dolphin")[0]
+    finding = save(
+        client,
+        "pilot/investigations",
+        {
+            "report_id": report["id"],
+            "project_id": "dolphin",
+            "issue": "验收范围",
+        },
+    )
+    now = datetime.now(UTC)
+    proposal = save(
+        client,
+        "changes",
+        {
+            "finding_id": finding["id"],
+            "project_id": "dolphin",
+            "summary": "本地合成审批",
+            "reason": "核对执行边界",
+            "sandbox_label": "已核对",
+            "validation_plan": "只读核验",
+            "rollback_plan": "恢复前值",
+            "execute_after": (now - timedelta(minutes=1)).isoformat(),
+            "expires_at": (now + timedelta(hours=1)).isoformat(),
+        },
+    )
+    task_input = {
+        "request_id": req["id"],
+        "assignee_bot_id": bot["id"],
+        "title": "只读验收",
+        "objective": "核对合成材料",
+        "execution_mode": "agent_runtime",
+        "input_question": "需要检查哪条记录？",
+        "approval_id": proposal["id"],
+    }
+    probe = Mock(wraps=registry.refresh_health)
+    memories = Mock(wraps=assets.read_memories)
+    monkeypatch.setattr(registry, "refresh_health", probe)
+    monkeypatch.setattr(assets, "read_memories", memories)
+    assert (
+        command(
+            client, "tasks", {**task_input, "binding_id": str(db.OWNER)}
+        ).status_code
+        == 403
+    )
+    task = save(client, "tasks", {**task_input, "binding_id": turn["id"]})
+    path = f"tasks/{task['id']}"
+    assert worker.claim_one()
+    waiting = get(client, path)
+    assert waiting["status"] == "waiting_for_input" and waiting["runs"] == []
+    assert (
+        save(client, path + "/input", {"text": "只检查合成记录"})["status"]
+        == "waiting_approval"
+    )
+    assert not worker.finish_one()
+    probe.assert_not_called()
+    memories.assert_not_called()
+    save(
+        client,
+        f"approvals/{proposal['id']}/decision",
+        {
+            "decision": "approved",
+            "reason": "同项目只读核对",
+            "digest": proposal["digest"],
+        },
+    )
+    with db.command() as conn:
+        assert gates.resume_waiting(conn)
+    assert worker.claim_one() and worker.finish_one()
+
+    deliver = task_agent.deliver_output
+    call = Mock(wraps=turn_based.invoke)
+    monkeypatch.setattr(turn_based, "invoke", call)
+
+    def lose_projection(*args, **kwargs):
+        deliver(*args, **kwargs)
+        raise OSError("交付文件已经落盘，模拟数据库投影回滚")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(task_agent, "deliver_output", lose_projection)
+        assert worker.finish_one()
+    failed = get(client, path)
+    (run,) = failed["runs"]
+    assert (
+        failed["status"] == "failed"
+        and failed["retryable"]
+        and failed["artifacts"] == []
+    )
+    assert run["agent_invocation_status"] == "completed"
+    assert run["pao_session_id"] != run["id"]
+    assert run["runtime_binding_version_id"] == turn["version"]["id"]
+    assert run["runtime_source"] == "turn-based"
+    assert run["input_snapshot"]["binding_id"] == turn["id"]
+    result = save(
+        client, path + "/retry", {"reason": "恢复原结果交付"}, key="a2-task-delivery"
+    )
+    assert result["status"] == "completed"
+    assert (
+        save(
+            client,
+            path + "/retry",
+            {"reason": "恢复原结果交付"},
+            key="a2-task-delivery",
+        )
+        == result
+    )
+    final = get(client, path)
+    assert final["attempt"] == 1
+    assert (
+        len(final["artifacts"]) == 1
+        and final["artifacts"][0]["name"] == "agent-result.md"
+    )
+    assert final["runs"][0]["agent_invocation_id"] == run["agent_invocation_id"]
+    with db.transaction() as conn:
+        (evidence,) = conn.execute(
+            "SELECT source_ref,source_checksum,artifact_checksum FROM run_evidence WHERE task_id=%s",
+            (task["id"],),
+        ).fetchall()
+    assert evidence["source_ref"] == run["agent_invocation_id"]
+    assert (
+        evidence["source_checksum"]
+        == evidence["artifact_checksum"]
+        == final["artifacts"][0]["checksum"]
+    )
+    call.assert_called_once()
+    assert all(
+        args[0]["agent_type_id"] == registry.TURN_TYPE
+        for args, _ in probe.call_args_list
+    )
+
+
 def test_native_reuse_across_worker_restart_and_profile_reset(
     client, desktop_dsh, monkeypatch
 ):

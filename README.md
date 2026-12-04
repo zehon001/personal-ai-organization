@@ -85,7 +85,7 @@ export PAO_DATABASE_URL="$(scripts/db.sh url)"
 
 Owner 在工作区的「文件」上传至隔离区，显式导入后可预览、下载、提交新版本、移动或恢复。「会话文件」要求选择具体会话。「产物」显示来源和 SHA-256，历史任务产物保留原 Task 与 Run。聊天中点击「保存回复为文件」可将一条已确认的原生回复登记为产物。通用 Workspace File Gateway 的 Agent provider 仍为 `agent_file_tools=unsupported`；消息附件使用独立的局部受限读取工具，全局工具仍关闭。[工作区原有能力矩阵](docs/discovery/bwc7-dsh-tool-capability.md) · [消息附件原生验收](reports/chat-attachments/native-file-acceptance.md)
 
-「Agent 会话」显示聊天、任务和原生会话映射。「运行绑定」显示模型与权限的版本。聊天支持停止、刷新后继续、重置上下文，以及从消息创建独立 DSH 任务。结果待核验时，Worker 会按原请求 ID 对账。旧 API 调用创建任务时沿用原模式，直接创建原生任务可传 `execution_mode: "dsh_agent"`。
+「Agent 会话」显示 PAO Session 和可用的原生映射。「运行绑定」管理版本。聊天可重置上下文或显式换绑，并从消息引用创建独立 Agent 任务。正式 Agent Task 使用 `execution_mode: "agent_runtime"`，可提供已获授权的 `binding_id`。结果待核验沿原请求对账，已确认结果的产物交付失败时可从原 Run 重新交付。
 
 Profile 发布时生成版本专属 `AGENTS.md`，Session 使用自己实际工作目录中的固定版本副本。DSH 原生组件加载角色卡与行为规范，并管理连续对话历史；每轮不再重复发送 Profile 和历史消息。文件缺失或被改动时要求显式重置上下文。[真实两轮验证、生成样例与实际请求](reports/dsh-agents-md/acceptance.md)
 

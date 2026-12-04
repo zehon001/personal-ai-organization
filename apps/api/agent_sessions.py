@@ -182,7 +182,7 @@ def for_run(conn, run_id):
     ).fetchone()
 
 
-def execution_request(conn, row):
+def execution_request(conn, row, *, delivering=False):
     request = preflight.ExecutionRequest(
         bot_id=row["bot_id"],
         profile_version_id=row["profile_version_id"],
@@ -192,11 +192,11 @@ def execution_request(conn, row):
         conversation_id=row["conversation_id"],
         pao_session_id=row["id"],
     )
-    authorize_execution(conn, row, request)
+    authorize_execution(conn, row, request, delivering=delivering)
     return request
 
 
-def authorize_execution(conn, row, request, *, continuing=False):
+def authorize_execution(conn, row, request, *, continuing=False, delivering=False):
     bot, fixed, current_profile = preflight.authorize(
         conn, request, continuing=continuing
     )
@@ -217,7 +217,9 @@ def authorize_execution(conn, row, request, *, continuing=False):
         ).fetchone()
         if run is None or run["attempt"] != run["run_attempt"]:
             raise AdapterError("permission_denied", "任务运行与本会话的授权不匹配")
-        if run["status"] in ("running", "unknown_outcome"):
+        if run["status"] in ("running", "unknown_outcome") or (
+            delivering and run["status"] == "failed"
+        ):
             from . import gates
 
             if gates.required_state(conn, run)[0] != "running":

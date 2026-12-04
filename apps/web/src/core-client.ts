@@ -233,6 +233,8 @@ export interface Topic {
 }
 export interface Task {
   id: string;
+  binding_id?: string | null;
+  execution_mode?: "demo_receipt" | "local_readonly" | "agent_runtime";
   title: string;
   objective: string;
   assignee_bot_id: string;
@@ -248,6 +250,11 @@ export interface Task {
   runs?: {
     id: string;
     runtime_adapter: string;
+    runtime_source?: string | null;
+    pao_session_id?: string | null;
+    runtime_binding_version_id?: string | null;
+    agent_invocation_id?: string | null;
+    agent_invocation_status?: string | null;
     status: string;
     profile_version_id: string;
   }[];

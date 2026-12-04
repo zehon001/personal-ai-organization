@@ -333,12 +333,14 @@ class RequestView(BaseModel):
 
 class FromQuote(Input):
     execution_mode: Literal["demo_receipt", "agent_runtime"] = "demo_receipt"
+    binding_id: UUID | None = None
     title: Short | None = None
     objective: Text | None = None
 
 
 class TaskCreate(Input):
     execution_mode: Literal["demo_receipt", "agent_runtime"] = "demo_receipt"
+    binding_id: UUID | None = None
     input_question: Text | None = None
     approval_id: UUID | None = None
     request_id: UUID
@@ -358,6 +360,7 @@ class TaskView(BaseModel):
         "demo_receipt"
     )
     id: UUID
+    binding_id: UUID | None = None
     request_id: UUID
     assignee_bot_id: UUID
     project_id: str
@@ -380,6 +383,12 @@ class Run(BaseModel):
     attempt: int
     runtime_adapter: str
     runtime_session_ref: str | None
+    pao_session_id: UUID | None = None
+    agent_invocation_id: UUID | None = None
+    agent_invocation_status: str | None = None
+    runtime_instance_id: UUID | None = None
+    runtime_binding_version_id: UUID | None = None
+    runtime_source: str | None = None
     profile_version_id: UUID
     status: str
     input_snapshot: dict[str, Any]
@@ -436,6 +445,7 @@ class Action(Input):
 
 class Assign(Action):
     assignee_bot_id: UUID
+    binding_id: UUID | None = None
 
 
 class Dependencies(Input):

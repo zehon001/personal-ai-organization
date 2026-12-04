@@ -90,6 +90,16 @@ def required_state(c, task):
 
 def refresh(c, task):
     status, reason = required_state(c, task)
+    if (
+        status == "running"
+        and task["execution_mode"] == "agent_runtime"
+        and task["status"] in ("waiting_for_input", "waiting_approval")
+        and not c.execute(
+            "SELECT 1 FROM task_runs WHERE task_id=%s AND attempt=%s",
+            (task["id"], task["attempt"]),
+        ).fetchone()
+    ):
+        status = "queued"
     if task["status"] == status:
         return False
     c.execute(

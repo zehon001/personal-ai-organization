@@ -349,8 +349,17 @@ function TaskActions({ task, refresh }: { task: Task; refresh: () => void }) {
     ].includes(task.status)
   )
     commands.push(["cancel", "取消任务"]);
-  if (task.status === "failed" && task.retryable && task.attempt < 3)
-    commands.push(["retry", "重试"]);
+  const confirmed = task.runs?.at(-1)?.agent_invocation_status === "completed";
+  if (
+    task.status === "failed" &&
+    task.retryable &&
+    (confirmed || task.attempt < 3)
+  )
+    commands.push(["retry", confirmed ? "重新交付" : "重试"]);
+  const needsReceipt =
+    task.status === "unknown_outcome" &&
+    task.execution_mode === "agent_runtime";
+  if (needsReceipt) commands.push(["reconcile", "核验原回执"]);
   const needsInput =
     task.status === "waiting_for_input" &&
     !!task.requirements?.input_question &&
@@ -362,7 +371,15 @@ function TaskActions({ task, refresh }: { task: Task; refresh: () => void }) {
     try {
       await api(
         "tasks/" + task.id + "/" + action,
-        action === "input" ? { text: reason } : { reason },
+        action === "input"
+          ? { text: reason }
+          : action === "reconcile"
+            ? {
+                outcome: "verified_receipt",
+                receipt_checksum: reason.trim(),
+                reason: "核验原调用",
+              }
+            : { reason },
       );
       refresh();
     } catch (e) {
@@ -374,7 +391,11 @@ function TaskActions({ task, refresh }: { task: Task; refresh: () => void }) {
   return (
     <div className="stack-form">
       <label>
-        {needsInput ? task.requirements?.input_question : "操作理由"}
+        {needsInput
+          ? task.requirements?.input_question
+          : needsReceipt
+            ? "原回执 SHA-256"
+            : "操作理由"}
         <input
           value={reason}
           maxLength={400}
@@ -394,7 +415,11 @@ function TaskActions({ task, refresh }: { task: Task; refresh: () => void }) {
         {commands.map(([cmd, label]) => (
           <button
             key={cmd}
-            disabled={busy || !reason.trim()}
+            disabled={
+              busy ||
+              !reason.trim() ||
+              (cmd === "reconcile" && !/^[a-f0-9]{64}$/.test(reason.trim()))
+            }
             className="button"
             onClick={() => run(cmd)}
           >
@@ -521,10 +546,21 @@ export function LocalTasks({
               ))}
               {t.runs?.map((r) => (
                 <details key={r.id}>
-                  <summary>运行记录 · {r.runtime_adapter}</summary>
+                  <summary>
+                    运行记录 · {r.runtime_source ?? r.runtime_adapter}
+                  </summary>
                   <p>
                     {statusName(r.status)} · Profile {r.profile_version_id}
                   </p>
+                  {r.pao_session_id && (
+                    <dl>
+                      <Info label="PAO 会话">{r.pao_session_id}</Info>
+                      <Info label="绑定版本">
+                        {r.runtime_binding_version_id ?? "待选择"}
+                      </Info>
+                      <Info label="原调用">{r.agent_invocation_id}</Info>
+                    </dl>
+                  )}
                 </details>
               ))}
               <TaskActions

@@ -52,22 +52,29 @@ def claim_one():
             core.sync_request(conn, task["request_id"])
             return True
         bot = core.row(conn, "bots", task["assignee_bot_id"])
+        if task["execution_mode"] == task_agent.MODE:
+            required, reason = gates.required_state(conn, task)
+            if required != "running":
+                core.change_status(conn, task, required, "worker", reason=reason)
+                core.sync_request(conn, task["request_id"])
+                return True
         if task["status"] != "assigned":
             task = core.change_status(conn, task, "assigned", "worker")
         run_id = uuid4()
         envelope = snapshot(task, bot["current_profile_version_id"], run_id)
         if task["execution_mode"] == task_agent.MODE:
-            envelope = task_agent.execution_snapshot(envelope)
+            envelope = task_agent.execution_snapshot(envelope, task["binding_id"])
             try:
-                preflight.authorize(
-                    conn,
-                    preflight.ExecutionRequest(
-                        bot["id"],
-                        bot["current_profile_version_id"],
-                        "task",
-                        task["project_id"],
-                    ),
+                request = preflight.ExecutionRequest(
+                    bot["id"],
+                    bot["current_profile_version_id"],
+                    "task",
+                    task["project_id"],
+                    explicit_binding_id=task["binding_id"],
                 )
+                preflight.authorize(conn, request)
+                if task["binding_id"]:
+                    preflight.authorized_binding(conn, request, task["binding_id"])
             except AdapterError as error:
                 core.change_status(
                     conn, task, "blocked", "worker", reason=error.error.message

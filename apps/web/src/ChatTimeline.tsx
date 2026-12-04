@@ -47,6 +47,7 @@ import MessageAttachments from "./MessageAttachments";
 import ChatComposer from "./ChatComposer";
 import { referenceToComposer } from "./chat-drafts";
 import { BotMenu } from "./ChatMenus";
+import { RuntimeBindingSelect } from "./RuntimeBindingPanel";
 
 function chatLink(id: string, options: Record<string, string> = {}) {
   const query = new URLSearchParams(options).toString();
@@ -54,14 +55,8 @@ function chatLink(id: string, options: Record<string, string> = {}) {
 }
 
 const agentNotices: Record<string, [string, string]> = {
-  archived: [
-    "Agent 会话已在 DSH 归档",
-    "重置上下文后可继续聊天。",
-  ],
-  missing: [
-    "DSH 中找不到 Agent 会话",
-    "重置上下文后可继续聊天。",
-  ],
+  archived: ["Agent 会话已在 DSH 归档", "重置上下文后可继续聊天。"],
+  missing: ["DSH 中找不到 Agent 会话", "重置上下文后可继续聊天。"],
   runtime_unavailable: ["运行实例暂不可用", "连接恢复后可继续聊天。"],
   provisioning: ["正在建立 Agent 会话", "你可以先编辑消息。"],
   unknown_outcome: ["Agent 执行结果待核验", "请先核对上一轮执行结果。"],
@@ -256,6 +251,11 @@ export default function ChatTimeline({
     );
   }, []);
   const [created, setCreated] = useState<Record<string, string>>({});
+  const taskDialog = useRef<HTMLDialogElement>(null);
+  const [taskQuote, setTaskQuote] = useState<Msg>();
+  const [taskBinding, setTaskBinding] = useState("");
+  const [taskProblem, setTaskProblem] = useState("");
+  const [creatingTask, setCreatingTask] = useState(false);
   const [busy, setBusy] = useState(false);
   const [highlight, setHighlight] = useState("");
   const archivedConversation = conv.status === "archived";
@@ -283,6 +283,29 @@ export default function ChatTimeline({
     [...(main ?? []), ...(discussion ?? [])].map((m) => [m.id, m]),
   );
   if (topic) map.set(topic.root_message_id, topic.root);
+  async function createQuotedTask() {
+    if (!taskQuote?.content.text || creatingTask) return;
+    setCreatingTask(true);
+    setTaskProblem("");
+    try {
+      const task = await api<Task>(
+        "messages/" + taskQuote.id + "/create-task",
+        {
+          title: taskQuote.content.text.slice(0, 80),
+          objective: taskQuote.content.text,
+          execution_mode: "agent_runtime",
+          binding_id: taskBinding || undefined,
+        },
+        "console-quote-" + taskQuote.id,
+      );
+      setCreated((old) => ({ ...old, [taskQuote.id]: task.id }));
+      taskDialog.current?.close();
+    } catch (reason) {
+      setTaskProblem((reason as Error).message);
+    } finally {
+      setCreatingTask(false);
+    }
+  }
   const mainReading = useMessageScroll(
     log,
     main,
@@ -599,7 +622,13 @@ export default function ChatTimeline({
         )}
         {(invocation || state) && (
           <div className="model-state">
-            <Tag tone={["dsh", "agent"].includes(m.content.runtime ?? "") ? "violet" : "blue"}>
+            <Tag
+              tone={
+                ["dsh", "agent"].includes(m.content.runtime ?? "")
+                  ? "violet"
+                  : "blue"
+              }
+            >
               {["dsh", "agent"].includes(m.content.runtime ?? "")
                 ? "Agent"
                 : m.content.source === "local_model"
@@ -621,7 +650,9 @@ export default function ChatTimeline({
                     onClick={() =>
                       void command(async () => {
                         await api(
-                          "agent-invocations/" + invocation.agent_invocation_id + "/reconcile",
+                          "agent-invocations/" +
+                            invocation.agent_invocation_id +
+                            "/reconcile",
                           {},
                         );
                         refreshMessages();
@@ -721,20 +752,12 @@ export default function ChatTimeline({
                 disabled={
                   busy || !m.content.text || (!!state && state !== "completed")
                 }
-                onClick={() =>
-                  void command(async () => {
-                    const task = await api<Task>(
-                      "messages/" + m.id + "/create-task",
-                      {
-                        title: m.content.text?.slice(0, 80),
-                        objective: m.content.text,
-                        execution_mode: "agent_runtime",
-                      },
-                      "console-quote-" + m.id,
-                    );
-                    setCreated((old) => ({ ...old, [m.id]: task.id }));
-                  })
-                }
+                onClick={() => {
+                  setTaskQuote(m);
+                  setTaskBinding("");
+                  setTaskProblem("");
+                  taskDialog.current?.showModal();
+                }}
               >
                 <CirclePlus size={15} />
                 引用为任务
@@ -968,13 +991,19 @@ export default function ChatTimeline({
                     className="button"
                     type="button"
                     disabled={agent.busy || bot.lifecycle !== "active"}
-                    onClick={() => void agent.change(
-                      ["needs_reset", "archived", "missing"].includes(agent.state ?? ""),
-                    )}
+                    onClick={() =>
+                      void agent.change(
+                        ["needs_reset", "archived", "missing"].includes(
+                          agent.state ?? "",
+                        ),
+                      )
+                    }
                   >
                     {agent.busy
                       ? "正在连接…"
-                      : ["needs_reset", "archived", "missing"].includes(agent.state ?? "")
+                      : ["needs_reset", "archived", "missing"].includes(
+                            agent.state ?? "",
+                          )
                         ? "重置 Agent 上下文"
                         : "检查会话"}
                   </button>
@@ -989,7 +1018,12 @@ export default function ChatTimeline({
               connected={messages.connected}
               blocked={
                 !messages.data ||
-                ["unknown_outcome", "needs_reset", "missing", "archived"].includes(agent.state ?? "")
+                [
+                  "unknown_outcome",
+                  "needs_reset",
+                  "missing",
+                  "archived",
+                ].includes(agent.state ?? "")
               }
               sent={(m) => {
                 mainScroll.current.follow = true;
@@ -1140,9 +1174,7 @@ export default function ChatTimeline({
             {archivedConversation && (
               <p className="notice">此会话已归档，讨论仅供查看。</p>
             )}
-            {!archivedConversation && (
-              <AgentNotice state={threadState} />
-            )}
+            {!archivedConversation && <AgentNotice state={threadState} />}
           </>
         ) : topicId ? (
           <Pending error={replies.error} retry={replies.refresh} />
@@ -1185,6 +1217,51 @@ export default function ChatTimeline({
             ),
           )}
       </section>
+      <dialog
+        ref={taskDialog}
+        className="task-quote-dialog"
+        aria-label="引用为任务"
+        onCancel={(event) => {
+          if (creatingTask) event.preventDefault();
+        }}
+      >
+        <form
+          className="stack-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void createQuotedTask();
+          }}
+        >
+          <h3>引用为任务</h3>
+          <p>{taskQuote?.content.text?.slice(0, 160)}</p>
+          <RuntimeBindingSelect
+            botId={taskQuote ? bot.id : ""}
+            projectId={conv.project_id}
+            purpose="task"
+            value={taskBinding}
+            disabled={creatingTask}
+            onChange={setTaskBinding}
+          />
+          {taskProblem && <p role="alert">{taskProblem}</p>}
+          <div className="actions">
+            <button
+              type="button"
+              className="button"
+              disabled={creatingTask}
+              onClick={() => taskDialog.current?.close()}
+            >
+              返回
+            </button>
+            <button
+              type="submit"
+              className="button primary"
+              disabled={creatingTask}
+            >
+              {creatingTask ? "创建中…" : "创建任务"}
+            </button>
+          </div>
+        </form>
+      </dialog>
       <dialog
         ref={lightbox}
         className="chat-lightbox"

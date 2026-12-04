@@ -1,7 +1,9 @@
 """Task Run input and artifact delivery for the shared PAO Agent pipeline."""
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
@@ -29,8 +31,10 @@ class Output(BaseModel):
     content: str = Field(min_length=1, max_length=24000)
 
 
-def execution_snapshot(envelope):
+def execution_snapshot(envelope, binding_id):
     envelope.pop("workspace_id")
+    if binding_id:
+        envelope["binding_id"] = str(binding_id)
     envelope["output_contract"] = Output.model_json_schema()
     envelope["budget"] = {
         "max_runtime_seconds": 120,
@@ -42,11 +46,13 @@ def execution_snapshot(envelope):
 
 def register(conn, task, run):
     envelope = run["input_snapshot"]
+    binding_id = envelope.get("binding_id")
     request = ExecutionRequest(
         task["assignee_bot_id"],
         run["profile_version_id"],
         "task",
         task["project_id"],
+        explicit_binding_id=UUID(binding_id) if binding_id else None,
         deadline=datetime.fromisoformat(envelope["deadline"]),
     )
     row = sessions.create(
@@ -60,15 +66,9 @@ def register(conn, task, run):
         },
         context_id=envelope["context_snapshot_id"],
     )
-    request = ExecutionRequest(
-        request.bot_id,
-        request.profile_version_id,
-        "task",
-        request.project_id,
-        pao_session_id=row["id"],
-        deadline=request.deadline,
+    return execution.submit(
+        conn, row, replace(request, pao_session_id=row["id"]), attempt=run["attempt"]
     )
-    return execution.submit(conn, row, request, attempt=run["attempt"])
 
 
 def task_input(conn, item, row, selection, version):
@@ -119,16 +119,14 @@ def interrupt(conn, run):
     return "unknown_outcome" if status == "unknown_outcome" else "cancelled"
 
 
-def project_result(conn, invocation_id):
+def project_result(conn, invocation_id, *, redelivering=False):
     item, row = ledger.load(conn, invocation_id)
     if item["status"] in ("queued", "running"):
         return False
     run = core.row(conn, "task_runs", row["task_run_id"])
     task = core.row(conn, "tasks", run["task_id"], lock=True)
-    if task["attempt"] != run["attempt"] or task["status"] not in (
-        "running",
-        "unknown_outcome",
-    ):
+    permitted = ("failed",) if redelivering else ("running", "unknown_outcome")
+    if task["attempt"] != run["attempt"] or task["status"] not in permitted:
         return False
     status = {"interrupted": "cancelled"}.get(item["status"], item["status"])
     if task["status"] == status:
@@ -137,7 +135,7 @@ def project_result(conn, invocation_id):
     if status == "completed":
         try:
             with conn.transaction():
-                sessions.execution_request(conn, row)
+                sessions.execution_request(conn, row, delivering=True)
                 sessions.recheck_context(conn, row)
                 result = RuntimeResult.model_validate(item["result"])
                 deliver_output(
@@ -146,7 +144,8 @@ def project_result(conn, invocation_id):
                     run,
                     Output(content=result.text),
                     "agent_response",
-                    row["native_session_id"] or str(item["id"]),
+                    str(item["id"]),
+                    source_checksum=digest(result.text),
                 )
         except (HTTPException, AdapterError, OSError, ValidationError):
             status, reason = (
@@ -168,11 +167,26 @@ def project_result(conn, invocation_id):
         status,
         "worker",
         reason=reason,
-        retryable=status == "failed" and not item["dispatched_at"],
+        retryable=status == "failed"
+        and (item["status"] == "completed" or not item["dispatched_at"]),
     )
     core.sync_request(conn, task["request_id"])
     growth.reflect_task(conn, task, run, status, reason)
     return True
+
+
+def redeliver(conn, task):
+    result = conn.execute(
+        """SELECT i.id FROM task_runs r JOIN agent_sessions s ON s.task_run_id=r.id
+           JOIN agent_invocations i ON i.agent_session_id=s.id
+           WHERE r.task_id=%s AND r.attempt=%s AND r.status='failed'
+             AND i.status='completed' AND i.outcome_certainty='confirmed'""",
+        (task["id"], task["attempt"]),
+    ).fetchone()
+    if result:
+        project_result(conn, result["id"], redelivering=True)
+        return core.row(conn, "tasks", task["id"])
+    return None
 
 
 def register_waiting_run():

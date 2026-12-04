@@ -156,6 +156,10 @@ A2.2 在既有 Registry 上补全会话验收，A2.3 和 A2.4 在相同执行核
 
 重试属于原用户消息及原 Session 代次，显式重置或换绑后继续使用新消息。未派发的调用可停止。已派发时，仅声明 Interrupt 的原实例可接收停止请求，无 Interrupt 时保留运行并返回能力限制。原生附件每次尝试独立授权并在确认终态后释放。 [A2.3 验收](../../reports/agent-agnostic/A2.3-acceptance.md)
 
+### ADR-A2.4-01 · 任务选择和原结果交付
+
+任务登记可选 Binding，Run 冻结执行意图，Session 固定通过预检的 Binding Version。审批、输入与授权通过后才领取 Agent Run 和读取上下文。已确认的 Agent 结果可在原 Run 原地重新交付，仍沿原 Workspace Gateway 操作和 Invocation 身份。未知结果沿原回执核验。 [A2.4 验收](../../reports/agent-agnostic/A2.4-acceptance.md)
+
 ## 历史实施决策
 
 **Foundation Cleanup 1.0 · 必需上下文** Local Text 系统消息和 DSH 指令文件共用生效角色卡与行为规范。补充指令按展开后的完整正文去重，DSH 已固化的历史指令按原文恢复。`context_sections` 选择可选来源，执行所需的授权范围仍由服务端提供。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)

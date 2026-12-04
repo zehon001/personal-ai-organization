@@ -100,6 +100,34 @@ def test_task_worker_loss_and_no_duplicate_delivery(client, desktop_dsh, monkeyp
             submit(client, f"tasks/{task['id']}/retry", {"reason": "重试"}).status_code
             == 409
         )
+        if not confirmed:
+            from apps.api.runtime import digest
+
+            monkeypatch.setattr(
+                desktop,
+                "result",
+                lambda config, key: receipt(config, key, confirmed=True),
+            )
+            endpoint = f"tasks/{task['id']}/reconcile"
+            body = {"outcome": "verified_receipt", "reason": "核对原回执"}
+            assert (
+                submit(
+                    client, endpoint, {**body, "receipt_checksum": "0" * 64}
+                ).status_code
+                == 409
+            )
+            matched = submit(
+                client,
+                endpoint,
+                {
+                    **body,
+                    "receipt_checksum": digest("已核验的合成回执"),
+                },
+            )
+            assert matched.is_success and matched.json()["status"] == "completed"
+            final = client.get("/api/v1/tasks/" + task["id"]).json()
+            assert len(final["runs"]) == len(final["artifacts"]) == 1
+            assert final["runs"][0]["agent_invocation_id"] == str(item["id"])
 
 
 def test_chat_worker_loss_and_offline_provision(client, desktop_dsh, monkeypatch):
@@ -270,7 +298,7 @@ def test_legacy_chat_requires_explicit_reset_and_keeps_demo_message(
     )
 
 
-def test_startup_upgrades_revision_99_through_105(revision_99_database, request):
+def test_startup_upgrades_revision_99_and_repeats(revision_99_database, request):
     from apps.api.main import initialize
 
     def ledger():
@@ -294,7 +322,7 @@ def test_startup_upgrades_revision_99_through_105(revision_99_database, request)
     initialize()
     after = ledger()
     assert after[: len(before)] == before
-    assert [row["version"] for row in after[len(before) :]] == list(range(100, 106))
+    assert [row["version"] for row in after[len(before) :]] == list(range(100, 107))
     client = request.getfixturevalue("client")
     directory = client.get("/api/v1/agent-runtime/instances")
     assert directory.status_code == 200
@@ -373,7 +401,7 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
         versions = c.execute(
             "SELECT version FROM pao_migrations WHERE version>=99 ORDER BY version"
         ).fetchall()
-        assert [row["version"] for row in versions] == list(range(99, 106))
+        assert [row["version"] for row in versions] == list(range(99, 107))
 
     client = request.getfixturevalue("client")
 

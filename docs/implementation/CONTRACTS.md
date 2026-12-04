@@ -73,6 +73,7 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 
 - 主线和 Thread 的 `reset-agent-context` 接受可选 `binding_id`。显式选择须与 `session_id` 所指的上一代匹配，无上一代时主线可直接选绑定。Thread 同时提供 `bot_id`。提交前预检，写入时复核当前授权和绑定版本，失败保留原代次。
 - `POST /agent-sessions/{id}/resume` 只用于已映射且声明 Resume 的原实例，无此能力返回 `capability_unsupported`。普通刷新只读。原生失效、主动关闭与待核验状态保留原映射及调用引用。
+- Agent Task 的建立及引用请求接受可选 `binding_id`。任务分配到新成员时校验原 Binding 是否仍适用，也可显式选择或清除。Task 详情的 Run 提供 PAO Session、Instance、Binding Version 与 Invocation。Task 的 `retry` 优先恢复已确认结果的产物交付，原结果待核验时只接受 `reconcile`。
 
 ## Bot／聊天／Workspace 稳定性增量
 

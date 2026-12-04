@@ -212,14 +212,36 @@ def dependency(conn, task, prerequisite_id):
         )
 
 
+def authorize_task_binding(conn, bot, project, mode, binding_id):
+    if binding_id is None:
+        return
+    if mode != "agent_runtime":
+        raise HTTPException(422, "运行绑定适用于 Agent 任务")
+    from . import runtime_binding_preflight as preflight
+
+    request = preflight.ExecutionRequest(
+        bot["id"],
+        bot["current_profile_version_id"],
+        "task",
+        project,
+        explicit_binding_id=binding_id,
+    )
+    preflight.authorize(conn, request)
+    preflight.authorized_binding(conn, request, binding_id)
+
+
 def new_task(conn, data, key):
     req = row(conn, "requests", data.request_id, lock=True)
     if req["status"] in ("completed", "cancelled"):
         raise HTTPException(409, "该目标已结束")
-    active_bot(conn, data.assignee_bot_id, req["project_id"])
+    bot = active_bot(conn, data.assignee_bot_id, req["project_id"])
+    authorize_task_binding(
+        conn, bot, req["project_id"], data.execution_mode, data.binding_id
+    )
     result = conn.execute(
         """INSERT INTO tasks(request_id,assignee_bot_id,project_id,title,objective,status,risk_level,priority,
-                            acceptance_criteria,idempotency_key,execution_mode) VALUES(%s,%s,%s,%s,%s,'queued','R0',%s,%s,%s,%s) RETURNING *""",
+                            acceptance_criteria,idempotency_key,execution_mode,binding_id)
+           VALUES(%s,%s,%s,%s,%s,'queued','R0',%s,%s,%s,%s,%s) RETURNING *""",
         (
             req["id"],
             data.assignee_bot_id,
@@ -235,6 +257,7 @@ def new_task(conn, data, key):
             ),
             key,
             data.execution_mode,
+            data.binding_id,
         ),
     ).fetchone()
     from .gates import attach
@@ -258,9 +281,7 @@ def new_task(conn, data, key):
     return result
 
 
-def quoted(conn, msg_id, body, key, with_task):
-    msg = row(conn, "messages", msg_id)
-    chat = conversation(conn, msg["conversation_id"])
+def quoted(conn, msg, chat, body, key, with_task):
     if chat["project_id"] is None:
         raise HTTPException(403, "引用创建请求或任务需要项目会话")
     objective = body.objective or msg["content"].get("text")
@@ -273,7 +294,7 @@ def quoted(conn, msg_id, body, key, with_task):
             title=title, objective=objective, project_id=chat["project_id"]
         ),
         chat["id"],
-        msg_id,
+        msg["id"],
     )
     if with_task:
         return new_task(
@@ -282,6 +303,7 @@ def quoted(conn, msg_id, body, key, with_task):
                 request_id=req["id"],
                 assignee_bot_id=chat["bot_id"],
                 execution_mode=body.execution_mode,
+                binding_id=body.binding_id,
                 title=title,
                 objective=objective,
             ),
@@ -305,7 +327,13 @@ def task_detail(conn, task):
             )
         ],
         "runs": conn.execute(
-            "SELECT * FROM task_runs WHERE task_id=%s ORDER BY attempt", (ident,)
+            """SELECT r.*, s.id AS pao_session_id, i.id AS agent_invocation_id,
+                      i.status AS agent_invocation_status, s.runtime_instance_id,
+                      s.runtime_binding_version_id, s.selection->>'adapter_id' AS runtime_source
+               FROM task_runs r LEFT JOIN agent_sessions s ON s.task_run_id=r.id
+               LEFT JOIN agent_invocations i ON i.agent_session_id=s.id
+               WHERE r.task_id=%s ORDER BY r.attempt""",
+            (ident,),
         ).fetchall(),
         "artifacts": conn.execute(
             "SELECT * FROM artifacts WHERE task_id=%s ORDER BY created_at,id", (ident,)
@@ -383,27 +411,39 @@ def apply_action(conn, task, action, body):
                 "SELECT * FROM task_runs WHERE task_id=%s AND attempt=%s",
                 (task["id"], task["attempt"]),
             ).fetchone()
-            if not run or run["runtime_adapter"] not in (
+            if not run and (
+                current == "running" or task["execution_mode"] != "agent_runtime"
+            ):
+                raise HTTPException(409, "须先核对执行结果")
+            if run and run["runtime_adapter"] not in (
                 adapter.name,
                 "pao-agent",
                 "builtin.document_excerpt",
                 "builtin.report_snapshot",
             ):
                 raise HTTPException(409, "须先核对执行结果")
-            if run["runtime_adapter"] == "pao-agent":
+            if run and run["runtime_adapter"] == "pao-agent":
                 from . import task_agent
 
                 status = task_agent.interrupt(conn, run)
-            if run["runtime_adapter"] == adapter.name:
+            if run and run["runtime_adapter"] == adapter.name:
                 adapter.interrupt(run["runtime_session_ref"])
-            conn.execute(
-                "UPDATE task_runs SET status=%s,updated_at=now() WHERE id=%s",
-                (status, run["id"]),
-            )
+            if run:
+                conn.execute(
+                    "UPDATE task_runs SET status=%s,updated_at=now() WHERE id=%s",
+                    (status, run["id"]),
+                )
     elif action == "retry":
-        if current != "failed" or not task["retryable"] or task["attempt"] >= 3:
+        if current != "failed" or not task["retryable"]:
             raise HTTPException(409, "仅可重试尚未达到上限的可恢复故障")
         active_bot(conn, task["assignee_bot_id"], task["project_id"])
+        if task["execution_mode"] == "agent_runtime":
+            from . import task_agent
+
+            if delivered := task_agent.redeliver(conn, task):
+                return delivered
+        if task["attempt"] >= 3:
+            raise HTTPException(409, "已达到重新执行上限")
         status = "retrying"
     elif action == "reopen":
         if current not in ("completed", "failed", "cancelled"):
@@ -413,10 +453,18 @@ def apply_action(conn, task, action, body):
     elif action == "assign":
         if current not in ("draft", "queued", "assigned", "blocked"):
             raise HTTPException(409, "该状态无法重新分派")
-        active_bot(conn, body.assignee_bot_id, task["project_id"])
+        bot = active_bot(conn, body.assignee_bot_id, task["project_id"])
+        binding_id = (
+            body.binding_id
+            if "binding_id" in body.model_fields_set
+            else task["binding_id"]
+        )
+        authorize_task_binding(
+            conn, bot, task["project_id"], task["execution_mode"], binding_id
+        )
         conn.execute(
-            "UPDATE tasks SET assignee_bot_id=%s WHERE id=%s",
-            (body.assignee_bot_id, task["id"]),
+            "UPDATE tasks SET assignee_bot_id=%s,binding_id=%s WHERE id=%s",
+            (body.assignee_bot_id, binding_id, task["id"]),
         )
         status = "assigned"
     else:
