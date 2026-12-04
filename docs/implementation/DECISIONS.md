@@ -104,6 +104,14 @@
 
 **健康与能力** 上次观测仅保存在服务进程内，时效为 30 秒，重启后回到未检测。显式检测最多等候 2 秒，同一桥接同时只执行一次探测，超时后的迟到结果舍弃。列表与详情读取有效观测，过期返回 `unknown` 并保留最近观测时间。`permission_mode` 表示支持配置原生权限模式，只有 `read-only` 时仍支持配置。`observed_permission_modes` 单独返回当前观察到的可选模式，`null` 表示无有效观测。生效权限继续由原配置和调用路径核验。 [API 契约](openapi.yaml) · [验收证据](../../reports/agent-agnostic/A1.1-acceptance.md)
 
+### ADR-A1.2-01 · 绑定版本与授权预检
+
+**绑定与版本** 迁移 104 以独立表保存 Bot 与 Runtime Instance 关联、不可变版本以及默认/备用修订。实例归属与指针使用组合外键约束。兼容登记取已发布的 DSH 配置及当前获准范围，保留原绑定引用，默认和备用留给 Owner 设置。管理命令在读取幂等回执前核对当前 Owner、Bot 和所选范围，选择更新及审计事件在同一事务提交。 [迁移 104](../../apps/api/104_agent_runtime_bindings.sql) · [管理接口](../../apps/api/agent_runtime_bindings.py)
+
+**配置与预检** 绑定版本记录用途、范围和发布时配置来源。新计划从可信请求固定的 Profile 解析原生配置，核对当前 Profile、Bot、项目 ACL 与实例能力。预检快照标识 Owner、Bot、Instance、Binding Version、Profile Version 和 Workspace 归属。R0 任务沿用原生只读权限。旧会话和调用继续使用原账本。 [预检服务](../../apps/api/runtime_binding_preflight.py)
+
+**备用选择** 仅未派发且未显式指定 Binding 的新计划可在默认不可用或缺少必需能力时评估备用。备用重新核验用途与范围。已有调用转回原会话核验，同一实例的单次预检复用健康结果。正式派发接入归 A2。 [验收证据](../../reports/agent-agnostic/A1.2-acceptance.md)
+
 ## 历史实施决策
 
 **Foundation Cleanup 1.0 · 必需上下文** Local Text 系统消息和 DSH 指令文件共用生效角色卡与行为规范。补充指令按展开后的完整正文去重，DSH 已固化的历史指令按原文恢复。`context_sections` 选择可选来源，执行所需的授权范围仍由服务端提供。[最终复核](../../reports/foundation-cleanup/acceptance.md#最终复核--必需上下文)
