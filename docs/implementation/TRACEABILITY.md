@@ -49,6 +49,8 @@ A4 的共享采用、可信执行、通用审批和业务证据链已通过隔�
 
 A5 已通过空白组织和 Demo Pack 的独立 Chrome 验收，并核对三种历史快照的组织、证据、文件、原调用和 Outbox 指纹。 [A5 分项结果](../../reports/agent-agnostic/A5-acceptance.md)
 
+A5 合并前复验移走了合成源组织的文件根。正式预览和下载按历史工作区代次读取，并保留源路径审计。已发布 Profile、历史版本和草稿引用的头像均完成恢复。 [跨机器恢复证据](../../reports/agent-agnostic/A5-acceptance.md#合并前跨机器恢复复验)
+
 A6 已在同一真实组织核验 DSH 与 Codex 的两种原生映射、显式换代、独立 Worker、产物和 Evidence。GPT 推理在本机 App Server 有真实回执。原请求核验、工具边界、用量和历史导入均有定向复验。 [A6 五类证据与九项架构核对](../../reports/agent-agnostic/A6-acceptance.md)
 
 |阶段和验收项|V2 需求|完成所需证据|

@@ -1,9 +1,12 @@
 import io
 
 import pytest
+from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
+from psycopg.types.json import Jsonb
 
-from apps.api import profile_avatars
+from apps.api import db, main, profile_avatars
+from tests.fixtures.organization import legacy_graph
 from tests.test_bot_profiles import command
 
 pytestmark = pytest.mark.usefixtures("desktop_dsh")
@@ -104,15 +107,11 @@ def test_avatar_upload_binding_and_profile_version(client, monkeypatch, tmp_path
 
 
 def test_opaque_legacy_avatar_survives_modern_profile_save(
-    revision_99_database, monkeypatch, tmp_path, request
+    isolated_database, monkeypatch, tmp_path
 ):
     monkeypatch.setattr(profile_avatars, "ROOT", tmp_path / "profile-assets")
-    from psycopg.types.json import Jsonb
 
-    from apps.api import db
-    from scripts.migrations.profile_cards import migrate
-
-    with db.transaction() as conn:
+    def embed_legacy_avatar(conn):
         bot = conn.execute(
             "SELECT * FROM bots WHERE slug='personal-assistant'"
         ).fetchone()
@@ -131,25 +130,36 @@ def test_opaque_legacy_avatar_survives_modern_profile_save(
             "UPDATE bots SET current_profile_version_id=%s WHERE id=%s",
             (imported["id"], bot["id"]),
         )
-        migrate(conn)
-    client = request.getfixturevalue("client")
-    base = f"bots/{bot['id']}"
-    draft = client.get(f"/api/v1/{base}/profile/draft").json()
-    draft["profile"]["behavior_norms"]["lead"] = "保留原头像"
-    saved = command(
-        client,
-        base + "/profile/draft",
-        {"expected_revision": draft["revision"], "profile": draft["profile"]},
-        method="PUT",
-    )
-    assert saved.status_code == 200, saved.text
-    result = command(
-        client,
-        base + "/profile/publish",
-        {"expected_revision": saved.json()["revision"], "change_reason": "保留原头像"},
-    )
-    assert result.status_code == 200, result.text
-    assert (
-        result.json()["profile"]["role_card"]["identity"]["avatar_asset_id"]
-        == "old-opaque-avatar"
-    )
+
+    legacy_graph(customize_revision_99=embed_legacy_avatar)
+    with TestClient(
+        main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
+    ) as client:
+        bot = next(
+            row
+            for row in client.get("/api/v1/bots").json()
+            if row["slug"] == "personal-assistant"
+        )
+        base = f"bots/{bot['id']}"
+        draft = client.get(f"/api/v1/{base}/profile/draft").json()
+        draft["profile"]["behavior_norms"]["lead"] = "保留原头像"
+        saved = command(
+            client,
+            base + "/profile/draft",
+            {"expected_revision": draft["revision"], "profile": draft["profile"]},
+            method="PUT",
+        )
+        assert saved.status_code == 200, saved.text
+        result = command(
+            client,
+            base + "/profile/publish",
+            {
+                "expected_revision": saved.json()["revision"],
+                "change_reason": "保留原头像",
+            },
+        )
+        assert result.status_code == 200, result.text
+        assert (
+            result.json()["profile"]["role_card"]["identity"]["avatar_asset_id"]
+            == "old-opaque-avatar"
+        )

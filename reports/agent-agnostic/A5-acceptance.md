@@ -26,3 +26,15 @@
 - 恢复首轮发现旧 Workspace 文件含组和其他用户读取位。在归档保留原文件及权限证据，使用私有副本复验。首次导入因尝试重定位不可变工作区计划被事务回滚。后续只在一次性导入事务内转换定位，保留原计划后恢复不可变约束。
 - 初次 API 回归发现历史 ACL 起点可为 PostgreSQL 无限期，响应改为可空起点并保留库内原值。A2 受控运行登记测试更新为显式登记，以检验启动保持空白。Vite 构建仍报告单个分块超过 500 kB 的提示。
 - 正常入口仅应用 111 基线。项目、成员、Task 和 Chat 不引用 Demo Pack 条目或固定试点项目。旧迁移仅由隔离测试和离线工具调用。
+
+## 合并前跨机器恢复复验
+
+从 `0b20cb2` 继续。在隔离 PostgreSQL 创建源库与空目标库，使用真实 API 和受控合成回复生成两个产物。源工作区先迁移再回滚。第二个产物只存在于已封存的原代次，当前根里没有副本。备份与导入均运行正式 CLI。目标服务启用前移走合成源工作区和旧头像目录，正式预览和下载回读两个原代次，并核对内容、SHA-256、原标识及没有改变的 `root_snapshot` 审计值。
+
+备份恢复三份不同内容的自定义头像，分别由历史 Profile、当前已发布 Profile 和草稿引用。正常头像接口校验原 Bot、原头像 ID 和 SHA-256，现行 Profile 经普通发布接口产生新版本。未引用的上传不进入归档。归档缺少已引用头像或产物正文时，离线导入拒绝提交。
+
+```sh
+.venv/bin/python -m pytest -q tests/test_a5_portable_restore.py tests/test_bwc7_backup.py tests/test_bwc7_artifacts.py tests/test_bwc7_migration.py tests/test_a5_organization.py tests/test_profile_avatars.py
+```
+
+12 项通过。初次复验纠正了测试客户端回环地址和历史头像用例的旧库夹具，历史 Profile 对比改为使用备份前的实际记录。源开发库和现有文件不参与合成演练。

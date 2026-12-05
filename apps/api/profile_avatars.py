@@ -32,9 +32,10 @@ def managed(asset_id):
 
 @contextmanager
 def bot_directory(bot_id, *, create=False):
+    location = Path(os.environ.get("PAO_AVATAR_ROOT", ROOT))
     if create:
-        ROOT.mkdir(mode=0o700, exist_ok=True)
-    with fs.absolute_directory(ROOT) as root:
+        location.mkdir(mode=0o700, exist_ok=True)
+    with fs.absolute_directory(location) as root:
         fs.check(os.fstat(root), folder=True)
         with fs.directory(root, ("bot-avatars", str(bot_id)), create=create) as bot:
             yield bot

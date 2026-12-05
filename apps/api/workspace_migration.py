@@ -538,6 +538,14 @@ def historical_roots(row, plans):
     return roots
 
 
+def applied_roots(conn, row):
+    plans = conn.execute(
+        "SELECT * FROM workspace_migrations WHERE binding_id=%s AND applied_at IS NOT NULL",
+        (row["id"],),
+    ).fetchall()
+    return historical_roots(row, plans)
+
+
 def verify(conn, bot):
     row = domain.require_binding(conn, bot)
     plans = conn.execute(

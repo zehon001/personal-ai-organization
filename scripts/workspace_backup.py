@@ -10,6 +10,7 @@ from pathlib import Path
 
 from psycopg.rows import dict_row
 
+from apps.api import profile_avatars
 from apps.api import (
     workspace_domain as domain,
 )
@@ -102,6 +103,53 @@ def archive_entries(root, quota):
     return visit(root, "")
 
 
+def avatar_references(conn):
+    with conn.cursor(row_factory=dict_row) as cur:
+        rows = cur.execute(
+            """SELECT DISTINCT bot_id, asset_id
+               FROM (SELECT bot_id, profile FROM bot_profile_versions
+                     UNION ALL SELECT bot_id, profile FROM profile_drafts) p
+               CROSS JOIN LATERAL (VALUES
+                 (profile #>> '{role_card,identity,avatar_asset_id}'),
+                 (profile #>> '{identity,avatar_asset_id}'),
+                 (profile #>> '{identity,avatar}')
+               ) AS refs(asset_id)
+               WHERE asset_id IS NOT NULL ORDER BY bot_id, asset_id"""
+        )
+        return [
+            (row["bot_id"], row["asset_id"])
+            for row in rows
+            if profile_avatars.managed(row["asset_id"])
+        ]
+
+
+def avatar_path(bot_id, asset_id):
+    return f"bot-avatars/{bot_id}/{asset_id}.png"
+
+
+def add_entry(archive, manifest, name, original, data, *, source_path=None):
+    if name in manifest:
+        raise ValueError("工作区归档定位重叠")
+    mode = stat.S_IMODE(original.st_mode)
+    info = tarfile.TarInfo(name)
+    info.mode, info.size = mode, len(data) if data is not None else 0
+    info.mtime = original.st_mtime_ns // 1_000_000_000
+    info.pax_headers["PAO.mtime_ns"] = str(original.st_mtime_ns)
+    if data is None:
+        info.type = tarfile.DIRTYPE
+    archive.addfile(info, io.BytesIO(data) if data is not None else None)
+    manifest[name] = {
+        "type": "directory" if data is None else "file",
+        "mode": mode,
+        "restore_mode": mode & 0o700,
+        "bytes": info.size,
+        "sha256": hashlib.sha256(data).hexdigest() if data is not None else None,
+        "mtime_ns": original.st_mtime_ns,
+    }
+    if source_path is not None:
+        manifest[name]["source_path"] = source_path
+
+
 def write_archive(conn, destination):
     manifest = {}
     with (
@@ -118,37 +166,22 @@ def write_archive(conn, destination):
                         fd, row["quota_bytes"]
                     ):
                         name = prefix + ("/" + logical if logical else "")
-                        if name in manifest:
-                            raise ValueError("工作区归档定位重叠")
-                        mode = stat.S_IMODE(original.st_mode)
-                        restored_mode = mode & 0o700
-                        digest = (
-                            hashlib.sha256(data).hexdigest()
-                            if data is not None
-                            else None
+                        add_entry(
+                            archive,
+                            manifest,
+                            name,
+                            original,
+                            data,
+                            source_path=path if not logical else None,
                         )
-                        info = tarfile.TarInfo(name)
-                        info.mode, info.size = (
-                            mode,
-                            len(data) if data is not None else 0,
-                        )
-                        info.mtime = original.st_mtime_ns // 1_000_000_000
-                        info.pax_headers["PAO.mtime_ns"] = str(original.st_mtime_ns)
-                        if data is None:
-                            info.type = tarfile.DIRTYPE
-                        archive.addfile(
-                            info, io.BytesIO(data) if data is not None else None
-                        )
-                        manifest[name] = {
-                            "type": "directory" if data is None else "file",
-                            "mode": mode,
-                            "restore_mode": restored_mode,
-                            "bytes": info.size,
-                            "sha256": digest,
-                            "mtime_ns": original.st_mtime_ns,
-                        }
-                        if not logical:
-                            manifest[name]["source_path"] = str(path)
+        for bot_id, asset_id in avatar_references(conn):
+            with profile_avatars.bot_directory(bot_id) as bot:
+                data, original = fs.regular(
+                    bot, asset_id + ".png", limit=profile_avatars.MAX_BYTES
+                )
+            if profile_avatars.identifier(data) != asset_id:
+                raise ValueError("头像内容与 Profile 引用不符")
+            add_entry(archive, manifest, avatar_path(bot_id, asset_id), original, data)
     destination.chmod(0o600)
     return manifest
 

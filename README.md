@@ -31,7 +31,7 @@ npm --prefix apps/web ci
 
 在「项目」创建项目及授予成员，在 Studio 的「组织权限」发布 Profile 的项目范围上限。运行目录提供实例登记和启停，Bot 的运行绑定独立发布。设置中的演示包可以预览、安装和升级，其资源来源可通过安装记录回查。
 
-旧库与 Workspace 用 `scripts.backup` 生成受权归档。将 `PAO_DATABASE_URL` 指向新的本机数据库，使用 `.venv/bin/python -m scripts.import_history --help` 查看离线导入所需的备份、文件清单及 SHA-256 参数。导入提交前复核约束和指纹。启动导入后的组织时，使用目标连接及对应的 `PAO_WORKSPACE_ROOT`。旧库连接与 Workspace 根的实际切换单独进行。 [数据保留与切换标准](docs/implementation/A3_A6_FINAL_ROADMAP.md#a5-空白安装与-demo-pack)
+用 `scripts.backup --workspace-output` 为历史库或基线 111 生成数据库和文件归档，包含产物原代次及各 Profile 版本和草稿引用的自定义头像。将 `PAO_DATABASE_URL` 指向新的本机数据库，使用 `.venv/bin/python -m scripts.import_history --help` 查看备份、文件清单及 SHA-256 参数。导入提交前复核约束和指纹。启动恢复后的组织时，把 `PAO_WORKSPACE_ROOT` 和 `PAO_AVATAR_ROOT` 都设为导入时的 `--workspace-root`，头像从该目录下的 `bot-avatars` 读取。旧组织自定义过头像目录时，备份进程使用原组织的 `PAO_AVATAR_ROOT`。 [数据保留与切换标准](docs/implementation/A3_A6_FINAL_ROADMAP.md#a5-空白安装与-demo-pack)
 
 ## Bot Studio 与聊天
 

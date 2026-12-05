@@ -11,7 +11,7 @@ from scripts.import_history import migrate_data
 from scripts.migrations.initialize_before_empty import migrate
 
 
-def legacy_graph():
+def legacy_graph(*, customize_revision_99=None):
     source_schema = "pao_fixture_" + uuid4().hex
     with psycopg.connect(db.dsn(), autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(source_schema)))
@@ -22,6 +22,9 @@ def legacy_graph():
                         sql.Identifier(source_schema)
                     )
                 )
+                if customize_revision_99 is not None:
+                    migrate(connection=source, target_version=99)
+                    customize_revision_99(source)
                 migrate(connection=source)
                 source.commit()
                 source.execute("SET LOCAL TIME ZONE 'UTC'")

@@ -4,6 +4,8 @@
 
 **A5 · 空白组织、演示包和离线导入验收完成。** 基线 111、独立 Project ACL、本机实例登记、演示包生命周期均完成。101、107、110 快照通过 98 张表和 300 个 Workspace 条目指纹核对。原开发源库与 Workspace 保留。 [A5 阶段报告](../../reports/agent-agnostic/A5-acceptance.md) · [A4 成员与能力报告](../../reports/agent-agnostic/A4-acceptance.md) · [A3 双版本报告](../../reports/agent-agnostic/A3-acceptance.md)
 
+**A5 合并前复验。** 基线 111 备份恢复到独立库。移走源工作区和头像目录后，正式 API 回读了两个原代次的产物及三个 Profile 头像，并重新发布现行 Profile。 [跨机器恢复用例](../../reports/agent-agnostic/A5-acceptance.md#合并前跨机器恢复复验)
+
 **A2.6 · 联合验收完成。** 13 项均通过。真实 DSH 和受控逐轮经同一 Chat、Task、执行服务和 Worker 验证。118 项后端定向用例、237 个契约子检查、4 项真实 DSH 专项及 5 项 Chrome 实操通过。开发数据隔离副本升至 107，原开发主库读回 101，历史待核验调用保留原身份。在 A2 验收出口停留，分支待 Owner 合并决策。 [联合验收与证据](../../reports/agent-agnostic/A2.6-acceptance.md)
 
 **A2.6 · 最终收尾完成。** 正式 Agent Runtime Task 仅执行 R0 只读任务。已绑定审批的 R0 须满足审批及执行窗口，已获批的 R1 及以上任务在创建 Run 前阻塞。4 项 Task Worker 定向用例通过。 [收尾核验](../../reports/agent-agnostic/A2.6-acceptance.md#task-风险与审批收尾)

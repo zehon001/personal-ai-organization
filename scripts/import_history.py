@@ -17,16 +17,22 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 
-from apps.api import capabilities, db, execution_ledger
-from apps.api.bootstrap import foundation, install_schema
+from apps.api import (
+    capabilities,
+    db,
+    execution_ledger,
+    workspace_domain,
+    workspace_migration,
+)
+from apps.api.bootstrap import BASELINE, foundation, install_schema
 from apps.api.runtime_contract import AdapterError
 
 # Import application assembly before installing registered extension schemas.
 from apps.extensions import router as _assembly  # noqa: F401
 from scripts.backup import pg_tool
-from scripts.workspace_backup import verify_restore
+from scripts.workspace_backup import avatar_path, avatar_references, verify_restore
 
-SUPPORTED = {101, 107, 108, 109, 110}
+SUPPORTED = {101, 107, 108, 109, 110, BASELINE}
 RENAMED = {"pilot_answers": "project_answers", "pilot_gaps": "project_questions_gaps"}
 ARCHIVE = {
     "pao_migrations",
@@ -110,11 +116,16 @@ def restored_source(params, archive):
                 ).fetchone()["revision"]
                 if revision not in SUPPORTED:
                     raise ValueError("此备份不属于已核验的历史迁移版本")
-            subprocess.run(
-                [sys.executable, "-m", "scripts.migrations.initialize_before_empty"],
-                env=env,
-                check=True,
-            )
+            if revision != BASELINE:
+                subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "scripts.migrations.initialize_before_empty",
+                    ],
+                    env=env,
+                    check=True,
+                )
             with psycopg.connect(
                 env["PAO_DATABASE_URL"], row_factory=dict_row
             ) as source:
@@ -258,7 +269,7 @@ def directory_sources(conn, import_id, root, entries):
             row["id"],
             row["imported_record"],
         )
-        if row["state"] == "planned":
+        if row["applied_at"] is None:
             conn.execute(
                 "UPDATE workspace_migrations SET state='invalidated',target_parent=%s WHERE id=%s",
                 (str(root / "bots"), row["id"]),
@@ -391,6 +402,47 @@ def reconcile_boundaries(conn, import_id, moved):
     return dict(Counter(changed)), len(held)
 
 
+def verify_assets(conn, root, entries):
+    avatars = avatar_references(conn)
+    for bot_id, asset_id in avatars:
+        entry = entries.get(avatar_path(bot_id, asset_id), {})
+        if entry.get("type") != "file" or entry.get("sha256") != asset_id.removeprefix(
+            "avatar-"
+        ):
+            raise ValueError("归档缺少 Profile 引用的头像或头像摘要不符")
+
+    bindings = conn.execute(
+        """SELECT b.* FROM bot_workspace_bindings b
+           WHERE EXISTS (SELECT 1 FROM artifact_sources a WHERE a.binding_id=b.id)"""
+    )
+    count = 0
+    for binding in bindings:
+        roots = workspace_migration.applied_roots(conn, binding)
+        for artifact in conn.execute(
+            "SELECT artifact_id,generation,sha256,byte_count FROM artifact_sources WHERE binding_id=%s",
+            (binding["id"],),
+        ):
+            origin = roots.get(artifact["generation"])
+            if origin is None:
+                raise ValueError("归档缺少产物所属的工作区代次")
+            directory = (
+                workspace_domain.location(origin).relative_to(root)
+                / "artifacts"
+                / str(artifact["artifact_id"])
+            )
+            content = entries.get((directory / "content").as_posix(), {})
+            if (
+                content.get("type") != "file"
+                or content.get("sha256") != artifact["sha256"]
+                or content.get("bytes") != artifact["byte_count"]
+                or entries.get((directory / "manifest.json").as_posix(), {}).get("type")
+                != "file"
+            ):
+                raise ValueError("归档缺少产物原始文件或产物摘要不符")
+            count += 1
+    return count, len(avatars)
+
+
 def migrate_data(source, target, revision, root, entries, backup_digest):
     from psycopg.types.json import Jsonb
 
@@ -399,8 +451,15 @@ def migrate_data(source, target, revision, root, entries, backup_digest):
     if metadata(target):
         raise ValueError("导入目标数据库必须为空")
     install_schema(target)
-    # Historical databases installed the optional integration. Its state is copied separately.
-    capabilities.install_schema(target, "dolphin-data")
+    if revision == BASELINE:
+        for installed in source.execute("SELECT * FROM domain_extension_schemas"):
+            extension = capabilities.EXTENSIONS.get(installed["extension_id"])
+            if extension is None or extension.schema_version != installed["version"]:
+                raise ValueError("归档包含未登记的扩展结构版本")
+            # The source's schema receipt is transferred with the rest of its data.
+            extension.install(target)
+    else:
+        capabilities.install_schema(target, "dolphin-data")
     from_cols, to_cols = metadata(source), metadata(target)
     constraints = target.execute(
         """SELECT con.conrelid::regclass::text AS table_name,con.conname
@@ -441,11 +500,14 @@ def migrate_data(source, target, revision, root, entries, backup_digest):
     ident = uuid4()
     # One immutable receipt is inserted once final database and workspace checks have passed.
     boundary = directory_sources(target, ident, root, entries)
+    artifact_count, avatar_count = verify_assets(target, root, entries)
     recovered, held = reconcile_boundaries(target, ident, boundary)
     verification = {
         "tables": comparison,
         "workspace_entries": len(entries),
         "workspaces_relocated": len(boundary),
+        "workspace_artifacts_verified": artifact_count,
+        "profile_avatars_verified": avatar_count,
         "dispatch_states_changed": recovered,
         "native_archive_requests_held": held,
     }
@@ -470,6 +532,8 @@ def migrate_data(source, target, revision, root, entries, backup_digest):
         "tables_verified": len(comparison),
         "workspace_entries_verified": len(entries),
         "workspaces_relocated": len(boundary),
+        "workspace_artifacts_verified": artifact_count,
+        "profile_avatars_verified": avatar_count,
         "dispatch_states_changed": recovered,
         "native_archive_requests_held": held,
     }

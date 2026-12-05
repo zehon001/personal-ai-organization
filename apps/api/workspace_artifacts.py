@@ -23,6 +23,7 @@ from . import (
 from . import (
     workspace_gateway as gate,
 )
+from . import workspace_migration as migration
 
 
 class Promote(gate.ScopeInput):
@@ -233,17 +234,15 @@ def commit_output(conn, scope, name, text, source, **metadata):
 
 def download(conn, scope, ident):
     meta = one(conn, scope, ident)
-    src = conn.execute(
-        "SELECT root_snapshot FROM artifact_sources WHERE artifact_id=%s", (ident,)
-    ).fetchone()
-    # An explicitly rolled-back generation still owns its immutable promoted content.
-    with fs.absolute_directory(src["root_snapshot"]) as fd:
-        import os
-
-        fs.check(os.fstat(fd), folder=True)
-        with fs.directory(fd, ("artifacts", str(ident))) as at:
-            data, _ = fs.regular(at, "content")
-            manifest = json.loads(fs.regular(at, "manifest.json")[0])
+    origin = migration.applied_roots(conn, scope.row).get(meta["generation"])
+    if origin is None:
+        raise HTTPException(409, "无法定位产物所属的工作区代次")
+    with (
+        domain.bot_directory(origin) as (fd, _),
+        fs.directory(fd, ("artifacts", str(ident))) as at,
+    ):
+        data, _ = fs.regular(at, "content")
+        manifest = json.loads(fs.regular(at, "manifest.json")[0])
     if (
         hashlib.sha256(data).hexdigest() != meta["sha256"]
         or len(data) != meta["byte_count"]
