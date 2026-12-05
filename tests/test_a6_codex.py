@@ -1,7 +1,11 @@
 """Codex policies, live protocol receipts, and the PAO execution fence."""
 
+import json
 import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic, sleep
@@ -12,11 +16,13 @@ import pytest
 from apps.api import agent_sessions, chat_worker, db, execution_ledger, runtime_registry
 from apps.api import codex_protocol as protocol
 from apps.api import codex_runtime_adapter as codex
+from apps.api.agent_adapter import desktop
 from apps.api.agent_execution import AgentExecutionService, ExecutionRequest
 from apps.api.codex_receipts import ZERO_USAGE
 from apps.api.runtime_contract import AdapterError, RuntimeInput, RuntimePolicy
 from tests.test_a1_runtime_bindings import base, get, payload, save
-from tests.test_a2_agent_execution import invocation_row
+from tests.test_a2_agent_execution import expire_claim, invocation_row
+from tests.test_bot_profiles import command
 from tests.test_phase1_chat import conversation, messages, send
 from tests.test_phase1_chat import registry as bots
 
@@ -97,6 +103,90 @@ def test_usage_does_not_reuse_previous_turn_or_count_duplicate_notifications():
     assert incomplete.result() is None
 
 
+@pytest.mark.parametrize("phase", [{}, {"phase": None}])
+def test_single_unphased_final_from_complete_history(phase):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    result = codex.final_result(
+        SimpleNamespace(id=uuid4(), attempt=1),
+        {
+            "status": "completed",
+            "itemsView": "full",
+            "items": [
+                {"type": "userMessage"},
+                {"type": "agentMessage", "text": "完整的最终回复", **phase},
+            ],
+        },
+        None,
+    )
+    assert result.status == "completed" and result.text == "完整的最终回复"
+
+
+@pytest.mark.parametrize(
+    ("view", "items"),
+    [
+        ("full", [("commentary", "正在处理")]),
+        ("full", [(None, "第一段"), (None, "第二段")]),
+        ("full", [("commentary", "过程"), (None, "用途不明")]),
+        ("full", [(None, "先查资料"), ("tool", "")]),
+        ("summary", [(None, "可能只是片段")]),
+    ],
+)
+def test_unphased_receipt_with_insufficient_final_evidence_stays_unknown(view, items):
+    native = [
+        {"type": "commandExecution"}
+        if phase == "tool"
+        else {"type": "agentMessage", "phase": phase, "text": text}
+        for phase, text in items
+    ]
+    with pytest.raises(AdapterError) as pending:
+        codex.final_result(
+            None, {"status": "completed", "itemsView": view, "items": native}, None
+        )
+    assert pending.value.code == "unknown_outcome"
+
+
+def assert_message_model(client, chat, reply):
+    session = get(client, f"conversations/{chat['id']}/agent-session")
+    assert reply["content"]["model"] == session["model"]
+    with db.transaction() as conn:
+        delivery = conn.execute(
+            "SELECT model FROM chat_deliveries WHERE message_id=%s", (reply["id"],)
+        ).fetchone()
+        assert delivery["model"] == session["model"]
+        row = agent_sessions.session(conn, UUID(session["id"]))
+    return session, row["selection"]
+
+
+def test_dsh_chat_persists_contract_model_label(client, desktop_dsh, monkeypatch):
+    from apps.api.dsh_runtime_adapter import dsh_runtime
+
+    original = dsh_runtime.prepare
+
+    def prepare(request, health):
+        return original(request, health).model_copy(
+            update={"model_label": "固定运行标签"}
+        )
+
+    def invoke(config, key, prompt, active):
+        assert active()
+        config["observe"]("dispatching")
+        config["observe"]("accepted")
+        return "固定模型验收", 2
+
+    monkeypatch.setattr(dsh_runtime, "prepare", prepare)
+    monkeypatch.setattr(desktop, "invoke", invoke)
+    chat = conversation(client, bots(client)["personal-assistant"]["id"])
+    assert send(client, chat, text="回读模型标签").status_code == 201
+    chat_worker.generate(chat_worker.claim())
+    reply = messages(client, chat)[-1]
+    assert reply["delivery_status"] == "completed"
+    session, selection = assert_message_model(client, chat, reply)
+    assert session["model"] == "固定运行标签"
+    assert selection["native_configuration"]["selection"]["model"] != session["model"]
+
+
 @pytest.fixture
 def codex_session(client):
     bot = bots(client)["personal-assistant"]
@@ -164,6 +254,213 @@ def codex_session(client):
         pao_session_id=UUID(selected["id"]),
     )
     return request, binding
+
+
+def fault_worker(path, fault):
+    """Injection runs in a disposable worker process after the real App Server accepted."""
+    original_call = protocol.Client.call
+
+    def lose_ack(client, method, params, **options):
+        response = original_call(client, method, params, **options)
+        if method == "turn/start":
+            with Path(path).open("x") as out:
+                json.dump(
+                    {
+                        "thread": params["threadId"],
+                        "client": params["clientUserMessageId"],
+                        "turn": response["turn"]["id"],
+                    },
+                    out,
+                )
+                out.flush()
+                os.fsync(out.fileno())
+            if fault == "worker_exit":
+                os._exit(73)
+            raise ConnectionError("controlled loss of turn/start response")
+        return response
+
+    protocol.Client.call = lose_ack
+    job = chat_worker.claim()
+    assert job is not None
+    chat_worker.generate(job)
+
+
+@contextmanager
+def standalone_chat_worker():
+    with subprocess.Popen(
+        [sys.executable, "-m", "scripts.model_service"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    ) as worker:
+        try:
+            yield worker
+        finally:
+            if worker.poll() is None:
+                worker.terminate()
+                try:
+                    worker.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    worker.kill()
+
+
+def wait_for_reply(client, chat, worker, marker):
+    deadline = monotonic() + 60
+    while monotonic() < deadline:
+        assert worker.poll() is None, worker.stdout.read().decode()
+        reply = messages(client, chat)[-1]
+        if reply["delivery_status"] == "completed":
+            assert marker in reply["content"]["text"]
+            return reply
+        sleep(0.15)
+    pytest.fail("真实 Chat Worker 未在期限内交付")
+
+
+def native_history(thread):
+    with protocol.Endpoint.configured().client() as client:
+        return list(codex.codex_runtime.native_turns(client, thread))
+
+
+@live
+@pytest.mark.parametrize("fault", ["lost_response", "worker_exit"])
+def test_live_codex_recovers_before_turn_id_was_saved(
+    client, codex_session, monkeypatch, tmp_path, fault
+):
+    request, _ = codex_session
+    chat = {"id": str(request.conversation_id)}
+    marker = "PAO-ORIGINAL-4981"
+    assert (
+        send(
+            client,
+            chat,
+            text=f"Remember the synthetic marker {marker}. Reply with the marker alone.",
+        ).status_code
+        == 201
+    )
+    assistant = messages(client, chat)[-1]
+    ident = UUID(assistant["invocation"]["agent_invocation_id"])
+    proof_path = tmp_path / "native-acceptance.json"
+    with subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from tests.test_a6_codex import fault_worker; fault_worker(*sys.argv[1:])",
+            str(proof_path),
+            fault,
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as process:
+        try:
+            _, errors = process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            raise
+    assert process.returncode == (73 if fault == "worker_exit" else 0), errors.decode()
+    proof = json.loads(proof_path.read_text())
+    assert proof["client"] == str(ident)
+    with db.transaction() as conn:
+        item, row = execution_ledger.load(conn, ident)
+        invocation = execution_ledger.runtime_invocation(item, row)
+    assert item["dispatched_at"] is not None
+    assert item["status"] == (
+        "running" if fault == "worker_exit" else "unknown_outcome"
+    )
+    store = codex.Receipts(protocol.state_directory())
+    assert store.turn(invocation) is None
+    assert row["native_session_id"] == proof["thread"]
+    if fault == "worker_exit":
+        expire_claim(request.pao_session_id)
+
+    deadline = monotonic() + 60
+    while monotonic() < deadline:
+        original = native_history(proof["thread"])
+        if original and original[0]["status"] == "completed":
+            break
+        sleep(0.15)
+    else:
+        pytest.fail("原生轮次没有返回确认终态")
+    assert [turn["id"] for turn in original] == [proof["turn"]]
+
+    if fault == "lost_response":
+        real_call = protocol.Client.call
+        replay_page = None
+
+        def ambiguous(client, method, params, **options):
+            nonlocal replay_page
+            assert method != "turn/start"
+            if method == "thread/turns/list" and params.get("cursor") == "duplicate":
+                return replay_page
+            result = real_call(client, method, params, **options)
+            if method == "thread/turns/list":
+                match = result["data"][0]
+                replay_page = {**result, "data": [{**match, "id": "another-turn"}]}
+                return {**result, "nextCursor": "duplicate"}
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(protocol.Client, "call", ambiguous)
+            uncertain = command(client, f"agent-invocations/{ident}/reconcile", {})
+        assert uncertain.status_code == 409
+        assert uncertain.json()["code"] == "unknown_outcome"
+        assert store.turn(invocation) is None
+        assert invocation_row(ident)["status"] == "unknown_outcome"
+
+    with standalone_chat_worker() as worker:
+        reply = wait_for_reply(client, chat, worker, marker)
+        assert reply["id"] == assistant["id"]
+        assert str(store.turn(invocation).turn_id) == proof["turn"]
+        assert invocation_row(ident)["attempt"] == 1
+        assert invocation_row(ident)["result"]["output_tokens"] is None
+        assert [turn["id"] for turn in native_history(proof["thread"])] == [
+            proof["turn"]
+        ]
+        assert (
+            send(
+                client,
+                chat,
+                text="Recall the exact synthetic marker from the last turn. Output it alone.",
+            ).status_code
+            == 201
+        )
+        followup = wait_for_reply(client, chat, worker, marker)
+        assert followup["id"] != reply["id"]
+        session, selection = assert_message_model(client, chat, followup)
+        assert session["id"] == str(request.pao_session_id)
+        assert session["native_session_id"] == proof["thread"]
+        assert session["model"] == selection["native_configuration"]["model"]
+        assert len(native_history(proof["thread"])) == 2
+
+
+@live
+def test_live_codex_normal_chat_and_continuation(client, codex_session):
+    request, _ = codex_session
+    chat = {"id": str(request.conversation_id)}
+    marker = "PAO-CODEX-CHAT-2207"
+    with standalone_chat_worker() as worker:
+        assert (
+            send(
+                client,
+                chat,
+                text=f"Remember this synthetic marker for the next turn and reply with it: {marker}",
+            ).status_code
+            == 201
+        )
+        first = wait_for_reply(client, chat, worker, marker)
+        first_session, _ = assert_message_model(client, chat, first)
+        assert first["invocation"]["usage"]["output_tokens"] > 0
+        assert (
+            send(
+                client,
+                chat,
+                text="Reply with the exact marker from the preceding user message.",
+            ).status_code
+            == 201
+        )
+        result = wait_for_reply(client, chat, worker, marker)
+        session, selection = assert_message_model(client, chat, result)
+        assert session["id"] == first_session["id"]
+        assert session["native_session_id"] == first_session["native_session_id"]
+        assert session["model"] == selection["native_configuration"]["model"]
 
 
 @live

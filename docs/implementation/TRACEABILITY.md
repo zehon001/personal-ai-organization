@@ -53,6 +53,8 @@ A5 合并前复验移走了合成源组织的文件根。正式预览和下载�
 
 A6 已在同一真实组织核验 DSH 与 Codex 的两种原生映射、显式换代、独立 Worker、产物和 Evidence。GPT 推理在本机 App Server 有真实回执。原请求核验、工具边界、用量和历史导入均有定向复验。 [A6 五类证据与九项架构核对](../../reports/agent-agnostic/A6-acceptance.md)
 
+A6 合并前在真实 Codex 上注入已受理但缺少 Turn ID 的两个故障。以固定账号、原 Thread、客户端标记和已派发输入只读核验。跨页歧义保持待核验，清晰的无阶段终稿可交付，消息模型沿用固定 Session。 [原轮次与模型证据](../../reports/agent-agnostic/A6-acceptance.md#合并前原轮次与模型复验)
+
 |阶段和验收项|V2 需求|完成所需证据|
 |---|---|---|
 |[A3 · 双版本配置](A3_A6_FINAL_ROADMAP.md#a3-分离-profile-与-agent-binding)|REQ-02/03/04/14|以 API、DB 和 Chrome 验证两套配置各自发布、差异、回滚、撤权与并发。有更新的发布版时，换绑沿用固定 Profile，重置可采用新版。无 Agent 可发布 Profile，厂商配置请求被 Profile Schema 拒绝。|

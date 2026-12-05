@@ -48,9 +48,9 @@ def enqueue(c, invocation):
 
 def write_message(c, job, state, text, tokens=0, *, runtime_failure=None):
     c.execute(
-        """UPDATE chat_deliveries SET status=%s,generated_tokens=%s,
+        """UPDATE chat_deliveries SET status=%s,generated_tokens=%s,model=%s,
         completed_at=CASE WHEN %s IN ('completed','failed','cancelled') THEN now() ELSE NULL END WHERE message_id=%s""",
-        (state, tokens, state, job["message_id"]),
+        (state, tokens, job["model"], state, job["message_id"]),
     )
     delivery = "running" if state == "generating" else state
     c.execute(
@@ -384,8 +384,7 @@ def project_agent_result(c, invocation_id):
     ):
         return
     selection = row["selection"] or {}
-    config = selection.get("native_configuration", {}).get("selection", {})
-    job["model"] = config.get("model") or selection.get("agent_type_id") or "Agent"
+    job["model"] = selection.get("model_label") or "Agent"
     write_message(c, job, state, text, tokens, runtime_failure=item["failure_code"])
     if state == "completed" and row["working_directory"]:
         return row["bot_id"], row["working_directory"]
@@ -420,9 +419,10 @@ def claim(*, identity=None):
             return None
         with db.command() as c:
             job = job_for_invocation(c, acquired.invocation_id)
-            item, _ = execution_ledger.load(c, acquired.invocation_id)
+            item, row = execution_ledger.load(c, acquired.invocation_id)
             if item["status"] != "running":
                 return None
+            job["model"] = (row["selection"] or {}).get("model_label") or "Agent"
             write_message(c, job, "generating", "Agent 正在回复…")
             if identity is not None:
                 identify(identity, job)

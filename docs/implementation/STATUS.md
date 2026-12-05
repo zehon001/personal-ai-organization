@@ -2,6 +2,8 @@
 
 **A6 · 真实双 Agent 联合验收完成。** Codex 接入后，真实 DSH 和 Codex 用同一 Core 完成 Chat、Thread、Task 和 Artifact。Chrome 验证同一 Bot 换绑、固定 Profile、组织资产和原运行记录，定向核验 Worker 重启续接、原轮次中断及结果待核验。当前开发基线为 111。 [A6 阶段报告](../../reports/agent-agnostic/A6-acceptance.md)
 
+**A6 合并前复验。** 真实 Codex 在回包丢失和本地映射写入前退出两个窗口均找回原轮次并续聊。跨页歧义保持待核验。通用投递按固定 Session 写入模型标签。 [原轮次与模型证据](../../reports/agent-agnostic/A6-acceptance.md#合并前原轮次与模型复验)
+
 **A5 · 空白组织、演示包和离线导入验收完成。** 基线 111、独立 Project ACL、本机实例登记、演示包生命周期均完成。101、107、110 快照通过 98 张表和 300 个 Workspace 条目指纹核对。原开发源库与 Workspace 保留。 [A5 阶段报告](../../reports/agent-agnostic/A5-acceptance.md) · [A4 成员与能力报告](../../reports/agent-agnostic/A4-acceptance.md) · [A3 双版本报告](../../reports/agent-agnostic/A3-acceptance.md)
 
 **A5 合并前复验。** 基线 111 备份恢复到独立库。移走源工作区和头像目录后，正式 API 回读了两个原代次的产物及三个 Profile 头像，并重新发布现行 Profile。 [跨机器恢复用例](../../reports/agent-agnostic/A5-acceptance.md#合并前跨机器恢复复验)

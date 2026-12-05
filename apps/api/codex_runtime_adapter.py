@@ -114,11 +114,18 @@ def final_result(invocation, turn, usage):
             cached_input_tokens=usage.cachedInputTokens if usage else None,
         )
     if status == "completed":
+        items = turn["items"]
+        messages = [item for item in items if item["type"] == "agentMessage"]
         text = "\n\n".join(
-            item["text"]
-            for item in turn["items"]
-            if item["type"] == "agentMessage" and item.get("phase") == "final_answer"
+            item["text"] for item in messages if item.get("phase") == "final_answer"
         )
+        if (
+            len(messages) == 1
+            and messages[0].get("phase") is None
+            and items[-1] is messages[0]
+            and turn.get("itemsView") == "full"
+        ):
+            text = messages[0]["text"]
         if text.strip():
             return RuntimeResult(
                 invocation_id=invocation.id,
@@ -130,6 +137,10 @@ def final_result(invocation, turn, usage):
     raise AdapterError(
         "unknown_outcome", "Codex 原轮次尚无可结算的回执", dispatch="accepted"
     )
+
+
+def turn_input(invocation):
+    return "\n\n".join((*invocation.context, invocation.text))
 
 
 class TurnUsage:
@@ -521,7 +532,6 @@ class CodexRuntimeAdapter(AgentRuntimeAdapter):
                 self.attach(client, target, ident)
                 if active and not active():
                     raise AdapterError("execution_failed", "Codex 调用已在派发前结束")
-                text = "\n\n".join((*invocation.context, invocation.text))
                 event("dispatching")
                 dispatched = True
                 reply = client.call(
@@ -529,7 +539,7 @@ class CodexRuntimeAdapter(AgentRuntimeAdapter):
                     {
                         **self.parameters(target),
                         "threadId": ident,
-                        "input": [{"type": "text", "text": text}],
+                        "input": [{"type": "text", "text": turn_input(invocation)}],
                         "effort": target.prepared.native_configuration["effort"],
                         "clientUserMessageId": str(invocation.id),
                     },
@@ -609,7 +619,9 @@ class CodexRuntimeAdapter(AgentRuntimeAdapter):
                     replace=True,
                 )
                 native = params["turn"]
-                if native["status"] == "completed" and not native["items"]:
+                if native["status"] == "completed" and (
+                    not native["items"] or native.get("itemsView") != "full"
+                ):
                     native = self.original_turn(client, turn)
                 return final_result(invocation, native, result)
             if method == "thread/tokenUsage/updated":
@@ -704,27 +716,71 @@ class CodexRuntimeAdapter(AgentRuntimeAdapter):
             }
         )
 
-    def original_turn(self, client, turn):
+    def native_turns(self, client, thread_id):
         cursor = None
-        ident, expected = str(turn.thread_id), str(turn.turn_id)
+        cursors = set()
         for _ in range(20):
             page = client.call(
                 "thread/turns/list",
                 {
-                    "threadId": ident,
+                    "threadId": str(thread_id),
                     "itemsView": "full",
                     "sortDirection": "desc",
                     "limit": 10,
                     "cursor": cursor,
                 },
             )
-            for native in page["data"]:
-                if native["id"] == expected:
-                    return native
+            yield from page["data"]
             cursor = page.get("nextCursor")
             if not cursor:
+                return
+            if cursor in cursors:
                 break
+            cursors.add(cursor)
+        raise AdapterError("unknown_outcome", "无法完整核验原 Codex 线程")
+
+    def original_turn(self, client, turn):
+        for native in self.native_turns(client, turn.thread_id):
+            if native["id"] == str(turn.turn_id) and native.get("itemsView") == "full":
+                return native
         raise AdapterError("unknown_outcome", "未找到原 Codex 轮次的确认回执")
+
+    def recover_turn(self, client, thread, invocation):
+        from . import db, execution_ledger
+
+        # The stored dispatch and input distinguish this attempt from other invocations.
+        with db.transaction() as conn:
+            item, row = execution_ledger.load(conn, invocation.id)
+            if (
+                item["dispatched_at"] is None
+                or execution_ledger.runtime_invocation(item, row) != invocation
+            ):
+                raise AdapterError(
+                    "unknown_outcome", "缺少原 Codex 轮次标识及对应的派发事实"
+                )
+
+        match = None
+        for native in self.native_turns(client, thread.thread_id):
+            if native.get("itemsView") != "full":
+                raise AdapterError(
+                    "unknown_outcome", "原 Codex 线程存在未完整读取的轮次"
+                )
+            users = [item for item in native["items"] if item["type"] == "userMessage"]
+            if not any(user.get("clientId") == str(invocation.id) for user in users):
+                continue
+            if match is not None or len(users) != 1:
+                raise AdapterError("unknown_outcome", "原 Codex 轮次归属存在歧义")
+            content = users[0]["content"]
+            if (
+                len(content) != 1
+                or content[0]["type"] != "text"
+                or content[0]["text"] != turn_input(invocation)
+            ):
+                raise AdapterError("unknown_outcome", "原 Codex 轮次输入与派发事实不符")
+            match = native
+        if match is None:
+            raise AdapterError("unknown_outcome", "未找到原 Codex 调用的客户端消息标识")
+        return match
 
     def original(self, endpoint, client, invocation):
         store = Receipts(endpoint.root)
@@ -748,10 +804,28 @@ class CodexRuntimeAdapter(AgentRuntimeAdapter):
     def reconcile(self, invocation):
         self.workspace(invocation.target)
         with connection(target=invocation.target, check=False) as (endpoint, client):
-            turn = self.original(endpoint, client, invocation)
-            return final_result(
-                invocation, self.original_turn(client, turn), turn.usage
+            store = Receipts(endpoint.root)
+            thread = self.native_reference(store, invocation.target)
+            self.read_native(client, invocation.target, str(thread.thread_id))
+            turn = store.turn(invocation)
+            if turn is not None:
+                return final_result(
+                    invocation, self.original_turn(client, turn), turn.usage
+                )
+            native = self.recover_turn(client, thread, invocation)
+            turn = TurnReference(
+                scope=thread.scope, thread_id=thread.thread_id, turn_id=native["id"]
             )
+            try:
+                store.save_turn(invocation, turn)
+            except FileExistsError:
+                saved = store.turn(invocation)
+                if saved is None or saved.turn_id != turn.turn_id:
+                    raise AdapterError(
+                        "unknown_outcome", "原 Codex 轮次关联发生变化"
+                    ) from None
+                turn = saved
+            return final_result(invocation, native, turn.usage)
 
 
 codex_runtime = CodexRuntimeAdapter()
