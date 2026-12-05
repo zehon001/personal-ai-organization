@@ -43,10 +43,6 @@ def locations(conn, row):
                 paths.setdefault(source, prefix + name)
         target = domain.migration_target(row, p)
         paths.setdefault(target["absolute_path"], prefix + "copy")
-    if row["schema_version"] == 1 or not row["absolute_path"]:
-        for name, source in domain.legacy_studio(conn, row["bot_id"]).items():
-            if os.path.lexists(source):
-                paths.setdefault(source, f"retained/{row['bot_id']}/legacy/{name}")
     return paths
 
 

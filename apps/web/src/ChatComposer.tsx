@@ -55,7 +55,6 @@ type SavedImage = Omit<Upload, "file" | "preview"> & {
 };
 type Draft = {
   editId?: string;
-  receipt?: { uuid: string };
   text: string;
   mentions: Recipient[];
   quote?: Msg;
@@ -185,14 +184,6 @@ export default function ChatComposer({
   const [submission, setSubmission] = useState(() =>
     readSaved<Submission>(draftKey + ":submitted"),
   );
-  const [legacy, setLegacy] = useState(
-    () =>
-      readSaved<{ uuid: string; confirmed?: boolean }>(draftKey + ":legacy") ??
-      (restored?.receipt ? { uuid: restored.receipt.uuid } : undefined),
-  );
-  useLayoutEffect(() => {
-    if (legacy) saveLocal(draftKey + ":legacy", legacy);
-  }, [draftKey, legacy]);
   const submissionRef = useRef(submission);
   const currentRevision = useRef("");
   const confirmation = useRef<(ack: Confirmation) => void>(() => {});
@@ -240,7 +231,6 @@ export default function ChatComposer({
     !checkingReferences &&
     !referenceProblem &&
     !submission &&
-    !legacy &&
     !!available.data &&
     !invalidRecipients.length &&
     (input.trim() || uploads.length || documents.length || references.length) &&
@@ -257,7 +247,6 @@ export default function ChatComposer({
     references.length ||
     quoted ||
     submission ||
-    legacy ||
     busy,
   );
   useEffect(() => {
@@ -928,56 +917,6 @@ export default function ChatComposer({
         }
       }}
     >
-      {legacy && (
-        <div className="composer-quote" role="status">
-          <span>
-            旧版待确认请求只保存了文字与请求
-            ID，提及及附件未保留，不能安全重发。
-            {legacy.confirmed
-              ? "原消息已确认入库，请核对后重新选择接收者与附件。"
-              : "请先核验原请求。"}
-          </span>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              void api<Msg[]>(
-                `conversations/${conv.id}/messages?client_message_id=${encodeURIComponent(legacy.uuid)}`,
-              )
-                .then((rows) => {
-                  if (
-                    rows.some(
-                      (message) => (message.thread_id ?? undefined) === topic,
-                    )
-                  ) {
-                    setLegacy({ ...legacy, confirmed: true });
-                    sent(rows[0]);
-                  } else
-                    setProblem(
-                      "尚未找到原请求的已提交消息；原 ID 继续保留，请稍后核验。",
-                    );
-                })
-                .catch((reason) => setProblem((reason as Error).message))
-                .finally(() => setBusy(false));
-            }}
-          >
-            核验旧版请求
-          </button>
-          {legacy.confirmed && (
-            <button
-              type="button"
-              onClick={() => {
-                saveLocal(draftKey + ":legacy", undefined);
-                touchDraft();
-                setLegacy(undefined);
-              }}
-            >
-              保留文字并重新编辑
-            </button>
-          )}
-        </div>
-      )}
       {submission && (
         <div className="composer-quote" role="status">
           <span>

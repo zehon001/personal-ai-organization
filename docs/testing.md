@@ -1,6 +1,6 @@
 # 开发测试
 
-在仓库根目录使用专用开发 PostgreSQL。普通 pytest 和 Playwright 从当前基线创建隔离测试数据。按改动选择相关文件。绑定真实 DSH 或 Codex 的测试需要额外开关，受控逐轮流程可以独立运行。
+在仓库根目录使用专用开发 PostgreSQL。普通 pytest 和 Playwright 从当前基线创建隔离测试数据。后端全量测试使用 `.venv/bin/python -m pytest -q`。绑定真实 DSH 或 Codex 的测试需要额外开关，受控逐轮流程可以独立运行。
 
 ## 后端和契约
 
@@ -21,16 +21,17 @@ npm --prefix apps/web run lint
 npm --prefix apps/web run build
 npm --prefix apps/web test -- console.spec.ts
 npm --prefix apps/web test -- dsh-permission.spec.ts
+PAO_E2E_LOCAL=1 npm --prefix apps/web test -- chat-images.spec.ts workspace-files.spec.ts
 PAO_E2E_A5_MODE=blank PAO_E2E_SCREENSHOTS_DIR="$PWD/test-results/screenshots/blank" \
   npm --prefix apps/web test -- a5-bootstrap.spec.ts --grep '空白组织' --workers=1
 ```
 
 Chrome 端到端测试启动临时数据库、API 和独立 Worker，使用受控 Adapter 验证从组织设置到聊天、项目 ACL、R0 任务与 Artifact 的流程。若本机没有 Chrome，运行 `npm --prefix apps/web exec -- playwright install chromium` 安装 Playwright 浏览器。也可以用 `CHROME_BIN` 指向本机 Chrome。
 
-DSH 浏览器表单测试使用合成目录。后端连接测试启动两个受控 Unix socket，覆盖握手、Profile 分流、并发复用、Worker 续接和移除。实机验收使用已安装的正式桥接与临时 Bot，对照两轮回复、DSH 原生会话 ID 和原生模型、推理档位及权限投影。
+DSH 表单使用合成目录，覆盖默认绑定切换和跨标签页移除后的重新登记。后端使用受控 Unix socket 核对 Profile 分流、保存期间的并发变更，以及撤权后的依赖遮蔽。聊天恢复通过原调用验证原生附件授权释放、临时文件清理和结果对账。实机用例另行启用正式桥接。
 
 Playwright 运行记录保存在仓库根目录的 `test-results/playwright/`。各用例的主动截图默认使用 `test-results/screenshots/`，支持 `PAO_E2E_SCREENSHOTS_DIR` 指定本地目录。启动 `./scripts/dev.sh` 后，可用 `npm --prefix apps/web run screenshots` 生成静态 DEMO 桌面与窄屏截图。截图、运行记录、真实输入和恢复归档使用私有存储。
 
-## 历史恢复
+## 当前快照恢复
 
-只在恢复专项使用旧快照。当前备份回读与固定提交转换的命令见 [离线恢复](recovery.md)。验收记录和固定版本历史链接见 [验收记录](verification.md)。
+恢复专项从当前基线创建组织、发布头像并移动工作区，再恢复到空库，通过 API 核对可读文件、历史版本和审计记录。 [离线恢复](recovery.md)

@@ -23,19 +23,15 @@ from apps.api import (
     workspace_domain,
     workspace_migration,
 )
-from apps.api.bootstrap import BASELINE, PREVIOUS_BASELINE, foundation, install_schema
+from apps.api.bootstrap import BASELINE, foundation, install_schema
 from apps.api.runtime_contract import AdapterError
 
 # Import application assembly before installing registered extension schemas.
 from apps.extensions import router as _assembly  # noqa: F401
-from scripts import retired_dolphin
 from scripts.backup import pg_tool
 from scripts.workspace_backup import avatar_path, avatar_references, verify_restore
 
-DOLPHIN_BASELINE = 111
-SUPPORTED = {DOLPHIN_BASELINE, PREVIOUS_BASELINE, BASELINE}
-ARCHIVE = {"pao_migrations"}
-RUNTIME_PULSES = {"worker_liveness"}
+SKIP_TABLES = {"pao_migrations", "worker_liveness"}
 
 
 def sha256(path):
@@ -89,25 +85,15 @@ def restored_source(params, archive):
             with psycopg.connect(
                 env["PAO_DATABASE_URL"], row_factory=dict_row
             ) as source:
-                revision = source.execute(
-                    "SELECT max(version) AS revision FROM pao_migrations"
-                ).fetchone()["revision"]
-                if revision not in SUPPORTED:
-                    raise ValueError("请先按恢复文档把旧快照离线转换为基线 111")
-                if revision == DOLPHIN_BASELINE:
-                    for table in ("project_answers", "project_questions_gaps"):
-                        source.execute(
-                            sql.SQL(
-                                "ALTER TABLE {} RENAME COLUMN sdk_version TO target_version"
-                            ).format(sql.Identifier(table))
-                        )
-            with psycopg.connect(
-                env["PAO_DATABASE_URL"], row_factory=dict_row
-            ) as source:
                 source.execute(
                     "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
                 )
                 source.execute("SET LOCAL TIME ZONE 'UTC'")
+                revision = source.execute(
+                    "SELECT max(version) AS revision FROM pao_migrations"
+                ).fetchone()["revision"]
+                if revision != BASELINE:
+                    raise ValueError("备份与当前开发基线不匹配")
                 yield source, revision
         finally:
             admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(dbname)))
@@ -127,15 +113,8 @@ def metadata(conn):
 
 
 def projection(table, columns):
-    where = (
-        sql.SQL(" WHERE extension_id <> {}").format(
-            sql.Literal(retired_dolphin.EXTENSION)
-        )
-        if table in retired_dolphin.REGISTRATION
-        else sql.SQL("")
-    )
-    return sql.SQL("SELECT {} FROM {}{}").format(
-        sql.SQL(",").join(map(sql.Identifier, columns)), sql.Identifier(table), where
+    return sql.SQL("SELECT {} FROM {}").format(
+        sql.SQL(",").join(map(sql.Identifier, columns)), sql.Identifier(table)
     )
 
 
@@ -189,80 +168,6 @@ def archive_fact(conn, ident, kind, key, value):
            VALUES(%s,%s,%s,%s)""",
         (ident, kind, str(key), Jsonb(value)),
     )
-
-
-def preserve_table(source, target, table, ident):
-    extracted = source.execute(
-        sql.SQL(
-            "SELECT to_jsonb(t) AS row FROM {} t ORDER BY to_jsonb(t)::text"
-        ).format(sql.Identifier(table)),
-    )
-    for index, item in enumerate(extracted):
-        archive_fact(target, ident, table, index, item["row"])
-
-
-def retire_references(source, target, ident):
-    changes = Counter()
-    for state in source.execute(
-        """SELECT owner_id, to_jsonb(t) AS original FROM domain_extension_states t
-           WHERE extension_id=%s""",
-        (retired_dolphin.EXTENSION,),
-    ):
-        key = f"{retired_dolphin.EXTENSION}:{state['owner_id']}"
-        archive_fact(target, ident, "domain_extension_states", key, state["original"])
-        changes["domain_extension_states"] += 1
-
-    retired = [
-        row["id"]
-        for row in target.execute(
-            """SELECT b.id FROM capability_bindings b
-               JOIN capability_versions v USING (capability_id,version)
-               WHERE v.manifest->>'extension'=%s""",
-            (retired_dolphin.EXTENSION,),
-        )
-    ]
-    if not retired:
-        return dict(changes)
-    for table, reference, active, update in (
-        (
-            "capability_bindings",
-            "id",
-            "revoked_at IS NULL",
-            "revoked_at=now(), revoke_reason='离线恢复退役能力'",
-        ),
-        (
-            "capability_tool_grants",
-            "binding_id",
-            "revoked_at IS NULL",
-            "revoked_at=now()",
-        ),
-        (
-            "automations",
-            "capability_binding_id",
-            "enabled",
-            "enabled=false, updated_at=now()",
-        ),
-    ):
-        result = target.execute(
-            sql.SQL(
-                """WITH archived AS (
-                     INSERT INTO offline_import_facts(import_id,fact_type,source_key,original)
-                     SELECT %s,%s,t.id::text,to_jsonb(t) FROM {table} t
-                     WHERE {reference}=ANY(%s) AND {active}
-                     RETURNING source_key
-                   )
-                   UPDATE {table} t SET {update} FROM archived a WHERE t.id=a.source_key::uuid"""
-            ).format(
-                table=sql.Identifier(table),
-                reference=sql.Identifier(reference),
-                active=sql.SQL(active),
-                update=sql.SQL(update),
-            ),
-            (ident, table, retired),
-        )
-        if result.rowcount:
-            changes[table] = result.rowcount
-    return dict(changes)
 
 
 def path_map(entries, root):
@@ -370,23 +275,6 @@ def directory_sources(conn, import_id, root, entries):
             """UPDATE workspace_migrations SET previous=%s,sources=%s,target_parent=%s,target_name=%s WHERE id=%s""",
             (Jsonb(prior), Jsonb(targets), str(target.parent), target.name, row["id"]),
         )
-    for row in conn.execute(
-        "SELECT w.*,to_jsonb(w) AS imported_record FROM bot_workspaces w"
-    ).fetchall():
-        if row["directory"] is None and row["built_directory"] is None:
-            continue
-        archive_fact(
-            conn,
-            import_id,
-            "workspace_preferences_source",
-            row["bot_id"],
-            row["imported_record"],
-        )
-        built = paths.get(row["built_directory"])
-        conn.execute(
-            "UPDATE bot_workspaces SET directory=NULL,built_directory=%s WHERE bot_id=%s",
-            (str(built) if built else None, row["bot_id"]),
-        )
     return applied
 
 
@@ -488,9 +376,7 @@ def verify_assets(conn, root, entries):
     return count, len(avatars)
 
 
-def migrate_data(
-    source, target, revision, root, entries, backup_digest, *, retired=None
-):
+def restore_data(source, target, revision, root, entries, backup_digest):
     from psycopg.types.json import Jsonb
 
     target.execute("SET LOCAL TIME ZONE 'UTC'")
@@ -498,19 +384,16 @@ def migrate_data(
     if metadata(target):
         raise ValueError("导入目标数据库必须为空")
     from_cols = metadata(source)
-    if retired_dolphin.TABLES.intersection(from_cols) and retired is None:
-        raise ValueError("必须先完成已退役业务的离线导出")
     install_schema(target)
-    for installed in source.execute(
-        "SELECT * FROM domain_extension_schemas WHERE extension_id<>%s",
-        (retired_dolphin.EXTENSION,),
-    ):
+    for installed in source.execute("SELECT * FROM domain_extension_schemas"):
         extension = capabilities.EXTENSIONS.get(installed["extension_id"])
         if extension is None or extension.schema_version != installed["version"]:
             raise ValueError("归档包含未登记的扩展结构版本")
         # The source's schema receipt is transferred with the rest of its data.
         extension.install(target)
     to_cols = metadata(target)
+    if from_cols != to_cols:
+        raise ValueError("备份与当前基线的表结构不一致")
     constraints = target.execute(
         """SELECT con.conrelid::regclass::text AS table_name,con.conname
            FROM pg_constraint con JOIN pg_namespace n ON n.oid=con.connamespace
@@ -523,12 +406,9 @@ def migrate_data(
         "ALTER TABLE workspace_migrations DISABLE TRIGGER immutable_workspace_plan"
     )
     comparison = {}
-    skipped = ARCHIVE | RUNTIME_PULSES | retired_dolphin.TABLES
     for table, columns in sorted(from_cols.items()):
-        if table in skipped:
+        if table in SKIP_TABLES:
             continue
-        if table not in to_cols or set(columns) - set(to_cols[table]):
-            raise ValueError(f"历史表缺少目标列映射: {table}")
         transfer(source, target, table, columns)
         expected = fingerprint(source, table, columns)
         actual = fingerprint(target, table, columns)
@@ -552,7 +432,6 @@ def migrate_data(
     boundary = directory_sources(target, ident, root, entries)
     artifact_count, avatar_count = verify_assets(target, root, entries)
     recovered, held = reconcile_boundaries(target, ident, boundary)
-    retired_changes = retire_references(source, target, ident)
     verification = {
         "tables": comparison,
         "workspace_entries": len(entries),
@@ -562,17 +441,11 @@ def migrate_data(
         "dispatch_states_changed": recovered,
         "native_archive_requests_held": held,
     }
-    if retired is not None:
-        verification["retired_export"] = retired
-    if retired_changes:
-        verification["retired_changes"] = retired_changes
     target.execute(
         """INSERT INTO offline_imports(id,owner_id,source_revision,backup_sha256,verification)
            VALUES(%s,%s,%s,%s,%s)""",
         (ident, db.OWNER, revision, backup_digest, Jsonb(verification)),
     )
-    for name in sorted(ARCHIVE & from_cols.keys()):
-        preserve_table(source, target, name, ident)
     archive_fact(target, ident, "workspace_manifest", "source", entries)
     foundation(target)
     target.execute("SET CONSTRAINTS ALL IMMEDIATE")
@@ -591,8 +464,6 @@ def migrate_data(
         "profile_avatars_verified": avatar_count,
         "dispatch_states_changed": recovered,
         "native_archive_requests_held": held,
-        **({"retired_export": retired} if retired is not None else {}),
-        **({"retired_changes": retired_changes} if retired_changes else {}),
     }
 
 
@@ -604,9 +475,6 @@ def main():
     parser.add_argument("--workspace-archive-sha256", required=True)
     parser.add_argument("--workspace-manifest", type=Path, required=True)
     parser.add_argument("--manifest-sha256", required=True)
-    parser.add_argument(
-        "--retired-output", type=Path, help="已退役业务的私有离线导出文件（不覆盖）"
-    )
     parser.add_argument(
         "--target-database",
         required=True,
@@ -640,21 +508,13 @@ def main():
             with psycopg.connect(**params, row_factory=dict_row) as target:
                 if metadata(target):
                     raise ValueError("导入目标数据库必须为空")
-                retirement = retired_dolphin.export(
-                    source,
-                    metadata(source),
-                    args.retired_output,
-                    revision,
-                    args.backup_sha256,
-                )
-                receipt = migrate_data(
+                receipt = restore_data(
                     source,
                     target,
                     revision,
                     root,
                     entries,
                     args.backup_sha256,
-                    retired=retirement,
                 )
                 os.rename(prepared, root)
             print(json.dumps(receipt, ensure_ascii=False))

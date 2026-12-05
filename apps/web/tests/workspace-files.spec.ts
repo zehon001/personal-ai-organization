@@ -6,7 +6,7 @@ test.use({ actionTimeout: 8000 });
 const screenshots = screenshotDirectory("workspace-files");
 test("Owner 工作区上传、提交、下载与回收恢复", async ({ page, request }) => {
   test.setTimeout(65000);
-  test.skip(process.env.PAO_BWC7_LIVE !== "1", "需要独占本机验收服务");
+  test.skip(process.env.PAO_E2E_LOCAL !== "1", "需要独占本机验收服务");
   const bots = (await (await request.get("/api/v1/bots")).json()) as {
     id: string;
     slug: string;
@@ -35,7 +35,7 @@ test("Owner 工作区上传、提交、下载与回收恢复", async ({ page, re
   await workspace.getByRole("button", { name: "编辑新版本" }).click();
   await workspace.getByLabel("文件正文").fill("经 Owner 核验的第二版。");
   await workspace.getByRole("button", { name: "提交文件" }).click();
-  await expect(workspace.getByRole("status")).toHaveText("文件已提交");
+  await expect(workspace.getByRole("status")).toHaveText(/文件已确认提交（版本 \d+）/);
   await workspace.getByRole("button", { name: /acceptance.md/ }).click();
   await expect(workspace.locator("pre")).toHaveText("经 Owner 核验的第二版。");
   mkdirSync(screenshots, { recursive: true });
@@ -44,7 +44,7 @@ test("Owner 工作区上传、提交、下载与回收恢复", async ({ page, re
     .getByLabel("移动目标路径")
     .fill("shared/reference/acceptance.md");
   await workspace.getByRole("button", { name: "移动文件" }).click();
-  await expect(workspace.getByRole("status")).toHaveText("文件已移动");
+  await expect(workspace.getByRole("navigation", { name: "文件路径" }).getByRole("button", { name: "reference", exact: true })).toBeVisible();
   await workspace.getByRole("button", { name: /acceptance.md/ }).click();
   await workspace.getByRole("button", { name: "移入回收站" }).click();
   await workspace.getByText("回收站", { exact: true }).click();
@@ -64,12 +64,12 @@ test("Owner 工作区上传、提交、下载与回收恢复", async ({ page, re
   ).toBeTruthy();
   await page.screenshot({ path: screenshots + "owner-activity-mobile.png" });
   await workspace.getByRole("button", { name: "权限", exact: true }).click();
-  await expect(workspace.getByText("未支持（unsupported）")).toBeVisible();
+  await expect(workspace.getByText("原生文件权限", { exact: true })).toBeVisible();
   await page.screenshot({ path: screenshots + "access-mobile.png" });
 });
 
-test("真实 DSH 回复仅在 Owner 提交后出现文件卡片", async ({ page }) => {
-  test.skip(process.env.PAO_BWC7_LIVE !== "1", "需要真实桌面 DSH");
+test("没有会话工作区的逐轮回复只展示消息", async ({ page }) => {
+  test.skip(process.env.PAO_E2E_LOCAL !== "1" || process.env.PAO_E2E_A2_MODE !== "turn", "需要受控逐轮执行");
   test.setTimeout(95000);
   await page.goto("/#/chat");
   await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
@@ -90,13 +90,6 @@ test("真实 DSH 回复仅在 Owner 提交后出现文件卡片", async ({ page 
   });
   await expect(page.getByRole("region", { name: "已提交文件" })).toHaveCount(0);
   await reply.getByRole("button", { name: "消息操作", exact: true }).click();
-  await save.click();
-  const card = page.getByRole("region", { name: "已提交文件" });
-  await expect(card.getByText(/SHA-256 [a-f0-9]{64}/)).toBeVisible();
-  await card.getByRole("button", { name: "预览文件" }).click();
-  await expect(card.locator("pre")).toContainText("绿茶");
-  await page.reload();
-  await expect(card).toBeVisible();
-  mkdirSync(screenshots, { recursive: true });
-  await page.screenshot({ path: screenshots + "chat-artifact.png" });
+  await expect(save).toHaveCount(0);
+  await expect(reply.locator(".rich-text")).toContainText("受控逐轮回执");
 });

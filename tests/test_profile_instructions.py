@@ -306,6 +306,7 @@ def test_native_thread_only_seeds_root_once(client, desktop_dsh, monkeypatch):
     assert "显式引用：线程的根消息" in complete()
 
 
+@pytest.mark.parametrize("desktop_connection", ["installed"], indirect=True)
 @pytest.mark.skipif(
     os.environ.get("PAO_AGENTS_LIVE") != "1", reason="requires real desktop DSH"
 )

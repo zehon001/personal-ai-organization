@@ -398,6 +398,7 @@ def tool_reads(page, request_id):
     ]
 
 
+@pytest.mark.parametrize("desktop_connection", ["installed"], indirect=True)
 @pytest.mark.skipif(
     os.environ.get("PAO_ATTACHMENTS_LIVE") != "1", reason="requires real desktop DSH"
 )

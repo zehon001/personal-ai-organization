@@ -51,11 +51,8 @@ def pinned(row, request):
     return snapshot
 
 
-def saved_request(conn, item, row):
-    if item["request"]:
-        return scoped_request(row, ledger.REQUEST.validate_python(item["request"]))
-    # Revision 105 imports earlier attempts with their original keys and Session scope.
-    return sessions.execution_request(conn, row)
+def saved_request(item, row):
+    return scoped_request(row, ledger.REQUEST.validate_python(item["request"]))
 
 
 def verify_dispatch(conn, row, request, *, continuing=False):
@@ -82,7 +79,7 @@ def settle(claim, result, error, *, reconciling=False):
         item, row = ledger.load(conn, claim.invocation_id)
         ledger.require_fence(item, row, claim, reconciling=reconciling)
         try:
-            request = saved_request(conn, item, row)
+            request = saved_request(item, row)
             if not reconciling and row["selection"]:
                 verify_dispatch(conn, row, request, continuing=True)
             else:
@@ -226,7 +223,7 @@ class AgentExecutionService:
             ):
                 return None
             sessions.require_open(row)
-            request = saved_request(conn, item, row)
+            request = saved_request(item, row)
             scope = sessions.authorize_execution(conn, row, request)
             if row["selection"]:
                 preflight.validate_pinned(
@@ -247,7 +244,7 @@ class AgentExecutionService:
         try:
             with db.transaction() as conn:
                 item, row = ledger.load(conn, claim.invocation_id)
-                request = saved_request(conn, item, row)
+                request = saved_request(item, row)
             adapter, invocation, profile_version, selection = self.prepare(
                 claim, request, build
             )
@@ -401,7 +398,7 @@ class AgentExecutionService:
         with db.command() as conn:
             item, row = ledger.load(conn, claim.invocation_id)
             ledger.require_fence(item, row, claim)
-            verify_dispatch(conn, row, saved_request(conn, item, row))
+            verify_dispatch(conn, row, saved_request(item, row))
             ledger.heartbeat(conn, row)
         if mapping.native_session_id is None:
             mapping = adapter.create_session(target)
@@ -471,7 +468,7 @@ class AgentExecutionService:
     def reconcile(self, invocation_id: UUID, *, verify=None) -> RuntimeResult:
         with db.command() as conn:
             item, row = ledger.load(conn, invocation_id)
-            request = saved_request(conn, item, row)
+            request = saved_request(item, row)
             sessions.authorize_execution(conn, row, request)
             sessions.recheck_context(conn, row)
             if (

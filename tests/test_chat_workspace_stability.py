@@ -15,10 +15,6 @@ def test_migrated_active_tree_can_evolve_but_sealed_source_and_receipts_cannot(c
     base = f"bots/{bot}/workspace"
     with db.transaction() as conn:
         row = work.reconcile(conn, bot)
-        conn.execute(
-            "UPDATE bot_workspace_bindings SET schema_version=1,storage_name=%s,migration_state='required' WHERE id=%s",
-            (Path(row["absolute_path"]).name, row["id"]),
-        )
     source = Path(row["absolute_path"])
     original = source / "shared/inbox/copied.txt"
     original.write_text("original")
@@ -71,9 +67,9 @@ def test_thread_reset_is_scoped_idempotent_and_has_durable_boundary(
     from apps.api import runtime_registry as runtime
     from apps.api.runtime_contract import RuntimeHealth
     from apps.api.turn_based_adapter import turn_based
+    from tests.fixtures.chat import post
     from tests.test_a1_runtime_bindings import base, choices, get, payload, save
     from tests.test_a2_agent_execution import controlled_instance
-    from tests.test_bwc8_recovery import post
     from tests.test_phase1_chat import conversation, registry
 
     monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
@@ -183,8 +179,8 @@ def test_paused_native_work_finishes_only_when_pinned_policy_allows(
     from apps.api.agent_adapter import desktop
     from apps.api.execution_ledger import REQUEST
     from apps.api.runtime_contract import AdapterError
+    from tests.fixtures.chat import post
     from tests.test_a2_agent_execution import invocation_row
-    from tests.test_bwc8_recovery import post
 
     bot = next(
         member
@@ -276,7 +272,7 @@ def test_history_and_workspace_references_are_regranted_and_scope_checked(
 ):
     from apps.api import dsh_agent
     from apps.api.agent_adapter import desktop
-    from tests.test_bwc8_recovery import post
+    from tests.fixtures.chat import post
 
     monkeypatch.setattr(dsh_agent, "release_attachments", lambda *_: None)
     bot = next(
@@ -440,7 +436,7 @@ def test_bounded_worker_overlaps_independent_sessions_and_keeps_session_order(
     from apps.api import dsh_agent
     from apps.api.agent_adapter import desktop
     from scripts.model_service import dispatch, heartbeat
-    from tests.test_bwc8_recovery import conversation, post
+    from tests.fixtures.chat import conversation, post
 
     _chat_a, path_a = conversation(client)
     _chat_b, path_b = conversation(client)
@@ -509,7 +505,7 @@ def test_recent_activity_and_bidirectional_history_pages(
 ):
     from apps.api import chat_delivery
     from apps.api.agent_adapter import desktop
-    from tests.test_bwc8_recovery import conversation, post
+    from tests.fixtures.chat import conversation, post
 
     chat_a, path_a = conversation(client)
     chat_b, path_b = conversation(client)
@@ -562,9 +558,9 @@ def test_sandbox_chat_fairness_and_bot_limits_share_the_existing_budget(
     from apps.api.agent_adapter import desktop
     from apps.extensions import sandbox
     from scripts.model_service import dispatch
+    from tests.fixtures.chat import post
     from tests.test_a1_runtime_bindings import base, choices, get, payload, save
     from tests.test_a2_agent_execution import invocation_row
-    from tests.test_bwc8_recovery import post
 
     bots = {member["slug"]: member for member in get(client, "bots")}
     first, second = (bots["personal-assistant"], bots["evidence-reviewer"])
@@ -638,7 +634,7 @@ def test_sandbox_chat_fairness_and_bot_limits_share_the_existing_budget(
 def test_uploaded_image_recovery_reuses_id_and_requires_current_conversation(
     client, desktop_dsh
 ):
-    from tests.test_bwc8_recovery import conversation, post
+    from tests.fixtures.chat import conversation, post
     from tests.test_phase1_chat import image_bytes
 
     chat, path = conversation(client)

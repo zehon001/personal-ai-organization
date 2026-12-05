@@ -80,22 +80,17 @@ export function WorkspaceFiles({
   initial?: string;
 }) {
   const prefix = `pao-workspace-draft:${base}:${scope.project_id ?? "organization"}:${scope.session_id ?? "root"}:`;
-  const legacyOperationKey = prefix + "operation";
-  const operationKey = legacyOperationKey + ":" + scope.generation;
-  const isOperationKey = (key: string) =>
-    key === legacyOperationKey || key.startsWith(legacyOperationKey + ":");
+  const operationPrefix = prefix + "operation:";
+  const operationKey = operationPrefix + scope.generation;
+  const isOperationKey = (key: string) => key.startsWith(operationPrefix);
   function currentOperation() {
-    const saved =
-      readSaved<FileOperation>(operationKey) ??
-      readSaved<FileOperation>(legacyOperationKey);
+    const saved = readSaved<FileOperation>(operationKey);
     return saved?.scope.generation === scope.generation ? saved : undefined;
   }
   function historicalOperations() {
     const records = new Map<string, FileOperation>();
-    for (const key of savedKeys(legacyOperationKey)) {
-      const op = isOperationKey(key)
-        ? readSaved<FileOperation>(key)
-        : undefined;
+    for (const key of savedKeys(operationPrefix)) {
+      const op = readSaved<FileOperation>(key);
       if (op && op.scope.generation !== scope.generation)
         records.set(op.id, op);
     }
@@ -282,8 +277,6 @@ export function WorkspaceFiles({
       throw new Error("原操作记录已变化，已保留当前操作，请重新核对。");
     if (!saveLocal(operationKey, op))
       throw new Error("无法保存操作身份，已停止提交，请保留本页后重试。");
-    if (readSaved<FileOperation>(legacyOperationKey)?.id === op.id)
-      saveLocal(legacyOperationKey, undefined);
     if (alive.current) setOperation({ ...op });
   }
   async function saveOperation(op: FileOperation, file?: File) {
@@ -298,8 +291,7 @@ export function WorkspaceFiles({
         const source =
           file ??
           operationFile.current ??
-          (await draftBlob(operationKey + ":" + op.id)) ??
-          (await draftBlob(legacyOperationKey + ":" + op.id));
+          (await draftBlob(operationKey + ":" + op.id));
         if (!source)
           throw new HttpError(
             409,
@@ -338,7 +330,7 @@ export function WorkspaceFiles({
       if (op.draftKey && unchanged) saveLocal(op.draftKey, undefined);
       if (op.file) {
         void draftBlob(operationKey + ":" + op.id, null).catch(() => {});
-        void draftBlob(legacyOperationKey + ":" + op.id, null).catch(() => {});
+
       }
       if (alive.current && token === view.current) {
         const targetFolder = op.receipt.path.split("/").slice(0, -1).join("/");
@@ -402,10 +394,9 @@ export function WorkspaceFiles({
       next.receipt = receipt;
     } else if (["cancelled", "expired"].includes(receipt.state))
       next.state = "failed";
-    const key = legacyOperationKey + ":" + op.scope.generation;
+    const key = operationPrefix + op.scope.generation;
     const stored =
-      readSaved<FileOperation>(key) ??
-      readSaved<FileOperation>(legacyOperationKey);
+      readSaved<FileOperation>(key);
     if (
       stored?.id !== op.id ||
       (stored.state === "complete" && next.state !== "complete")
@@ -413,8 +404,6 @@ export function WorkspaceFiles({
       return "已读取原回执，当前操作记录已更新，保留更新后的状态。";
     if (!saveLocal(key, next))
       throw new Error("无法持久保存核验回执，原操作记录仍保留。");
-    if (readSaved<FileOperation>(legacyOperationKey)?.id === op.id)
-      saveLocal(legacyOperationKey, undefined);
     if (next.state === "complete") {
       const unchanged =
         op.draftKey && JSON.stringify(readSaved(op.draftKey)) === op.revision;
@@ -434,7 +423,7 @@ export function WorkspaceFiles({
       }
       if (op.file) {
         void draftBlob(key + ":" + op.id, null).catch(() => {});
-        void draftBlob(legacyOperationKey + ":" + op.id, null).catch(() => {});
+
       }
       return "原操作已确认提交（版本 " + receipt.version + "）；未重放旧写入。";
     }
@@ -565,11 +554,6 @@ export function WorkspaceFiles({
                 )
                   return;
                 saveLocal(operationKey, undefined);
-                if (
-                  readSaved<FileOperation>(legacyOperationKey)?.id ===
-                  operation.id
-                )
-                  saveLocal(legacyOperationKey, undefined);
                 setOperation(undefined);
               }}
             >

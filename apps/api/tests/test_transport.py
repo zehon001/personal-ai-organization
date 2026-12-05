@@ -50,7 +50,16 @@ def next_event(client, path, last=None):
     raise AssertionError("未收到 SSE 事件")
 
 
-def test_tcp_sse_resume_and_worker_process_restart(api):
+def test_tcp_sse_resume_and_worker_process_restart(api, monkeypatch):
+    from tests.test_a1_runtime_bindings import base, choices, payload, save
+    from tests.test_a2_agent_execution import controlled_instance
+    from tests.test_phase1_chat import registry
+
+    monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
+    instance = controlled_instance(api)
+    bot = registry(api)["knowledge-member"]
+    binding = save(api, base(bot), payload(instance["id"], "受控重启测试"))
+    assert choices(api, bot, binding["id"]).is_success
     chat = seeded_chat(api)
     task = create_task(api, chat)
     # First worker exits after committing a session, before dispatch/output persistence.
@@ -103,7 +112,10 @@ def test_tcp_sse_resume_and_worker_process_restart(api):
                     detail = client.get("tasks/" + task["id"]).json()
                     if detail["status"] == "completed":
                         break
-                    assert time.monotonic() < limit
+                    assert detail["status"] not in ("failed", "blocked", "cancelled"), (
+                        detail.get("error_message")
+                    )
+                    assert time.monotonic() < limit, detail["status"]
                     time.sleep(0.05)
                 assert len(detail["artifacts"]) == 1 and len(detail["runs"]) == 1
 

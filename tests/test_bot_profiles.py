@@ -490,29 +490,6 @@ def test_draft_publish_rollback_and_diff(client):
     )
 
 
-def test_local_provider_creation_is_retired(client):
-    secret = "synthetic-token-for-phase-one"
-    payload = {
-        "display_name": "本机验收连接",
-        "base_url": "http://127.0.0.1:1/v1",
-        "api_key": secret,
-        "model_id": "test-local",
-        "model_display_name": "验收模型",
-    }
-    response = command(client, "providers", payload)
-    assert response.status_code == 404 and secret not in response.text
-    assert {
-        row["id"] for row in client.get("/api/v1/agent-runtime/providers").json()
-    } == {"dsh", "codex"}
-    with db.transaction() as conn:
-        assert (
-            conn.execute(
-                "SELECT to_regclass('provider_secrets') AS relation"
-            ).fetchone()["relation"]
-            is None
-        )
-
-
 def test_preview_of_service_member_leaves_no_business_records(monkeypatch, request):
     from apps.extensions import sandbox
     from tests.test_a2_agent_execution import controlled_instance

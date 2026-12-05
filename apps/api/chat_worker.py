@@ -394,14 +394,22 @@ def project_agent_result(c, invocation_id):
 
 
 def deliver_agent_result(invocation_id):
-    released = agent_worker.release_inputs(invocation_id)
+    agent_worker.release_inputs(invocation_id)
     with db.command() as c:
-        if released:
+        item, row = execution_ledger.load(c, invocation_id)
+        if (
+            item["status"] in ("completed", "failed", "interrupted")
+            and not item["inputs_cleaned_at"]
+            and (item["runtime_input"] or {}).get("attachments")
+        ):
             job = job_for_invocation(c, invocation_id)
-            _, row = execution_ledger.load(c, invocation_id)
-            if job:
+            if job and row["working_directory"]:
                 try:
                     chat_attachments.cleanup_inputs(c, job, row)
+                    c.execute(
+                        "UPDATE agent_invocations SET inputs_cleaned_at=now() WHERE id=%s",
+                        (invocation_id,),
+                    )
                 except (HTTPException, OSError, ValueError):
                     LOG.warning(
                         "附件临时副本清理未完成 | invocation_id=%s", invocation_id
@@ -459,7 +467,10 @@ def recover_agent_jobs():
             JOB_SELECT
             + """ JOIN agent_invocations a ON a.id=i.agent_invocation_id
                  WHERE j.status='generating' OR a.status IN ('running','unknown_outcome')
-                    OR (j.status='queued' AND a.status IN ('completed','failed','interrupted'))"""
+                    OR (a.status IN ('completed','failed','interrupted') AND
+                         (j.status='queued' OR ((a.runtime_input->'attachments') <> '[]'::jsonb
+                          AND (a.inputs_released_at IS NULL OR a.inputs_cleaned_at IS NULL)
+                          AND a.agent_session_id IN (SELECT id FROM agent_sessions WHERE native_session_id IS NOT NULL))))"""
         ).fetchall()
     pending = []
     for job in jobs:

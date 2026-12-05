@@ -23,7 +23,8 @@ const conv: Conv = {
   agent_state: "ready",
 };
 const profile = {
-  role_card: { identity: { slug: bot.slug, display_name: bot.display_name } },
+  role_card: { identity: { display_name: bot.display_name }, active_card_id: "default", cards: [{ id: "default", name: "读书笔记", lead: "帮我整理读书笔记。", tags: [], sections: [] }] },
+  behavior_norms: { lead: "", sections: [] },
   permissions: { project_allowlist: [] },
 };
 const version = {
@@ -55,6 +56,8 @@ test("首发无项目 Bot 自动打开默认聊天，也能另建全局会话", 
     if (path === "/api/v1/bots") return route.fulfill({ json: registry ? [registry] : [] });
     const botPath = "/api/v1/bots/" + bot.id;
     if (path === botPath) return route.fulfill({ json: registry });
+    if (path === botPath + "/agent-runtime-bindings")
+      return route.fulfill({ json: { editable: true, bindings: [], preferences: { default_binding_id: null, backup_binding_id: null, revision: 1 }, projects: [] } });
     if (path === botPath + "/profile/draft")
       return route.fulfill({ json: { profile, revision: 1, dirty: true, base_published_version_id: null } });
     if (path === botPath + "/profile/publish") {
@@ -183,8 +186,8 @@ test("外部归档需要重置且保留草稿，结果未知时禁止再次发�
   const send = page.getByRole("button", { name: "发送消息", exact: true });
   await expect(log).toContainText("昨天的读书笔记。");
   await draft.fill("继续整理下一章。");
-  session = { ...session, status: "archived" };
-  await expect(page.getByText("Agent 会话已在 DSH 归档", { exact: true })).toBeVisible({ timeout: 7500 });
+  session = { ...session, status: "needs_reset" };
+  await expect(page.getByText("Agent 会话需要重置", { exact: true })).toBeVisible({ timeout: 7500 });
   await expect(send).toBeDisabled();
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "重置 Agent 上下文", exact: true }).first().click();

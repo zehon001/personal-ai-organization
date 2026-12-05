@@ -52,9 +52,7 @@ def lock(conn, bot_id):
 
 def stored(conn, bot_id):
     return domain.studio_preferences(conn, bot_id) or {
-        **WorkspaceSettings().model_dump(),
         "built_at": None,
-        "built_directory": None,
         "generation": 0,
     }
 
@@ -202,11 +200,7 @@ def record_run(bot_id, directory, outcome):
         with db.command() as conn:
             domain.lock(conn, bot_id)
             row = domain.resolve_binding(conn, bot_id)
-            if (
-                not row
-                or row["migration_state"] != "current"
-                or row["status"] != "ready"
-            ):
+            if not row or row["status"] != "ready":
                 return
             path = Path(directory)
             root = domain.location(row)

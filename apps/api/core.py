@@ -322,12 +322,6 @@ def sync_request(conn, request_id):
 
 def apply_action(conn, task, action, body):
     current = task["status"]
-    if task["execution_mode"] == "historical" and action in (
-        "retry",
-        "reopen",
-        "assign",
-    ):
-        raise HTTPException(409, "历史任务只能查看及核对已保存的原始回执")
     if (
         action in ("reopen", "assign")
         and conn.execute(
@@ -463,9 +457,7 @@ def apply_action(conn, task, action, body):
         status,
         "owner",
         reason=body.reason,
-        retryable=action == "reconcile"
-        and body.outcome == "no_effect"
-        and task["execution_mode"] != "historical",
+        retryable=action == "reconcile" and body.outcome == "no_effect",
     )
     sync_request(conn, task["request_id"])
     return changed

@@ -45,23 +45,11 @@ def test_workspace_build_and_reset_preserve_sources_and_selected_parent(
     assert client.get("/api/v1/" + path).json()["active_directory"] == str(old)
 
 
-def test_queued_turn_protects_workspace_and_retired_sandbox_preferences_are_rejected(
+def test_queued_turn_protects_workspace_and_uses_its_session(
     client, desktop_dsh, monkeypatch
 ):
     bot = registry(client)["personal-assistant"]
     endpoint = f"/api/v1/bots/{bot['id']}/workspace"
-    assert (
-        command(
-            client,
-            endpoint.removeprefix("/api/v1/"),
-            method="PATCH",
-            data={
-                "session_title": "原生标题",
-                "archive_after_run": True,
-            },
-        ).status_code
-        == 422
-    )
 
     def invoke(config, key, prompt, active):
         assert active()

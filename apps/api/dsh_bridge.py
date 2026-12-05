@@ -66,7 +66,7 @@ ADVICE = {
     "bridge/socket-missing": "打开相应的 DSH Profile，确认会话桥接已启用，再检测一次。",
     "bridge/stale-discovery": "DSH 连接记录和当前监听不一致。等待 DSH 启动完成后重试。",
     "bridge/unavailable": "确认相应的 DSH Profile 正在运行，再检测一次。",
-    "bridge/legacy-profile": "在运行连接中为这条旧登记选择对应的 DSH Profile。",
+    "bridge/profile-required": "请选择要使用的 DSH Profile。",
 }
 
 
@@ -240,8 +240,6 @@ def discover():
 
 
 def require(profile_id=None):
-    if profile_id == "":
-        raise DSHErr("此旧连接尚未关联 DSH Profile", code="bridge/legacy-profile")
     if profile_id is not None:
         if not re.fullmatch(PROFILE_ID, profile_id):
             raise DSHErr("无效的 DSH Profile", code="bridge/invalid-discovery")
@@ -250,6 +248,6 @@ def require(profile_id=None):
     if len(discovery.bridges) == 1:
         return discovery.bridges[0]
     if discovery.bridges:
-        raise DSHErr("发现多个 DSH Profile，请选择连接", code="bridge/legacy-profile")
+        raise DSHErr("发现多个 DSH Profile，请选择连接", code="bridge/profile-required")
     problem = discovery.issues[0]
     raise DSHErr(problem.message, code=problem.code)

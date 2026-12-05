@@ -48,7 +48,6 @@ export type WorkBinding = {
   status: string;
   root_key: string;
   generation: number;
-  migration_state: string;
   migration_id: string | null;
   configured_parent: string | null;
   absolute_path: string | null;

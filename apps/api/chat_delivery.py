@@ -25,6 +25,7 @@ from .runtime_contract import AdapterError
 
 MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_object(
        'outcome_certainty',ai.outcome_certainty,'dispatched',ai.dispatched_at IS NOT NULL,
+       'workspace_bound',s.workspace_binding_id IS NOT NULL AND s.working_directory IS NOT NULL,
        'interrupt_supported',s.selection->'declared_capabilities'->'interrupt','usage',ai.usage_json) AS invocation,
  COALESCE((SELECT jsonb_agg(to_jsonb(a)-'content' ORDER BY a.scanned_at,a.id)
            FROM message_attachments a WHERE a.message_id=m.id),'[]'::jsonb) AS attachments,

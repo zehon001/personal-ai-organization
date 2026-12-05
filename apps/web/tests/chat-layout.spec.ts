@@ -172,14 +172,10 @@ async function edgeWorkspace(page: Page) {
           directory: null,
           active_directory: "合成工作区",
           default_directory: "合成工作区",
-          session_title: "",
-          archive_after_run: false,
-          reuse_session: true,
           busy: false,
           binding: {
             id: "workspace",
             generation: state.generation,
-            migration_state: "current",
             status: "ready",
             used_bytes: 10,
             quota_bytes: 100000,
@@ -431,28 +427,37 @@ test("局部收尾：迟到文件回执不能覆盖另一项操作", async ({ pa
     .getByRole("button", { name: "核验／重试原操作", exact: true })
     .click();
   await expect.poll(state.commits).toBe(1);
-  const replacement = await page.evaluate(async (key) => {
-    const source = "/src/draft-storage.ts";
-    const { saveLocal } = await import(source);
-    const next = {
-      ...JSON.parse(sessionStorage.getItem(key)!),
-      id: "other-operation",
-      state: "pending",
-      stage: undefined,
-      body: { path: "shared/inbox/other.txt", text: "另一项操作" },
-    };
-    saveLocal(key, next);
-    return JSON.parse(sessionStorage.getItem(key)!);
-  }, key);
+  const first = state.attempts[1].key;
+  await page.route("**/file-operations/" + first + "?**", (route) =>
+    route.fulfill({ json: { id: "local-stage-2", state: "committed", path: "shared/inbox/notes.txt", sha256: "c".repeat(64), version: 1 } }),
+  );
+  await page.route("**/workspace/files?**", (route) => {
+    const folder = new URL(route.request().url()).searchParams.get("path") ?? "";
+    if (route.request().method() !== "GET" || !["", "shared"].includes(folder)) return route.fallback();
+    return route.fulfill({ json: [{ name: folder ? "inbox" : "shared", directory: true, bytes: 0 }] });
+  });
+  const modal = state.modal;
+  await modal.getByRole("button", { name: "概览", exact: true }).click();
+  await modal.getByRole("button", { name: "文件", exact: true }).click();
+  await modal.getByRole("button", { name: "只读核验原操作", exact: true }).click();
+  await expect(modal.getByRole("button", { name: "只读核验原操作", exact: true })).toHaveCount(0);
+  await modal.getByRole("button", { name: /^shared/ }).click();
+  await modal.getByRole("button", { name: /^inbox/ }).click();
+  await modal.getByRole("button", { name: "新建文本", exact: true }).click();
+  await modal.getByLabel("文件名", { exact: true }).fill("another.txt");
+  await modal.getByLabel("文件正文", { exact: true }).fill("另一项操作");
+  await modal.getByRole("button", { name: "提交文件", exact: true }).click();
+  await expect.poll(state.commits).toBe(2);
+  const second = state.attempts[2].key;
+  expect(second).not.toBe(first);
+  const delivered = page.waitForEvent("requestfinished", (request) => request.url().endsWith("/local-stage-2/commit"));
   state.finish();
-  await expect(
-    state.modal.getByRole("alert").filter({ hasText: "原操作记录已变化" }),
-  ).toBeVisible();
-  expect(
-    await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)!), key),
-  ).toEqual(replacement);
-  expect(state.attempts).toHaveLength(2);
-  expect(state.commits()).toBe(1);
+  await delivered;
+  await expect.poll(() => page.evaluate((key) => {
+    const saved = JSON.parse(sessionStorage.getItem(key)!);
+    return [saved.id, saved.state];
+  }, key)).toEqual([second, "complete"]);
+
 });
 
 for (const exit of ["概览", "关闭", "存储失败", "采用新代次"])
@@ -594,12 +599,6 @@ test("收尾：commit 回执丢失后换代可只读核验并继续保存", asyn
   state.generation = 3;
   await page.evaluate(
     ({ prefix }) => {
-      // Exercise the pre-review operation key as well as the new per-generation records.
-      sessionStorage.setItem(
-        prefix + "operation",
-        sessionStorage.getItem(prefix + "operation:2")!,
-      );
-      sessionStorage.removeItem(prefix + "operation:2");
       sessionStorage.setItem(
         prefix + "3:shared/inbox/next.txt",
         JSON.stringify({
@@ -1048,14 +1047,10 @@ test("稳定性：文件草稿跨标签及关闭恢复，丢失 commit 回执沿
           directory: null,
           active_directory: "验收工作区",
           default_directory: "验收工作区",
-          session_title: "",
-          archive_after_run: false,
-          reuse_session: true,
           busy: false,
           binding: {
             id: "workspace",
             generation: 2,
-            migration_state: "current",
             status: "ready",
             used_bytes: 10,
             quota_bytes: 100000,
@@ -1218,7 +1213,7 @@ test("稳定性：Thread 独立重置、草稿和持久 Profile 分界", async (
   const session = () => ({
     id: reset ? "new-branch-session" : "old-branch-session",
     bot_id: bot.id,
-    runtime_session_ref: "native-branch",
+    native_session_id: "native-branch",
     profile_version_id: "reading-v1",
     status: reset ? "ready" : "needs_reset",
     failure_summary: null,

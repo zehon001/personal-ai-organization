@@ -17,7 +17,7 @@ npm --prefix apps/web ci
 
 在「项目」创建项目。发布 Bot Profile 的项目范围上限后，在项目页独立授予成员访问。使用 DSH 时，在「编辑 Bot → 能力 → 运行配置」选择 DSH Desktop，设置模型、推理强度和原生会话权限后保存。Codex 在「运行连接」登记。聊天、Thread 和任务按固定的 Profile 与运行版本执行。
 
-在线基线为 113。基线 112 通过启动时的增量升级增加连接登记字段。其它旧库通过一致快照恢复到独立目标库。 [备份与离线恢复](docs/recovery.md)
+开发基线为 114。首次启动直接建立空白组织。已有开发库需要重建时，先关闭项目服务，再运行 `./scripts/db.sh reset` 和 `./scripts/dev.sh`。重建会清空本仓库专用开发库的数据。 [备份与离线恢复](docs/recovery.md)
 
 ## 开发入口
 
@@ -27,5 +27,5 @@ npm --prefix apps/web ci
 | [开发测试](docs/testing.md) | 后端、契约、Chrome 定向测试和截图命令 |
 | [OpenAPI](docs/contracts/openapi.yaml) | FastAPI 的 HTTP 契约快照 |
 | [JSON Schema 和 Profile 样例](docs/contracts/schemas/) | 测试读取的任务信封、经验卡和 Profile 输入 |
-| [验收记录](docs/verification.md) | 当前基线、离线保全及固定历史证据 |
+| [验收记录](docs/verification.md) | 当前基线、受控执行与实机验证 |
 | [协作约定](AGENTS.md) | 工作区、权限和本地验证规则 |

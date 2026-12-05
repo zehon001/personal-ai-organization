@@ -140,13 +140,14 @@ CREATE TABLE agent_invocations (
     last_event_sequence bigint DEFAULT 0 NOT NULL,
     outcome_certainty text DEFAULT 'pending'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    request jsonb,
+    request jsonb NOT NULL,
     runtime_input jsonb,
     result jsonb,
     error jsonb,
     claim_token uuid,
     cancel_requested_at timestamp with time zone,
     inputs_released_at timestamp with time zone,
+    inputs_cleaned_at timestamp with time zone,
     CONSTRAINT agent_invocations_outcome_certainty_check CHECK ((outcome_certainty = ANY (ARRAY['pending'::text, 'confirmed'::text, 'failed'::text, 'unknown'::text])))
 );
 
@@ -514,14 +515,6 @@ CREATE TABLE automations (
     CONSTRAINT automations_trigger_type_check CHECK ((trigger_type = ANY (ARRAY['manual'::text, 'schedule'::text, 'event'::text])))
 );
 
-CREATE TABLE binding_configuration_suggestions (
-    bot_id uuid NOT NULL,
-    draft_revision integer NOT NULL,
-    native_configuration jsonb NOT NULL,
-    applied_version_id uuid,
-    CONSTRAINT binding_configuration_suggestions_native_configuration_check CHECK ((jsonb_typeof(native_configuration) = 'object'::text))
-);
-
 CREATE TABLE bot_agent_runtime_preferences (
     owner_id uuid NOT NULL,
     bot_id uuid NOT NULL,
@@ -575,13 +568,10 @@ CREATE TABLE bot_workspace_bindings (
     configured_parent text,
     storage_name text,
     generation bigint DEFAULT 1 NOT NULL,
-    schema_version integer DEFAULT 2 NOT NULL,
-    migration_state text DEFAULT 'current'::text NOT NULL,
     migration_id uuid,
     manifest_hash text,
     storage_policy text DEFAULT 'private-local'::text NOT NULL,
     CONSTRAINT bot_workspace_bindings_generation_check CHECK ((generation > 0)),
-    CONSTRAINT bot_workspace_bindings_migration_state_check CHECK ((migration_state = ANY (ARRAY['current'::text, 'required'::text]))),
     CONSTRAINT bot_workspace_bindings_quota_bytes_check CHECK ((quota_bytes > 0)),
     CONSTRAINT bot_workspace_bindings_retention_days_check CHECK (((retention_days >= 1) AND (retention_days <= 3650))),
     CONSTRAINT bot_workspace_bindings_status_check CHECK ((status = ANY (ARRAY['provisioning'::text, 'ready'::text, 'degraded'::text, 'suspended'::text, 'archived'::text])))
@@ -589,9 +579,7 @@ CREATE TABLE bot_workspace_bindings (
 
 CREATE TABLE bot_workspaces (
     bot_id uuid NOT NULL,
-    directory text,
     built_at timestamp with time zone,
-    built_directory text,
     generation integer DEFAULT 0 NOT NULL
 );
 
@@ -604,7 +592,6 @@ CREATE TABLE bots (
     lifecycle text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    legacy_chat_projects text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT bots_lifecycle_check CHECK ((lifecycle = ANY (ARRAY['draft'::text, 'configured'::text, 'active'::text, 'paused'::text, 'retired'::text, 'archived'::text])))
 );
 
@@ -734,12 +721,6 @@ CREATE TABLE command_receipts (
     signature text NOT NULL,
     response jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-CREATE TABLE configuration_migration_archive (
-    record_type text NOT NULL,
-    source_key text NOT NULL,
-    original jsonb NOT NULL
 );
 
 CREATE TABLE conversations (
@@ -1141,8 +1122,17 @@ CREATE TABLE runtime_instances (
     instance_key text NOT NULL,
     display_name text NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
-    connection_ref text NOT NULL
+    connection_ref text NOT NULL,
+    dsh_profile_id text,
+    removed_at timestamp with time zone CHECK (removed_at IS NULL OR NOT enabled),
+    revision integer NOT NULL DEFAULT 1 CHECK (revision > 0),
+    CHECK (CASE WHEN agent_type_id = 'dsh.desktop' THEN
+        dsh_profile_id IS NOT NULL AND dsh_profile_id ~ '^[0-9a-f]{32}$'
+        ELSE dsh_profile_id IS NULL END)
 );
+
+CREATE UNIQUE INDEX runtime_instances_dsh_profile ON runtime_instances(owner_id, dsh_profile_id)
+    WHERE dsh_profile_id IS NOT NULL AND removed_at IS NULL;
 
 CREATE TABLE task_dependencies (
     task_id uuid NOT NULL,
@@ -1203,7 +1193,7 @@ CREATE TABLE tasks (
     CONSTRAINT tasks_check CHECK (((binding_id IS NULL) OR (execution_mode = 'agent_runtime'::text))),
     CONSTRAINT tasks_check1 CHECK (((execution_mode = 'capability'::text) = ((capability_binding_id IS NOT NULL) AND (capability_action IS NOT NULL) AND (capability_input IS NOT NULL) AND (jsonb_typeof(capability_input) = 'object'::text)))),
     CONSTRAINT tasks_check2 CHECK (((execution_mode = 'capability'::text) OR ((capability_input IS NULL) AND (capability_action IS NULL)))),
-    CONSTRAINT tasks_execution_mode_check CHECK ((execution_mode = ANY (ARRAY['agent_runtime'::text, 'capability'::text, 'historical'::text]))),
+    CONSTRAINT tasks_execution_mode_check CHECK ((execution_mode = ANY (ARRAY['agent_runtime'::text, 'capability'::text]))),
     CONSTRAINT tasks_risk_level_check CHECK ((risk_level = ANY (ARRAY['R0'::text, 'R1'::text, 'R2'::text, 'R3'::text]))),
     CONSTRAINT tasks_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'queued'::text, 'assigned'::text, 'running'::text, 'waiting_for_input'::text, 'waiting_approval'::text, 'blocked'::text, 'retrying'::text, 'unknown_outcome'::text, 'completed'::text, 'failed'::text, 'cancelled'::text])))
 );
@@ -1460,9 +1450,6 @@ ALTER TABLE ONLY automation_settings
 ALTER TABLE ONLY automations
     ADD CONSTRAINT automations_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY binding_configuration_suggestions
-    ADD CONSTRAINT binding_configuration_suggestions_pkey PRIMARY KEY (bot_id);
-
 ALTER TABLE ONLY bot_agent_runtime_preferences
     ADD CONSTRAINT bot_agent_runtime_preferences_pkey PRIMARY KEY (owner_id, bot_id);
 
@@ -1543,9 +1530,6 @@ ALTER TABLE ONLY chat_threads
 
 ALTER TABLE ONLY command_receipts
     ADD CONSTRAINT command_receipts_pkey PRIMARY KEY (key);
-
-ALTER TABLE ONLY configuration_migration_archive
-    ADD CONSTRAINT configuration_migration_archive_pkey PRIMARY KEY (record_type, source_key);
 
 ALTER TABLE ONLY conversations
     ADD CONSTRAINT conversations_pkey PRIMARY KEY (id);
@@ -1828,8 +1812,6 @@ CREATE TRIGGER capability_version_immutable BEFORE DELETE OR UPDATE ON capabilit
 
 CREATE TRIGGER case_immutable BEFORE DELETE OR UPDATE ON evaluation_cases FOR EACH ROW EXECUTE FUNCTION pao_immutable();
 
-CREATE TRIGGER configuration_migration_archive_immutable BEFORE DELETE OR UPDATE ON configuration_migration_archive FOR EACH ROW EXECUTE FUNCTION pao_immutable();
-
 CREATE TRIGGER eval_history_immutable BEFORE DELETE OR UPDATE ON evaluation_runs FOR EACH ROW EXECUTE FUNCTION pao_immutable();
 
 CREATE TRIGGER eval_results_immutable BEFORE DELETE OR UPDATE ON evaluation_results FOR EACH ROW EXECUTE FUNCTION pao_immutable();
@@ -1868,7 +1850,7 @@ CREATE TRIGGER immutable_file_operations BEFORE DELETE OR UPDATE ON workspace_fi
 
 CREATE TRIGGER immutable_invocation_input BEFORE UPDATE OF agent_session_id, chat_invocation_id, user_message_id, assistant_message_id, idempotency_key, attempt, input_digest, request ON agent_invocations FOR EACH ROW EXECUTE FUNCTION pao_immutable();
 
-CREATE TRIGGER immutable_pinned_source_modes BEFORE UPDATE OF source_modes ON workspace_migrations FOR EACH ROW WHEN ((old.source_modes <> '{}'::jsonb)) EXECUTE FUNCTION pao_immutable();
+CREATE TRIGGER immutable_pinned_source_modes BEFORE UPDATE OF source_modes ON workspace_migrations FOR EACH ROW EXECUTE FUNCTION pao_immutable();
 
 CREATE TRIGGER immutable_validation_link BEFORE DELETE OR UPDATE ON asset_validation_evidence FOR EACH ROW EXECUTE FUNCTION pao_immutable();
 
@@ -2157,12 +2139,6 @@ ALTER TABLE ONLY automations
 
 ALTER TABLE ONLY automations
     ADD CONSTRAINT automations_project_id_fkey FOREIGN KEY (project_id) REFERENCES projects(id);
-
-ALTER TABLE ONLY binding_configuration_suggestions
-    ADD CONSTRAINT binding_configuration_suggestions_applied_version_id_fkey FOREIGN KEY (applied_version_id) REFERENCES agent_runtime_binding_versions(id);
-
-ALTER TABLE ONLY binding_configuration_suggestions
-    ADD CONSTRAINT binding_configuration_suggestions_bot_id_fkey FOREIGN KEY (bot_id) REFERENCES bots(id);
 
 ALTER TABLE ONLY bot_agent_runtime_preferences
     ADD CONSTRAINT bot_agent_runtime_preferences_bot_id_fkey FOREIGN KEY (bot_id) REFERENCES bots(id);
@@ -2675,6 +2651,5 @@ CREATE TABLE offline_import_facts (
 CREATE TRIGGER offline_import_fact_immutable BEFORE UPDATE OR DELETE ON offline_import_facts
     FOR EACH ROW EXECUTE FUNCTION pao_immutable();
 
-ALTER TABLE runtime_instances ADD COLUMN revision integer NOT NULL DEFAULT 1 CHECK (revision > 0);
-CREATE TRIGGER runtime_instance_identity BEFORE UPDATE OF id,owner_id,agent_type_id,adapter_id,instance_key,connection_ref
+CREATE TRIGGER runtime_instance_identity BEFORE UPDATE OF id,owner_id,agent_type_id,adapter_id,instance_key,connection_ref,dsh_profile_id
     ON runtime_instances FOR EACH ROW EXECUTE FUNCTION pao_immutable();

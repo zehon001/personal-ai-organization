@@ -95,51 +95,27 @@ for (const route of ["memory", "knowledge"]) {
   });
 }
 
-test("成长评估丢弃已归档的已选成员，空名单禁止运行", async ({ page }) => {
-  const archive = await directory(page);
-  await page.goto("/#/growth");
-  await page
-    .getByRole("combobox", { name: "套件", exact: true })
-    .selectOption("skill_regression");
-  const member = page.getByRole("combobox", { name: "成员", exact: true });
-  await expect(member.locator("option")).toHaveText(["保留助手", "报表成员"]);
-  await member.selectOption("reporter");
-  await archive("reporter");
-  await expect(member.locator("option")).toHaveText(["保留助手"]);
-  await expect(member).toHaveValue("assistant");
-  await archive("assistant");
-  await expect(member.locator("option")).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "运行套件", exact: true }),
-  ).toBeDisabled();
-});
-
-test("自动化目标和成员预算不再列出已归档成员", async ({ page }) => {
-  const archive = await directory(page);
-  await page.goto("/#/automations");
-  await page.getByText("每日预算与范围", { exact: true }).click();
-  await page
-    .getByRole("combobox", { name: "预算层级", exact: true })
-    .selectOption("bot");
-  const member = page.getByRole("combobox", { name: "成员", exact: true });
-  await expect(member.locator("option")).toHaveText(["保留助手", "报表成员"]);
-  await archive("assistant");
-  await expect(member.locator("option")).toHaveText(["报表成员"]);
-  await expect(member).toHaveValue("atlas");
-  await page.getByRole("button", { name: "创建规则", exact: true }).click();
-  const target = page.getByRole("combobox", { name: "目标", exact: true });
-  await expect(target.locator("option")).toHaveText(["报表成员 · 统计快照"]);
-  await archive("reporter");
-  await expect(target.locator("option")).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "建立规则", exact: true }),
-  ).toBeDisabled();
-  await page.getByRole("button", { name: "运行规则", exact: true }).click();
-  await page.getByText("每日预算与范围", { exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "保存每日预算", exact: true }),
-  ).toBeEnabled();
-});
+for (const route of ["growth", "automations"]) {
+  test(`${route} 按当前项目成员更新评估与预算表单`, async ({ page }) => {
+    const archive = await directory(page);
+    await page.goto("/#/" + route);
+    const member = page.getByRole("combobox", { name: "成员", exact: true });
+    await expect(member.locator("option")).toHaveText(["保留助手", "报表成员"]);
+    await member.selectOption("reporter");
+    await archive("reporter");
+    await expect(member).toHaveValue("assistant");
+    await expect(member.locator("option")).toHaveText(["保留助手"]);
+    if (route === "automations") await page.getByRole("combobox", { name: "预算范围", exact: true }).selectOption("bot");
+    await archive("assistant");
+    await expect(member.locator("option")).toHaveText(["暂无获准成员"]);
+    if (route === "automations") {
+      await expect(page.getByRole("combobox", { name: "预算范围", exact: true }).locator("option")).toHaveText(["组织", "当前项目"]);
+      await expect(page.getByRole("heading", { name: "添加规则" })).toHaveCount(0);
+    } else {
+      await expect(page.getByRole("button", { name: "登记样本" })).toHaveCount(0);
+    }
+  });
+}
 
 test("真实本地 API：归档已选 Bot 后，记忆、知识与成长入口同步移除", async ({
   page,
@@ -172,9 +148,6 @@ test("真实本地 API：归档已选 Bot 后，记忆、知识与成长入口�
   await page.goto("/#/knowledge");
   await expect(member.locator("option")).toHaveCount(3);
   await page.goto("/#/growth");
-  await page
-    .getByRole("combobox", { name: "套件", exact: true })
-    .selectOption("skill_regression");
   await expect(member.locator("option")).toHaveCount(3);
   await expect(member.locator("option")).not.toContainText([bot.display_name]);
   const current = (await (await request.get("/api/v1/bots")).json()) as {

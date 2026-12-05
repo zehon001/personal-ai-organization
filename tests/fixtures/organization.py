@@ -32,7 +32,11 @@ MEMBERS = (
 
 
 def seed_organization(
-    *, project_specs=PROJECTS, member_specs=MEMBERS, dsh_profile_id=None
+    *,
+    project_specs=PROJECTS,
+    member_specs=MEMBERS,
+    dsh_profile_id="f" * 32,
+    controlled=False,
 ):
     initialize()
     with db.command() as conn:
@@ -41,16 +45,16 @@ def seed_organization(
         instance = runtime_registry.create_instance(
             conn,
             runtime_registry.RegisterInstance(
-                agent_type_id=runtime_registry.DSH_TYPE,
-                instance_key="dsh-desktop",
-                display_name="本机 DSH Desktop",
+                agent_type_id=runtime_registry.TURN_TYPE
+                if controlled
+                else runtime_registry.DSH_TYPE,
+                instance_key=runtime_registry.TURN_INSTANCE_KEY
+                if controlled
+                else "dsh-desktop",
+                display_name="受控逐轮验收实例" if controlled else "本机 DSH Desktop",
             ),
+            dsh_profile_id=None if controlled else dsh_profile_id,
         )
-        if dsh_profile_id:
-            conn.execute(
-                "UPDATE runtime_instances SET dsh_profile_id=%s WHERE id=%s",
-                (dsh_profile_id, instance.id),
-            )
         for slug, title, mode, scopes in member_specs:
             bot_id = uuid5(db.OWNER, slug)
             bot = conn.execute(
@@ -153,8 +157,17 @@ def seed_organization(
 
 
 if __name__ == "__main__":
-    seed_organization()
-    if runtime_registry.turn_based_enabled():
+    import os
+
+    from apps.api import dsh_bridge
+
+    desktop = os.environ.get("PAO_E2E_A2_MODE") == "desktop"
+    controlled = os.environ.get("PAO_E2E_LOCAL") == "1" and not desktop
+    seed_organization(
+        dsh_profile_id=dsh_bridge.require().instance_id if desktop else "f" * 32,
+        controlled=controlled,
+    )
+    if runtime_registry.turn_based_enabled() and not controlled:
         with db.command() as conn:
             runtime_registry.create_instance(
                 conn,

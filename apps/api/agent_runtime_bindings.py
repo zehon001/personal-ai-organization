@@ -115,17 +115,11 @@ class AllowedProject(m.Input):
     title: str
 
 
-class ConfigurationSuggestion(m.Input):
-    draft_revision: int
-    native_configuration: NativeConfiguration
-
-
 class BindingDirectory(m.Input):
     bindings: list[BindingView]
     preferences: BindingPreferences
     projects: list[AllowedProject]
     editable: bool
-    configuration_suggestion: ConfigurationSuggestion | None
     allowed_dsh_permissions: tuple[str, ...]
 
 
@@ -255,11 +249,6 @@ def insert_version(
             db.OWNER,
         ),
     )
-    conn.execute(
-        """UPDATE binding_configuration_suggestions SET applied_version_id=%s
-           WHERE bot_id=%s AND applied_version_id IS NULL AND native_configuration=%s""",
-        (version_id, bot["id"], Jsonb(configuration.model_dump(mode="json"))),
-    )
 
 
 def validate_native(conn, bot, instance_id, value, confirmation):
@@ -345,11 +334,6 @@ def list_bindings(bot_id: UUID, conn: Conn):
         projects=owner_projects(conn, bot),
         editable=editable(bot),
         allowed_dsh_permissions=dsh_permissions(bot),
-        configuration_suggestion=conn.execute(
-            """SELECT draft_revision,native_configuration FROM binding_configuration_suggestions
-               WHERE bot_id=%s AND applied_version_id IS NULL""",
-            (bot_id,),
-        ).fetchone(),
     )
 
 
@@ -532,74 +516,117 @@ def dsh_permissions(bot):
     return allowed_permissions(policy.get("file_access_policy"))
 
 
-@router.put("/dsh-configuration", response_model=BindingView)
-def configure_dsh(
-    bot_id: UUID, body: SaveDshConfiguration, conn: Conn, key: RequiredKey
-):
-    def save():
-        bot = owned_bot(conn, bot_id)
-        require_editable(bot)
-        current = preferences(conn, bot_id)
-        if current.revision != body.expected_preferences_revision:
-            raise HTTPException(409, "默认与备用选择已更新，请重新读取")
-        instance = runtime_registry.get_instance(conn, body.runtime_instance_id)
-        if instance[
-            "agent_type_id"
-        ] != runtime_registry.DSH_TYPE or not runtime_registry.instance_enabled(
-            instance
-        ):
-            raise HTTPException(409, "请选择可用的 DSH Desktop 连接")
-        configuration = body.native_configuration
-        if configuration.native_permission not in dsh_permissions(bot):
-            raise HTTPException(403, "当前 Bot 的组织权限未授权所选 DSH 权限")
-        adapter = runtime_registry.registered_adapter(instance).runtime
-        with adapter.connection():
-            try:
-                selected = dsh_agent.session_configuration(
-                    desktop.health_check(),
-                    configuration.model,
-                    configuration.thinking_level,
-                    configuration.native_permission,
-                )
-            except dsh_agent.DSHErr as error:
-                raise HTTPException(409, error.detail) from error
-        if (
-            configuration.provider
-            and configuration.provider != selected["selection"]["provider"]
-        ):
-            raise HTTPException(422, "模型与所选供应配置不匹配")
-        row = conn.execute(
-            BINDING
-            + " AND b.runtime_instance_id=%s AND b.enabled AND 'chat'=ANY(v.purposes)"
-            " ORDER BY (b.id=%s) DESC NULLS LAST,b.created_at,b.id LIMIT 1",
-            (db.OWNER, bot_id, instance["id"], current.default_binding_id),
-        ).fetchone()
-        binding = binding_view(row) if row else None
-        version = binding.version if binding else None
-        if body.expected_binding_revision != (version.version_number if version else 0):
-            raise HTTPException(409, "运行配置已更新，请重新读取")
-        scope = version
-        if scope is None and current.default_binding_id:
-            prior = require_binding(conn, bot_id, current.default_binding_id).version
-            if "chat" in prior.purposes:
-                scope = prior
-        settings = ConfigureVersion(
-            display_name=version.display_name if version else instance["display_name"],
-            purposes=scope.purposes if scope else ["chat"],
-            allow_organization=scope.allow_organization if scope else True,
-            project_ids=scope.project_ids if scope else [],
-            change_reason="保存 DSH Desktop 配置",
-            native_configuration=configuration,
-            confirm_high_permission=body.confirm_high_permission,
+def same_scope(version, other):
+    return (
+        version.allow_organization == other.allow_organization
+        and set(version.purposes) == set(other.purposes)
+        and set(version.project_ids) == set(other.project_ids)
+    )
+
+
+def dsh_configuration_target(conn, bot, body):
+    current = preferences(conn, bot["id"])
+    if current.revision != body.expected_preferences_revision:
+        raise HTTPException(409, "默认与备用选择已更新，请重新读取")
+    instance = runtime_registry.get_instance(conn, body.runtime_instance_id)
+    if instance["agent_type_id"] != runtime_registry.DSH_TYPE or not (
+        runtime_registry.instance_enabled(instance) and instance["dsh_profile_id"]
+    ):
+        raise HTTPException(409, "请选择可用的 DSH Desktop 连接")
+    configuration = body.native_configuration
+    if configuration.native_permission not in dsh_permissions(bot):
+        raise HTTPException(403, "当前 Bot 的组织权限未授权所选 DSH 权限")
+
+    default = (
+        require_binding(conn, bot["id"], current.default_binding_id)
+        if current.default_binding_id
+        else None
+    )
+    if default and default.enabled and default.runtime_instance_id == instance["id"]:
+        binding = default
+    else:
+        candidates = (
+            binding_view(row)
+            for row in conn.execute(
+                BINDING
+                + " AND b.runtime_instance_id=%s AND b.enabled ORDER BY b.created_at,b.id",
+                (db.OWNER, bot["id"], instance["id"]),
+            )
         )
-        authorize_scopes(conn, bot, settings)
+        binding = next(
+            (
+                item
+                for item in candidates
+                if (
+                    same_scope(item.version, default.version)
+                    if default
+                    else "chat" in item.version.purposes
+                )
+            ),
+            None,
+        )
+    version = binding.version if binding else None
+    if body.expected_binding_revision != (version.version_number if version else 0):
+        raise HTTPException(409, "运行配置已更新，请重新读取")
+    scope = version or (default.version if default else None)
+    settings = ConfigureVersion(
+        display_name=version.display_name if version else instance["display_name"],
+        purposes=scope.purposes if scope else ["chat"],
+        allow_organization=scope.allow_organization if scope else True,
+        project_ids=scope.project_ids if scope else [],
+        change_reason="保存 DSH Desktop 配置",
+        native_configuration=configuration,
+        confirm_high_permission=body.confirm_high_permission,
+    )
+    authorize_scopes(conn, bot, settings)
+    return current, instance, binding, settings
+
+
+def validate_dsh_catalog(adapter, configuration):
+    try:
+        with adapter.connection():
+            selected = dsh_agent.session_configuration(
+                desktop.health_check(),
+                configuration.model,
+                configuration.thinking_level,
+                configuration.native_permission,
+            )
+    except dsh_agent.DSHErr as error:
+        raise HTTPException(409, error.detail) from error
+    if (
+        configuration.provider
+        and configuration.provider != selected["selection"]["provider"]
+    ):
+        raise HTTPException(422, "模型与所选供应配置不匹配")
+
+
+@router.put("/dsh-configuration", response_model=BindingView)
+def configure_dsh(bot_id: UUID, body: SaveDshConfiguration, key: RequiredKey):
+    route = f"bot.dsh.configure/{bot_id}"
+    signature = db.command_signature(key, route, body)
+    with db.transaction() as conn:
+        bot = owned_bot(conn, bot_id)
+        if prior := db.command_receipt(conn, key, signature):
+            return prior["response"]
+        require_editable(bot)
+        target = dsh_configuration_target(conn, bot, body)
+    _, instance, _, _ = target
+    adapter = runtime_registry.registered_adapter(instance).runtime
+    configuration = body.native_configuration
+    validate_dsh_catalog(adapter, configuration)
+
+    def save(conn, bot):
+        require_editable(bot)
+        current, instance, binding, settings = dsh_configuration_target(conn, bot, body)
+        if (current, instance, binding, settings) != target:
+            raise HTTPException(409, "运行配置或连接已变化，请重新读取")
         if binding is None:
             binding = note_version(
                 conn, "created", create(conn, bot, instance["id"], settings)
             )
         elif (
-            version.native_configuration is None
-            or adapter.validate_configuration(version.native_configuration)
+            binding.version.native_configuration is None
+            or adapter.validate_configuration(binding.version.native_configuration)
             != configuration
         ):
             binding = append_version(
@@ -609,7 +636,7 @@ def configure_dsh(
                 PublishVersion(
                     **settings.model_dump(exclude={"native_configuration"}),
                     native_configuration=configuration,
-                    expected_revision=version.version_number,
+                    expected_revision=binding.version.version_number,
                 ),
             )
         if current.default_binding_id != binding.id:
@@ -626,7 +653,9 @@ def configure_dsh(
             )
         return binding
 
-    return db.once(conn, key, f"bot.dsh.configure/{bot_id}", body, save)
+    with db.command() as conn:
+        bot = owned_bot(conn, bot_id)
+        return db.once(conn, key, route, body, lambda: save(conn, bot))
 
 
 @router.delete("/agent-runtime-bindings/{binding_id}", response_model=BindingView)
@@ -660,13 +689,16 @@ def unbind(bot_id: UUID, binding_id: UUID, conn: Conn, key: RequiredKey):
         ).fetchone()
         if selecting or runtime_registry.unsettled_sessions(conn, session_ids):
             raise HTTPException(409, "请先结束或核验此 Bot 使用该连接的会话")
-        tasks = runtime_registry.unfinished_tasks(conn, [binding_id], session_ids)
-        if tasks:
-            raise HTTPException(
-                409,
-                "请先结束使用此绑定的任务："
-                + "、".join(task["title"] for task in tasks),
-            )
+        tasks, has_hidden_tasks = runtime_registry.unfinished_tasks(
+            conn, [binding_id], session_ids
+        )
+        if tasks or has_hidden_tasks:
+            detail = "请先更换运行绑定或处理使用此绑定的任务。"
+            if tasks:
+                detail += "涉及任务有 " + "、".join(task.title for task in tasks) + "。"
+            if has_hidden_tasks:
+                detail += "存在当前项目权限下无法查看的任务依赖。"
+            raise HTTPException(409, detail)
         for session in sessions:
             agent_sessions.record_close(conn, session, archive_native=False)
         if binding_id in (current.default_binding_id, current.backup_binding_id):

@@ -8,7 +8,6 @@ from fastapi import HTTPException
 
 from apps.api import bot_studio, chat_delivery, chat_prompt, db
 from apps.api.profile_schema import profile_for
-from apps.api.runtime import digest
 from tests.test_bot_profiles import command
 from tests.test_phase1_chat import conversation, messages, registry, send
 
@@ -70,29 +69,14 @@ def test_attachment_only_message_and_readonly_historical_attachment(client):
         ).status_code
         == 405
     )
-    # Rows written by the former historical-message API keep their ID and association.
-    with db.transaction() as conn:
-        legacy = conn.execute(
-            """INSERT INTO message_attachments(message_id,name,mime_type,content,byte_size,checksum)
-               VALUES(%s,%s,%s,%s,%s,%s) RETURNING id""",
-            (
-                response.json()["id"],
-                MARKDOWN["name"],
-                MARKDOWN["mime_type"],
-                MARKDOWN["content"],
-                len(MARKDOWN["content"].encode()),
-                digest(MARKDOWN["content"]),
-            ),
-        ).fetchone()
-    historic = client.get(
+    attachments = client.get(
         f"/api/v1/messages/{response.json()['id']}/attachments"
     ).json()
-    assert {a["id"] for a in historic} == {attachment_id, str(legacy["id"])}
+    assert [a["id"] for a in attachments] == [attachment_id]
     assert (
-        client.get("/api/v1/attachments/" + str(legacy["id"])).json()["content"]
-        == MARKDOWN["content"]
+        client.get("/api/v1/attachments/" + attachment_id).json()["content"]
+        == TEXT["content"]
     )
-    assert len(messages(client, chat)[0]["attachments"]) == 2
 
 
 def test_large_file_is_accepted_without_charging_its_contents_to_prompt_budget(client):

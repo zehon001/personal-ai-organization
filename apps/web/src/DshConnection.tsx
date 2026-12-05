@@ -50,6 +50,8 @@ export type DshBinding = {
     version_number: number;
     native_configuration: Record<string, unknown> | null;
     purposes: string[];
+    allow_organization: boolean;
+    project_ids: string[];
   };
 };
 type Catalog = {
@@ -61,11 +63,20 @@ type Catalog = {
   };
 };
 
-export const connectDsh = (profile: string, legacy?: string) =>
+export const connectDsh = (profile: string) =>
   api<ConnectionInstance>("agent-runtime/dsh/connections", {
     profile_id: profile,
-    ...(legacy ? { legacy_instance_id: legacy } : {}),
   });
+
+function sameScope(left: DshBinding["version"], right: DshBinding["version"]) {
+  return (
+    left.allow_organization === right.allow_organization &&
+    left.purposes.length === right.purposes.length &&
+    left.purposes.every((purpose) => right.purposes.includes(purpose)) &&
+    left.project_ids.length === right.project_ids.length &&
+    left.project_ids.every((project) => right.project_ids.includes(project))
+  );
+}
 
 export function ProfilePicker({
   profiles,
@@ -365,9 +376,9 @@ export function DshConnectionEditor({
   dirtyChanged?: (dirty: boolean) => void;
 }) {
   const discovery = useData<DshDiscovery>(dshProfilesPath);
+  const refreshDiscovery = discovery.refresh;
   const profiles = discovery.data?.profiles ?? [];
   const [choice, setChoice] = useState<string>();
-  const [linked, setLinked] = useState<Record<string, ConnectionInstance>>({});
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<{
     profile: string;
@@ -375,60 +386,43 @@ export function DshConnectionEditor({
   }>();
   const [saved, setSaved] = useState(false);
   const attempted = useRef(new Set<string>());
-  const legacy =
-    current &&
-    !current.dsh_profile_id &&
-    !Object.values(linked).some(({ id }) => id === current.id)
-      ? current.id
-      : undefined;
-  const profileId =
-    choice ??
-    current?.dsh_profile_id ??
-    (!legacy && profiles.length === 1 ? profiles[0].id : "");
+  const profileId = choice ?? current?.dsh_profile_id ?? (profiles.length === 1 ? profiles[0].id : "");
   const profile = profiles.find((item) => item.id === profileId);
-  const instanceId = profile?.runtime_instance_id ?? linked[profileId]?.id;
-  const problem = failure?.profile === profileId ? failure.message : "";
+  const instanceId = profile?.runtime_instance_id;
+  const problem =
+    !instanceId && failure?.profile === profileId ? failure.message : "";
   const catalog = useData<Catalog>(
     instanceId && profile
       ? `agent-runtime/instances/${instanceId}/configuration`
       : "",
   );
   const matching = bindings.filter(
-    (item) =>
-      item.enabled &&
-      item.runtime_instance_id === instanceId &&
-      item.version.purposes.includes("chat"),
+    (item) => item.enabled && item.runtime_instance_id === instanceId,
   );
+  const scope = bindings.find(({ id }) => id === defaultBindingId)?.version;
   const binding =
-    matching.find((item) => item.id === defaultBindingId) ?? matching[0];
+    matching.find((item) => item.id === defaultBindingId) ??
+    matching.find(({ version }) =>
+      scope ? sameScope(version, scope) : version.purposes.includes("chat"),
+    );
 
   useEffect(() => {
-    if (!profile || disabled || legacy) return;
-    if (instanceId) {
-      attempted.current.add(profile.id);
+    if (!profile || disabled || attempted.current.has(profile.id))
       return;
-    }
-    if (attempted.current.has(profile.id)) return;
     attempted.current.add(profile.id);
-    void connectDsh(profile.id).then(
-      (instance) =>
-        setLinked((prior) => ({ ...prior, [profile.id]: instance })),
-      (error: Error) =>
-        setFailure({ profile: profile.id, message: error.message }),
+    if (instanceId) return;
+    void connectDsh(profile.id).then(refreshDiscovery, (error: Error) =>
+      setFailure({ profile: profile.id, message: error.message }),
     );
-  }, [disabled, instanceId, legacy, profile]);
+  }, [disabled, instanceId, profile, refreshDiscovery]);
 
   async function link() {
     if (!profile) return;
     setFailure(undefined);
     setPending(true);
     try {
-      const instance = await connectDsh(
-        profile.id,
-        legacy && !profile.runtime_instance_id ? legacy : undefined,
-      );
-      setLinked((prior) => ({ ...prior, [profile.id]: instance }));
-      discovery.refresh();
+      await connectDsh(profile.id);
+      refreshDiscovery();
       refresh();
     } catch (reason) {
       setFailure({ profile: profile.id, message: (reason as Error).message });
@@ -450,7 +444,7 @@ export function DshConnectionEditor({
 
   return (
     <>
-      {(legacy || profiles.length > 1 || (profiles.length > 0 && !profile)) && (
+      {(profiles.length > 1 || (profiles.length > 0 && !profile)) && (
         <ProfilePicker
           profiles={profiles}
           value={profile?.id ?? ""}
@@ -468,17 +462,7 @@ export function DshConnectionEditor({
           retry={discovery.refresh}
         />
       ) : null}
-      {legacy && profile && !profile.runtime_instance_id && (
-        <button
-          className="button"
-          type="button"
-          onClick={() => void link()}
-          disabled={disabled || pending}
-        >
-          关联此 Profile
-        </button>
-      )}
-      {profile && !legacy && !instanceId && !problem && (
+      {profile && !instanceId && !problem && (
         <button
           className="button"
           type="button"
@@ -513,7 +497,7 @@ export function DshConnectionEditor({
       )}
       {profile && instanceId && catalog.data && (
         <DshSettingsForm
-          key={`${instanceId}:${binding?.version.version_number ?? 0}`}
+          key={`${instanceId}:${binding?.id ?? "new"}:${binding?.version.version_number ?? 0}`}
           botId={botId}
           instanceId={instanceId}
           binding={binding}

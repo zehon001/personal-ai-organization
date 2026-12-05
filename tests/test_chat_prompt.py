@@ -9,7 +9,7 @@ def profile():
     return BotProfile.model_validate(
         {
             "role_card": {
-                "identity": {"display_name": "验收员", "slug": "context-check"},
+                "identity": {"display_name": "验收员"},
                 "active_card_id": "active",
                 "cards": [
                     {"id": "active", "lead": "核对验收记录。"},
@@ -25,7 +25,7 @@ def profile():
                     }
                 ],
             },
-            "context": {"context_sections": []},
+            "organization_context": {"context_sections": []},
         }
     )
 
@@ -48,7 +48,7 @@ def test_required_profile_matches_local_text_and_dsh_with_no_optional_sections(p
     [[], ["project_context", "recent_messages", "knowledge"], ["memory", "skills"]],
 )
 def test_optional_context_sections_filter_runtime_inputs(profile, sections):
-    profile.context.context_sections = sections
+    profile.organization_context.context_sections = sections
     project = "fixture-project"
     history = {"role": "assistant", "content": "建会话后的历史。"}
     project_context = {"id": project, "title": "已授权项目名称"}
@@ -102,8 +102,8 @@ def test_required_scope_can_accompany_a_turn_without_optional_project_details(pr
 def test_supplements_deduplicate_rendered_profile_bodies(
     profile, instruction, appendix, expects_system, expects_appendix
 ):
-    profile.context.system_instruction = instruction
-    profile.advanced.custom_prompt_appendix = appendix
+    profile.organization_context.system_instruction = instruction
+    profile.organization_context.custom_prompt_appendix = appendix
     for rendered in (
         chat_prompt.system_message(profile)["content"],
         chat_prompt.agents_markdown(profile),

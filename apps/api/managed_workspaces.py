@@ -19,15 +19,12 @@ from .workspace_files import directory, immutable_file
 LAYOUT = (
     ".pao/manifests",
     ".pao/trash",
-    ".pao/migration-conflicts",
     "identity",
     "memory/exports",
     "skills",
     "shared/inbox",
     "shared/reference",
     "reports",
-    "profile",
-    "memory-export",
     "knowledge",
     "shared",
     "sessions/chat",
@@ -42,12 +39,9 @@ class Binding(BaseModel):
     configured_parent: str | None
     absolute_path: str | None
     generation: int
-    schema_version: int
-    migration_state: str
     migration_id: UUID | None
     manifest_hash: str | None
     root_key: str
-    legacy_paths: dict[str, str] = {}
     status: str
     quota_bytes: int
     used_bytes: int
@@ -124,17 +118,6 @@ def reconcile(conn, bot_id, *, repair=False):
                          failure_summary='原会话目录已失效，请显式重置上下文' WHERE id=%s""",
                 (current["id"],),
             )
-    if row["migration_state"] != "current":
-        return row
-    if row["absolute_path"] is None and any(
-        os.path.lexists(path) for path in domain.legacy_studio(conn, bot_id).values()
-    ):
-        # An older installation may have created Studio data before its first organization binding.
-        conn.execute(
-            "UPDATE bot_workspace_bindings SET schema_version=1,migration_state='required' WHERE id=%s",
-            (row["id"],),
-        )
-        return domain.resolve_binding(conn, bot_id)
     create = row["absolute_path"] is None or repair
     path, used, failure = row["absolute_path"], row["used_bytes"], None
     try:
@@ -237,8 +220,6 @@ class CleanupResult(BaseModel):
 def cleanup(conn, bot_id, apply):
     """Only the tmp subtree is disposable. Session directories, artifacts and the binding remain durable."""
     row = domain.require_binding(conn, bot_id)
-    if row["migration_state"] != "current":
-        raise HTTPException(409, "旧工作区按只读保留")
     if not conn.execute(
         """SELECT 1 FROM bot_workspace_bindings WHERE id=%s AND status='archived'
         AND archived_at+make_interval(days=>retention_days)<=now()""",

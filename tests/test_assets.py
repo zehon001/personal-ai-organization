@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 from psycopg import sql
 
-from apps.api import db, workspace_domain
+from apps.api import db
 from apps.api.main import app
 from apps.extensions import assets
 from tests.fixtures.organization import seed_organization
@@ -19,9 +19,6 @@ from tests.fixtures.organization import seed_organization
 
 @pytest.fixture
 def api(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        workspace_domain, "LEGACY_STUDIO_ROOT", (tmp_path / "studio").resolve()
-    )
     monkeypatch.setenv("PAO_WORKSPACE_ROOT", str((tmp_path / "managed").resolve()))
     schema = "asset_test_" + uuid4().hex
     with psycopg.connect(db.dsn(), autocommit=True) as conn:

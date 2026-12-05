@@ -9,38 +9,19 @@ export type MigrationPlan = {
   state: string;
   target_parent: string | null;
   files: number;
-  conflicts: number;
 };
 
 type ManifestEntry = {
   type: "file" | "directory";
-  destination: string;
   sha256: string | null;
-  deduplicated: boolean;
 };
 type Manifest = Record<string, Record<string, ManifestEntry> | null>;
-const origins: Record<string, string> = {
-  organization: "组织工作区",
-  "studio-active": "Studio 工作区",
-  "studio-default": "Studio 默认目录",
-  "studio-built": "Studio 构建目录",
-};
-
 function MigrationFiles({ path }: { path: string }) {
   const [open, setOpen] = useState(false);
   const manifest = useData<Manifest>(open ? path : "");
-  const entries = Object.entries(manifest.data ?? {}).flatMap(
-    ([origin, tree]) =>
-      Object.entries(tree ?? {}).flatMap(([source, entry]) => {
-        const conflict = entry.destination.startsWith(
-          ".pao/migration-conflicts/",
-        );
-        return entry.type === "file" || conflict
-          ? [{ origin, source, entry, conflict }]
-          : [];
-      }),
+  const entries = Object.entries(manifest.data?.organization ?? {}).filter(
+    ([, entry]) => entry.type === "file",
   );
-  entries.sort((a, b) => Number(b.conflict) - Number(a.conflict));
 
   return (
     <details
@@ -63,19 +44,9 @@ function MigrationFiles({ path }: { path: string }) {
             <ul>
               {entries
                 .slice(0, 20)
-                .map(({ origin, source, entry, conflict }) => (
-                  <li key={origin + "/" + source}>
-                    <strong>
-                      {origins[origin] ?? origin} / {source}
-                    </strong>
-                    <span>
-                      {conflict
-                        ? "冲突另存"
-                        : entry.deduplicated
-                          ? "相同内容合并"
-                          : "目标"}{" "}
-                      · {entry.destination}
-                    </span>
+                .map(([source, entry]) => (
+                  <li key={source}>
+                    <strong>{source}</strong>
                     {entry.sha256 && <code>SHA-256 {entry.sha256}</code>}
                   </li>
                 ))}
@@ -98,7 +69,6 @@ function MigrationFiles({ path }: { path: string }) {
 export function WorkspaceMigration({
   sectionRef,
   base,
-  required,
   plan,
   loading,
   error,
@@ -110,7 +80,6 @@ export function WorkspaceMigration({
 }: {
   sectionRef: RefObject<HTMLElement | null>;
   base: string;
-  required: boolean;
   plan?: MigrationPlan;
   loading: boolean;
   error?: string;
@@ -130,14 +99,13 @@ export function WorkspaceMigration({
     >
       <header>
         <FolderSync size={19} aria-hidden="true" />
-        <h3>{plan ? "迁移计划" : required ? "迁移旧工作区" : "工作区迁移"}</h3>
+        <h3>{plan ? "迁移计划" : "工作区迁移"}</h3>
         {plan && <span>待应用</span>}
       </header>
       <p>
-        {required ? "这个 Bot 的文件仍在旧目录。" : ""}
         {plan
           ? "应用后，文件会复制到新工作区。旧目录只读保留，已有会话继续使用原目录。"
-          : "先生成计划，核对要复制的文件和同名冲突，再决定是否切换工作区。"}
+          : "先生成计划，核对要复制的文件，再决定是否切换工作区。"}
       </p>
       {plan && (
         <div className="workspace-migration-preview">
@@ -149,10 +117,6 @@ export function WorkspaceMigration({
             <div>
               <dt>目标文件</dt>
               <dd>{plan.files} 个</dd>
-            </div>
-            <div>
-              <dt>冲突项</dt>
-              <dd>{plan.conflicts} 项</dd>
             </div>
           </dl>
           <MigrationFiles

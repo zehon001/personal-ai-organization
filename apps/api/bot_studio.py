@@ -309,17 +309,9 @@ def save_draft(conn, bot, expected, value):
 
     editable(bot)
     saved = check_revision(conn, bot, expected)
-    previous = BotProfile.model_validate(saved["profile"])
     value.role_card.sync_identity()
     avatar = value.identity.avatar_asset_id
-    if (
-        avatar
-        and (
-            profile_avatars.managed(avatar)
-            or avatar != previous.identity.avatar_asset_id
-        )
-        and not profile_avatars.present(bot["id"], avatar)
-    ):
+    if avatar and not profile_avatars.present(bot["id"], avatar):
         raise HTTPException(
             422,
             [{"path": profile_avatars.FIELD, "message": "请选择此成员上传的头像"}],
@@ -464,15 +456,8 @@ def validate(conn, bot, value, revision):
             warning=True,
         )
     avatar = value.identity.avatar_asset_id
-    if avatar:
-        if not profile_avatars.managed(avatar):
-            issue(
-                profile_avatars.FIELD,
-                "历史头像引用无法读取，当前使用主题头像",
-                warning=True,
-            )
-        elif not profile_avatars.present(bot["id"], avatar):
-            issue(profile_avatars.FIELD, "头像不存在或文件校验失败")
+    if avatar and not profile_avatars.present(bot["id"], avatar):
+        issue(profile_avatars.FIELD, "头像不存在或文件校验失败")
     return {
         "revision": revision,
         "status": "rejected" if errors else "valid",

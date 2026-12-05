@@ -109,7 +109,6 @@ export function WorkspacePanel({
   const selectedSession =
     sessionOptions.find(([id]) => id === session)?.[0] ?? "";
   const binding = data?.binding;
-  const needsMigration = binding?.migration_state === "required";
   const draftId = data?.pending_migration_id;
   const receipt = useData<MigrationPlan>(
     draftId && tab === "概览" ? path + "/migrations/" + draftId : "",
@@ -131,7 +130,7 @@ export function WorkspacePanel({
       planToReveal.current = null;
     }
   }, [draftId, tab, migrationAction, error]);
-  const workspaceReady = binding?.status === "ready" && !needsMigration;
+  const workspaceReady = binding?.status === "ready";
   const scopedTab = tab !== "概览" && tab !== "权限";
   const fileTab = tab === "文件" || tab === "会话文件";
   const artifacts = useData<WorkspaceArtifact[]>(
@@ -161,12 +160,6 @@ export function WorkspacePanel({
       : binding && ["suspended", "archived"].includes(binding.status)
         ? "工作区已停用"
         : "";
-  const migrationLabel = draftId
-    ? "查看迁移计划"
-    : pending === "plan"
-      ? "正在生成…"
-      : "生成迁移计划";
-
   async function perform(operation: Operation, work: () => Promise<string>) {
     if (disabled) return;
     setPending(operation);
@@ -197,24 +190,14 @@ export function WorkspacePanel({
     return perform("plan", () => createPlan(directory));
   }
 
-  function openMigration() {
-    if (draftId) {
-      if (tab === "概览") showMigration(migrationSection.current);
-      else planToReveal.current = draftId;
-    } else {
-      void generatePlan();
-    }
-    setTab("概览");
-  }
-
   return (
     <div className="studio-workspace">
       <section className="studio-workspace-card" aria-label="组织工作区">
         <header className="studio-title">
           <h2>Bot 工作区</h2>
           {binding && (
-            <Tag tone={needsMigration ? "amber" : workspaceReady ? "jade" : ""}>
-              {needsMigration ? "待迁移" : agentStatus(binding.status)}
+            <Tag tone={workspaceReady ? "jade" : ""}>
+              {agentStatus(binding.status)}
             </Tag>
           )}
         </header>
@@ -306,13 +289,11 @@ export function WorkspacePanel({
         )}
         {binding &&
           tab === "概览" &&
-          (needsMigration ||
-            draftId ||
+          (draftId ||
             (migrationAction && (pending === "plan" || error))) && (
             <WorkspaceMigration
               sectionRef={migrationSection}
               base={path}
-              required={needsMigration}
               plan={plan}
               loading={!!draftId && !receipt.data && !receipt.error}
               pending={pending}
@@ -338,29 +319,11 @@ export function WorkspacePanel({
           <div className="workspace-notice">
             <FolderLock size={18} aria-hidden="true" />
             <div>
-              <strong>
-                {needsMigration
-                  ? "旧工作区待迁移"
-                  : agentStatus(binding.status)}
-              </strong>
-              <p>
-                {needsMigration
-                  ? migrationBlocked ||
-                    (draftId
-                      ? "已生成这个 Bot 的迁移计划，可在概览核对文件清单。"
-                      : "生成计划后可在概览核对这个 Bot 的文件，应用后即可使用工作区。")
-                  : binding.failure_summary || "可在概览中查看工作区状态。"}
-              </p>
+              <strong>{agentStatus(binding.status)}</strong>
+              <p>{binding.failure_summary || "可在概览中查看工作区状态。"}</p>
             </div>
-            <button
-              type="button"
-              className="button studio-workspace-small"
-              disabled={
-                needsMigration && !draftId && (disabled || !!migrationBlocked)
-              }
-              onClick={needsMigration ? openMigration : () => setTab("概览")}
-            >
-              {needsMigration ? migrationLabel : "查看概览"}
+            <button type="button" className="button studio-workspace-small" onClick={() => setTab("概览")}>
+              查看概览
               <ArrowRight size={13} aria-hidden="true" />
             </button>
           </div>
@@ -538,9 +501,6 @@ export function WorkspacePanel({
                         <FolderOpen aria-hidden="true" />
                         {pending === "choose" ? "选择中…" : "选择目录"}
                       </button>
-                      {(!needsMigration ||
-                        data.directory ||
-                        plan?.target_parent) && (
                         <button
                           className="button studio-workspace-small"
                           disabled={disabled}
@@ -548,7 +508,6 @@ export function WorkspacePanel({
                         >
                           预览迁移到默认目录
                         </button>
-                      )}
                       {binding?.migration_id && (
                         <button
                           className="button studio-workspace-small"
@@ -579,17 +538,6 @@ export function WorkspacePanel({
                   </WorkspaceRow>
                 </div>
                 <div className="studio-workspace-actions">
-                  {needsMigration ? (
-                    <button
-                      type="button"
-                      className="button primary"
-                      disabled={!draftId && (disabled || !!migrationBlocked)}
-                      onClick={openMigration}
-                    >
-                      <FolderOpen aria-hidden="true" />
-                      {migrationLabel}
-                    </button>
-                  ) : (
                     <button
                       type="button"
                       className="button primary"
@@ -604,7 +552,6 @@ export function WorkspacePanel({
                       <FolderOpen aria-hidden="true" />
                       {pending === "build" ? "正在构建…" : "构建工作区"}
                     </button>
-                  )}
                   <button
                     type="button"
                     className="button studio-workspace-ghost"

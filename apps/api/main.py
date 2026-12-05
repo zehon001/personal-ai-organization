@@ -65,7 +65,6 @@ from .workspace_routes import router as file_router
 @asynccontextmanager
 async def lifespan(app):
     await run_in_threadpool(initialize)
-    await run_in_threadpool(runtime_registry.recover_legacy_connections)
     yield
 
 
@@ -352,12 +351,21 @@ def agent_invocation(invocation_id: UUID, conn: Conn):
 def reconcile_agent_invocation(invocation_id: UUID):
     from apps.extensions import sandbox
 
-    with db.transaction() as conn:
-        item = execution_ledger.get(conn, invocation_id)
-        session = agent_sessions.session(conn, item["agent_session_id"])
-        if session["kind"] == "task":
-            raise HTTPException(409, "任务调用请从原任务提交回执指纹")
-    execution.reconcile(invocation_id)
+    from . import agent_worker
+
+    try:
+        with db.transaction() as conn:
+            item = execution_ledger.get(conn, invocation_id)
+            session = agent_sessions.session(conn, item["agent_session_id"])
+            if session["kind"] == "task":
+                raise HTTPException(409, "任务调用请从原任务提交回执指纹")
+        execution.reconcile(invocation_id)
+    except (HTTPException, AdapterError) as error:
+        if (isinstance(error, HTTPException) and error.status_code == 403) or (
+            isinstance(error, AdapterError) and error.code == "permission_denied"
+        ):
+            agent_worker.release_inputs(invocation_id)
+        raise
     if session["kind"] == "preview":
         sandbox.project_result(invocation_id)
     else:
@@ -1318,13 +1326,8 @@ def read_events(cursor, chat, topic=None, task_id=None):
             params.extend((task_id, task_id))
         if topic:
             chat_delivery.thread(conn, conversation, topic)
-            # Events persisted before thread_id was added still resolve through their message.
-            scope = """ AND (e.payload->>'thread_id'=%s OR (
-                NOT (e.payload ? 'thread_id') AND EXISTS (
-                    SELECT 1 FROM messages m WHERE m.thread_id=%s AND m.id::text=e.payload->>'message_id'
-                )
-            ))"""
-            params.extend((str(topic), topic))
+            scope = " AND e.payload->>'thread_id'=%s"
+            params.append(str(topic))
         rows = conn.execute(
             "SELECT * FROM event_outbox e WHERE "
             + EVENT_ACL

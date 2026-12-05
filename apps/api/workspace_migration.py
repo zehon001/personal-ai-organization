@@ -44,22 +44,12 @@ class Receipt(BaseModel):
     target_parent: str | None = None
     source_hash: str
     files: int
-    conflicts: int
 
 
 def fingerprint(value):
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
-
-
-def source_paths(row):
-    roots = {"organization": str(domain.location(row))}
-    if row["schema_version"] == 1:
-        for label, path in row["legacy_paths"].items():
-            if path not in roots.values():
-                roots[label] = path
-    return roots
 
 
 def capture(sources, quota):
@@ -82,18 +72,6 @@ def root_modes(sources):
         except FileNotFoundError:
             pass
     return modes
-
-
-def pin_source_modes(conn, plan, quota):
-    if plan["source_modes"]:
-        return plan
-    # Plans recorded before 097 contain the complete entry manifest but lack root modes.
-    if fingerprint(capture(plan["sources"], quota)) != plan["source_hash"]:
-        raise HTTPException(409, "旧计划的源清单已变化，请核验后处理")
-    return conn.execute(
-        "UPDATE workspace_migrations SET source_modes=%s WHERE id=%s RETURNING *",
-        (Jsonb(root_modes(plan["sources"])), plan["id"]),
-    ).fetchone()
 
 
 def sources_match(plan, quota, *, sealed=False, partial=False):
@@ -145,59 +123,11 @@ def retain_modes(plan, *, read_only):
             os.fchmod(fd, original & ~0o222 if read_only else original)
 
 
-def destination(origin, source, modern):
-    head, *tail = source.split("/")
-    if modern:
-        return source
-    if origin == "organization":
-        if head == "profile":
-            return "/".join(("identity", *tail))
-        if head == "memory-export":
-            return "/".join(("memory", "exports", *tail))
-        if head in {"sessions", "shared", "knowledge", "artifacts", "tmp", "identity"}:
-            return source
-    elif source in ("AGENTS.md", "PERSON.md", "TASK.md"):
-        return "identity/" + source
-    return ".pao/legacy/" + origin + "/" + source
-
-
-def mapped(manifest, modern, *, trace=None):
-    selected = {}
-    for origin in sorted(manifest, key=lambda name: (name != "organization", name)):
-        conflicts = set()
-        for name, item in sorted((manifest[origin] or {}).items()):
-            target = destination(origin, name, modern)
-            if any(str(p) in conflicts for p in Path(name).parents) or any(
-                str(parent) in selected
-                and selected[str(parent)][2]["type"] != "directory"
-                for parent in Path(target).parents
-            ):
-                conflicts.add(name)
-                target = ".pao/migration-conflicts/" + origin + "/" + name
-            prior = selected.get(target)
-            duplicate = prior and all(
-                prior[2][k] == item[k] for k in ("type", "sha256", "mode")
-            )
-            if prior and not duplicate:
-                conflicts.add(name)
-                target = ".pao/migration-conflicts/" + origin + "/" + name
-                if target in selected:
-                    raise ValueError("迁移冲突目录已被占用")
-            fs.parts(target)
-            if trace is not None:
-                trace[origin][name].update(
-                    destination=target, deduplicated=bool(duplicate)
-                )
-            if not duplicate:
-                selected[target] = (origin, name, item)
-    return selected
-
-
-def category(path, origin):
+def category(path):
     head = path.split("/", 1)[0]
-    if head in ("identity", "profile") or path in ("AGENTS.md", "PERSON.md", "TASK.md"):
+    if head == "identity" or path in ("AGENTS.md", "PERSON.md", "TASK.md"):
         return "identity"
-    if head in ("memory", "memory-export"):
+    if head == "memory":
         return "memory-export"
     if head == "artifacts":
         return "artifact"
@@ -205,7 +135,7 @@ def category(path, origin):
         return "task-output"
     if head in ("sessions", "STATE.md"):
         return "session"
-    if head in ("shared", "reports") or origin.startswith("studio") and head == "data":
+    if head in ("shared", "reports"):
         return "user-file"
     return "unknown"
 
@@ -214,10 +144,8 @@ def public_manifest(plan):
     from copy import deepcopy
 
     tree = deepcopy(plan["manifest"])
-    mapped(tree, plan["previous"]["schema_version"] == 2, trace=tree)
-    for origin, files in tree.items():
-        for path, entry in (files or {}).items():
-            entry["category"] = category(path, origin)
+    for path, entry in tree["organization"].items():
+        entry["category"] = category(path)
     return tree
 
 
@@ -229,11 +157,11 @@ def checked(operation, *args):
 
 
 def receipt(plan):
-    targets = mapped(plan["manifest"], plan["previous"]["schema_version"] == 2)
     return Receipt(
         **plan,
-        files=sum(e["type"] == "file" for _, _, e in targets.values()),
-        conflicts=sum(k.startswith(".pao/migration-conflicts/") for k in targets),
+        files=sum(
+            item["type"] == "file" for item in plan["manifest"]["organization"].values()
+        ),
     )
 
 
@@ -272,12 +200,9 @@ def plan(conn, bot, parent):
         ):
             if chosen.is_relative_to(bound["absolute_path"]):
                 raise HTTPException(422, "父目录不能位于现有工作区内")
-    sources = source_paths(row)
+    sources = {"organization": str(domain.location(row))}
     manifest = capture(sources, row["quota_bytes"])
-    if manifest["organization"] is None and (
-        row["absolute_path"] is not None
-        or all(tree is None for tree in manifest.values())
-    ):
+    if manifest["organization"] is None:
         raise HTTPException(409, "组织工作区缺失，请先核验")
     ident = uuid4()
     previous = {
@@ -286,9 +211,7 @@ def plan(conn, bot, parent):
             "configured_parent",
             "absolute_path",
             "storage_name",
-            "migration_state",
             "migration_id",
-            "schema_version",
             "manifest_hash",
         )
     }
@@ -340,19 +263,18 @@ def target_parent(target):
 
 
 def copy_entries(root, plan, targets):
-    for path, (origin, source, item) in targets.items():
+    for path, item in sorted(targets.items()):
         components = fs.parts(path)
         if item["type"] == "directory":
             with fs.directory(root, components, create=True):
                 pass
             continue
-        original = fs.parts(source)
         with (
-            fs.absolute_directory(plan["sources"][origin]) as src,
-            fs.directory(src, original[:-1]) as at,
+            fs.absolute_directory(plan["sources"]["organization"]) as src,
+            fs.directory(src, components[:-1]) as at,
             fs.directory(root, components[:-1], create=True) as dst,
         ):
-            data, info = fs.regular(at, original[-1])
+            data, info = fs.regular(at, components[-1])
             if (
                 hashlib.sha256(data).hexdigest() != item["sha256"]
                 or stat.S_IMODE(info.st_mode) != item["mode"]
@@ -360,7 +282,7 @@ def copy_entries(root, plan, targets):
                 raise ValueError("迁移源已变化，请重新规划")
             fs.immutable_file(dst, components[-1], data, item["mode"])
     # Set source directory modes only after their descendants have been copied.
-    for path, (_, _, item) in reversed(list(targets.items())):
+    for path, item in sorted(targets.items(), reverse=True):
         if item["type"] == "directory":
             with fs.directory(root, fs.parts(path)) as child:
                 os.fchmod(child, item["mode"])
@@ -369,7 +291,7 @@ def copy_entries(root, plan, targets):
 def verify_copy(root, targets, quota, *, strict, extra=()):
     actual = fs.scan(root, quota)
     expected = {str(p) for path in targets for p in (Path(path), *Path(path).parents)}
-    for path, (_, _, item) in targets.items():
+    for path, item in targets.items():
         found = actual.get(path)
         if not found or any(
             found[k] != item[k] for k in ("type", "owner", "mode", "sha256", "bytes")
@@ -381,7 +303,7 @@ def verify_copy(root, targets, quota, *, strict, extra=()):
 
 def apply(conn, bot, ident):
     row = locked(conn, bot)
-    p = pin_source_modes(conn, get(conn, bot, ident), row["quota_bytes"])
+    p = get(conn, bot, ident)
     if p["state"] == "applied" and row["migration_id"] == ident:
         if not sources_match(p, row["quota_bytes"], partial=True):
             raise HTTPException(409, "迁移源已变化，请核验后处理")
@@ -389,7 +311,7 @@ def apply(conn, bot, ident):
         return receipt(p)
     if row["generation"] != p["base_generation"] or p["state"] != "planned":
         raise HTTPException(409, "迁移代次已过期")
-    targets = mapped(p["manifest"], row["schema_version"] == 2)
+    targets = p["manifest"]["organization"]
     target = domain.migration_target(row, p)
     with target_parent(target) as parent:
         name = p["target_name"]
@@ -455,7 +377,7 @@ def apply(conn, bot, ident):
                 )
         conn.execute(
             """UPDATE bot_workspace_bindings SET configured_parent=%s,storage_name=%s,absolute_path=%s,
-             generation=generation+1,schema_version=2,migration_state='current',migration_id=%s,manifest_hash=%s,
+             generation=generation+1,migration_id=%s,manifest_hash=%s,
              last_verified_at=NULL,status='ready' WHERE id=%s""",
             (
                 p["target_parent"],
@@ -484,7 +406,7 @@ def apply(conn, bot, ident):
 
 def rollback(conn, bot, ident):
     row = locked(conn, bot)
-    p = pin_source_modes(conn, get(conn, bot, ident), row["quota_bytes"])
+    p = get(conn, bot, ident)
     if p["state"] == "rolled_back":
         return receipt(p)
     if row["migration_id"] != ident or p["state"] != "applied":
@@ -495,7 +417,7 @@ def rollback(conn, bot, ident):
     old = p["previous"]
     conn.execute(
         """UPDATE bot_workspace_bindings SET configured_parent=%(configured_parent)s,absolute_path=%(absolute_path)s,
-       storage_name=%(storage_name)s,schema_version=%(schema_version)s,migration_state=%(migration_state)s,
+       storage_name=%(storage_name)s,
        migration_id=%(migration_id)s,manifest_hash=%(manifest_hash)s,generation=generation+1,last_verified_at=NULL WHERE id=%(id)s""",
         {**old, "id": row["id"]},
     )
@@ -588,10 +510,7 @@ def verify(conn, bot):
         for p in plans:
             if path + "/intent" in (p["manifest"].get("organization") or {}):
                 target = roots[p["base_generation"] + 1]
-                copied = destination(
-                    "organization", path, p["previous"]["schema_version"] == 2
-                )
-                locations[str(domain.location(target)), copied] = target
+                locations[str(domain.location(target)), path] = target
         for (_, stored_path), root in locations.items():
             with (
                 domain.bot_directory(root) as (fd, _),

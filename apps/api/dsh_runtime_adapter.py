@@ -352,10 +352,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
         if workspace.binding_id != prepared.workspace_binding_id:
             raise AdapterError("permission_denied", "DSH 工作目录不属于当前绑定范围")
         bridge = dsh_agent.bridge_connection()
-        if prepared.native_configuration.get("dsh_profile_id") not in (
-            None,
-            bridge.instance_id,
-        ):
+        if prepared.native_configuration.get("dsh_profile_id") != bridge.instance_id:
             raise AdapterError("permission_denied", "固定会话属于另一个 DSH Profile")
         expected = f"{bridge.session_prefix}{session.pao_session_id}"
         if session.native_session_id not in (None, expected):

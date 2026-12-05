@@ -137,9 +137,6 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
     .selectOption({ label: "文档整理 Bot" });
   await page.getByLabel("会话范围").selectOption("atlas");
   await page.getByLabel("会话名称").fill(title);
-  await expect(page.getByLabel("会话运行时")).toHaveValue(
-    "DSHAgent · 跟随 DSH 默认",
-  );
   await page.getByRole("button", { name: "创建会话" }).click();
   await expect(page.getByText("会话已建立", { exact: true })).toBeVisible();
   const other = await context.newPage();
@@ -224,7 +221,7 @@ test("本地总览按真实提案总数显示待审，阻塞任务独立定位",
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: /决定执行窗口/ }),
-  ).toHaveAttribute("href", "#/approvals");
+  ).toHaveAttribute("href", "#/approvals/p");
   await expect(
     page.getByRole("link", { name: /等待补充证据/ }).last(),
   ).toHaveAttribute("href", "#/tasks/t");

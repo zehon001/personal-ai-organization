@@ -5,7 +5,6 @@ import { useCommand } from "./Capabilities";
 import { Action, Heading, Info, Panel, State, Tag } from "./ui";
 import {
   DiscoveryHelp,
-  ProfilePicker,
   dshProfilesPath,
   dshType,
   type DshDiscovery,
@@ -90,6 +89,7 @@ function Capability({ value }: { value?: boolean | null }) {
 type Dependencies = {
   bots: { bot_id: string; bot_name: string; binding_id: string }[];
   tasks: { id: string; title: string }[];
+  has_hidden_tasks: boolean;
   unsettled_sessions: number;
   has_history: boolean;
 };
@@ -146,11 +146,15 @@ function RemoveConnection({
               </ul>
             </>
           )}
+          {usage.data.has_hidden_tasks && (
+            <p>还有当前项目权限下无法查看的任务依赖。</p>
+          )}
           {usage.data.unsettled_sessions > 0 && (
             <p>还有 {usage.data.unsettled_sessions} 个会话需要结束或核验。</p>
           )}
           {!usage.data.bots.length &&
             !usage.data.tasks.length &&
+            !usage.data.has_hidden_tasks &&
             !usage.data.unsettled_sessions && (
               <>
                 <p>
@@ -202,7 +206,6 @@ function InstanceCard({
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
   const [expiredAt, setExpiredAt] = useState<string>();
-  const [profileId, setProfileId] = useState("");
   const [removing, setRemoving] = useState(false);
   const state = useCommand(refresh);
   const dsh = instance.agent_type_id === dshType;
@@ -322,42 +325,6 @@ function InstanceCard({
           {error || state.error}
         </p>
       )}
-      {dsh &&
-        !instance.dsh_profile_id &&
-        discovery &&
-        (discovery.profiles.length ? (
-          <form
-            className="module-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (profileId)
-                void state
-                  .command("agent-runtime/dsh/connections", {
-                    profile_id: profileId,
-                    legacy_instance_id: instance.id,
-                  })
-                  .then((result) => {
-                    if (result) refreshDiscovery();
-                  });
-            }}
-          >
-            <ProfilePicker
-              profiles={discovery.profiles}
-              value={profileId}
-              onChange={setProfileId}
-              disabled={state.busy}
-            />
-            <button
-              type="submit"
-              className="button"
-              disabled={!profileId || state.busy}
-            >
-              关联旧连接
-            </button>
-          </form>
-        ) : (
-          <DiscoveryHelp discovery={discovery} retry={refreshDiscovery} />
-        ))}
       {dsh &&
         instance.dsh_profile_id &&
         status === "unavailable" &&

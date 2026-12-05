@@ -203,6 +203,7 @@ class InvocationView(BaseModel):
     capability_invocation_id: UUID | None = None
     outcome_certainty: str | None = None
     dispatched: bool = False
+    workspace_bound: bool = False
     interrupt_supported: bool | None = None
     usage: dict | None = None
     id: UUID
@@ -377,7 +378,7 @@ class TaskCreate(TaskTarget):
 
 
 class TaskView(BaseModel):
-    execution_mode: Literal["agent_runtime", "capability", "historical"]
+    execution_mode: Literal["agent_runtime", "capability"]
     id: UUID
     binding_id: UUID | None = None
     capability_binding_id: UUID | None = None

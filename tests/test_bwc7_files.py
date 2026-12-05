@@ -220,7 +220,7 @@ def claim_chat(client, chat):
     claim = job[1]
     with db.transaction() as conn:
         item, session = execution_ledger.load(conn, claim.invocation_id)
-        request = saved_request(conn, item, session)
+        request = saved_request(item, session)
     execution.prepare(claim, request, chat_worker.chat_input)
     return claim.invocation_id
 

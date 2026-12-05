@@ -12,10 +12,10 @@ from apps.api import execution_ledger as ledger
 from apps.api.agent_adapter import desktop
 from apps.extensions import sandbox
 from scripts.model_service import collect_finished, dispatch, recover_failed
+from tests.fixtures.chat import conversation, post
 from tests.test_a2_agent_execution import expire_claim, invocation_row
 from tests.test_bot_profiles import command
 from tests.test_bwc7_files import ready
-from tests.test_bwc8_recovery import conversation, post
 
 
 @pytest.mark.parametrize("result_available", [True, False])

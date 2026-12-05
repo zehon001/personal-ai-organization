@@ -571,3 +571,71 @@ def test_dsh_event_reader_matches_the_native_request_turn():
     assert (
         exceeded.value.code == "turn-failed" and exceeded.value.output_tokens == tokens
     )
+
+
+def test_desktop_registry_needs_live_projection_to_classify_archive(
+    tmp_path, monkeypatch
+):
+    state = {"offline": False, "present": True}
+    bridge = dsh_agent.bridge_connection()
+    session_id, workspace_id = bridge.session_prefix + str(uuid4()), str(uuid4())
+    path = str(tmp_path)
+    registry = Path(bridge.profile_directory) / "storages"
+    registry.mkdir(mode=0o700)
+    registry_file = registry / "workspace.json"
+
+    def save_registry(archived, ids):
+        registry_file.write_text(
+            json.dumps(
+                {
+                    "unit": {"name": "workspace", "version": 2},
+                    "global": {"archivedSessionIds": archived},
+                    "tables": {
+                        "workspaces": {workspace_id: {"path": path, "sessionIds": ids}}
+                    },
+                }
+            )
+        )
+        registry_file.chmod(0o600)
+
+    def projection(*_):
+        if state["offline"]:
+            raise dsh_agent.DSHErr("离线")
+        if not state["present"]:
+            raise dsh_agent.DSHErr("无法投影", code="bridge/session-scope", status=403)
+        return {
+            "kind": "sequenced",
+            "values": {
+                "workingDirectory": path,
+                "agentPreset": bridge.agent_preset,
+                "permissions": {"currentValue": dsh_agent.PERMISSION},
+            },
+        }
+
+    monkeypatch.setattr(dsh_agent, "call", projection)
+    config = {
+        "session_id": session_id,
+        "workspace_id": workspace_id,
+        "workspace_path": path,
+        "permission": dsh_agent.PERMISSION,
+    }
+    save_registry([], [session_id])
+    assert desktop.resume(config) == "ready"
+    save_registry([session_id], [session_id])
+    state["present"] = False
+    with pytest.raises(dsh_agent.DSHErr) as archived:
+        desktop.resume(config)
+    assert archived.value.code == "archived"
+    state["offline"] = True
+    with pytest.raises(dsh_agent.DSHErr) as offline:
+        desktop.resume(config)
+    assert offline.value.status_code == 503 and offline.value.code == ""
+    state.update(offline=False, present=False)
+    save_registry([], [])
+    with pytest.raises(dsh_agent.DSHErr) as missing:
+        desktop.resume(config)
+    assert missing.value.code == "missing"
+
+    state["present"] = True
+    registry_file.unlink()
+    assert desktop.resume(config) == "ready"

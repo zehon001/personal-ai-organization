@@ -11482,12 +11482,6 @@ components:
         generation:
           type: integer
           title: Generation
-        schema_version:
-          type: integer
-          title: Schema Version
-        migration_state:
-          type: string
-          title: Migration State
         migration_id:
           anyOf:
           - type: string
@@ -11502,12 +11496,6 @@ components:
         root_key:
           type: string
           title: Root Key
-        legacy_paths:
-          additionalProperties:
-            type: string
-          type: object
-          title: Legacy Paths
-          default: {}
         status:
           type: string
           title: Status
@@ -11534,8 +11522,6 @@ components:
       - configured_parent
       - absolute_path
       - generation
-      - schema_version
-      - migration_state
       - migration_id
       - manifest_hash
       - root_key
@@ -11562,10 +11548,6 @@ components:
         editable:
           type: boolean
           title: Editable
-        configuration_suggestion:
-          anyOf:
-          - $ref: '#/components/schemas/ConfigurationSuggestion'
-          - type: 'null'
         allowed_dsh_permissions:
           items:
             type: string
@@ -11578,7 +11560,6 @@ components:
       - preferences
       - projects
       - editable
-      - configuration_suggestion
       - allowed_dsh_permissions
       title: BindingDirectory
     BindingPreferences:
@@ -12215,19 +12196,6 @@ components:
       - capability
       - trigger_type
       title: Config
-    ConfigurationSuggestion:
-      properties:
-        draft_revision:
-          type: integer
-          title: Draft Revision
-        native_configuration:
-          $ref: '#/components/schemas/NativeConfiguration'
-      additionalProperties: false
-      type: object
-      required:
-      - draft_revision
-      - native_configuration
-      title: ConfigurationSuggestion
     ConnectionUse:
       properties:
         bots:
@@ -12240,6 +12208,11 @@ components:
             $ref: '#/components/schemas/TaskReference'
           type: array
           title: Tasks
+          description: Owner 当前有项目访问权限的任务依赖
+        has_hidden_tasks:
+          type: boolean
+          title: Has Hidden Tasks
+          description: 存在当前项目权限下无法查看的任务依赖
         unsettled_sessions:
           type: integer
           title: Unsettled Sessions
@@ -12250,6 +12223,7 @@ components:
       required:
       - bots
       - tasks
+      - has_hidden_tasks
       - unsettled_sessions
       - has_history
       title: ConnectionUse
@@ -12819,12 +12793,6 @@ components:
           type: string
           pattern: ^[0-9a-f]{32}$
           title: Profile Id
-        legacy_instance_id:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Legacy Instance Id
       additionalProperties: false
       type: object
       required:
@@ -15510,9 +15478,6 @@ components:
         files:
           type: integer
           title: Files
-        conflicts:
-          type: integer
-          title: Conflicts
       type: object
       required:
       - id
@@ -15521,7 +15486,6 @@ components:
       - state
       - source_hash
       - files
-      - conflicts
       title: Receipt
     Recipient:
       properties:
@@ -16267,7 +16231,7 @@ components:
             - bridge/socket-missing
             - bridge/stale-discovery
             - bridge/unavailable
-            - bridge/legacy-profile
+            - bridge/profile-required
           - type: 'null'
           title: Reason
         observed_at:
@@ -17221,7 +17185,6 @@ components:
           enum:
           - agent_runtime
           - capability
-          - historical
           title: Execution Mode
         id:
           type: string
@@ -17370,7 +17333,6 @@ components:
           enum:
           - agent_runtime
           - capability
-          - historical
           title: Execution Mode
         id:
           type: string
@@ -18917,6 +18879,10 @@ components:
         dispatched:
           type: boolean
           title: Dispatched
+          default: false
+        workspace_bound:
+          type: boolean
+          title: Workspace Bound
           default: false
         interrupt_supported:
           anyOf:

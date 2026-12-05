@@ -9,6 +9,7 @@ from apps.api import dsh_agent as dsh
 from tests.fixtures.desktop_workspaces import temporary_registrations
 
 
+@pytest.mark.parametrize("desktop_connection", ["installed"], indirect=True)
 @pytest.mark.skipif(
     os.environ.get("PAO_BWC7_LIVE") != "1",
     reason="requires the installed scoped DSH socket",

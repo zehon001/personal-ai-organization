@@ -688,7 +688,7 @@ class CodexRuntimeAdapter(AgentRuntimeAdapter):
                             "permission_denied", "Codex 文件调用没有活动授权"
                         )
                     verify_dispatch(
-                        conn, row, saved_request(conn, item, row), continuing=True
+                        conn, row, saved_request(item, row), continuing=True
                     )
                     scope = workspace_gateway.authorize(
                         conn,

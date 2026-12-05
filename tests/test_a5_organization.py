@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from apps.api import db, main, worker
-from scripts.retired_dolphin import TABLES
+from apps.api.bootstrap import BASELINE
 from tests.test_a3_configuration import call, draft
 
 PACK = "demo-packs/personal-organization-demo"
@@ -61,39 +61,24 @@ def org_counts(conn):
 def test_blank_boot_without_bot_project_runtime_or_extension(blank):
     with db.transaction() as c:
         assert org_counts(c) == dict.fromkeys(org_counts(c), 0) | {"owners": 1}
-        tables = c.execute(
-            "SELECT tablename FROM pg_tables WHERE schemaname=current_schema()"
-        ).fetchall()
-        assert TABLES.isdisjoint(row["tablename"] for row in tables)
-        assert (
-            c.execute(
-                "SELECT to_regclass('chat_runtime_profiles') AS table_name"
-            ).fetchone()["table_name"]
-            is None
-        )
-        assert not c.execute(
-            "SELECT 1 FROM capability_versions WHERE capability_id LIKE 'dolphin.%'"
-        ).fetchone()
     assert call(blank, "GET", "agent-runtime/instances") == []
     assert any(
         row["id"] == "pao.turn_based"
         for row in call(blank, "GET", "agent-runtime/types")
     )
     assert call(blank, "GET", "domain-extensions") == []
-    call(blank, "GET", "extensions/dolphin-data/reports?project_id=unknown", status=404)
 
 
-def test_startup_leaves_an_older_database_for_offline_recovery(isolated_database):
+def test_startup_rejects_a_different_database_revision(isolated_database):
+    different_revision = BASELINE + 1
     with db.command() as conn:
-        conn.execute(
-            "CREATE TABLE pao_migrations(version integer PRIMARY KEY); "
-            "INSERT INTO pao_migrations VALUES (111)"
-        )
-    with pytest.raises(RuntimeError, match="离线导入"):
+        conn.execute("CREATE TABLE pao_migrations(version integer PRIMARY KEY)")
+        conn.execute("INSERT INTO pao_migrations VALUES (%s)", (different_revision,))
+    with pytest.raises(RuntimeError, match="数据库结构版本不匹配"):
         main.initialize()
     with db.transaction() as conn:
         assert conn.execute("SELECT version FROM pao_migrations").fetchall() == [
-            {"version": 111}
+            {"version": different_revision}
         ]
         assert (
             conn.execute("SELECT to_regclass('owners') AS relation").fetchone()[
@@ -290,7 +275,7 @@ def test_pack_replay_upgrade_and_lifecycle_leave_owner_resources_unchanged(blank
     call(
         blank,
         "PUT",
-        "domain-extensions/dolphin-data/enabled",
+        "domain-extensions/unknown/enabled",
         {"enabled": True, "expected_revision": 0},
         status=404,
     )

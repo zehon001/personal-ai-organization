@@ -398,7 +398,7 @@ def select(request: ExecutionRequest):
     return selected.model_copy(update={"preferences_revision": preferences.revision})
 
 
-def pinned_adapter(conn, snapshot):
+def pinned_adapter(conn, snapshot, *, for_cleanup=False):
     """Resolve the exact instance and contract stored when the plan was fixed."""
     try:
         instance = runtime_registry.get_instance(conn, snapshot.runtime_instance_id)
@@ -412,7 +412,7 @@ def pinned_adapter(conn, snapshot):
         != snapshot.adapter_contract_version
     ):
         raise Rejected("configuration_error", "原运行实例或执行契约已变化")
-    if not runtime_registry.instance_enabled(instance):
+    if not for_cleanup and not runtime_registry.instance_enabled(instance):
         raise Rejected("runtime_unavailable", "原运行实例当前停用")
     return adapter.runtime
 

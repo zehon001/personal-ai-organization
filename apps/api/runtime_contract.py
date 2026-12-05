@@ -41,7 +41,7 @@ HealthReason = Literal[
     "bridge/socket-missing",
     "bridge/stale-discovery",
     "bridge/unavailable",
-    "bridge/legacy-profile",
+    "bridge/profile-required",
 ]
 
 

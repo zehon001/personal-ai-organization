@@ -79,8 +79,8 @@ def test_instance_is_unique_per_owner_and_foreign_ids_are_hidden(client, monkeyp
     probe = Mock(side_effect=AssertionError("a foreign instance cannot be probed"))
     monkeypatch.setattr(dsh_agent, "rpc", probe)
     add_instance = """INSERT INTO runtime_instances(owner_id,agent_type_id,adapter_id,
-                         instance_key,display_name,connection_ref)
-                      VALUES(%s,'dsh.desktop','dsh-desktop','dsh-desktop','其他记录','dsh.desktop.local')
+                         instance_key,display_name,connection_ref,dsh_profile_id)
+                      VALUES(%s,'dsh.desktop','dsh-desktop','dsh-desktop','其他记录','dsh.desktop.local',repeat('a',32))
                       RETURNING id"""
     with db.transaction() as conn:
         conn.execute("INSERT INTO owners VALUES(%s,'验收身份')", (owner,))
@@ -115,13 +115,14 @@ def test_storage_rejects_unregistered_implementation_or_connection(client, colum
         "adapter_id": "dsh-desktop",
         "connection_ref": "dsh.desktop.local",
         column: "not.registered",
+        "profile_id": None if column == "agent_type_id" else "a" * 32,
     }
     with pytest.raises(psycopg.errors.ForeignKeyViolation), db.transaction() as conn:
         conn.execute(
             """INSERT INTO runtime_instances(owner_id, agent_type_id, adapter_id,
-                                            connection_ref, instance_key, display_name)
+                                            connection_ref, instance_key, display_name, dsh_profile_id)
                VALUES (%(owner_id)s,%(agent_type_id)s,%(adapter_id)s,%(connection_ref)s,
-                       'invalid-registration','无效身份')""",
+                       'invalid-registration','无效身份', %(profile_id)s)""",
             values,
         )
 
@@ -379,9 +380,3 @@ def test_native_catalog_is_served_by_the_registered_instance(client, desktop_dsh
         contract["configuration_schema"]["properties"]["model"]["default"]
         == "dsh-default"
     )
-    for path in (
-        "runtime/dsh/capabilities",
-        "runtime/dsh/health",
-        "agent-runtime/adapters/dsh-desktop/plugins/sources",
-    ):
-        assert client.get("/api/v1/" + path).status_code == 404

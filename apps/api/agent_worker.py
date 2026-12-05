@@ -6,7 +6,7 @@ from . import agent_sessions as sessions
 from . import db
 from . import execution_ledger as ledger
 from . import runtime_binding_preflight as preflight
-from .agent_execution import execution
+from .agent_execution import execution, saved_request
 from .runtime_contract import AdapterError
 
 LOG = logging.getLogger(__name__)
@@ -116,18 +116,30 @@ def deliver_archive():
 def release_inputs(invocation_id):
     with db.transaction() as conn:
         item, row = ledger.load(conn, invocation_id)
-        if (
-            item["status"] not in ("completed", "failed", "interrupted")
-            or not item["runtime_input"]
-        ):
+        if not (item["runtime_input"] or {}).get("attachments"):
             return False
         if item["inputs_released_at"]:
             return True
+        if item["status"] not in ("completed", "failed", "interrupted"):
+            if not item["dispatched_at"]:
+                return False
+            try:
+                sessions.authorize_execution(
+                    conn, row, saved_request(item, row), continuing=True
+                )
+                sessions.recheck_context(conn, row)
+            except AdapterError as error:
+                if error.code != "permission_denied":
+                    return False
+            else:
+                return False
         invocation = ledger.runtime_invocation(item, row)
         if not invocation.attachments or not row["native_session_id"]:
             return False
         try:
-            adapter = preflight.pinned_adapter(conn, invocation.target.prepared)
+            adapter = preflight.pinned_adapter(
+                conn, invocation.target.prepared, for_cleanup=True
+            )
         except AdapterError:
             return False
     try:

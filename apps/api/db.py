@@ -85,25 +85,33 @@ def emit(
     )
 
 
+def command_signature(key, route, body):
+    if not 1 <= len(key.strip()) <= 160:
+        raise HTTPException(422, "无效的 Idempotency-Key")
+    return hashlib.sha256(
+        json.dumps(
+            [route, jsonable_encoder(body)], ensure_ascii=False, sort_keys=True
+        ).encode()
+    ).hexdigest()
+
+
+def command_receipt(conn, key, signature):
+    prior = conn.execute(
+        "SELECT * FROM command_receipts WHERE key=%s", (key,)
+    ).fetchone()
+    if prior and signature != prior["signature"]:
+        raise HTTPException(409, "该 Idempotency-Key 已用于不同请求")
+    return prior
+
+
 def once(conn, key, route, body, operation, required=False):
     if key is None:
         if required:
             raise HTTPException(422, "此操作需要 Idempotency-Key")
         return operation()
-    if not 1 <= len(key.strip()) <= 160:
-        raise HTTPException(422, "无效的 Idempotency-Key")
-    signature = hashlib.sha256(
-        json.dumps(
-            [route, jsonable_encoder(body)], ensure_ascii=False, sort_keys=True
-        ).encode()
-    ).hexdigest()
+    signature = command_signature(key, route, body)
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 17))", (key,))
-    prior = conn.execute(
-        "SELECT * FROM command_receipts WHERE key=%s", (key,)
-    ).fetchone()
-    if prior:
-        if signature != prior["signature"]:
-            raise HTTPException(409, "该 Idempotency-Key 已用于不同请求")
+    if prior := command_receipt(conn, key, signature):
         return prior["response"]
     result = jsonable_encoder(operation())
     conn.execute(

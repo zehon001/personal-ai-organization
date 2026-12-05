@@ -793,34 +793,6 @@ test("稳定性：恢复时接收者撤权和图片缺失明确阻止发送", as
   await expect(page.locator(".mention-chip")).toHaveText("@附件验收 Bot");
 });
 
-test("稳定性：旧版只有请求摘要的回执先按原 ID 核验", async ({ page }) => {
-  await fixture(page);
-  await page.evaluate(() =>
-    sessionStorage.setItem(
-      "pao-chat-draft:attachment-chat:main",
-      JSON.stringify({
-        text: "旧版文字",
-        editId: "old-revision",
-        receipt: { uuid: "old-client-id", request: "old-digest" },
-      }),
-    ),
-  );
-  await page.reload();
-  await expect(
-    page.getByText(/旧版待确认请求只保存了文字与请求 ID/),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "发送消息", exact: true }),
-  ).toBeDisabled();
-  await page.getByRole("button", { name: "核验旧版请求", exact: true }).click();
-  await expect(page.getByText(/原消息已确认入库/)).toBeVisible();
-  expect(
-    await page.evaluate(() =>
-      sessionStorage.getItem("pao-chat-draft:attachment-chat:main:legacy"),
-    ),
-  ).toContain("old-client-id");
-});
-
 for (const lost of [false, true])
   test(`收尾：rejected 重试期间不能解除原身份，${lost ? "响应丢失后可核验" : "成功回执保留后续草稿"}`, async ({
     page,

@@ -39,10 +39,6 @@ type Directory = {
   preferences: Preferences;
   projects: Project[];
   allowed_dsh_permissions?: string[];
-  configuration_suggestion?: {
-    draft_revision: number;
-    native_configuration: Record<string, unknown>;
-  } | null;
 };
 
 const purposeNames = { chat: "聊天", task: "任务" };
@@ -316,7 +312,6 @@ function VersionEditor({
   projects,
   close,
   saved,
-  suggestion,
   onDirtyChange,
 }: {
   base: string;
@@ -325,7 +320,6 @@ function VersionEditor({
   projects: Project[];
   close: () => void;
   saved: () => void;
-  suggestion: Directory["configuration_suggestion"];
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const previous = binding?.version;
@@ -445,13 +439,6 @@ function VersionEditor({
       {properties && (
         <fieldset disabled={command.pending} onChange={command.clearError}>
           <legend>原生配置</legend>
-          {suggestion && (
-            <button type="button" className="button" onClick={() => {
-              setSettings(suggestion.native_configuration);
-              setJsonEdits({});
-              setHighConfirmed(false);
-            }}>载入历史草稿修订 {suggestion.draft_revision} 的运行配置</button>
-          )}
           {nativeSettings.map((key) => {
             const property = properties[key];
             if (!property || property.type === "null" || property.const ||
@@ -863,7 +850,6 @@ export function RuntimeBindingPanel({
               binding={editor}
               instances={instances.data}
               projects={data.projects}
-              suggestion={data.configuration_suggestion}
               onDirtyChange={onDirtyChange}
               close={() => setEditor(undefined)}
               saved={() => {

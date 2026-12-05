@@ -6,8 +6,8 @@ from uuid import uuid4
 import pytest
 from PIL import Image, PngImagePlugin
 
-from apps.api import db, dsh_agent
 from apps.api import chat_worker as text_runtime
+from apps.api import db, dsh_agent
 from apps.api.main import read_events
 from tests.test_bot_profiles import command
 
@@ -519,17 +519,6 @@ def test_thread_context_response_and_image(client, native_reply):
     assert read_events(user_event["cursor"], chat["id"], topic["id"]) == [
         e for e in events if e["cursor"] > user_event["cursor"]
     ]
-    with db.transaction() as conn:
-        db.emit(
-            conn,
-            "message.updated",
-            "conversation",
-            chat["id"],
-            project=chat["project_id"],
-            payload={"message_id": msg, "sequence": branch_reply[0]["sequence"]},
-        )
-    legacy = read_events(events[-1]["cursor"], chat["id"], topic["id"])
-    assert len(legacy) == 1 and legacy[0]["payload"]["message_id"] == str(msg)
     linked = send(
         client,
         chat,

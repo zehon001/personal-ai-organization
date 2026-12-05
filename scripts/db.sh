@@ -22,6 +22,11 @@ case "${1:-start}" in
   fi
   if ! "$pgbin/psql" -h "$socket" -p "$port" -d postgres -Atqc 'select datname from pg_database' | grep -qx pao; then "$pgbin/createdb" -h "$socket" -p "$port" pao; fi
   ;;
+ reset)
+  "$root/scripts/db.sh" start
+  "$pgbin/dropdb" -h "$socket" -p "$port" pao
+  "$pgbin/createdb" -h "$socket" -p "$port" pao
+  ;;
  stop) "$pgbin/pg_ctl" -D "$dir" -m fast -w stop ;;
  url) echo "postgresql:///pao?host=$socket&port=$port" ;;
  *) exit 2 ;;

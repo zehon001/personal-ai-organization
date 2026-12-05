@@ -4,38 +4,13 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
-from psycopg import sql
 
-from apps.api import db, worker, workspace_domain
-from apps.api.main import app
-from tests.fixtures.desktop_dsh import stub_desktop_dsh
-from tests.fixtures.organization import seed_organization
+from apps.api import db, worker
 
 
 @pytest.fixture
-def api(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        workspace_domain, "LEGACY_STUDIO_ROOT", (tmp_path / "workspaces").resolve()
-    )
-    stub_desktop_dsh(monkeypatch)
-    schema = "pao_test_" + uuid4().hex
-    dsn = db.dsn()
-    with psycopg.connect(dsn, autocommit=True) as admin:
-        admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
-    monkeypatch.setenv("PAO_WORKSPACE_ROOT", str((tmp_path / "managed").resolve()))
-    monkeypatch.setenv("PGOPTIONS", "-c search_path=" + schema)
-    try:
-        seed_organization()
-        with TestClient(
-            app, base_url="http://localhost", client=("127.0.0.1", 4000)
-        ) as client:
-            yield client
-    finally:
-        with psycopg.connect(dsn, autocommit=True) as admin:
-            admin.execute(
-                sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema))
-            )
+def api(client, desktop_dsh):
+    return client
 
 
 def seeded_chat(api, slug="knowledge-member", project_id="atlas"):

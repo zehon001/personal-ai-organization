@@ -20,6 +20,7 @@ from tests.test_bot_profiles import command
 from tests.test_phase1_chat import conversation, messages, registry, send
 
 
+@pytest.mark.parametrize("desktop_connection", ["installed"], indirect=True)
 @pytest.mark.skipif(
     os.environ.get("PAO_A2_DESKTOP_LIVE") != "1", reason="requires real DSH Desktop"
 )
@@ -213,6 +214,7 @@ def test_dsh_fixed_instructions_permission_narrowing_and_real_usage(
         print("PAO usage fields:", sorted(final["invocation"]["usage"]))
 
 
+@pytest.mark.parametrize("desktop_connection", ["installed"], indirect=True)
 @pytest.mark.skipif(
     os.environ.get("PAO_A2_DESKTOP_LIVE") != "1", reason="requires real DSH Desktop"
 )

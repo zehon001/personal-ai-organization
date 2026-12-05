@@ -795,7 +795,8 @@ export default function ChatTimeline({
             {!archive &&
               !owner &&
               m.sender_id === bot.id &&
-              invocation?.agent_invocation_id &&
+              invocation?.workspace_bound &&
+              invocation.agent_invocation_id &&
               invocation.outcome_certainty === "confirmed" &&
               state === "completed" && (
                 <button

@@ -44,7 +44,7 @@ def acquire(job):
     assert claim
     with db.transaction() as conn:
         item, row = execution_ledger.load(conn, claim.invocation_id)
-        request = saved_request(conn, item, row)
+        request = saved_request(item, row)
     adapter, invocation, version, selection = execution.prepare(
         claim, request, text_runtime.chat_input
     )

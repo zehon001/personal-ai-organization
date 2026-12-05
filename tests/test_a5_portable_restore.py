@@ -17,7 +17,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from apps.api import chat_worker, db, main
 from apps.api.agent_adapter import desktop
 from apps.api.bootstrap import BASELINE
-from scripts.import_history import sha256
+from scripts.restore import sha256
 from tests.fixtures.organization import seed_organization
 from tests.test_a1_runtime_bindings import get, save
 from tests.test_bwc7_files import ready
@@ -151,6 +151,7 @@ def test_portable_restore_preserves_artifact_generations_and_all_referenced_avat
                 chat_worker.generate(job)
                 reply = get(api, f"conversations/{chat['id']}/messages")[-1]
                 assert reply["delivery_status"] == "completed"
+                assert reply["invocation"]["workspace_bound"]
                 artifact = save(
                     api,
                     f"{base}/conversations/{chat['id']}/messages/{reply['id']}/artifact",
@@ -196,7 +197,7 @@ def test_portable_restore_preserves_artifact_generations_and_all_referenced_avat
         } == {item.removeprefix("avatar-") for item in avatars}
         monkeypatch.setenv("PAO_DATABASE_URL", target)
         receipt = shell(
-            "scripts.import_history",
+            "scripts.restore",
             "--backup",
             archive,
             "--backup-sha256",

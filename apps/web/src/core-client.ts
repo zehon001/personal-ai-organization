@@ -204,6 +204,7 @@ export interface Msg {
     capability_invocation_id?: string | null;
     outcome_certainty?: string | null;
     dispatched?: boolean;
+    workspace_bound?: boolean;
     interrupt_supported?: boolean | null;
     usage?: { output_tokens?: number; cached_input_tokens?: number } | null;
     attempt: number;
@@ -252,7 +253,7 @@ export interface Topic {
 export interface Task {
   id: string;
   binding_id?: string | null;
-  execution_mode: "agent_runtime" | "capability" | "historical";
+  execution_mode: "agent_runtime" | "capability";
   capability_binding_id?: string | null;
   title: string;
   objective: string;
@@ -276,6 +277,7 @@ export interface Task {
     capability_invocation_id?: string | null;
     agent_invocation_status?: string | null;
     dispatched?: boolean;
+    workspace_bound?: boolean;
     interrupt_supported?: boolean | null;
     cost_metadata?: { output_tokens?: number; cached_input_tokens?: number };
     status: string;

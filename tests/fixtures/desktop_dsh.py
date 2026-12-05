@@ -29,6 +29,20 @@ def fixture_bridge(
     )
 
 
+def stub_desktop_connection(monkeypatch, tmp_path):
+    bridge = fixture_bridge(tmp_path)
+    require = dsh_bridge.require
+    monkeypatch.setattr(dsh_bridge, "discovery_root", lambda: tmp_path / "discovery")
+    monkeypatch.setattr(
+        dsh_bridge,
+        "require",
+        lambda profile_id=None: (
+            bridge if profile_id in (None, bridge.instance_id) else require(profile_id)
+        ),
+    )
+    return bridge
+
+
 def stub_desktop_dsh(monkeypatch):
     model = dsh_agent.ModelOption(
         provider="desktop-fixture", model="default-fixture", label="Desktop", efforts=[]

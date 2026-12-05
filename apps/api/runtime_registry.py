@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import db, dsh_agent, dsh_bridge
+from . import db, dsh_bridge
 from . import models as m
 from .codex_runtime_adapter import codex_runtime
 from .dependencies import Conn, RequiredKey
@@ -73,7 +73,6 @@ class DshProfiles(BaseModel):
 
 class DshConnection(m.Input):
     profile_id: Annotated[str, StringConstraints(pattern=dsh_bridge.PROFILE_ID)]
-    legacy_instance_id: UUID | None = None
 
 
 class BindingReference(BaseModel):
@@ -90,7 +89,8 @@ class TaskReference(BaseModel):
 
 class ConnectionUse(BaseModel):
     bots: list[BindingReference]
-    tasks: list[TaskReference]
+    tasks: list[TaskReference] = Field(description="Owner 当前有项目访问权限的任务依赖")
+    has_hidden_tasks: bool = Field(description="存在当前项目权限下无法查看的任务依赖")
     unsettled_sessions: int
     has_history: bool
 
@@ -204,7 +204,7 @@ def registered_adapter(row):
     ):
         raise HTTPException(409, "运行实例配置未注册")
     if kind.id == DSH_TYPE:
-        runtime = DshRuntimeAdapter(row.get("dsh_profile_id") or "")
+        runtime = DshRuntimeAdapter(row["dsh_profile_id"])
         return replace(
             adapter,
             health=runtime.health,
@@ -390,15 +390,17 @@ class InstanceState(m.Input):
     reason: m.Short
 
 
-def create_instance(conn, body):
+def create_instance(conn, body, *, dsh_profile_id=None):
     kind = next((item for item in agent_types() if item.id == body.agent_type_id), None)
     if not kind:
         raise HTTPException(422, "未登记或不可配置的 Agent 类型")
+    if kind.id == DSH_TYPE and dsh_profile_id is None:
+        raise HTTPException(422, "请选择已发现的 DSH Profile 登记连接")
     register_adapters(conn)
     adapter = ADAPTERS[kind.adapter_id]
     row = conn.execute(
-        """INSERT INTO runtime_instances(owner_id,agent_type_id,adapter_id,instance_key,display_name,enabled,connection_ref)
-           VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(owner_id,instance_key) DO NOTHING RETURNING *""",
+        """INSERT INTO runtime_instances(owner_id,agent_type_id,adapter_id,instance_key,display_name,enabled,connection_ref,dsh_profile_id)
+           VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(owner_id,instance_key) DO NOTHING RETURNING *""",
         (
             db.OWNER,
             kind.id,
@@ -407,6 +409,7 @@ def create_instance(conn, body):
             body.display_name,
             body.enabled,
             adapter.connection_ref,
+            dsh_profile_id,
         ),
     ).fetchone()
     if row is None:
@@ -475,98 +478,6 @@ def dsh_registrations(conn):
     ).fetchall()
 
 
-def native_history(conn, row):
-    return conn.execute(
-        """SELECT id,native_session_id,working_directory,closed_at,
-                  selection->'permission_snapshot'->>'preset' AS preset
-           FROM agent_sessions WHERE runtime_instance_id=%s AND native_session_id IS NOT NULL
-           ORDER BY closed_at NULLS FIRST,last_activity_at DESC""",
-        (row["id"],),
-    ).fetchall()
-
-
-def history_fits(bridge, history):
-    return all(
-        session["native_session_id"] == f"{bridge.session_prefix}{session['id']}"
-        and session["preset"] == bridge.agent_preset
-        for session in history
-    )
-
-
-def proves_history(bridge, history):
-    if not history or not history_fits(bridge, history):
-        return False
-    session = history[0]
-    with dsh_agent.use_bridge(bridge):
-        try:
-            return bool(
-                dsh_agent.verify_scope(
-                    session["native_session_id"], session["working_directory"]
-                )
-            )
-        except dsh_agent.DSHErr:
-            return False
-
-
-def attach_profile(conn, row, bridge, *, automatic):
-    result = conn.execute(
-        """UPDATE runtime_instances SET dsh_profile_id=%s,revision=revision+1
-           WHERE id=%s AND dsh_profile_id IS NULL RETURNING *""",
-        (bridge.instance_id, row["id"]),
-    ).fetchone()
-    observations.pop(row["id"], None)
-    db.emit(
-        conn,
-        "runtime.instance.profile_linked",
-        "runtime_instance",
-        row["id"],
-        payload={"automatic": automatic},
-    )
-    return result
-
-
-def adopt_legacy_connections(conn, bridges):
-    rows = dsh_registrations(conn)
-    claimed = {row["dsh_profile_id"] for row in rows if row["dsh_profile_id"]}
-    legacy = [row for row in rows if row["dsh_profile_id"] is None]
-    if not legacy:
-        return
-    removed = {
-        row["profile"]
-        for row in conn.execute(
-            """SELECT payload->>'dsh_profile_id' AS profile FROM event_outbox
-           WHERE event_type='runtime.instance.removed' AND payload ? 'dsh_profile_id'"""
-        )
-    }
-    available = [
-        bridge for bridge in bridges if bridge.instance_id not in claimed | removed
-    ]
-    matches = []
-    for row in legacy:
-        history = native_history(conn, row)
-        if not history and len(rows) == len(bridges) == 1 and available:
-            matches.append((row, available[0]))
-        elif history:
-            verified = [
-                bridge for bridge in available if proves_history(bridge, history)
-            ]
-            if len(verified) == 1:
-                matches.append((row, verified[0]))
-    for row, bridge in matches:
-        if sum(other.instance_id == bridge.instance_id for _, other in matches) == 1:
-            attach_profile(conn, row, bridge, automatic=True)
-
-
-def recover_legacy_connections():
-    with db.transaction() as conn:
-        if not any(row["dsh_profile_id"] is None for row in dsh_registrations(conn)):
-            return
-    discovery = dsh_bridge.discover()
-    if discovery.bridges:
-        with db.command() as conn:
-            adopt_legacy_connections(conn, discovery.bridges)
-
-
 @router.get("/dsh/profiles", response_model=DshProfiles)
 def dsh_profiles(conn: Conn, response: Response):
     response.headers["Cache-Control"] = "no-store"
@@ -587,10 +498,9 @@ def dsh_profiles(conn: Conn, response: Response):
     )
 
 
-def connect_profile(conn, body):
-    discovery = dsh_bridge.discover()
+def discovered_profile(discovery, profile_id):
     bridge = next(
-        (item for item in discovery.bridges if item.instance_id == body.profile_id),
+        (item for item in discovery.bridges if item.instance_id == profile_id),
         None,
     )
     if bridge is None:
@@ -598,7 +508,7 @@ def connect_profile(conn, body):
             (
                 item
                 for item in discovery.issues
-                if item.profile_id in (None, body.profile_id)
+                if item.profile_id in (None, profile_id)
             ),
             None,
         )
@@ -608,45 +518,53 @@ def connect_profile(conn, body):
             if issue
             else "此 DSH Profile 已离线，请重新检测",
         )
-    if body.legacy_instance_id is None:
-        adopt_legacy_connections(conn, discovery.bridges)
-    rows = dsh_registrations(conn)
-    existing = next(
-        (row for row in rows if row["dsh_profile_id"] == bridge.instance_id), None
-    )
-    if existing:
-        if body.legacy_instance_id not in (None, existing["id"]):
-            raise HTTPException(
-                409, "此 Profile 已有连接。可将 Bot 改绑到该连接，再移除旧登记。"
-            )
-        return instance_view(existing)
-    if body.legacy_instance_id:
-        old = next((row for row in rows if row["id"] == body.legacy_instance_id), None)
-        if old is None or old["dsh_profile_id"]:
-            raise HTTPException(409, "此旧登记已关联或移除，请重新读取连接")
-        if not history_fits(bridge, native_history(conn, old)):
-            raise HTTPException(
-                409, "此 Profile 与旧会话范围不符。请为 Bot 改绑，原历史仍可回查。"
-            )
-        return instance_view(attach_profile(conn, old, bridge, automatic=False))
-    ident = create_instance(
+    return bridge
+
+
+def profile_registration(conn, profile_id):
+    return conn.execute(
+        """SELECT * FROM runtime_instances WHERE owner_id=%s AND dsh_profile_id=%s
+           ORDER BY removed_at DESC NULLS FIRST LIMIT 1""",
+        (db.OWNER, profile_id),
+    ).fetchone()
+
+
+def connect_profile(conn, bridge, previous):
+    current = profile_registration(conn, bridge.instance_id)
+    if current != previous and (
+        previous and not previous["removed_at"] or current and current["removed_at"]
+    ):
+        raise HTTPException(409, "运行连接已变化，请重新检测")
+    if current and not current["removed_at"]:
+        return instance_view(current)
+    return create_instance(
         conn,
         RegisterInstance(
             agent_type_id=DSH_TYPE,
             instance_key=f"dsh-{uuid4().hex}",
             display_name=f"DSH Desktop · {bridge.profile}",
         ),
-    ).id
-    return instance_view(
-        attach_profile(conn, get_instance(conn, ident), bridge, automatic=False)
+        dsh_profile_id=bridge.instance_id,
     )
 
 
 @router.post("/dsh/connections", response_model=RuntimeInstance)
-def connect_dsh(body: DshConnection, conn: Conn, key: RequiredKey):
-    return db.once(
-        conn, key, "runtime.dsh.connect", body, lambda: connect_profile(conn, body)
-    )
+def connect_dsh(body: DshConnection, key: RequiredKey):
+    route = "runtime.dsh.connect"
+    signature = db.command_signature(key, route, body)
+    with db.transaction() as conn:
+        if prior := db.command_receipt(conn, key, signature):
+            return prior["response"]
+        previous = profile_registration(conn, body.profile_id)
+    bridge = discovered_profile(dsh_bridge.discover(), body.profile_id)
+    with db.command() as conn:
+        return db.once(
+            conn,
+            key,
+            route,
+            body,
+            lambda: connect_profile(conn, bridge, previous),
+        )
 
 
 def unsettled_sessions(conn, sessions):
@@ -661,14 +579,39 @@ def unsettled_sessions(conn, sessions):
     ).fetchone()["count"]
 
 
-def unfinished_tasks(conn, bindings, sessions):
-    return conn.execute(
-        """SELECT id,title FROM tasks t WHERE status NOT IN ('completed','failed','cancelled')
-           AND (binding_id=ANY(%s) OR EXISTS (
-                SELECT 1 FROM task_runs r JOIN agent_sessions s ON s.task_run_id=r.id
-                WHERE r.task_id=t.id AND s.id=ANY(%s))) ORDER BY t.title,t.id""",
-        (bindings, sessions),
+def unfinished_tasks(conn, bindings, sessions) -> tuple[list[TaskReference], bool]:
+    rows = conn.execute(
+        """SELECT CASE WHEN acl.visible THEN t.id END AS id,
+                  CASE WHEN acl.visible THEN t.title END AS title, acl.visible
+           FROM tasks t CROSS JOIN LATERAL (
+               SELECT EXISTS (SELECT 1 FROM current_owner_projects p
+                              WHERE p.owner_id=%s AND p.project_id=t.project_id) AS visible
+           ) acl
+           WHERE t.status NOT IN ('completed','failed','cancelled') AND (
+               t.binding_id=ANY(%s) OR EXISTS (
+                   SELECT 1 FROM task_runs r JOIN agent_sessions s ON s.task_run_id=r.id
+                   WHERE r.task_id=t.id AND r.attempt=t.attempt AND r.status IN ('running','unknown_outcome') AND s.id=ANY(%s)
+               ) OR (t.execution_mode='agent_runtime' AND t.binding_id IS NULL AND EXISTS (
+                   SELECT 1 FROM bot_agent_runtime_preferences p
+                   JOIN agent_runtime_bindings b ON b.id IN (p.default_binding_id,p.backup_binding_id)
+                   JOIN agent_runtime_binding_versions v ON v.id=b.active_version_id
+                   WHERE p.owner_id=%s AND p.bot_id=t.assignee_bot_id AND b.id=ANY(%s) AND b.enabled
+                     AND 'task'=ANY(v.purposes) AND t.project_id=ANY(v.project_ids)
+               ) AND NOT (t.status IN ('running','unknown_outcome') AND EXISTS (
+                   SELECT 1 FROM task_runs r JOIN agent_sessions s ON s.task_run_id=r.id
+                   WHERE r.task_id=t.id AND r.attempt=t.attempt AND s.selection IS NOT NULL
+               )))
+           ) ORDER BY title,id""",
+        (db.OWNER, bindings, sessions, db.OWNER, bindings),
     ).fetchall()
+    return (
+        [
+            TaskReference(id=row["id"], title=row["title"])
+            for row in rows
+            if row["visible"]
+        ],
+        any(not row["visible"] for row in rows),
+    )
 
 
 def connection_use(conn, instance_id):
@@ -684,6 +627,9 @@ def connection_use(conn, instance_id):
             "SELECT id FROM agent_sessions WHERE runtime_instance_id=%s", (instance_id,)
         )
     ]
+    tasks, has_hidden_tasks = unfinished_tasks(
+        conn, [row["binding_id"] for row in bindings], sessions
+    )
     return ConnectionUse(
         bots=[
             BindingReference(
@@ -692,7 +638,8 @@ def connection_use(conn, instance_id):
             for row in bindings
             if row["enabled"] and row["lifecycle"] not in ("retired", "archived")
         ],
-        tasks=unfinished_tasks(conn, [row["binding_id"] for row in bindings], sessions),
+        tasks=tasks,
+        has_hidden_tasks=has_hidden_tasks,
         unsettled_sessions=unsettled_sessions(conn, sessions),
         has_history=bool(bindings or sessions),
     )
@@ -714,7 +661,7 @@ def remove_instance(instance_id: UUID, conn: Conn, key: RequiredKey):
         if usage.bots:
             names = "、".join(dict.fromkeys(bot.bot_name for bot in usage.bots))
             raise HTTPException(409, f"请先为以下 Bot 换绑或解绑：{names}")
-        if usage.tasks or usage.unsettled_sessions:
+        if usage.tasks or usage.has_hidden_tasks or usage.unsettled_sessions:
             raise HTTPException(409, "请先结束或核验使用此连接的任务和会话")
         if usage.has_history:
             conn.execute(

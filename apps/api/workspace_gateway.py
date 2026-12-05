@@ -135,8 +135,8 @@ def logical(path, *, empty=False):
 def physical(scope, path):
     bits = logical(path)
     head, *rest = bits
-    if head in ("identity", "profile", "memory", "knowledge", "skills"):
-        return ("identity" if head == "profile" else head, *rest)
+    if head in ("identity", "memory", "knowledge", "skills"):
+        return (head, *rest)
     namespace = (
         uuid5(db.OWNER, scope.project).hex
         if scope.project is not None

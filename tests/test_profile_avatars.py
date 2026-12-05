@@ -1,12 +1,8 @@
 import io
 
 import pytest
-from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
 
-from apps.api import bot_studio, db, main
-from apps.api.profile_schema import profile_for
-from tests.fixtures.organization import seed_organization
 from tests.test_bot_profiles import command
 
 pytestmark = pytest.mark.usefixtures("desktop_dsh")
@@ -62,7 +58,7 @@ def test_avatar_upload_binding_and_profile_version(client, monkeypatch, tmp_path
         assert "Comment" not in avatar.info
     other_url = f"/api/v1/bots/{other_id}/profile/avatar"
     assert client.get(f"{other_url}/{first}").status_code == 404
-    assert client.get(f"{avatar_url}/opaque-legacy").status_code == 404
+    assert client.get(f"{avatar_url}/invalid-id").status_code == 404
     other_avatar = upload(other_url, image_bytes("red"))
 
     def save(asset_id):
@@ -104,49 +100,3 @@ def test_avatar_upload_binding_and_profile_version(client, monkeypatch, tmp_path
     ).json()
     assert history["profile"]["role_card"]["identity"]["avatar_asset_id"] == first
     assert client.get(f"{avatar_url}/{first}").content == image.content
-
-
-def test_opaque_legacy_avatar_survives_modern_profile_save(
-    isolated_database, monkeypatch, tmp_path
-):
-    monkeypatch.setenv("PAO_AVATAR_ROOT", str(tmp_path / "profile-assets"))
-
-    seed_organization()
-    with db.command() as conn:
-        bot = conn.execute(
-            "SELECT * FROM bots WHERE slug='personal-assistant'"
-        ).fetchone()
-        imported = profile_for(bot_studio.current(conn, bot))
-        imported.role_card.identity.avatar_asset_id = "old-opaque-avatar"
-        bot_studio.append_version(conn, bot, imported, "合成历史头像")
-    with TestClient(
-        main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
-    ) as client:
-        bot = next(
-            row
-            for row in client.get("/api/v1/bots").json()
-            if row["slug"] == "personal-assistant"
-        )
-        base = f"bots/{bot['id']}"
-        draft = client.get(f"/api/v1/{base}/profile/draft").json()
-        draft["profile"]["behavior_norms"]["lead"] = "保留原头像"
-        saved = command(
-            client,
-            base + "/profile/draft",
-            {"expected_revision": draft["revision"], "profile": draft["profile"]},
-            method="PUT",
-        )
-        assert saved.status_code == 200, saved.text
-        result = command(
-            client,
-            base + "/profile/publish",
-            {
-                "expected_revision": saved.json()["revision"],
-                "change_reason": "保留原头像",
-            },
-        )
-        assert result.status_code == 200, result.text
-        assert (
-            result.json()["profile"]["role_card"]["identity"]["avatar_asset_id"]
-            == "old-opaque-avatar"
-        )
