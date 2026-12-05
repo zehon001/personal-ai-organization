@@ -6,9 +6,10 @@ import { useCommand } from "./Capabilities";
 import {
   useData,
   type CapabilityManifest,
+  type LocalBot,
   type ProjectChoice,
 } from "./core-client";
-import { Heading, Panel, State, Tag } from "./ui";
+import { Heading, Info, Panel, State, Tag } from "./ui";
 import "./modules.css";
 
 type Approval = {
@@ -22,6 +23,8 @@ type Approval = {
   resource_id: string;
   resource_version: string | null;
   project_id: string | null;
+  bot_id: string | null;
+  parameters: Record<string, unknown>;
   risk: string;
   execute_after: string;
   expires_at: string;
@@ -44,9 +47,11 @@ const statusNames: Record<string, string> = {
 
 function ApprovalCard({
   value,
+  memberName,
   reload,
 }: {
   value: Approval;
+  memberName?: string;
   reload: () => void;
 }) {
   const [reason, setReason] = useState("");
@@ -71,6 +76,22 @@ function ApprovalCard({
         {new Date(value.execute_after).toLocaleString()} 至{" "}
         {new Date(value.expires_at).toLocaleString()}
       </p>
+      <dl>
+        <Info label="受批主体">
+          {value.bot_id
+            ? memberName
+              ? <><span>{memberName}</span><code>{value.bot_id}</code></>
+              : <code>{value.bot_id}</code>
+            : "组织所有者"}
+        </Info>
+        <Info label="审批参数">
+          {Object.keys(value.parameters).length ? (
+            <pre className="approval-parameters">
+              {JSON.stringify(value.parameters, null, 2)}
+            </pre>
+          ) : "无附加参数"}
+        </Info>
+      </dl>
       {["pending", "deferred", "needs_input"].includes(value.status) && (
         <div className="module-form">
           <label>
@@ -106,6 +127,7 @@ function ApprovalCard({
 function Approvals({ id }: { id?: string }) {
   const approvals = useData<Approval[]>(id ? "" : "approvals", 4000);
   const one = useData<Approval>(id ? "approvals/" + id : "");
+  const members = useData<LocalBot[]>("bots?include_archived=true");
   const rows = id ? one.data && [one.data] : approvals.data;
   const error = id ? one.error : approvals.error;
   const reload = id ? one.refresh : approvals.refresh;
@@ -118,7 +140,12 @@ function Approvals({ id }: { id?: string }) {
         <State kind="loading" />
       ) : rows.length ? (
         rows.map((value) => (
-          <ApprovalCard key={value.id} value={value} reload={reload} />
+          <ApprovalCard
+            key={value.id}
+            value={value}
+            memberName={members.data?.find((member) => member.id === value.bot_id)?.display_name}
+            reload={reload}
+          />
         ))
       ) : (
         <State kind="empty" title="暂无审批票据" />

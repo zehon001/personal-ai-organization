@@ -266,3 +266,88 @@ test("Chrome 审批核验与文档事件交付", async ({ page, request }) => {
   await expect(page.getByText(/document · /)).toBeVisible();
   await capture(page, "a4-document-task-evidence");
 });
+
+test("总览与审批卡展示实际执行范围，批准后才交付文档", async ({ page, request }) => {
+  test.skip(!live, "需要独立 PostgreSQL、API 和 Worker");
+  test.setTimeout(90000);
+  const project = (await get<{ id: string; title: string }[]>(request, "projects"))
+    .find(({ id }) => id === "documents")!;
+  const member = (await get<{ id: string; slug: string; display_name: string }[]>(request, "bots"))
+    .find(({ slug }) => slug === "personal-assistant")!;
+  const grant = (await get<{ id: string; capability_id: string; project_id: string }[]>(
+    request, "bots/" + member.id + "/capability-bindings",
+  )).find(({ capability_id, project_id }) =>
+    project_id === project.id && capability_id === "document.excerpt",
+  )!;
+  const source = await post<{ id: string; checksum: string }>(request, "documents", {
+    project_id: project.id,
+    title: "总览验收文档",
+    body: "第一页摘要。第二句合成内容。第三句原文。",
+  });
+  const goal = await post<{ id: string }>(request, "requests", {
+    project_id: project.id, title: "文档审批请求", objective: "核对工作范围",
+  });
+  const selection = {
+    binding_id: grant.id,
+    action: "execute",
+    input: { source_id: source.id, source_digest: source.checksum },
+  };
+  const parameters = {
+    title: "执行获批文档摘录",
+    objective: "生成所选版本的摘要",
+    acceptance_criteria: ["核对合成文档来源"],
+    execution_mode: "capability",
+    capability: { ...selection, id: grant.capability_id, version: 1 },
+  };
+  const summary = "文档任务参数审批";
+  const ticket = await post<{ id: string }>(request, "approvals", {
+    project_id: project.id,
+    bot_id: member.id,
+    action: "task.execute",
+    resource_type: "request",
+    resource_id: goal.id,
+    parameters,
+    summary,
+    reason: "合成验收使用这一份文档",
+    risk: "R0",
+    execute_after: new Date(Date.now() - 60_000).toISOString(),
+    expires_at: new Date(Date.now() + 1_800_000).toISOString(),
+  });
+  const task = await post<{ id: string }>(request, "tasks", {
+    ...parameters,
+    capability: selection,
+    request_id: goal.id,
+    assignee_bot_id: member.id,
+    approval_id: ticket.id,
+  });
+  const readTask = () => get<{ status: string; runs: unknown[]; artifacts: { name: string }[] }>(
+    request, "tasks/" + task.id,
+  );
+  await expect.poll(async () => (await readTask()).status).toBe("waiting_approval");
+  expect((await readTask()).runs).toHaveLength(0);
+
+  await page.goto("/#/overview");
+  const row = page.getByRole("link", { name: new RegExp(summary) });
+  await expect(row).toContainText(project.title + " · task.execute");
+  await capture(page, "a4-premerge-overview");
+  await row.click();
+  await expect(page).toHaveURL(new RegExp("#/approvals/" + ticket.id + "$"));
+  await expect(page.getByRole("heading", { name: summary })).toBeVisible();
+  await expect(page.getByText("受批主体", { exact: true })).toBeVisible();
+  await expect(page.getByText(member.display_name, { exact: true })).toBeVisible();
+  await expect(page.getByText(member.id, { exact: true })).toBeVisible();
+  const approvedParameters = page.locator("pre.approval-parameters");
+  await expect(approvedParameters).toBeVisible();
+  await expect(approvedParameters).toContainText(source.id);
+  await expect(approvedParameters).toContainText(source.checksum);
+  await expect(approvedParameters).toContainText(grant.id);
+  await capture(page, "a4-premerge-task-approval");
+
+  await page.getByLabel("决策理由").fill("确认成员、文档及摘要");
+  await page.getByRole("button", { name: "批准", exact: true }).click();
+  await expect(page.getByText("已批准", { exact: true })).toBeVisible();
+  await expect.poll(async () => (await readTask()).status).toBe("completed");
+  const completed = await readTask();
+  expect(completed.runs).toHaveLength(1);
+  expect(completed.artifacts[0]?.name).toBe("source-excerpt.md");
+});

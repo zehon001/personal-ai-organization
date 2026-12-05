@@ -3,10 +3,12 @@ from uuid import uuid4
 
 import pytest
 
-from apps.api import dsh_agent, plugins
+from apps.api import chat_worker, dsh_agent, plugins, runtime_registry
 from apps.api.agent_adapter import desktop
-from apps.extensions import sandbox, text_runtime
-from tests.test_bot_profiles import command, make_bot
+from apps.extensions import sandbox
+from tests.test_a1_runtime_bindings import base, choices, get
+from tests.test_a3_configuration import create_binding, draft, publish_profile
+from tests.test_bot_profiles import command
 from tests.test_phase1_chat import messages, registry, send
 
 MODELS = [
@@ -16,23 +18,20 @@ MODELS = [
 ]
 
 
-def test_native_chat_checks_acl_before_allocating_and_replays(client, monkeypatch):
+def test_native_chat_checks_acl_before_allocating_and_replays(
+    client, desktop_dsh, monkeypatch
+):
     ensure = Mock(side_effect=lambda project, *_, **options: "workspace-" + project)
     monkeypatch.setattr(dsh_agent, "ensure_session", ensure)
     monkeypatch.setattr(
-        dsh_agent, "verify_scope", lambda *_, **__: dsh_agent.PERMISSION
-    )
-    monkeypatch.setattr(dsh_agent, "catalog", lambda: (MODELS, MODELS[0]))
-    monkeypatch.setattr(
         dsh_agent,
-        "rpc",
-        lambda _: {
-            "defaultPreset": "read-only",
-            "options": [{"value": "read-only"}],
-        },
+        "status",
+        lambda _: dsh_agent.Status(
+            enabled=True, connected=True, models=MODELS, effective_selection=MODELS[0]
+        ),
     )
     bot = registry(client)["personal-assistant"]
-    body = {"bot_id": bot["id"], "title": "DSH 项目会话", "runtime": "dsh"}
+    body = {"bot_id": bot["id"], "title": "DSH 项目会话"}
     assert (
         command(client, "conversations", {**body, "project_id": "foreign"}).status_code
         == 403
@@ -42,37 +41,58 @@ def test_native_chat_checks_acl_before_allocating_and_replays(client, monkeypatc
     created = command(client, "conversations", {**body, "project_id": "dolphin"}, key)
     assert created.status_code == 201, created.text
     chat = created.json()
-    assert chat["dsh_workspace_id"] == "workspace-dolphin"
-    assert chat["dsh_model_id"] == "local-fixture"
-    assert ensure.call_args.kwargs["follow_default"] is False
-    assert "dsh_selection" not in chat
     assert (
         command(client, "conversations", {**body, "project_id": "dolphin"}, key).json()
         == chat
     )
-    assert ensure.call_count == 1
+    ensure.assert_not_called()
+
+    def native_reply(config, _key, _prompt, active):
+        assert active()
+        config["observe"]("dispatching")
+        return "DSH fixture reply", 4
+
+    native = Mock(side_effect=native_reply)
+    monkeypatch.setattr(dsh_agent, "native_turn", native)
+
+    def generated(chat):
+        assert send(client, chat, text="请解释彩虹。").status_code == 201
+        job = chat_worker.claim()
+        assert job is not None
+        chat_worker.generate(job)
+        return get(client, f"conversations/{chat['id']}/agent-session")
+
+    first = generated(chat)
+    native.assert_called_once()
+    ensure.assert_called_once()
+    assert first["native_workspace_id"] == "workspace-dolphin"
+    assert first["model"] == "local-fixture"
+    assert ensure.call_args.kwargs["follow_default"] is False
+    assert native.call_args.args[0]["session_id"] == first["native_session_id"]
+    reply = messages(client, chat)[-1]
+    assert reply["content"]["runtime"] == "agent"
+    assert reply["content"]["text"] == "DSH fixture reply"
+    assert reply["delivery_status"] == "completed"
 
     other = command(
         client, "conversations", {**body, "project_id": "sdk-sandbox"}
     ).json()
-    assert other["dsh_workspace_id"] != chat["dsh_workspace_id"]
-    assert other["dsh_session_id"] != chat["dsh_session_id"]
-    assert send(client, chat, text="请解释彩虹。").status_code == 201
-    native = Mock(return_value=("DSH fixture reply", 4))
-    monkeypatch.setattr(dsh_agent, "native_turn", native)
-    job = text_runtime.claim()
-    assert job is not None
-    text_runtime.generate(job)
-    native.assert_called_once()
-    assert native.call_args.args[0]["session_id"] == chat["dsh_session_id"]
-    assert messages(client, chat)[-1]["content"]["runtime"] == "dsh"
-    assert messages(client, chat)[-1]["delivery_status"] == "completed"
-
+    second = generated(other)
+    assert second["native_workspace_id"] != first["native_workspace_id"]
+    assert second["native_session_id"] != first["native_session_id"]
+    instance = get(client, "agent-runtime/instances/" + first["runtime_instance_id"])
     assert (
-        client.put("/api/v1/plugins/dsh-agent", json={"enabled": False}).status_code
+        client.put(
+            f"/api/v1/agent-runtime/instances/{instance['id']}/enabled",
+            json={
+                "enabled": False,
+                "expected_revision": instance["revision"],
+                "reason": "合成核对",
+            },
+        ).status_code
         == 422
     )
-    assert client.get("/api/v1/plugins/dsh-agent").json()["enabled"] is True
+    assert get(client, f"agent-runtime/instances/{instance['id']}")["enabled"]
 
 
 def test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox(
@@ -121,104 +141,106 @@ def test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox(
 
     monkeypatch.setattr(dsh_agent, "rpc", rpc)
     ensure = Mock(return_value="dsh-project")
-    run_native = Mock(return_value=("Draft preview", 5))
     monkeypatch.setattr(dsh_agent, "ensure_session", ensure)
-    monkeypatch.setattr(dsh_agent, "native_turn", run_native)
-    # This catalog fixture allocates synthetic Sessions; scope transport is covered separately.
     monkeypatch.setattr(desktop, "resume", lambda config: "ready")
 
-    provider = next(
-        p
-        for p in client.get("/api/v1/providers").json()
-        if p["id"] == dsh_agent.PROVIDER
-    )
-    assert (
-        provider["available"]
-        and provider["base_url"] is None
-        and not provider["has_secret"]
-    )
-    models = [
+    def reply(config, _key, _prompt, active):
+        assert active()
+        config["observe"]("dispatching")
+        return "Draft preview", 5
+
+    run_native = Mock(side_effect=reply)
+    monkeypatch.setattr(dsh_agent, "native_turn", run_native)
+    instance = next(
         item
-        for item in client.get("/api/v1/models").json()
-        if item["provider_connection_id"] == provider["id"]
-    ]
-    assert {m["model_id"] for m in models} == {"local-default", "local-alternative"}
-    assert (
-        next(m for m in models if m["id"] == dsh_agent.DEFAULT_MODEL)["model_id"]
-        == "local-default"
+        for item in get(client, "agent-runtime/instances")
+        if item["agent_type_id"] == runtime_registry.DSH_TYPE
     )
-    status = client.get("/api/v1/plugins/dsh-agent").json()
-    assert status["effective_selection"] == {
+    configured = get(client, f"agent-runtime/instances/{instance['id']}/configuration")
+    catalog, default = dsh_agent.catalog()
+    assert {m.model for m in catalog} == {"local-default", "local-alternative"}
+    assert default.model_dump() == {
         "model": "local-default",
         "provider": "fixture-native",
         "reasoning": "high",
     }
-    assert all(m["enabled"] for m in models)
-    assert client.get("/api/v1/models").json() == models
-    specific = next(m for m in models if m["model_id"] == "local-alternative")
+    assert {m["value"] for m in configured["choices"]["model"]} == {
+        dsh_agent.DEFAULT_MODEL,
+        *(model.profile_id for model in catalog),
+    }
+    assert (
+        get(client, f"agent-runtime/instances/{instance['id']}/configuration")
+        == configured
+    )
+    specific = next(m for m in catalog if m.model == "local-alternative")
 
-    bot_id = make_bot(client, "dsh-fixture").json()["id"]
-    path = f"bots/{bot_id}/profile"
-    draft = client.get("/api/v1/" + path + "/draft").json()
-    profile = draft["profile"]
-    profile["model"].update(
-        provider_connection_id=provider["id"],
-        model_profile_id=specific["id"],
-        reasoning_effort="low",
-        dsh_permission="read-only",
+    member = draft(client, "DSH 模型独立验收")
+    path = f"bots/{member['id']}/profile"
+    published = publish_profile(
+        client, path, "选择绑定外的角色配置", projects=["dolphin"]
     )
-    profile["runtime"].update(
-        runtime_adapter_id=dsh_agent.ADAPTER, runtime_profile_id=dsh_agent.RUNTIME
-    )
-    profile["permissions"]["project_allowlist"] = ["dolphin"]
-    saved = command(
+    binding = create_binding(
         client,
-        path + "/draft",
-        {"profile": profile, "expected_revision": draft["revision"]},
-        method="PUT",
+        member,
+        instance,
+        projects=["dolphin"],
+        permissions={
+            "adapter_config_version": 1,
+            "provider": specific.provider,
+            "model": specific.profile_id,
+            "thinking_level": "low",
+            "native_permission": "read-only",
+        },
     )
-    assert saved.status_code == 200, saved.text
-    assert saved.json()["profile"]["model"]["model_profile_id"] == specific["id"]
-    revision = {"expected_revision": saved.json()["revision"]}
-    report = command(client, path + "/validate", revision)
-    assert report.json()["errors"] == []
-    trial = command(client, path + "/test", {**revision, "text": "请用一句问候。"})
+    revision = get(client, base(member))["preferences"]["revision"]
+    assert choices(client, member, binding["id"], revision=revision).is_success
+    profile_draft = get(client, path + "/draft")
+    assert (
+        "model" not in profile_draft["profile"]
+        and "runtime" not in profile_draft["profile"]
+    )
+    rev = {"expected_revision": profile_draft["revision"]}
+    assert command(client, path + "/validate", rev).json()["errors"] == []
+    trial = command(
+        client,
+        path + "/test",
+        {
+            **rev,
+            "text": "请用一句问候。",
+            "binding_id": binding["id"],
+            "binding_version_id": binding["version"]["id"],
+        },
+    )
     assert trial.status_code == 202, trial.text
-    assert sandbox.run_one(None, local=False)
+    job = sandbox.claim()
+    assert job
+    assert sandbox.run(job)
     preview = run_native.call_args.args[0]
     assert preview["selection"]["model"] == "local-alternative"
     assert preview["selection"]["reasoning"] == "low"
-    assert preview["permission"] == "read-only"
-    assert preview["follow_default"] is False
-    assert preview["project_id"] == "_pao-profile-sandbox"
-    assert run_native.call_count == 1
-    assert client.get("/api/v1/" + path + "/tests").json()[0]["status"] == "completed"
+    assert preview["permission"] == "read-only" and not preview["follow_default"]
+    assert preview["project_id"] is None
+    run_native.assert_called_once()
+    assert get(client, path + "/tests")[0]["status"] == "completed"
 
-    published = command(
-        client,
-        path + "/publish",
-        {
-            **revision,
-            "change_reason": "使用 DSH 模型",
-            "confirm_project_grants": True,
-        },
-    )
-    assert published.status_code == 200, published.text
     chat = command(
         client,
         "conversations",
-        {"title": "DSH Profile", "bot_id": bot_id, "project_id": "dolphin"},
+        {"title": "DSH Profile", "bot_id": member["id"], "project_id": "dolphin"},
     )
     assert chat.status_code == 201, chat.text
-    assert chat.json()["dsh_model_id"] == "local-alternative"
+    assert send(client, chat.json(), text="请写一句问候").status_code == 201
+    job = chat_worker.claim()
+    assert job is not None
+    chat_worker.generate(job)
+    fixed = get(client, "conversations/" + chat.json()["id"] + "/agent-session")
+    assert fixed["model"] == "local-alternative"
+    assert fixed["profile_version_id"] == published["id"]
+    assert fixed["runtime_binding_version_id"] == binding["version"]["id"]
     assert ensure.call_args.args[3]["model"] == "local-alternative"
     assert ensure.call_args.args[3]["reasoning"] == "low"
     assert ensure.call_args.kwargs["permission"] == "read-only"
     assert ensure.call_args.kwargs["follow_default"] is False
-    assert send(client, chat.json(), text="请写一句问候").status_code == 201
-    job = text_runtime.claim()
-    assert job is not None
-    text_runtime.generate(job)
     assert run_native.call_args.args[0]["selection"]["model"] == "local-alternative"
     assert run_native.call_args.args[0]["follow_default"] is False
 

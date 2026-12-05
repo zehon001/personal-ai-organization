@@ -365,7 +365,9 @@ def project_agent_result(c, invocation_id):
         return
     if item["status"] == "completed":
         try:
-            agent_sessions.execution_request(c, row)
+            agent_sessions.execution_request(
+                c, row, continuing=bool(item["dispatched_at"])
+            )
             agent_sessions.recheck_context(c, row)
         except AdapterError:
             state, text, tokens = "failed", "聊天授权已变化，结果未投递。", 0

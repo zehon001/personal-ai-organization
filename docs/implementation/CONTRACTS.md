@@ -55,6 +55,15 @@ Request 表达目标。Task 持有一个负责 Bot、依赖、验收标准及当
 
 幂等键绑定调用主体、命令、资源与规范化参数指纹；同键同内容返回原响应，同键异内容为冲突。领域写入和 Outbox 同事务；消费者在应用效果同一事务标记 event_id 已处理。并发取消/完成和重复审批均须锁定同一任务/审批行或检查版本。Worker 领取后异常退出时，通过持久化 Run、外部幂等键及只读状态查询恢复。任何需要重新授权的写操作均经过服务端 Policy 与 Tool Gateway。存在历史审计的对象归档后仍可追踪。
 
+`task.execute` 沿用 `POST /approvals` 和 `TaskCreate.approval_id`。票据以 `resource_type: "request"`、`resource_id` 和空 `resource_version` 指向 Request。项目、受批 `bot_id` 和风险必须与 Task 精确一致。所有票据参数包含 `title`、`objective`、实际 `acceptance_criteria` 和 `execution_mode`。两种执行目标补充如下字段。
+
+|执行模式|票据参数|
+|---|---|
+|Agent Task|`binding_id` 和显式选中的 `binding_version_id`。创建与领取核对当时待用的发布版。已固定的 Run 使用获批版本，并复核当前权限。|
+|Capability Task|`capability` 对象包含 `id`、`version`、`binding_id`、`action` 和规范化的 `input`。来源由已授权的能力固定，例如文档的 `source_id` 和 `source_digest`。|
+
+需要补充输入的获批 Task 同时封存 `input_question` 和 `input_answer`。Owner 提交的实际答复须相同，有效正文上限为 1000 字符。挂接时核对参数及票据状态。Worker 领取、等待恢复与原 Run 执行复用核验，并检查审批与执行窗口。正式 Task Worker 仅运行 R0。审批界面展示受批成员及脱敏参数，摘要与原审计记录继续使用保存的值。
+
 ## 接口与执行主体
 
 本地 API 使用 `/api/v1`。当前部署面向回环地址上的单个 Owner，由 API 解析主体。浏览器 Origin 与 Host 的校验适用于这个本地使用范围，同机多用户隔离、远程访问和身份提供商另有前置工作。受保护项目和 Bot 的许可仍在每次请求与数据库查询检查。DEMO 的前端导航标识与数据库 UUID 分开，HTTP 请求使用 API 返回的 ID。本地预置项目可使用稳定 slug。

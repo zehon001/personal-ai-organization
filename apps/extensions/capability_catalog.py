@@ -278,11 +278,7 @@ def match_investigation(text):
 
 def match_question(text):
     match = re.match(r"^(?:qa|客服)[ :：]+(.+)$", text.strip(), re.IGNORECASE)
-    return (
-        {"question": (match[1] if match else text.strip())}
-        if match or "sdk" in text.casefold()
-        else None
-    )
+    return {"question": match[1]} if match else None
 
 
 def install_dolphin_schema(conn):

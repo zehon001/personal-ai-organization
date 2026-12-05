@@ -770,23 +770,6 @@ def test_task_explicit_binding_gate_and_delivery_recovery(client, stage, monkeyp
         "requests",
         {"project_id": "dolphin", "title": "核验任务", "objective": "整理合成材料"},
     )
-    now = datetime.now(UTC)
-    proposal = save(
-        client,
-        "approvals",
-        {
-            "action": "task.execute",
-            "resource_type": "request",
-            "resource_id": req["id"],
-            "bot_id": bot["id"],
-            "project_id": "dolphin",
-            "risk": "R0",
-            "summary": "本地合成审批",
-            "reason": "核对执行边界",
-            "execute_after": (now - timedelta(minutes=1)).isoformat(),
-            "expires_at": (now + timedelta(hours=1)).isoformat(),
-        },
-    )
     task_input = {
         "request_id": req["id"],
         "assignee_bot_id": bot["id"],
@@ -794,8 +777,33 @@ def test_task_explicit_binding_gate_and_delivery_recovery(client, stage, monkeyp
         "objective": "核对合成材料",
         "execution_mode": "agent_runtime",
         "input_question": "需要检查哪条记录？",
-        "approval_id": proposal["id"],
     }
+    parameters = {
+        **{
+            key: task_input[key]
+            for key in ("title", "objective", "execution_mode", "input_question")
+        },
+        "input_answer": "只检查合成记录",
+        "acceptance_criteria": ["按目标生成有来源的 Agent 交付物"],
+        "binding_id": turn["id"],
+        "binding_version_id": turn["version"]["id"],
+    }
+    now = datetime.now(UTC)
+    ticket = {
+        "action": "task.execute",
+        "resource_type": "request",
+        "resource_id": req["id"],
+        "bot_id": bot["id"],
+        "project_id": "dolphin",
+        "risk": "R0",
+        "parameters": parameters,
+        "summary": "本地合成审批",
+        "reason": "核对执行边界",
+        "execute_after": (now - timedelta(minutes=1)).isoformat(),
+        "expires_at": (now + timedelta(hours=1)).isoformat(),
+    }
+    proposal = save(client, "approvals", ticket)
+    task_input["approval_id"] = proposal["id"]
     probe = Mock(wraps=registry.refresh_health)
     memories = Mock(wraps=assets.read_memories)
     monkeypatch.setattr(registry, "refresh_health", probe)
@@ -806,12 +814,19 @@ def test_task_explicit_binding_gate_and_delivery_recovery(client, stage, monkeyp
         ).status_code
         == 403
     )
+    assert (
+        command(client, "tasks", {**task_input, "binding_id": native["id"]}).status_code
+        == 403
+    )
     task = save(client, "tasks", {**task_input, "binding_id": turn["id"]})
     assert task["risk_level"] == "R0"
     path = f"tasks/{task['id']}"
     assert worker.claim_one()
     waiting = get(client, path)
     assert waiting["status"] == "waiting_for_input" and waiting["runs"] == []
+    assert (
+        command(client, path + "/input", {"text": "检查另一份记录"}).status_code == 403
+    )
     assert (
         save(client, path + "/input", {"text": "只检查合成记录"})["status"]
         == "waiting_approval"
@@ -830,17 +845,29 @@ def test_task_explicit_binding_gate_and_delivery_recovery(client, stage, monkeyp
             "digest": proposal["digest"],
         },
     )
-    restricted = save(
+    restricted = save(client, "tasks", {**task_input, "binding_id": turn["id"]})
+    restricted_ticket = save(client, "approvals", {**ticket, "risk": "R1"})
+    save(
         client,
-        "tasks",
-        {**task_input, "binding_id": turn["id"], "input_question": None},
+        f"approvals/{restricted_ticket['id']}/decision",
+        {
+            "decision": "approved",
+            "reason": "同一实际参数的 R1 测试",
+            "digest": restricted_ticket["digest"],
+        },
     )
     with db.command() as conn:
         stored = conn.execute(
             "UPDATE tasks SET risk_level='R1' WHERE id=%s RETURNING *",
             (restricted["id"],),
         ).fetchone()
-        assert gates.required_state(conn, stored) == ("running", None)
+        gate = conn.execute(
+            """UPDATE task_requirements SET approval_id=%s,approval_digest=%s
+               WHERE task_id=%s RETURNING *""",
+            (restricted_ticket["id"], restricted_ticket["digest"], restricted["id"]),
+        ).fetchone()
+        assert gates.check_approval(conn, stored, gate)["status"] == "approved"
+        assert gates.required_state(conn, stored).status == "blocked"
     assert worker.claim_one()
     blocked = get(client, f"tasks/{restricted['id']}")
     assert blocked["status"] == "blocked" and blocked["runs"] == []
@@ -876,6 +903,7 @@ def test_task_explicit_binding_gate_and_delivery_recovery(client, stage, monkeyp
     assert run["runtime_binding_version_id"] == turn["version"]["id"]
     assert run["runtime_source"] == "turn-based"
     assert run["input_snapshot"]["binding_id"] == turn["id"]
+    assert run["input_snapshot"]["binding_version_id"] == turn["version"]["id"]
     result = save(
         client, path + "/retry", {"reason": "恢复原结果交付"}, key="a2-task-delivery"
     )

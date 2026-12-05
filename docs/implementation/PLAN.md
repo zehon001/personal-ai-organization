@@ -38,6 +38,7 @@ A2.0 基线已审查。A2.1～A2.6 完成统一执行服务、会话治理、正
 - 普通 Bot 通过发布 Profile、采用共享的版本化 Skill 和显式 Tool／Capability 授权形成专业能力。保留 Dolphin 报表、调查及 SDK QA 成员的身份、职责和组织资产，用同一流程配置新成员。 [成员与扩展边界](DECISIONS.md#adr-a4-01--capability-与通用审批边界)
 - 静态 Registry 登记通用能力及可复用集成的实现、版本、输入输出、证据和 UI 入口。PAO 在检索和派发前核验真实主体、Tool Grant、Capability Binding 与 Project ACL。Task Gate 使用通用审批票据，Agent 沿用 A2 执行基础。 [A4 最终规格](A3_A6_FINAL_ROADMAP.md#a4-领域能力扩展)
 - 删除试点分支及旧 `/pilot/*`，保全报表、调查、修复、运行与发布证据。验收共享、跨项目隔离、独立撤权以及新增普通 Bot 的配置流程，记录原有设计的修正。 [A4 验收](TRACEABILITY.md#a3a6-最终验收追踪)
+- 合并前核验 Task 票据绑定实际请求、成员、运行版本和能力来源，覆盖不同文档及执行窗口。用任意命名的 hybrid 成员验证普通聊天和显式项目问答，并实操总览与审批。 [合并前验收](../../reports/agent-agnostic/A4-acceptance.md#合并前任务审批与普通成员复验)
 
 ### A5 空白安装、可选 Demo Pack 与通用 UI
 

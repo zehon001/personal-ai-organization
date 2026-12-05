@@ -94,6 +94,11 @@
 .module-stack .info dd {
   overflow-wrap: anywhere;
 }
+.approval-parameters {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 800px) {
   .module-split {
     grid-template-columns: 1fr;

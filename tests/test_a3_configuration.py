@@ -66,9 +66,11 @@ def create_binding(client, bot, instance, *, permissions=None, projects=()):
     )
 
 
-def publish_profile(client, path, notes, *, projects=None):
+def publish_profile(client, path, notes, *, projects=None, response_mode=None):
     initial = call(client, "GET", path + "/draft")
     initial["profile"]["behavior_norms"]["lead"] = notes
+    if response_mode is not None:
+        initial["profile"]["organization_context"]["response_mode"] = response_mode
     if projects is not None:
         initial["profile"]["organization_permissions"]["project_allowlist"] = projects
         bot_id = path.split("/")[1]

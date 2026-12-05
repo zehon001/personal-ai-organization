@@ -8,6 +8,8 @@
 
 **A5 合并前复验。** 基线 111 备份恢复到独立库。移走源工作区和头像目录后，正式 API 回读了两个原代次的产物及三个 Profile 头像，并重新发布现行 Profile。 [跨机器恢复用例](../../reports/agent-agnostic/A5-acceptance.md#合并前跨机器恢复复验)
 
+**A4 合并前复验。** 同一请求的文档 A 与 B 通过正式 API 和 Worker 核验审批范围。任意命名的 hybrid 成员按普通聊天和显式问答使用各自路径。真实 Chrome 验证总览与决策前审批卡。 [任务审批及成员证据](../../reports/agent-agnostic/A4-acceptance.md#合并前任务审批与普通成员复验)
+
 **A2.6 · 联合验收完成。** 13 项均通过。真实 DSH 和受控逐轮经同一 Chat、Task、执行服务和 Worker 验证。118 项后端定向用例、237 个契约子检查、4 项真实 DSH 专项及 5 项 Chrome 实操通过。开发数据隔离副本升至 107，原开发主库读回 101，历史待核验调用保留原身份。在 A2 验收出口停留，分支待 Owner 合并决策。 [联合验收与证据](../../reports/agent-agnostic/A2.6-acceptance.md)
 
 **A2.6 · 最终收尾完成。** 正式 Agent Runtime Task 仅执行 R0 只读任务。已绑定审批的 R0 须满足审批及执行窗口，已获批的 R1 及以上任务在创建 Run 前阻塞。4 项 Task Worker 定向用例通过。 [收尾核验](../../reports/agent-agnostic/A2.6-acceptance.md#task-风险与审批收尾)

@@ -1485,7 +1485,10 @@ def answer(task_id: UUID, body: m.MessageCreate, conn: Conn, key: RequiredKey):
     def save():
         if task["status"] != "waiting_for_input":
             raise HTTPException(409, "该任务当前未等待输入")
+        if body.text is None:
+            raise HTTPException(422, "请填写任务的补充输入")
         db.authorize_project(conn, task["project_id"], task["assignee_bot_id"])
+        gates.check_answer(conn, task, body.text)
         changed = conn.execute(
             """UPDATE task_requirements SET input_answer=%s,answered_at=now()
                                 WHERE task_id=%s AND input_question IS NOT NULL AND input_answer IS NULL RETURNING task_id""",

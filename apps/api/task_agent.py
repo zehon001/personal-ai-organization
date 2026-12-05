@@ -47,12 +47,16 @@ def execution_snapshot(envelope, binding_id):
 def register(conn, task, run):
     envelope = run["input_snapshot"]
     binding_id = envelope.get("binding_id")
+    binding_version_id = envelope.get("binding_version_id")
     request = ExecutionRequest(
         task["assignee_bot_id"],
         run["profile_version_id"],
         "task",
         task["project_id"],
         explicit_binding_id=UUID(binding_id) if binding_id else None,
+        explicit_binding_version_id=UUID(binding_version_id)
+        if binding_version_id
+        else None,
         deadline=datetime.fromisoformat(envelope["deadline"]),
     )
     row = sessions.create(

@@ -230,98 +230,125 @@ def test_atomic_events_and_concurrent_message_replay(api):
     )
 
 
-def test_approval_input_resume_rechecks_grant_and_parameters(api, tmp_path):
-    import json
+def test_approval_input_resume_rechecks_grant_and_parameters(api, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
     from apps.api import gates
-    from apps.extensions.pilot import import_report
-    from tests.test_pilot_changes import example
+    from tests.test_a1_runtime_bindings import base, get, payload, save
+    from tests.test_a2_agent_execution import controlled_instance
 
-    path = tmp_path / "counts.json"
-    path.write_text(json.dumps(example()))
-    with db.transaction() as c:
-        assert import_report(c, path, "archive")
-    report = api.get("/api/v1/pilot/reports?project_id=dolphin").json()[0]
-    finding = post(
+    monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
+    project = "dolphin"
+    chat = seeded_chat(api, slug="personal-assistant", project_id=project)
+    bot = {"id": chat["bot_id"]}
+    instance = controlled_instance(api)
+    binding = save(api, base(bot), payload(instance["id"], "等待与恢复验收"))
+    request = save(
         api,
-        "/pilot/investigations",
-        {"report_id": report["id"], "project_id": "dolphin", "issue": "核对窗口"},
-    ).json()
-    now = datetime.now(UTC)
-    prop = post(
-        api,
-        "/changes",
-        {
-            "project_id": "dolphin",
-            "finding_id": finding["id"],
-            "summary": "标签调整",
-            "reason": "复核",
-            "sandbox_label": "已核对",
-            "validation_plan": "读取标签",
-            "rollback_plan": "恢复前值",
-            "execute_after": (now - timedelta(minutes=1)).isoformat(),
-            "expires_at": (now + timedelta(hours=1)).isoformat(),
-        },
-    ).json()
-    request = post(
-        api,
-        "/requests",
-        {"title": "审批后复核", "objective": "检查回执", "project_id": "dolphin"},
-    ).json()
-    chat = seeded_chat(api)
+        "requests",
+        {"title": "审批后复核", "objective": "检查回执", "project_id": project},
+    )
     data = {
         "request_id": request["id"],
-        "assignee_bot_id": chat["bot_id"],
+        "assignee_bot_id": bot["id"],
         "title": "只读复核",
         "objective": "生成复核记录",
-        "approval_id": prop["id"],
+        "execution_mode": "agent_runtime",
+        "binding_id": binding["id"],
+        "acceptance_criteria": ["记录合成范围"],
     }
-    a = post(api, "/tasks", {**data, "input_question": "观察的是哪一天？"}).json()
-    b = post(api, "/tasks", data).json()
+    now = datetime.now(UTC)
+    question = "观察的是哪一天？"
+    answer = "本周一"
+    parameters = {
+        **{
+            key: data[key]
+            for key in (
+                "title",
+                "objective",
+                "execution_mode",
+                "binding_id",
+                "acceptance_criteria",
+            )
+        },
+        "binding_version_id": binding["version"]["id"],
+    }
+
+    def ticket(extra):
+        return save(
+            api,
+            "approvals",
+            {
+                "project_id": project,
+                "bot_id": bot["id"],
+                "action": "task.execute",
+                "resource_type": "request",
+                "resource_id": request["id"],
+                "risk": "R0",
+                "summary": "仅在指定范围内复核",
+                "reason": "核对同一次执行",
+                "parameters": {**parameters, **extra},
+                "execute_after": (now - timedelta(minutes=1)).isoformat(),
+                "expires_at": (now + timedelta(hours=1)).isoformat(),
+            },
+        )
+
+    def approve(proposal):
+        result = save(
+            api,
+            f"approvals/{proposal['id']}/decision",
+            {
+                "decision": "approved",
+                "reason": "按绑定参数复核",
+                "digest": proposal["digest"],
+            },
+        )
+        assert result["status"] == "approved"
+
+    first = ticket({"input_question": question, "input_answer": answer})
+    second = ticket({})
+    a = save(
+        api, "tasks", {**data, "approval_id": first["id"], "input_question": question}
+    )
+    b = save(api, "tasks", {**data, "approval_id": second["id"]})
+    path = "tasks/" + a["id"]
     assert worker.claim_one()
     assert not worker.finish_one()
-    before = api.get("/api/v1/tasks/" + a["id"]).json()
-    assert (
-        before["status"] == "waiting_for_input"
-        and before["requirements"]["input_question"]
-    )
-    answer = post(api, "/tasks/" + a["id"] + "/input", {"text": "本周一"})
-    assert answer.json()["status"] == "waiting_approval"
+    before = get(api, path)
+    assert before["status"] == "waiting_for_input" and before["runs"] == []
+    assert before["requirements"]["input_question"] == question
+    assert post(api, "/" + path + "/input", {}).status_code == 422
+    assert post(api, "/" + path + "/input", {"text": "另一天"}).status_code == 403
+    assert save(api, path + "/input", {"text": answer})["status"] == "waiting_approval"
     assert not worker.finish_one()
-    response = post(
-        api,
-        "/approvals/" + prop["id"] + "/decision",
-        {"decision": "approved", "reason": "按绑定参数复核", "digest": prop["digest"]},
-    )
-    assert response.status_code == 200, response.text
-    with db.transaction() as c:
+    approve(first)
+    with db.command() as c:
         assert gates.resume_waiting(c)
-    assert worker.finish_one()
-    result = api.get("/api/v1/tasks/" + a["id"]).json()
-    assert (
-        result["status"] == "completed"
-        and result["runs"][0]["id"] == before["runs"][0]["id"]
-    )
     assert worker.claim_one()
-    with db.transaction() as c:
-        c.execute(
-            "UPDATE change_proposals SET parameters='{}' WHERE id=%s", (prop["id"],)
-        )
-    assert worker.finish_one()
-    assert api.get("/api/v1/tasks/" + b["id"]).json()["status"] == "blocked"
-    # A separate waiting task sees revocation before resuming and retains its history.
-    other = post(
-        api, "/tasks", {**data, "approval_id": None, "input_question": "选择范围"}
-    ).json()
+    (run,) = get(api, path)["runs"]
+    assert worker.finish_one() and worker.finish_one()
+    result = get(api, path)
+    assert result["status"] == "completed" and result["runs"][0]["id"] == run["id"]
+
+    approve(second)
     assert worker.claim_one()
-    with db.transaction() as c:
+    with db.command() as c:
+        c.execute("UPDATE tasks SET objective='超出获批参数' WHERE id=%s", (b["id"],))
+    assert worker.finish_one()
+    blocked = get(api, "tasks/" + b["id"])
+    assert blocked["status"] == "blocked" and blocked["artifacts"] == []
+    assert blocked["runs"][0]["agent_invocation_id"] is None
+
+    other = save(api, "tasks", {**data, "input_question": "选择范围"})
+    assert worker.claim_one()
+    with db.command() as c:
         c.execute(
-            "UPDATE bot_memberships SET valid_until=now() WHERE bot_id=%s AND project_id='dolphin'",
-            (chat["bot_id"],),
+            "UPDATE bot_memberships SET valid_until=now() WHERE bot_id=%s AND project_id=%s",
+            (bot["id"], project),
         )
         assert gates.resume_waiting(c)
-    assert api.get("/api/v1/tasks/" + other["id"]).json()["status"] == "blocked"
+    denied = get(api, "tasks/" + other["id"])
+    assert denied["status"] == "blocked" and denied["runs"] == []
 
 
 def test_reopen_bounded_retry_and_operator_unknown(api, monkeypatch):

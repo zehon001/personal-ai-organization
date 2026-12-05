@@ -22,6 +22,8 @@ Owner 澄清后，以可复用外部集成或业务服务划定可选 Extension�
 
 A4 用迁移 109、110 切换执行入口。版本化 Skill 采用保持独立撤销。原始审批票据、证据、作用域、发布回执和已派发结果保留在原关联上。旧种子迁至一次性离线入口。 [A4 修正清单与证据](../../reports/agent-agnostic/A4-acceptance.md)
 
+合并前将 `task.execute` 的固定参数约束落实到实际 Task 与 Run，沿用组织票据及摘要。Agent 目标固定已选 Binding Version，Capability 目标使用登记版本及完整固定输入。任何重新执行仍需现行权限和匹配票据。普通 hybrid 对话以成员配置及显式能力指令路由，文本中的 SDK 字样只作为正文。 [票据参数与恢复规则](CONTRACTS.md#任务与恢复)
+
 ### ADR-A5-01 · 空白基线、离线导入和 Demo Pack
 
 开发库采用一套最终迁移基线。默认引导只创建 Owner 与组织基础。扩展启用、运行实例登记和 Pack 安装各自显式授权。Pack 按 ADR-A0-11 保留幂等、来源、历史与 Owner 修改。Web 以当前受权数据驱动项目、Bot、配置、聊天、任务和工作区。

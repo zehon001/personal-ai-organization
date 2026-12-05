@@ -347,6 +347,16 @@ def task_target(conn, ident, *, project, bot_id, action):
     return grant, spec
 
 
+def task_parameters(task, grant, spec):
+    return {
+        "id": spec.id,
+        "version": spec.version,
+        "binding_id": str(grant["id"]),
+        "action": task["capability_action"],
+        "input": task["capability_input"],
+    }
+
+
 def chat_dispatch(conn, chat, user, bot_id, profile, *, attempt, previous):
     text = user["content"]["text"]
     selection = user["content"].get("capability")

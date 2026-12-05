@@ -6,12 +6,13 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from psycopg.types.json import Jsonb
 
-from apps.api import agent_sessions, db, dsh_agent
+from apps.api import chat_worker, db, dsh_agent
+from apps.api import execution_ledger as ledger
 from apps.api.agent_adapter import desktop
-from apps.extensions import sandbox, text_runtime
+from apps.extensions import sandbox
 from scripts.model_service import collect_finished, dispatch, recover_failed
+from tests.test_a2_agent_execution import expire_claim, invocation_row
 from tests.test_bot_profiles import command
 from tests.test_bwc7_files import ready
 from tests.test_bwc8_recovery import conversation, post
@@ -26,26 +27,25 @@ def test_failed_future_recovers_only_original_attempt_despite_database_outage(
     first = post(client, path_a + "/messages", {"text": "A1"})
     post(client, path_a + "/messages", {"text": "A2"})
     post(client, path_b + "/messages", {"text": "B1"})
-    original_checkpoint = text_runtime.checkpoint
+    original_finish = ledger.finish
     invoked, reads = [], []
+    expected = first["invocation_ids"][0] + ":1"
 
     def invoke(config, request_id, _prompt, active):
         assert active()
         config["observe"]("dispatching")
+        config["observe"]("accepted")
         invoked.append(request_id)
-        return (
-            "A saved late"
-            if request_id.startswith(first["invocation_ids"][0])
-            else "B done"
-        ), 2
+        return ("A saved late" if request_id == expected else "B done"), 2
 
-    def checkpoint(message_id, state, text, *args, **kwargs):
-        if text == "A saved late":
-            raise RuntimeError("injected result persistence failure")
-        return original_checkpoint(message_id, state, text, *args, **kwargs)
+    def finish(conn, item, row, status, **kwargs):
+        result = kwargs.get("result")
+        if result and result.text == "A saved late":
+            raise psycopg.OperationalError("injected result persistence failure")
+        return original_finish(conn, item, row, status, **kwargs)
 
     monkeypatch.setattr(desktop, "invoke", invoke)
-    monkeypatch.setattr(text_runtime, "checkpoint", checkpoint)
+    monkeypatch.setattr(ledger, "finish", finish)
     pending, recovering = {}, []
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert dispatch(pool, False, pending)[0]
@@ -55,34 +55,36 @@ def test_failed_future_recovers_only_original_attempt_despite_database_outage(
         collect_finished(pending, recovering)
     assert not pending and len(recovering) == 1
     identity = recovering[0].copy()
+    invocation_id = identity["agent_invocation_id"]
     assert str(identity["message_id"]) == first["assistant_message_ids"][0]
     assert identity["attempt"] == 1
+    item = invocation_row(invocation_id)
+    assert item["status"] == "running" and item["dispatched_at"]
+    expire_claim(item["agent_session_id"])
 
     def result(_config, request_id):
         reads.append(request_id)
-        assert request_id == first["invocation_ids"][0] + ":1"
+        assert request_id == expected
         return ("A recovered", 2) if result_available else None
 
     monkeypatch.setattr(desktop, "result", result)
-    original_recover = text_runtime.recover_execution
-    monkeypatch.setattr(
-        text_runtime,
-        "recover_execution",
-        lambda _: (_ for _ in ()).throw(psycopg.OperationalError("injected outage")),
-    )
+    original_recover = chat_worker.recover_execution
+    with monkeypatch.context() as patch:
+
+        def database_unavailable(_identity):
+            raise psycopg.OperationalError("injected recovery outage")
+
+        patch.setattr(chat_worker, "recover_execution", database_unavailable)
+        recover_failed(recovering)
+        assert recovering == [identity]
     recover_failed(recovering)
-    assert recovering == [identity]
-    monkeypatch.setattr(text_runtime, "recover_execution", original_recover)
-    recover_failed(recovering)
+    assert not recovering
     with db.transaction() as conn:
-        job = conn.execute(
-            text_runtime.JOB_SELECT + " WHERE j.message_id=%s",
-            (identity["message_id"],),
-        ).fetchone()
-        item = agent_sessions.invocation(conn, identity["agent_invocation_id"])
-        session = agent_sessions.current(conn, chat_a["id"], chat_a["bot_id"])
-        assert job["status"] in ("completed", "failed")
-        assert not session["lease_id"]
+        job = chat_worker.job_for_invocation(conn, invocation_id)
+        item, session = ledger.load(conn, invocation_id)
+        assert job["status"] == ("completed" if result_available else "failed")
+        assert str(session["conversation_id"]) == chat_a["id"]
+        assert session["lease_id"] is None
         assert item["status"] == (
             "completed" if result_available else "unknown_outcome"
         )
@@ -92,18 +94,21 @@ def test_failed_future_recovers_only_original_attempt_despite_database_outage(
         ).fetchone()
         assert other["status"] == "completed"
     if not result_available:
-        assert recovering == [identity]
-        assert text_runtime.recover_native_jobs() == [identity]
+        assert chat_worker.claim() is None
         result_available = True
-        recover_failed(recovering)
-    assert not recovering
-    assert invoked == list(dict.fromkeys(invoked)) and len(invoked) == 2
-    assert all(key == first["invocation_ids"][0] + ":1" for key in reads)
-    next_job = text_runtime.claim()
-    assert next_job and "A2" in str(next_job[1])
-    assert original_checkpoint(next_job[0], "completed", "A2", 1)
-    # The stale recovery identity cannot act on a later execution in this Session.
+        reconciled = post(client, f"agent-invocations/{invocation_id}/reconcile")
+        assert reconciled["status"] == "completed"
+    assert reads and set(reads) == {expected}
+    assert invoked.count(expected) == 1 and len(invoked) == len(set(invoked)) == 2
+
+    next_job = chat_worker.claim()
+    assert next_job is not None
     assert original_recover(identity)
+    current = invocation_row(next_job[1].invocation_id)
+    assert current["status"] == "running" and current["dispatched_at"] is None
+    chat_worker.generate(next_job)
+    saved = invocation_row(current["id"])
+    assert saved["status"] == "completed" and "A2" in saved["runtime_input"]["text"]
 
 
 def test_future_failure_before_dispatch_is_confirmed_failed(
@@ -144,37 +149,44 @@ def test_old_future_cannot_generate_or_recover_a_new_attempt(
     _, path = conversation(client)
     sent = post(client, path + "/messages", {"text": "original attempt"})
     identity = {}
-    claimed = text_runtime.claim(compatible=True, identity=identity)
-    assert text_runtime.recover_execution(identity)
+    claimed = chat_worker.claim(identity=identity)
+    assert claimed
+    expire_claim(invocation_row(claimed[1].invocation_id)["agent_session_id"])
+    assert chat_worker.recover_execution(identity)
     post(client, path + f"/invocations/{sent['invocation_ids'][0]}/retry")
     current_identity = {}
-    current = text_runtime.claim(compatible=True, identity=current_identity)
-    assert current_identity["attempt"] == identity["attempt"] + 1
-    monkeypatch.setattr(
-        desktop,
-        "invoke",
-        lambda *_: pytest.fail("stale Future must not dispatch a new attempt"),
-    )
-    monkeypatch.setattr(
-        desktop,
-        "result",
-        lambda *_: pytest.fail("stale recovery must not query a new request"),
-    )
-    text_runtime.generate(claimed, identity=identity)
-    assert text_runtime.recover_execution(identity)
-    with db.transaction() as conn:
-        assert (
-            conn.execute(
-                "SELECT status FROM chat_deliveries WHERE message_id=%s", (current[0],)
-            ).fetchone()["status"]
-            == "generating"
+    current = chat_worker.claim(identity=current_identity)
+    assert current and current_identity["attempt"] == identity["attempt"] + 1
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            desktop,
+            "invoke",
+            lambda *_: pytest.fail("stale Future must not dispatch a new attempt"),
         )
-    assert text_runtime.checkpoint(
-        current[0],
-        "completed",
-        "current attempt",
-        1,
-        attempt=current_identity["attempt"],
+        patch.setattr(
+            desktop,
+            "result",
+            lambda *_: pytest.fail("stale recovery must not query a new request"),
+        )
+        chat_worker.generate(claimed)
+        assert chat_worker.recover_execution(identity)
+    with db.transaction() as conn:
+        job = chat_worker.job_for_invocation(conn, current[1].invocation_id)
+        assert (
+            job["status"] == "generating"
+            and job["attempt"] == current_identity["attempt"]
+        )
+
+    def invoke(config, key, _prompt, active):
+        assert active() and key == sent["invocation_ids"][0] + ":2"
+        config["observe"]("dispatching")
+        return "current attempt", 1
+
+    monkeypatch.setattr(desktop, "invoke", invoke)
+    chat_worker.generate(current)
+    state = invocation_row(current[1].invocation_id)
+    assert (
+        state["status"] == "completed" and state["result"]["text"] == "current attempt"
     )
 
 
@@ -182,57 +194,93 @@ def test_old_future_cannot_generate_or_recover_a_new_attempt(
 def test_abandoned_sandbox_releases_quota_but_retains_original_request(
     client, desktop_dsh, monkeypatch, native_timeout
 ):
-    bot = next(
-        b
-        for b in client.get("/api/v1/bots").json()
-        if b["slug"] == "personal-assistant"
+    from tests.test_a1_runtime_bindings import base, get
+
+    bot = next(b for b in get(client, "bots") if b["slug"] == "personal-assistant")
+    directory = get(client, base(bot))
+    binding = next(
+        row
+        for row in directory["bindings"]
+        if row["id"] == directory["preferences"]["default_binding_id"]
     )
-    draft = client.get(f"/api/v1/bots/{bot['id']}/profile/draft").json()
+    draft = get(client, f"bots/{bot['id']}/profile/draft")
     trial = post(
         client,
         f"bots/{bot['id']}/profile/test",
-        {"expected_revision": draft["revision"], "text": "sandbox recovery"},
+        {
+            "expected_revision": draft["revision"],
+            "text": "sandbox recovery",
+            "binding_id": binding["id"],
+            "binding_version_id": binding["version"]["id"],
+        },
     )
-
-    def crash(config, _request_id, _messages, active):
-        assert active()
-        config["observe"]("dispatching")
-        if native_timeout:
-            raise dsh_agent.DSHErr("injected timeout", code="timeout")
-        raise RuntimeError("injected sandbox save failure")
-
-    monkeypatch.setattr(dsh_agent, "native_turn", crash)
-    reads = []
+    item = invocation_row(trial["invocation_id"])
+    dispatched, reads = [], []
     final = None
 
-    def result(config, request_id):
+    def invoke(config, request_id, _messages, active):
+        assert active()
+        config["observe"]("dispatching")
+        config["observe"]("accepted")
+        dispatched.append(request_id)
+        if native_timeout:
+            raise dsh_agent.DSHErr("injected timeout", code="timeout")
+        return "remote sandbox result", 1
+
+    def receipt(config, request_id):
         reads.append((config["session_id"], request_id))
         return final
 
-    monkeypatch.setattr(desktop, "result", result)
+    monkeypatch.setattr(desktop, "invoke", invoke)
+    monkeypatch.setattr(desktop, "result", receipt)
+    original_finish = ledger.finish
     pending, recovering = {}, []
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        assert dispatch(pool, True, pending)[0]
-        wait(pending, timeout=10)
-        collect_finished(pending, recovering)
-    recover_failed(recovering)
-    assert len(recovering) == 1
+    with monkeypatch.context() as patch:
+        if not native_timeout:
+
+            def lose_saved_receipt(conn, row, session, status, **kwargs):
+                if status == "completed":
+                    raise psycopg.OperationalError(
+                        "injected sandbox result save failure"
+                    )
+                return original_finish(conn, row, session, status, **kwargs)
+
+            patch.setattr(ledger, "finish", lose_saved_receipt)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            assert dispatch(pool, True, pending)[0]
+            done, unfinished = wait(pending, timeout=10)
+            assert len(done) == 1 and not unfinished
+            collect_finished(pending, recovering)
+    if native_timeout:
+        assert not recovering
+    else:
+        assert len(recovering) == 1
+        assert str(recovering[0]["agent_invocation_id"]) == trial["invocation_id"]
+        expire_claim(item["agent_session_id"])
+        recover_failed(recovering)
+        assert not recovering
+    assert sandbox.recover_jobs() == []
+    assert invocation_row(item["id"])["status"] == "unknown_outcome"
     with db.transaction() as conn:
-        row = conn.execute(
-            "SELECT * FROM profile_sandbox_tests WHERE id=%s", (trial["id"],)
-        ).fetchone()
         assert (
-            row["status"] == "failed" and row["runtime_snapshot"]["outcome_uncertain"]
+            conn.execute(
+                "SELECT status FROM profile_sandbox_tests WHERE id=%s", (trial["id"],)
+            ).fetchone()["status"]
+            == "unknown_outcome"
         )
-        assert not conn.execute(
-            "SELECT 1 FROM profile_sandbox_tests WHERE status='running'"
-        ).fetchone()
-    assert sandbox.recover_native_jobs() == recovering
+        assert (
+            conn.execute(
+                "SELECT lease_id FROM agent_sessions WHERE id=%s",
+                (item["agent_session_id"],),
+            ).fetchone()["lease_id"]
+            is None
+        )
     final = ("sandbox recovered", 1)
-    recover_failed(recovering)
-    assert not recovering
+    reconciled = post(client, f"agent-invocations/{item['id']}/reconcile")
+    assert reconciled["status"] == "completed"
+    assert dispatched == [item["idempotency_key"]]
     assert set(reads) == {
-        (f"session-pao-preview-{trial['id']}", f"preview-{trial['id']}")
+        (f"session-pao-{item['agent_session_id']}", item["idempotency_key"])
     }
     with db.transaction() as conn:
         assert conn.execute(
@@ -362,58 +410,58 @@ def test_rollback_verifies_versions_in_original_and_copied_roots(
     assert command(client, base + "/verify", {}).status_code == 409
 
 
-def test_permission_wait_skips_session_and_sync_prioritizes_queued_work(
+def test_dsh_permission_drift_prevents_dispatch_and_preserves_other_work(
     client, desktop_dsh, monkeypatch
 ):
-    idle, _ = conversation(client)
-    chat_a, path_a = conversation(client)
+    _, idle_path = conversation(client)
+    _, path_a = conversation(client)
     _, path_b = conversation(client)
-    first = post(client, path_a + "/messages", {"text": "A1 permission wait"})
-    post(client, path_a + "/messages", {"text": "A2 same Session"})
-    post(client, path_b + "/messages", {"text": "B ready"})
-    with db.command() as conn:
-        session_a = agent_sessions.current(conn, chat_a["id"], chat_a["bot_id"])
-        session_idle = agent_sessions.current(conn, idle["id"], idle["bot_id"])
-        for session in (session_a, session_idle):
-            conn.execute(
-                "UPDATE agent_sessions SET runtime_config=runtime_config || %s WHERE id=%s",
-                (
-                    Jsonb(
-                        {
-                            "permission_target": "read-only",
-                            "permission_sync_error": "transient sync failure",
-                        }
-                    ),
-                    session["id"],
-                ),
+    invoked = []
+
+    def invoke(config, request_id, prompt, active):
+        assert active()
+        invoked.append((request_id, config["session_id"]))
+        config["observe"]("dispatching")
+        return prompt[-1]["content"], 1
+
+    monkeypatch.setattr(desktop, "invoke", invoke)
+    post(client, path_a + "/messages", {"text": "A seed"})
+    chat_worker.generate(chat_worker.claim())
+    session = client.get(f"/api/v1/{path_a}/agent-session").json()
+    checked = []
+
+    def resume(config):
+        checked.append(config["session_id"])
+        if config["session_id"] == session["native_session_id"]:
+            raise dsh_agent.DSHErr(
+                "transient permission drift", code="scope-changed", status=403
             )
-    selected = text_runtime.claim()
-    assert selected and "B ready" in str(selected[1])
-    with db.transaction() as conn:
-        assert (
-            conn.execute(
-                "SELECT status FROM chat_deliveries WHERE message_id=%s",
-                (first["assistant_message_ids"][0],),
-            ).fetchone()["status"]
-            == "queued"
-        )
-    assert text_runtime.checkpoint(selected[0], "completed", "B completed first", 1)
-    assert text_runtime.claim() is None
-    synchronized = []
+        return "ready"
+
+    monkeypatch.setattr(desktop, "resume", resume)
     monkeypatch.setattr(
         desktop,
         "set_permission",
-        lambda config, permission: (
-            synchronized.append(config["session_id"]) or permission
+        lambda *_: pytest.fail(
+            "A fixed native permission cannot be rewritten automatically"
         ),
     )
-    with db.command() as conn:
-        assert agent_sessions.sync_chat_permission(conn)
-    assert synchronized == [session_a["runtime_session_ref"]]
-    first_a = text_runtime.claim()
-    assert first_a and "A1 permission wait" in str(first_a[1])
-    assert text_runtime.claim() is None
-    assert text_runtime.checkpoint(first_a[0], "completed", "A1", 1)
-    second_a = text_runtime.claim()
-    assert second_a and "A2 same Session" in str(second_a[1])
-    assert text_runtime.checkpoint(second_a[0], "completed", "A2", 1)
+    a1 = post(client, path_a + "/messages", {"text": "A1 permission drift"})
+    b = post(client, path_b + "/messages", {"text": "B ready"})
+    a2 = post(client, path_a + "/messages", {"text": "A2 same Session"})
+    chat_worker.generate(chat_worker.claim())
+    failed = client.get(
+        f"/api/v1/{path_a}/messages/{a1['assistant_message_ids'][0]}"
+    ).json()
+    assert failed["delivery_status"] == "failed"
+    assert checked == [session["native_session_id"]]
+    assert all(key != a1["invocation_ids"][0] + ":1" for key, _ in invoked)
+    assert len(invoked) == 1
+
+    chat_worker.generate(chat_worker.claim())
+    assert invoked[-1][0] == b["invocation_ids"][0] + ":1"
+    monkeypatch.setattr(desktop, "resume", lambda _config: "ready")
+    chat_worker.generate(chat_worker.claim())
+    assert invoked[-1] == (a2["invocation_ids"][0] + ":1", session["native_session_id"])
+    assert client.get(f"/api/v1/{idle_path}/agent-session").json() is None
+    assert chat_worker.claim() is None

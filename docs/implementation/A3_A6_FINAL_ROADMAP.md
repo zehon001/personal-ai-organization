@@ -141,6 +141,7 @@ Profile 中的组织工具授权、ACL、文件范围、风险与审批是 PAO �
 - Tool Grant 将具体工具及允许动作授予实际 Bot。通过 Tool 调用组织能力时，同时核验 Tool Grant、Capability Binding、Profile 权限上限和当前 Project ACL。Skill 采用和工具描述仅为 Agent 提供采用内容与可选择的动作，运行时输入不能授予权限。
 - Chat 在授权候选上运行无副作用匹配器，可显式选择能力。缺项目或有多个候选时返回 `needs_input` 并展示已授权选项。结果状态使用 `handled`、`needs_input`、`not_applicable`、`blocked`、`failed`，可能已受理却缺回执时保留原调用 `unknown_outcome`。仅在 `not_applicable` 且通用路由允许时考虑 Agent。已经匹配的业务拒绝、失败、未命中或未知结果保持原语义。
 - `GET /domain-extensions` 列出扩展，`PUT /domain-extensions/{id}/enabled` 由 Owner 启停。`GET /capabilities` 提供可见目录和 UI 元数据，`/bots/{bot_id}/capability-bindings` 管理授予与撤权，`/capability-invocations` 承接显式调用与详情。`/approvals` 提供通用票据，取代旧试点提案 DTO。沿用正式 Conversation、Task、Worker、SSE 和 Gateway，Task 目标可为 Agent 或 Capability。专属资源读写位于 `/extensions/{extension_id}/…`，专属 UI 的动作走同一授权和调用服务。扩展停用阻止新执行，已有证据和来源在当前 ACL 下继续回读。
+- `task.execute` 在创建、领取和恢复时都要与实际成员、风险、项目、目标和已固定来源版本吻合。总览显示实际项目与动作，审批卡在决策前展示受批成员及脱敏参数。Hybrid 成员的普通文字沿 Agent 路由，只有选择项目问答或使用其显式指令才触发问答检索。 [任务与审批契约](CONTRACTS.md#任务与恢复)
 
 ### 迁移与前端
 

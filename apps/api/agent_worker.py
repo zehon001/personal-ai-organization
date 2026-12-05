@@ -21,11 +21,14 @@ def candidate(kind):
                WHERE s.owner_id=%s AND s.kind=%s AND i.status='queued' AND s.lease_id IS NULL
                  AND (i.chat_invocation_id IS NOT NULL OR s.preview_id IS NOT NULL
                       OR (t.status='running' AND t.attempt=r.attempt))
+                 AND (SELECT count(*) FROM agent_sessions active
+                      WHERE active.owner_id=s.owner_id AND active.bot_id=s.bot_id
+                        AND active.lease_expires_at>clock_timestamp()) < %s
                  AND NOT EXISTS (SELECT 1 FROM agent_invocations older WHERE older.agent_session_id=s.id
                      AND (older.status IN ('running','unknown_outcome')
                           OR (older.status='queued' AND (older.created_at,older.id)<(i.created_at,i.id))))
                ORDER BY t.priority DESC NULLS LAST,i.created_at,i.id LIMIT 1""",
-            (db.OWNER, kind),
+            (db.OWNER, kind, ledger.MAX_BOT_RUNNING),
         ).fetchone()
 
 

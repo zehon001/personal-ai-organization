@@ -37,6 +37,8 @@ interface SummaryApproval {
   id: string;
   summary: string;
   status: string;
+  project_id: string | null;
+  action: string;
 }
 const holds = [
   "blocked",
@@ -229,10 +231,10 @@ export function LocalOverview() {
           <Section title="需要你处理" to="approvals" />
           {decisions.data ? (
             pending.slice(0, 3).map((p) => (
-              <a className="list-row" key={p.id} href={href("approvals")}>
+              <a className="list-row" key={p.id} href={href("approvals/" + p.id)}>
                 <div className="grow">
                   <strong>{p.summary}</strong>
-                  <small>Dolphin · 变更审批</small>
+                  <small>{p.project_id ? projectTitle(p.project_id) : "组织范围"} · {p.action}</small>
                 </div>
                 <Tag tone="amber">待决策</Tag>
               </a>

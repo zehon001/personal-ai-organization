@@ -36,3 +36,32 @@
 - 真实 DSH 验收使用 `PAO_A2_DESKTOP_LIVE=1` 和 `tests/test_a2_dsh_live.py`。Chrome 能力验收使用 `PAO_E2E_A4=1 PAO_E2E_A2_MODE=turn` 和 `apps/web/tests/a4-capabilities.spec.ts`。
 - 初次回归发现发布票据响应字段约束与通用审批的拒绝日志未对齐，已修复并复验。Chrome 的首轮失败包括 Skill 合成样例契约和页面定位器，修订后通过。真实 DSH 停止测试的旧 Worker 函数签名已更新，复验通过。Vite 构建仍报告单个分块超过 500 kB 的提示。
 - Dolphin 报表采用受控脱敏档案。本机固定版本日志解析器实际运行。阶段验收未请求上游实时采集或外部发布。
+
+## 合并前任务审批与普通成员复验
+
+从 `db3198f` 继续。使用独立 PostgreSQL、隔离工作区、正式 FastAPI 和 Worker，以及合成的两个文档版本。审批契约与本轮实现共用同一份票据摘要。 [任务与恢复契约](../../docs/implementation/CONTRACTS.md#任务与恢复)
+
+|检查|结果|
+|---|---|
+|任务审批与运行参数|同一请求、同一成员，文档 A 的票据只允许执行 A。使用该票据提交 B 得到 403。执行前数据库没有额外 Task 或 Run，处理器未被调用。另行制造入队后参数漂移，Worker 在创建 Run 前阻塞。证据覆盖错误受批主体、请求、风险、动作、绑定、能力版本与来源摘要。|
+|等待、领取、恢复和撤权|审批通过但窗口未开始时持续等待。窗口开启后恢复同一 Task，以固定来源生成 Artifact。已领取的 Run 在窗口失效或实际参数变化后阻塞。Agent 任务验证错误补充输入、固定 Binding 版本、授权撤销及 R1 已获批仍阻塞。|
+|普通 hybrid 成员|为任意命名的“石榴记录员”发布 Profile 并授予项目问答。“帮我写一页 SDK 升级计划”由受控 Agent 经正式 Chat Worker 完成，无问答检索和知识缺口。显式选择同一能力后实际执行检索，登记该项目的缺口及 Evidence。|
+|真实 Chrome 158.0.8127.108|总览显示票据的真实项目及 `task.execute`，从总览进入同一票据，在 Owner 决策前核对成员、绑定、文档 ID 和 SHA-256。浏览器提交批准，独立 Task Worker 交付一份摘录。另复跑成员创建、共享、撤权与既有沙盒审批。 [总览实拍](a4-premerge-overview.png) · [决策前审批实拍](a4-premerge-task-approval.png)|
+|Chat Worker 定向回归|三个指定文件保留 34 项收集结果，执行关联的 16 项。以执行账本核验租约、原请求、数据库中断、草稿预览、分支重置、附件授权和暂停。从已移除的原生权限自动同步用例转为核验现行固定权限的拒绝与同会话续接。|
+
+合并前修正了三个旧设计假设。任务审批以可执行参数约束实际 Run，普通 hybrid 文本由成员配置路由，总览按票据显示项目和动作。根 `AGENTS.md` 将 Dolphin 报表、问题调查与 SDK QA 明确为可选示例成员。Chrome 和 API 均使用已登记的真实资源标识。
+
+首轮发现旧测试使用已移除的路由、Profile 字段和 Worker 方法，以及真实 Chrome 的成员名称定位器与文本节点不匹配。更换为现行入口后确认并修复了两个运行回归。固定策略允许继续的已派发轮次按当前 ACL 投递，已达成员并发上限的候选让出领取机会。首次文档测试在已结束的 Request 下安排后续夹具，调整夹具顺序后通过。Python 仍提示既有 Starlette／HTTPX 弃用，Vite 仍提示已有的单个分块大小。
+
+### 定向命令
+
+```sh
+.venv/bin/python -m pytest -q tests/test_a4_capabilities.py tests/test_pilot_changes.py tests/test_growth_automation.py tests/test_a2_agent_execution.py apps/api/tests/test_core.py::test_approval_input_resume_rechecks_grant_and_parameters
+.venv/bin/python -m pytest --collect-only -q tests/test_dsh_agent.py tests/test_chat_stability_edges.py tests/test_chat_workspace_stability.py
+.venv/bin/python -m pytest -q tests/test_dsh_agent.py tests/test_chat_stability_edges.py tests/test_chat_workspace_stability.py -k 'native_chat_checks_acl or catalog_keeps_the_selected or failed_future_recovers or future_failure_before_dispatch or old_future_cannot_generate or permission_drift or abandoned_sandbox or thread_reset_is_scoped or paused_native_work or history_and_workspace_references or bounded_worker_overlaps or recent_activity_and_bidirectional or sandbox_chat_fairness'
+PAO_E2E_A4=1 PAO_E2E_A2_MODE=turn npm --prefix apps/web test -- a4-capabilities.spec.ts --workers=1 --reporter=list
+PAO_CODEX_LIVE=1 .venv/bin/python -m pytest -q tests/test_a6_codex.py
+PAO_A2_DESKTOP_LIVE=1 .venv/bin/python -m pytest -q tests/test_a2_dsh_live.py
+```
+
+后端 43 项、Worker 关联 16 项、Chrome 3 项通过。共享 Worker 的最终代码再通过 Codex 套件 15 项与真实本机 DSH 2 项。Codex 套件包含正常首轮、续聊与真实 App Server 故障注入。控制台构建和变更文件 ESLint、Python Ruff 通过。上游实时业务采集与发布在本轮范围之外。

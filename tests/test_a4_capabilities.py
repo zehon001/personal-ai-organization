@@ -5,12 +5,12 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 
-from apps.api import capabilities, db, worker
+from apps.api import capabilities, chat_worker, db, gates, worker
 from apps.extensions import assets, automation, pilot
 from tests.test_a3_configuration import call, draft, publish_profile
 from tests.test_assets import skill_body
@@ -480,41 +480,258 @@ def test_evaluation_uses_the_registered_authorization_and_does_not_create_gaps(c
     post(client, "evaluation/runs", scope, status=403)
 
 
-def test_approval_binds_task_principal_and_request(client):
+def test_hybrid_member_routes_sdk_prose_to_agent_and_explicit_questions_to_qa(
+    client, monkeypatch
+):
+    from tests.test_a1_runtime_bindings import base, choices, get
+    from tests.test_a2_agent_execution import controlled_instance
+    from tests.test_a3_configuration import create_binding
+
+    project = "sdk-sandbox"
+    member = draft(client, "石榴记录员")
+    publish_profile(
+        client,
+        f"bots/{member['id']}/profile",
+        "根据用户请求整理材料",
+        projects=[project],
+        response_mode="hybrid",
+    )
+    monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
+    runtime = create_binding(
+        client, member, controlled_instance(client), projects=[project]
+    )
+    revision = get(client, base(member))["preferences"]["revision"]
+    assert choices(client, member, runtime["id"], revision=revision).is_success
+    binding = grant(client, member["id"], project, "project.qa.lookup")
+    lookup = Mock(wraps=pilot.lookup)
+    monkeypatch.setattr(pilot, "lookup", lookup)
+    conversation = post(
+        client,
+        "conversations",
+        {"bot_id": member["id"], "project_id": project, "title": "普通成员对话"},
+    )
+    path = f"conversations/{conversation['id']}"
+    text = "帮我写一页 SDK 升级计划"
+    post(client, path + "/messages", {"text": text})
+    claim = chat_worker.claim()
+    assert claim is not None
+    chat_worker.generate(claim)
+    reply = call(client, "GET", path + "/messages")[-1]
+    assert reply["delivery_status"] == "completed"
+    with db.transaction() as conn:
+        assert conn.execute(
+            """SELECT i.status,s.bot_id,s.project_id FROM agent_invocations i
+               JOIN agent_sessions s ON s.id=i.agent_session_id WHERE i.id=%s""",
+            (claim[1].invocation_id,),
+        ).fetchone() == {
+            "status": "completed",
+            "bot_id": UUID(member["id"]),
+            "project_id": project,
+        }
+        assert not conn.execute("SELECT 1 FROM project_questions_gaps").fetchone()
+    lookup.assert_not_called()
+
+    post(
+        client,
+        path + "/messages",
+        {
+            "text": text,
+            "capability": {"binding_id": binding["id"], "input": {"question": text}},
+        },
+    )
+    lookup.assert_called_once()
+    assert chat_worker.claim() is None
+    with db.transaction() as conn:
+        invocation = conn.execute(
+            "SELECT id,result FROM capability_invocations WHERE conversation_id=%s",
+            (conversation["id"],),
+        ).fetchone()
+        gap_id = conn.execute(
+            "SELECT id FROM project_questions_gaps WHERE project_id=%s", (project,)
+        ).fetchone()["id"]
+        assert invocation["result"]["data"]["gap_id"] == str(gap_id)
+    response = call(client, "GET", f"capability-invocations/{invocation['id']}")
+    assert response["bot_id"] == member["id"]
+    assert response["evidence"][0]["kind"] == "knowledge_gap"
+
+
+def test_approval_parameters_follow_existing_credential_redaction(client):
+    now = datetime.now(UTC)
+    body = {
+        "project_id": "documents",
+        "action": "fixture.read",
+        "resource_type": "request",
+        "resource_id": str(uuid4()),
+        "parameters": {"source": {"token": "synthetic-value", "id": "readable"}},
+        "summary": "验证审批参数脱敏",
+        "reason": "合成记录",
+        "risk": "R0",
+        "execute_after": now.isoformat(),
+        "expires_at": (now + timedelta(hours=1)).isoformat(),
+    }
+    post(client, "approvals", body, status=422)
+    # Imported evidence may predate credential validation. Preserve the record
+    # while returning only the presentation-safe values to the approvals page.
+    with db.command() as conn:
+        historical = conn.execute(
+            """INSERT INTO approvals(owner_id,project_id,action,resource_type,resource_id,
+                        parameters,summary,reason,risk,digest,status,execute_after,expires_at)
+               VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,'pending',%s,%s)
+               RETURNING id""",
+            (
+                db.OWNER,
+                body["project_id"],
+                body["action"],
+                body["resource_type"],
+                body["resource_id"],
+                json.dumps(body["parameters"]),
+                body["summary"],
+                body["reason"],
+                body["risk"],
+                "e" * 64,
+                body["execute_after"],
+                body["expires_at"],
+            ),
+        ).fetchone()
+    detail = call(client, "GET", f"approvals/{historical['id']}")
+    assert detail["parameters"] == {"source": {"token": "[已脱敏]", "id": "readable"}}
+    assert detail["digest"] == "e" * 64
+    listed = next(
+        row for row in call(client, "GET", "approvals") if row["id"] == detail["id"]
+    )
+    assert listed["parameters"] == detail["parameters"]
+    with db.transaction() as conn:
+        stored = conn.execute(
+            "SELECT parameters FROM approvals WHERE id=%s", (historical["id"],)
+        ).fetchone()
+        assert stored["parameters"] == body["parameters"]
+
+
+def test_task_approval_seals_document_and_execution_window(client, monkeypatch):
     member, _ = new_member(client, "任务审批成员", "documents")
     other, _ = new_member(client, "另一个成员", "documents")
+    binding = grant(client, member["id"], "documents", "document.excerpt")
+    grant(client, other["id"], "documents", "document.excerpt")
+    documents = [
+        post(
+            client,
+            "documents",
+            {"title": title, "body": title + "。合成来源。", "project_id": "documents"},
+        )
+        for title in ("文档 A", "文档 B")
+    ]
+    first, second = documents
     goal = post(
         client,
         "requests",
         {"title": "验收请求", "objective": "只做本地核对", "project_id": "documents"},
     )
     now = datetime.now(UTC)
-    ticket = post(
-        client,
-        "approvals",
-        {
-            "project_id": "documents",
-            "bot_id": member["id"],
-            "risk": "R0",
-            "summary": "审批主体固定",
-            "reason": "核对授权",
-            "action": "task.execute",
-            "resource_type": "request",
-            "resource_id": goal["id"],
-            "execute_after": now.isoformat(),
-            "expires_at": (now + timedelta(hours=1)).isoformat(),
-        },
-    )
+    clock = now
+
+    class GateClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.astimezone(tz)
+
+    monkeypatch.setattr(gates, "datetime", GateClock)
+    selection = {
+        "binding_id": binding["id"],
+        "action": "execute",
+        "input": {"source_id": first["id"]},
+    }
     base = {
         "request_id": goal["id"],
+        "assignee_bot_id": member["id"],
         "title": "审批任务",
         "objective": "验收",
-        "approval_id": ticket["id"],
+        "execution_mode": "capability",
+        "acceptance_criteria": ["按目标交付并记录来源"],
+        "capability": selection,
     }
-    post(client, "tasks", {**base, "assignee_bot_id": other["id"]}, status=403)
-    task = post(client, "tasks", {**base, "assignee_bot_id": member["id"]})
+    submitted = {
+        "project_id": "documents",
+        "bot_id": member["id"],
+        "risk": "R0",
+        "summary": "核准文档 A 摘录",
+        "reason": "核对授权",
+        "action": "task.execute",
+        "resource_type": "request",
+        "resource_id": goal["id"],
+        "execute_after": (now + timedelta(minutes=10)).isoformat(),
+        "expires_at": (now + timedelta(hours=1)).isoformat(),
+        "parameters": {
+            **{
+                key: base[key]
+                for key in (
+                    "title",
+                    "objective",
+                    "execution_mode",
+                    "acceptance_criteria",
+                )
+            },
+            "capability": {
+                **selection,
+                "id": "document.excerpt",
+                "version": 1,
+                "input": {"source_id": first["id"], "source_digest": first["checksum"]},
+            },
+        },
+    }
+    ticket = post(client, "approvals", submitted)
+    target = submitted["parameters"]["capability"]
+    for changed in (
+        {"project_id": "dolphin", "bot_id": None},
+        {"bot_id": None},
+        {"action": "task.inspect"},
+        {"risk": "R1"},
+        {"resource_id": str(uuid4())},
+        {"resource_version": "unrelated"},
+        {
+            "parameters": {
+                **submitted["parameters"],
+                "capability": {**target, "binding_id": str(uuid4())},
+            }
+        },
+        {
+            "parameters": {
+                **submitted["parameters"],
+                "capability": {**target, "version": 2},
+            }
+        },
+        {
+            "parameters": {
+                **submitted["parameters"],
+                "capability": {
+                    **target,
+                    "input": {**target["input"], "source_digest": "f" * 64},
+                },
+            }
+        },
+    ):
+        invalid = post(client, "approvals", {**submitted, **changed})
+        post(client, "tasks", {**base, "approval_id": invalid["id"]}, status=403)
+    other_binding = next(
+        row
+        for row in call(client, "GET", f"bots/{other['id']}/capability-bindings")
+        if row["capability_id"] == "document.excerpt"
+    )
+    base["approval_id"] = ticket["id"]
+    post(
+        client,
+        "tasks",
+        {
+            **base,
+            "assignee_bot_id": other["id"],
+            "capability": {**selection, "binding_id": other_binding["id"]},
+        },
+        status=403,
+    )
+    task = post(client, "tasks", base)
     assert worker.claim_one()
-    assert call(client, "GET", f"tasks/{task['id']}")["status"] == "waiting_approval"
+    path = f"tasks/{task['id']}"
+    pending = call(client, "GET", path)
+    assert pending["status"] == "waiting_approval" and pending["runs"] == []
     post(
         client,
         f"approvals/{ticket['id']}/decision",
@@ -531,6 +748,58 @@ def test_approval_binds_task_principal_and_request(client):
         x["decision"]
         for x in call(client, "GET", f"approvals/{ticket['id']}")["decisions"]
     ] == ["requested", "denied", "approved"]
+    attempt = Mock(wraps=capabilities.execute)
+    monkeypatch.setattr(capabilities, "execute", attempt)
+    post(
+        client,
+        "tasks",
+        {**base, "capability": {**selection, "input": {"source_id": second["id"]}}},
+        status=403,
+    )
+    with db.command() as conn:
+        assert not gates.resume_waiting(conn)
+        assert conn.execute("SELECT count(*) AS n FROM tasks").fetchone()["n"] == 1
+        assert not conn.execute("SELECT 1 FROM task_runs").fetchone()
+    assert not worker.claim_one() and not worker.finish_one()
+    attempt.assert_not_called()
+    clock = now + timedelta(minutes=11)
+    with db.command() as conn:
+        assert gates.resume_waiting(conn)
+    assert worker.claim_one()
+    changed = post(client, "tasks", base)
+    expiring = post(client, "tasks", base)
+    assert worker.finish_one()
+    completed = call(client, "GET", path)
+    assert completed["status"] == "completed" and len(completed["runs"]) == 1
+    assert completed["runs"][0]["input_snapshot"]["capability"] == target
+    assert completed["artifacts"][0]["name"] == "source-excerpt.md"
+    attempt.assert_called_once()
+    assert attempt.call_args.args[2] == target["input"]
+
+    # A queued task is rechecked before it can create a Run.
+    with db.command() as conn:
+        conn.execute(
+            "UPDATE tasks SET capability_input=%s::jsonb WHERE id=%s",
+            (
+                json.dumps(
+                    {"source_id": second["id"], "source_digest": second["checksum"]}
+                ),
+                changed["id"],
+            ),
+        )
+    assert worker.claim_one()
+    blocked = call(client, "GET", f"tasks/{changed['id']}")
+    assert blocked["status"] == "blocked" and blocked["runs"] == []
+    attempt.assert_called_once()
+
+    # A claimed run is rechecked after the execution window closes.
+    assert worker.claim_one()
+    clock = now + timedelta(hours=1)
+    assert worker.finish_one()
+    blocked = call(client, "GET", f"tasks/{expiring['id']}")
+    assert blocked["status"] == "blocked" and len(blocked["runs"]) == 1
+    assert blocked["artifacts"] == []
+    attempt.assert_called_once()
 
 
 def test_historical_change_release_and_run_identity(isolated_database):

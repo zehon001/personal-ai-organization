@@ -52,28 +52,20 @@ def claim_one():
             core.change_status(conn, task, "blocked", "worker", reason="前置任务未完成")
             core.sync_request(conn, task["request_id"])
             return True
-        if task["risk_level"] != "R0":
-            core.change_status(
-                conn,
-                task,
-                "blocked",
-                "worker",
-                reason="当前任务 Worker 仅执行 R0 只读任务",
-            )
+        gate = gates.required_state(conn, task)
+        if gate.status != "running":
+            core.change_status(conn, task, gate.status, "worker", reason=gate.reason)
             core.sync_request(conn, task["request_id"])
             return True
         bot = core.row(conn, "bots", task["assignee_bot_id"])
-        required, reason = gates.required_state(conn, task)
-        if required != "running":
-            core.change_status(conn, task, required, "worker", reason=reason)
-            core.sync_request(conn, task["request_id"])
-            return True
         if task["status"] != "assigned":
             task = core.change_status(conn, task, "assigned", "worker")
         run_id = uuid4()
         envelope = snapshot(task, bot["current_profile_version_id"], run_id)
         if task["execution_mode"] == task_agent.MODE:
             envelope = task_agent.execution_snapshot(envelope, task["binding_id"])
+            if gate.binding_version_id:
+                envelope["binding_version_id"] = str(gate.binding_version_id)
             try:
                 request = preflight.ExecutionRequest(
                     bot["id"],
@@ -122,13 +114,7 @@ def claim_one():
                 )
                 core.sync_request(conn, task["request_id"])
                 return True
-            envelope["capability"] = {
-                "id": spec.id,
-                "version": spec.version,
-                "binding_id": str(grant["id"]),
-                "action": task["capability_action"],
-                "input": task["capability_input"],
-            }
+            envelope["capability"] = capabilities.task_parameters(task, grant, spec)
             envelope["output_contract"] = spec.output_model.model_json_schema()
             if rule:
                 envelope["budget"]["max_runtime_seconds"] = rule["runtime_seconds"]
@@ -148,8 +134,7 @@ def claim_one():
             ),
         )
         conn.execute("UPDATE tasks SET attempt=%s WHERE id=%s", (attempt, task["id"]))
-        running = core.change_status(conn, task, "running", "worker")
-        gates.refresh(conn, running)
+        core.change_status(conn, task, "running", "worker")
         return True
 
 

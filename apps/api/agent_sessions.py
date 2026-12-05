@@ -208,7 +208,7 @@ def for_run(conn, run_id):
     ).fetchone()
 
 
-def execution_request(conn, row, *, delivering=False):
+def execution_request(conn, row, *, continuing=False, delivering=False):
     request = preflight.ExecutionRequest(
         bot_id=row["bot_id"],
         profile_version_id=row["profile_version_id"],
@@ -218,7 +218,9 @@ def execution_request(conn, row, *, delivering=False):
         conversation_id=row["conversation_id"],
         pao_session_id=row["id"],
     )
-    authorize_execution(conn, row, request, delivering=delivering)
+    authorize_execution(
+        conn, row, request, continuing=continuing, delivering=delivering
+    )
     return request
 
 
@@ -248,7 +250,12 @@ def authorize_execution(conn, row, request, *, continuing=False, delivering=Fals
         ):
             from . import gates
 
-            if gates.required_state(conn, run)[0] != "running":
+            gate = gates.required_state(conn, run, snapshot=run["input_snapshot"])
+            if gate.status != "running" or (
+                gate.binding_version_id
+                and row["selection"]
+                and row["runtime_binding_version_id"] != gate.binding_version_id
+            ):
                 raise AdapterError("permission_denied", "任务审批或授权已变化")
         elif run["status"] != "completed":
             raise AdapterError("permission_denied", "当前任务 Run 不允许执行")

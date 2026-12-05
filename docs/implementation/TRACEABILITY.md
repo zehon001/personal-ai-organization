@@ -47,6 +47,8 @@ A3 的双版本配置、预览、权限与历史归档已完成实机和隔离�
 
 A4 的共享采用、可信执行、通用审批和业务证据链已通过隔离 API／Worker 与真实 Chrome 验收。开发备份在 110 校验，源库和 Workspace 保留。 [A4 验收与设计修正](../../reports/agent-agnostic/A4-acceptance.md)
 
+A4 合并前核验相同成员和请求的不同文档、固定版本及执行窗口。普通 hybrid 文本进入 Agent，显式项目问答按授权登记缺口。Chrome 在决策前核对实际票据并经独立 Worker 交付。 [审批与普通成员复验](../../reports/agent-agnostic/A4-acceptance.md#合并前任务审批与普通成员复验)
+
 A5 已通过空白组织和 Demo Pack 的独立 Chrome 验收，并核对三种历史快照的组织、证据、文件、原调用和 Outbox 指纹。 [A5 分项结果](../../reports/agent-agnostic/A5-acceptance.md)
 
 A5 合并前复验移走了合成源组织的文件根。正式预览和下载按历史工作区代次读取，并保留源路径审计。已发布 Profile、历史版本和草稿引用的头像均完成恢复。 [跨机器恢复证据](../../reports/agent-agnostic/A5-acceptance.md#合并前跨机器恢复复验)
