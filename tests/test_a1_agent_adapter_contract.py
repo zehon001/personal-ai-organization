@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 import pytest
 from psycopg.types.json import Jsonb
 
-from apps.api import db, dsh_agent, dsh_instructions, main
+from apps.api import db, dsh_agent, dsh_instructions
 from apps.api import runtime_binding_preflight as preflight
 from apps.api import runtime_registry as registry
 from apps.api.dsh_runtime_adapter import dsh_runtime, native_error
@@ -22,6 +22,7 @@ from apps.api.runtime_contract import (
     WorkspaceView,
 )
 from apps.api.turn_based_adapter import turn_based
+from scripts.migrations.initialize_before_empty import migrate as migrate_database
 from tests.fixtures.turn_based_adapter import TurnBasedTestAdapter
 from tests.test_a1_runtime_registry import fingerprints
 from tests.test_bot_profiles import command
@@ -46,7 +47,7 @@ def turn_instance(client, monkeypatch):
     monkeypatch.setitem(registry.PROVIDERS, provider.id, provider)
     monkeypatch.setitem(registry.TYPES, kind.id, kind)
     monkeypatch.setitem(registry.ADAPTERS, kind.adapter_id, entry)
-    main.initialize()
+    migrate_database()
 
     bot = bots(client)["personal-assistant"]
     instance_id, binding_id, version_id = uuid4(), uuid4(), uuid4()

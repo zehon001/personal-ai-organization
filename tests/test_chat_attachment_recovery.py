@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from apps.api import agent_sessions, db, dsh_agent
-from apps.extensions import text_runtime
+from apps.api import chat_worker as text_runtime
 from tests.test_phase1_chat import conversation, registry, send
 
 pytestmark = pytest.mark.usefixtures("desktop_dsh")
@@ -19,7 +19,7 @@ ATTACHMENT = {
 def accepted(client, chat):
     sent = send(client, chat, text="读取附件", attachments=[ATTACHMENT])
     assert sent.status_code == 201, sent.text
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     assert claimed is not None
     with db.transaction() as conn:
         job = conn.execute(
@@ -161,7 +161,7 @@ def test_next_message_retries_prior_confirmed_grant_release_before_native_prepar
         dsh_agent, "verify_scope", lambda *_, **__: dsh_agent.PERMISSION
     )
     monkeypatch.setattr(dsh_agent, "turn_result", lambda *_: ("第二轮完成", 1))
-    text_runtime.generate(None, second_claimed)
+    text_runtime.generate(second_claimed)
     request = f"{second['invocation_id']}:{second['attempt']}"
     assert events == [
         ("release", prior_request),

@@ -1,13 +1,12 @@
 """Core operations. Every caller supplies one transaction for state, links and outbox."""
 
 from fastapi import HTTPException
-from fastapi.encoders import jsonable_encoder
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from . import capabilities
 from . import models as m
 from .db import OWNER, authorize_project, emit
-from .runtime import adapter
 
 
 def row(conn, table, ident, *, lock=False):
@@ -57,101 +56,6 @@ def new_conversation(conn, bot, version, *, ident, title, project, is_default=Fa
     )
     emit(conn, "conversation.created", "conversation", ident, project=project)
     return conversation(conn, ident)
-
-
-def organization_service_request(slug, text):
-    from apps.extensions.assistant import REPORT_ID
-
-    text = text.strip()
-    qa = text.casefold().startswith(("qa ", "qa:", "qa：", "客服 ", "客服:", "客服："))
-    if slug == "sdk-qa":
-        return qa or "sdk" in text.casefold()
-    if slug == "dolphin-investigator":
-        return bool(REPORT_ID.search(text)) or text.startswith(
-            ("排查：", "调查：", "排查:", "调查:")
-        )
-    if slug == "dolphin-reporter":
-        return text in ("最近报表", "最新报表")
-    if slug == "personal-assistant":
-        return qa or any(
-            word in text
-            for word in ("报表", "错误率", "任务", "进度", "阻塞", "交付", "待办")
-        )
-    return False
-
-
-def chat_reply(conn, bot, project, text, *, match_only=False):
-    """In hybrid mode return None when the input does not select a business operation."""
-    if project is None:
-        if organization_service_request(bot["slug"], text):
-            return {
-                "text": "请先选择已授权项目，再在项目会话中查询报表、排查问题、使用 QA 或查看任务。",
-                "source": "system",
-            }
-        return None
-    if bot["slug"] == "personal-assistant":
-        from apps.extensions.assistant import assistant_help, assistant_reply
-
-        reply = assistant_reply(conn, project, text, deterministic_only=True)
-        return reply if reply or match_only else assistant_help(project)
-    if bot["slug"] == "sdk-qa":
-        from apps.extensions.pilot import Question, lookup
-
-        if len(text) > 600:
-            return {
-                "text": "请将单个 SDK 问题缩短至 600 字以内，便于匹配已确认记录。",
-                "source": "system",
-            }
-        hit = lookup(conn, Question(project_id=project, question=text))
-        label = {
-            "unknown": "答案未知。",
-            "confirmed": "项目记录已确认。",
-            "needs_input": "",
-        }[hit["status"]]
-        details = " 来源：" + hit["source_ref"] if "source_ref" in hit else ""
-        if "gap_id" in hit:
-            details = " 缺口编号：" + str(hit["gap_id"])
-        return {
-            "text": label + hit["answer"] + details,
-            "source": "project_records",
-            "lookup": jsonable_encoder(hit),
-        }
-    if bot["slug"] == "dolphin-reporter":
-        if text.strip() in ("最近报表", "最新报表"):
-            report = conn.execute(
-                """SELECT id,source_mode,platform,appname,begin_time,end_time,event_total,error_total
-                                     FROM pilot_reports WHERE project_id=%s ORDER BY end_time DESC,imported_at DESC LIMIT 1""",
-                (project,),
-            ).fetchone()
-            if report:
-                return {
-                    "text": f"已导入窗口 {report['begin_time']} 至 {report['end_time']}，{report['platform']} / {report['appname']}。"
-                    f"共 {report['event_total']} 次事件、{report['error_total']} 次错误。来源编号 {report['id']}。根因未知。",
-                    "source": "pilot_report",
-                    "report": jsonable_encoder(report),
-                }
-            return {
-                "text": "当前项目还没有已导入的报表。",
-                "source": "pilot_report",
-            }
-        if match_only:
-            return None
-        return {
-            "text": "发送“最近报表”可查已导入的最新窗口。指定平台、应用与时间窗可在知识进化的 Dolphin 试点中筛选。",
-            "source": "system",
-        }
-    if bot["slug"] == "dolphin-investigator":
-        from apps.extensions.assistant import REPORT_ID, investigation_reply
-
-        if (
-            match_only
-            and not REPORT_ID.search(text)
-            and not text.strip().startswith(("排查：", "调查："))
-        ):
-            return None
-
-        return investigation_reply(conn, project, text)
-    raise HTTPException(409, "该 Bot 没有内置业务服务")
 
 
 def new_request(conn, data, source=None, message_id=None):
@@ -238,10 +142,28 @@ def new_task(conn, data, key):
     authorize_task_binding(
         conn, bot, req["project_id"], data.execution_mode, data.binding_id
     )
+    capability_binding_id = capability_action = capability_input = None
+    if data.capability:
+        capability_binding_id, capability_action = (
+            data.capability.binding_id,
+            data.capability.action,
+        )
+        _, spec = capabilities.task_target(
+            conn,
+            capability_binding_id,
+            project=req["project_id"],
+            bot_id=bot["id"],
+            action=capability_action,
+        )
+        value = capabilities.validate_input(spec, data.capability.input)
+        if spec.pin:
+            value = spec.pin(conn, req["project_id"], value)
+        capability_input = Jsonb(value.model_dump(mode="json"))
     result = conn.execute(
         """INSERT INTO tasks(request_id,assignee_bot_id,project_id,title,objective,status,risk_level,priority,
-                            acceptance_criteria,idempotency_key,execution_mode,binding_id)
-           VALUES(%s,%s,%s,%s,%s,'queued','R0',%s,%s,%s,%s,%s) RETURNING *""",
+                            acceptance_criteria,idempotency_key,execution_mode,binding_id,
+                            capability_binding_id,capability_action,capability_input)
+           VALUES(%s,%s,%s,%s,%s,'queued','R0',%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
         (
             req["id"],
             data.assignee_bot_id,
@@ -258,6 +180,9 @@ def new_task(conn, data, key):
             key,
             data.execution_mode,
             data.binding_id,
+            capability_binding_id,
+            capability_action,
+            capability_input,
         ),
     ).fetchone()
     from .gates import attach
@@ -304,6 +229,7 @@ def quoted(conn, msg, chat, body, key, with_task):
                 assignee_bot_id=chat["bot_id"],
                 execution_mode=body.execution_mode,
                 binding_id=body.binding_id,
+                capability=body.capability,
                 title=title,
                 objective=objective,
             ),
@@ -327,13 +253,14 @@ def task_detail(conn, task):
             )
         ],
         "runs": conn.execute(
-            """SELECT r.*, s.id AS pao_session_id, i.id AS agent_invocation_id,
+            """SELECT r.*, s.id AS pao_session_id, i.id AS agent_invocation_id, c.id AS capability_invocation_id,
                       i.status AS agent_invocation_status, s.runtime_instance_id,
                       i.dispatched_at IS NOT NULL AS dispatched,
                       s.selection->'declared_capabilities'->'interrupt' AS interrupt_supported,
                       s.runtime_binding_version_id, s.selection->>'adapter_id' AS runtime_source
                FROM task_runs r LEFT JOIN agent_sessions s ON s.task_run_id=r.id
                LEFT JOIN agent_invocations i ON i.agent_session_id=s.id
+               LEFT JOIN capability_invocations c ON c.task_run_id=r.id
                WHERE r.task_id=%s ORDER BY r.attempt""",
             (ident,),
         ).fetchall(),
@@ -395,6 +322,12 @@ def sync_request(conn, request_id):
 
 def apply_action(conn, task, action, body):
     current = task["status"]
+    if task["execution_mode"] == "historical" and action in (
+        "retry",
+        "reopen",
+        "assign",
+    ):
+        raise HTTPException(409, "历史任务只能查看及核对已保存的原始回执")
     if (
         action in ("reopen", "assign")
         and conn.execute(
@@ -413,23 +346,17 @@ def apply_action(conn, task, action, body):
                 "SELECT * FROM task_runs WHERE task_id=%s AND attempt=%s",
                 (task["id"], task["attempt"]),
             ).fetchone()
-            if not run and (
-                current == "running" or task["execution_mode"] != "agent_runtime"
-            ):
+            if not run and (current == "running"):
                 raise HTTPException(409, "须先核对执行结果")
             if run and run["runtime_adapter"] not in (
-                adapter.name,
                 "pao-agent",
-                "builtin.document_excerpt",
-                "builtin.report_snapshot",
+                "pao-capability",
             ):
                 raise HTTPException(409, "须先核对执行结果")
             if run and run["runtime_adapter"] == "pao-agent":
                 from . import task_agent
 
                 status = task_agent.interrupt(conn, run)
-            if run and run["runtime_adapter"] == adapter.name:
-                adapter.interrupt(run["runtime_session_ref"])
             if run:
                 conn.execute(
                     "UPDATE task_runs SET status=%s,updated_at=now() WHERE id=%s",
@@ -464,9 +391,33 @@ def apply_action(conn, task, action, body):
         authorize_task_binding(
             conn, bot, task["project_id"], task["execution_mode"], binding_id
         )
+        cap_binding = (
+            body.capability_binding_id
+            if "capability_binding_id" in body.model_fields_set
+            else task["capability_binding_id"]
+        )
+        if task["execution_mode"] == "capability":
+            _, spec = capabilities.task_target(
+                conn,
+                cap_binding,
+                project=task["project_id"],
+                bot_id=bot["id"],
+                action=task["capability_action"],
+            )
+            original = conn.execute(
+                "SELECT capability_id,version FROM capability_bindings WHERE id=%s",
+                (task["capability_binding_id"],),
+            ).fetchone()
+            if (spec.id, spec.version) != (
+                original["capability_id"],
+                original["version"],
+            ):
+                raise HTTPException(409, "重新分派须沿用任务的固定能力版本")
+        elif cap_binding is not None:
+            raise HTTPException(422, "此任务使用 Agent 绑定")
         conn.execute(
-            "UPDATE tasks SET assignee_bot_id=%s,binding_id=%s WHERE id=%s",
-            (body.assignee_bot_id, binding_id, task["id"]),
+            "UPDATE tasks SET assignee_bot_id=%s,binding_id=%s,capability_binding_id=%s WHERE id=%s",
+            (body.assignee_bot_id, binding_id, cap_binding, task["id"]),
         )
         status = "assigned"
     else:
@@ -475,33 +426,18 @@ def apply_action(conn, task, action, body):
         if task["execution_mode"] == "agent_runtime":
             raise HTTPException(409, "Agent 原调用需要可核验的原始回执")
         if body.outcome == "verified_receipt":
-            from apps.extensions import automation
-
-            from .runtime import demo_receipt, digest
-
             authorize_project(conn, task["project_id"], task["assignee_bot_id"])
-            run = conn.execute(
-                "SELECT * FROM task_runs WHERE task_id=%s AND attempt=%s",
-                (task["id"], task["attempt"]),
+            if not body.receipt_checksum:
+                raise HTTPException(422, "请输入原交付物的校验和")
+            receipt = conn.execute(
+                """SELECT r.id FROM task_runs r JOIN artifacts a ON a.run_id=r.id
+                   JOIN run_evidence e ON e.artifact_id=a.id
+                   WHERE r.task_id=%s AND r.attempt=%s AND a.checksum=%s
+                     AND e.artifact_checksum=a.checksum AND e.verification_status='verified_local'""",
+                (task["id"], task["attempt"], body.receipt_checksum),
             ).fetchone()
-            if not run or not body.receipt_checksum:
-                raise HTTPException(422, "需要当前 Run 与外部保存的回执校验和")
-            if run["runtime_adapter"] == adapter.name:
-                try:
-                    output = demo_receipt(conn, run)
-                except ValueError as e:
-                    raise HTTPException(
-                        409, "当前运行的固定会话或输出契约不可核验"
-                    ) from e
-            elif run["runtime_adapter"] in (
-                "builtin.document_excerpt",
-                "builtin.report_snapshot",
-            ):
-                output = automation.execute(conn, task, run)
-            else:
-                raise HTTPException(409, "当前 Runtime 缺少只读对账接口")
-            if digest(output.content) != body.receipt_checksum:
-                raise HTTPException(409, "回执与固定输入版本不符")
+            if receipt is None:
+                raise HTTPException(409, "未找到已验证的原执行回执")
             emit(
                 conn,
                 "task.receipt_verified",
@@ -510,12 +446,11 @@ def apply_action(conn, task, action, body):
                 project=task["project_id"],
                 correlation=task["request_id"],
                 payload={
-                    "run_id": run["id"],
+                    "run_id": receipt["id"],
                     "receipt_checksum": body.receipt_checksum,
                 },
             )
-            # Only these replay-safe, read-only local adapters can resume a confirmed receipt.
-            status = "running"
+            status = "completed"
         else:
             status = "cancelled" if body.outcome == "cancelled" else "failed"
         conn.execute(
@@ -528,7 +463,9 @@ def apply_action(conn, task, action, body):
         status,
         "owner",
         reason=body.reason,
-        retryable=action == "reconcile" and body.outcome == "no_effect",
+        retryable=action == "reconcile"
+        and body.outcome == "no_effect"
+        and task["execution_mode"] != "historical",
     )
     sync_request(conn, task["request_id"])
     return changed

@@ -7,8 +7,9 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
-from apps.api import db, dsh_agent, main
+from apps.api import db, dsh_agent
 from apps.api import runtime_binding_preflight as preflight
+from scripts.migrations.initialize_before_empty import migrate as migrate_database
 from tests.test_a1_runtime_registry import fingerprints
 from tests.test_bot_profiles import command
 from tests.test_phase1_chat import conversation, registry, send
@@ -478,13 +479,13 @@ def test_existing_session_and_unknown_outcome_keep_original_history(
 
 
 def test_104_registration_resumes_without_changing_legacy_tables(isolated_database):
-    main.initialize(target_version=103)
+    migrate_database(target_version=103)
     with db.transaction() as conn:
         before = fingerprints(conn)
         bot = conn.execute(
             "SELECT id FROM bots WHERE slug='personal-assistant'"
         ).fetchone()["id"]
-    main.initialize(target_version=104)
+    migrate_database(target_version=104)
     with db.transaction() as conn:
         registered = conn.execute(
             "SELECT * FROM agent_runtime_bindings WHERE bot_id=%s ORDER BY id", (bot,)
@@ -496,7 +497,7 @@ def test_104_registration_resumes_without_changing_legacy_tables(isolated_databa
             ).fetchone()
             is None
         )
-    main.initialize(target_version=104)
+    migrate_database(target_version=104)
     with db.transaction() as conn:
         assert (
             conn.execute(

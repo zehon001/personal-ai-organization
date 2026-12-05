@@ -186,8 +186,9 @@ class ArtifactOption(BaseModel):
 ARTIFACTS = """SELECT a.id,a.task_id,a.name,a.checksum,a.created_at,a.content,left(a.content,1200) AS preview FROM artifacts a
     JOIN tasks t ON t.id=a.task_id AND t.project_id=a.project_id
     JOIN task_runs r ON r.id=a.run_id AND r.task_id=t.id
-    WHERE a.project_id=%s AND a.artifact_type='source_excerpt' AND r.status='completed'
-    AND r.runtime_adapter IN ('builtin.document_excerpt','builtin.report_snapshot')"""
+    JOIN run_evidence e ON e.artifact_id=a.id AND e.project_id=a.project_id
+    WHERE a.project_id=%s AND r.status='completed' AND e.verification_status='verified_local'
+    AND e.artifact_checksum=a.checksum AND e.source_checksum IS NOT NULL"""
 
 
 @router.get("/sharing/validation-artifacts", response_model=list[ArtifactOption])

@@ -9,10 +9,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 
-from apps.api import chat_images, db, execution_ledger
+from apps.api import chat_images, chat_worker, db, execution_ledger
+from apps.api.chat_worker import claim, generate, recover_agent_jobs
 from apps.api.main import initialize
-from apps.extensions import sandbox, text_runtime
-from apps.extensions.text_runtime import claim, generate, recover_agent_jobs
+from apps.extensions import sandbox
 
 LOG = logging.getLogger(__name__)
 
@@ -32,14 +32,12 @@ def dispatch(pool, prefer_trial, pending=None):
     # Alternate the first eligible lane at each vacancy; a backlog cannot monopolize future vacancies.
     for trial in (prefer_trial, not prefer_trial):
         identity = {"kind": "sandbox" if trial else "chat"}
-        job = sandbox.claim() if trial else claim(compatible=True, identity=identity)
+        job = sandbox.claim() if trial else claim(identity=identity)
         if job:
             if trial:
                 identity["agent_invocation_id"] = job.invocation_id
             future = (
-                pool.submit(sandbox.run, job)
-                if trial
-                else pool.submit(generate, None, job, identity=identity)
+                pool.submit(sandbox.run, job) if trial else pool.submit(generate, job)
             )
             if pending is not None:
                 pending[future] = identity
@@ -67,7 +65,7 @@ def recover_failed(recovering):
             recover = (
                 sandbox.recover_execution
                 if identity["kind"] == "sandbox"
-                else text_runtime.recover_execution
+                else chat_worker.recover_execution
             )
             if recover(identity):
                 recovering.remove(identity)

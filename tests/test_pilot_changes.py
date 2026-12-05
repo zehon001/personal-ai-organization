@@ -30,6 +30,26 @@ def post(c, path, json_body):
     )
 
 
+def capability(client, ident, body):
+    body = dict(body)
+    project = body.pop("project_id", None)
+    return post(
+        client,
+        "capability-invocations",
+        {
+            "capability_id": ident,
+            "version": 1,
+            "project_id": project,
+            "input": body,
+        },
+    )
+
+
+def receipt_result(response):
+    assert response.status_code == 201, response.text
+    return response.json()["result"]
+
+
 def test_golden_boundaries():
     original = example()
     assert projection(original)[-2] == 10
@@ -53,9 +73,9 @@ def test_confirmed_unknown_and_scope(client):
         "sdk_version": "1",
     }
     assert (
-        post(
+        capability(
             client,
-            "pilot/confirmed-records",
+            "project.qa.confirm",
             {
                 **body,
                 "answer": "示例范围",
@@ -65,22 +85,33 @@ def test_confirmed_unknown_and_scope(client):
         ).status_code
         == 201
     )
-    assert post(client, "pilot/qa", body).json()["status"] == "confirmed"
     assert (
-        post(client, "pilot/qa", {"question": "统计范围？"}).json()["status"]
-        == "needs_input"
+        receipt_result(capability(client, "project.qa.lookup", body))["data"]["status"]
+        == "confirmed"
     )
-    assert post(client, "pilot/qa", {**body, "project_id": "hidden"}).status_code == 403
+    assert (
+        capability(client, "project.qa.lookup", {"question": "统计范围？"}).status_code
+        == 403
+    )
+    assert (
+        capability(
+            client, "project.qa.lookup", {**body, "project_id": "hidden"}
+        ).status_code
+        == 403
+    )
     for change in [
         {"platform": "ios"},
         {"project_id": "sdk-sandbox"},
         {"sdk_version": "2"},
     ]:
         req = {**body, **change}
-        result = post(client, "pilot/qa", req).json()
+        data = receipt_result(capability(client, "project.qa.lookup", req))["data"]
+        assert data["status"] == "unknown"
         assert (
-            result["status"] == "unknown"
-            and result["gap_id"] == post(client, "pilot/qa", req).json()["gap_id"]
+            data["gap_id"]
+            == receipt_result(capability(client, "project.qa.lookup", req))["data"][
+                "gap_id"
+            ]
         )
     assert client.get("/api/v1/tasks").json() == []
     assert client.get("/api/v1/approvals?project_id=dolphin").json() == []
@@ -90,26 +121,30 @@ def test_report_to_decision_and_rollback(client, tmp_path):
     path = tmp_path / "counts.result.json"
     path.write_text(json.dumps(example()))
     with db.transaction() as c:
-        assert import_report(c, path, "archive")
-        assert not import_report(c, path, "archive")
+        assert import_report(c, path, "archive", project_id="dolphin")
+        assert not import_report(c, path, "archive", project_id="dolphin")
 
     def get(query):
-        return client.get("/api/v1/pilot/reports?project_id=dolphin" + query)
+        return client.get(
+            "/api/v1/extensions/dolphin-data/reports?project_id=dolphin" + query
+        )
 
     assert get("&platform=ios").json() == [] and get("&appname=other").json() == []
     assert get("&begin=2026-01-01T01:00:01").json() == []
     assert get("&end=2026-01-01T01:59:59").json() == []
     (report,) = get("&begin=2026-01-01T01:00:00&end=2026-01-01T02:00:00").json()
-    result = post(
-        client,
-        "pilot/investigations",
-        {"project_id": "dolphin", "report_id": report["id"], "issue": "核对异常"},
-    ).json()
-    assert result["repair_needed"] == "unknown" and result["root_cause"] is None
+    finding = receipt_result(
+        capability(
+            client,
+            "dolphin.investigations.from_report",
+            {"project_id": "dolphin", "report_id": report["id"], "issue": "核对异常"},
+        )
+    )["data"]
+    assert finding["repair_needed"] == "unknown" and finding["root_cause"] is None
     now = datetime.now(UTC)
     proposal = {
         "project_id": "dolphin",
-        "finding_id": result["id"],
+        "finding_id": finding["id"],
         "summary": "补充调查标签",
         "reason": "已核对窗口",
         "validation_plan": "读取本地行",
@@ -118,8 +153,8 @@ def test_report_to_decision_and_rollback(client, tmp_path):
         "execute_after": (now - timedelta(minutes=1)).isoformat(),
         "expires_at": (now + timedelta(hours=1)).isoformat(),
     }
-    p = post(client, "changes", proposal).json()
-    target = "changes/" + p["id"] + "/"
+    p = post(client, "extensions/dolphin-data/changes", proposal).json()
+    target = "extensions/dolphin-data/changes/" + p["id"] + "/"
     ticket = {"digest": p["digest"]}
     assert post(client, target + "execute", ticket).status_code == 403
     decision = "approvals/" + p["id"] + "/decision"
@@ -153,7 +188,7 @@ def test_report_to_decision_and_rollback(client, tmp_path):
         target + "release-tickets",
         {"reason": "仅验证沙盒发布", "expires_at": proposal["expires_at"]},
     ).json()
-    release_path = "release-tickets/" + release["id"] + "/"
+    release_path = "extensions/dolphin-data/release-tickets/" + release["id"] + "/"
     release_ticket = {"digest": release["digest"]}
     assert release_ticket != ticket
     assert post(client, release_path + "record", ticket).status_code == 403
@@ -161,7 +196,7 @@ def test_report_to_decision_and_rollback(client, tmp_path):
     assert (
         post(
             client,
-            release_path + "review",
+            "approvals/" + release["id"] + "/decision",
             {
                 **release_ticket,
                 "decision": "approved",
@@ -172,11 +207,11 @@ def test_report_to_decision_and_rollback(client, tmp_path):
     )
     assert (
         post(client, release_path + "record", release_ticket).json()["status"]
-        == "recorded"
+        == "executed"
     )
     assert (
         post(client, release_path + "record", release_ticket).json()["status"]
-        == "recorded"
+        == "executed"
     )
     assert post(client, target + "rollback", ticket).json()["status"] == "rolled_back"
     with db.transaction() as c:
@@ -184,7 +219,9 @@ def test_report_to_decision_and_rollback(client, tmp_path):
         assert c.execute("SELECT count(*) n FROM change_results").fetchone()["n"] == 1
         assert (
             c.execute(
-                "SELECT count(*) n FROM change_actions WHERE decision='denied'"
+                """SELECT (SELECT count(*) FROM change_actions WHERE proposal_id=%s AND decision='denied')
+                  + (SELECT count(*) FROM approval_decisions WHERE approval_id=%s AND decision='denied') AS n""",
+                (p["id"], p["id"]),
             ).fetchone()["n"]
             == 3
         )
@@ -204,14 +241,22 @@ def test_log_evidence_uses_pinned_skill_and_retains_only_semantics(client, tmp_p
     path = tmp_path / "counts.result.json"
     path.write_text(json.dumps(example()))
     with db.transaction() as c:
-        import_report(c, path, "archive")
-    (report,) = client.get("/api/v1/pilot/reports?project_id=dolphin").json()
-    finding = post(
-        client,
-        "pilot/investigations",
-        {"project_id": "dolphin", "report_id": report["id"], "issue": "确认播放链路"},
+        import_report(c, path, "archive", project_id="dolphin")
+    (report,) = client.get(
+        "/api/v1/extensions/dolphin-data/reports?project_id=dolphin"
     ).json()
-    path = "pilot/investigations/" + finding["id"] + "/log-evidence"
+    finding = receipt_result(
+        capability(
+            client,
+            "dolphin.investigations.from_report",
+            {
+                "project_id": "dolphin",
+                "report_id": report["id"],
+                "issue": "确认播放链路",
+            },
+        )
+    )["data"]
+    path = "extensions/dolphin-data/investigations/" + finding["id"] + "/log-evidence"
     raw = "2026-01-01 02:00:00.999 main I DolphinAudio : [TraceID:sensitive-ident] handle rtc device kicked | userID=private-id"
     request = {
         "project_id": "dolphin",
@@ -240,7 +285,7 @@ def test_log_evidence_uses_pinned_skill_and_retains_only_semantics(client, tmp_p
         ).status_code
         == 422
     )
-    assert client.get("/api/v1/" + path + "?project_id=sdk-sandbox").status_code == 403
+    assert client.get("/api/v1/" + path + "?project_id=sdk-sandbox").status_code == 404
 
 
 def test_qa_revision_and_expiry_require_scope_and_new_evidence(client):
@@ -251,38 +296,51 @@ def test_qa_revision_and_expiry_require_scope_and_new_evidence(client):
         "source_ref": "规范 v1",
         "valid_until": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
     }
-    first = post(client, "pilot/confirmed-records", body).json()
-    assert post(client, "pilot/confirmed-records", body).status_code == 409
+    first = receipt_result(capability(client, "project.qa.confirm", body))["data"]
     assert (
-        post(
+        receipt_result(capability(client, "project.qa.confirm", body))["status"]
+        == "blocked"
+    )
+    revised = receipt_result(
+        capability(
             client,
-            "pilot/confirmed-records",
+            "project.qa.confirm",
             {
                 **body,
                 "supersedes_id": first["id"],
                 "answer": "答案二",
                 "source_ref": "规范 v2",
             },
-        ).status_code
-        == 201
+        )
     )
-    assert (
-        post(
-            client, "pilot/qa", {"project_id": "dolphin", "question": body["question"]}
-        ).json()["answer"]
-        == "答案二"
-    )
-    assert (
-        post(
+    assert revised["status"] == "handled" and revised["data"]["id"] != first["id"]
+    lookup = receipt_result(
+        capability(
             client,
-            "pilot/confirmed-records",
-            {**body, "valid_until": "2020-01-01T00:00:00Z"},
-        ).status_code
-        == 422
+            "project.qa.lookup",
+            {
+                "project_id": "dolphin",
+                "question": body["question"],
+            },
+        )
     )
     assert (
-        post(
-            client, "pilot/confirmed-records", {**body, "supersedes_id": first["id"]}
-        ).status_code
-        == 409
+        lookup["data"]["answer"] == "答案二"
+        and lookup["data"]["source_ref"] == "规范 v2"
+    )
+    expired = receipt_result(
+        capability(
+            client,
+            "project.qa.confirm",
+            {**body, "valid_until": "2020-01-01T00:00:00Z"},
+        )
+    )
+    assert expired["status"] == "failed"
+    assert (
+        receipt_result(
+            capability(
+                client, "project.qa.confirm", {**body, "supersedes_id": first["id"]}
+            )
+        )["status"]
+        == "blocked"
     )

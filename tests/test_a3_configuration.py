@@ -7,10 +7,11 @@ import pytest
 from psycopg.errors import CheckViolation
 from pydantic import ValidationError
 
-from apps.api import db, main
+from apps.api import db
 from apps.api.runtime_contract import AdapterError, RuntimeEvent
 from apps.api.turn_based_adapter import turn_based
 from apps.extensions import sandbox
+from scripts.migrations.initialize_before_empty import migrate as migrate_database
 
 
 def call(client, method, path, body=None, *, key=None, status=200):
@@ -356,7 +357,7 @@ def test_preview_unknown_keeps_the_original_invocation(controlled, monkeypatch):
 
 
 def test_invalid_historical_draft_rolls_back_the_whole_migration(isolated_database):
-    main.initialize(target_version=107)
+    migrate_database(target_version=107)
     with db.command() as conn:
         conn.execute(
             """INSERT INTO profile_drafts(bot_id,base_published_version_id,profile)
@@ -365,7 +366,7 @@ def test_invalid_historical_draft_rolls_back_the_whole_migration(isolated_databa
                FROM bots WHERE slug='personal-assistant'"""
         )
     with pytest.raises(ValidationError):
-        main.initialize()
+        migrate_database()
     with db.transaction() as conn:
         row = conn.execute(
             """SELECT (SELECT max(version) FROM pao_migrations) AS version,

@@ -1,0 +1,266 @@
+import { mkdirSync } from "node:fs";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
+
+const prefix = "/api/v1/";
+const live = process.env.PAO_E2E_A4 === "1";
+const screens = process.env.PAO_E2E_SCREENSHOTS_DIR;
+const key = () => ({ "Idempotency-Key": crypto.randomUUID() });
+const bots = (request: APIRequestContext) =>
+  get<{ id: string; slug: string }[]>(request, "bots");
+
+async function get<T>(request: APIRequestContext, path: string) {
+  const response = await request.get(prefix + path);
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return response.json() as Promise<T>;
+}
+async function post<T>(
+  request: APIRequestContext,
+  path: string,
+  data: unknown,
+) {
+  const response = await request.post(prefix + path, { data, headers: key() });
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return response.json() as Promise<T>;
+}
+async function capture(page: Page, name: string) {
+  if (!screens) return;
+  mkdirSync(screens, { recursive: true });
+  await page.screenshot({
+    path: screens + "/" + name + ".png",
+    animations: "disabled",
+  });
+}
+async function skill(request: APIRequestContext, author: string) {
+  const version = await post<{ version_id: string }>(
+    request,
+    "assets/versions",
+    {
+      project_id: "sdk-sandbox",
+      author_bot_id: author,
+      title: "Chrome 合成字段核对步骤",
+      summary: "用于核对两个成员分别采用同一版本",
+      body: {
+        kind: "skill",
+        applicability: ["抽取字段"],
+        limitations: ["只处理合成数据"],
+        preconditions: [],
+        steps: ["选取数值"],
+        stop_conditions: ["字段不匹配"],
+        error_handling: "返回结构错误",
+        risk: "R0",
+        tools: ["builtin.select_fields"],
+        dependencies: "builtin.select_fields@1",
+        projection: { value: "n" },
+        input_schema: {
+          type: "object",
+          properties: { n: { type: "integer" } },
+          required: ["n"],
+          additionalProperties: false,
+        },
+        output_schema: {
+          type: "object",
+          properties: { value: { type: "integer" } },
+          required: ["value"],
+          additionalProperties: false,
+        },
+        tests: [
+          { name: "成功", input: { n: 2 }, expected: { value: 2 } },
+          { name: "无效", input: { n: "x" }, expected: null },
+        ],
+      },
+    },
+  );
+  for (const action of ["test", "review", "release"]) {
+    await post(request, "assets/versions/" + version.version_id + "/review", {
+      action,
+      reason: "合成版本核对",
+    });
+  }
+  const adoption = await post<{ id: string }>(
+    request,
+    "assets/versions/" + version.version_id + "/adoptions",
+    { bot_id: author, reason: "共享测试方法" },
+  );
+  await post(request, "assets/adoption-requests/" + adoption.id + "/decide", {
+    decision: "approve",
+    reason: "现有成员确认采用",
+  });
+  return version.version_id;
+}
+
+test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具", async ({
+  page,
+  request,
+}) => {
+  test.skip(!live, "需要独立 PostgreSQL、API 和 Worker");
+  test.setTimeout(90000);
+  page.setDefaultTimeout(12000);
+  const sdk = (await bots(request)).find((item) => item.slug === "sdk-qa")!;
+  const version = await skill(request, sdk.id);
+  const slug = "browser-member-" + crypto.randomUUID();
+  await page.goto("/#/bots/new/studio");
+  await page.getByLabel("显示名称").fill("A4 独立资料成员");
+  await page.getByLabel("稳定标识").fill(slug);
+  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByLabel("开场").fill("根据项目记录回答问题并列出证据。");
+  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByRole("button", { name: "保存草稿" }).click();
+  await expect(page).toHaveURL(/#\/bots\/[0-9a-f-]+\/studio\?/);
+  const id = page.url().match(/#\/bots\/([0-9a-f-]+)\/studio/)![1];
+  const studio = "/#/bots/" + id + "/studio";
+  await page.goto(studio + "?section=permissions");
+  await page.getByRole("checkbox", { name: "SDK 沙盒" }).check();
+  await page.getByRole("button", { name: "发布", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "发布 Bot Profile" });
+  await modal.getByLabel("变更理由").fill("发布普通数字成员");
+  await modal.getByRole("checkbox", { name: /确认项目授权变更/ }).check();
+  await modal.getByRole("button", { name: "确认发布" }).click();
+  await expect(page).toHaveURL(/#\/chat\//);
+
+  await page.goto(studio + "?section=capabilities");
+  await page.getByLabel("能力版本").selectOption("project.qa.lookup:1");
+  await page.getByLabel("授予理由").fill("许可新成员检索项目问答");
+  await page.getByRole("button", { name: "授予能力", exact: true }).click();
+  await page.getByRole("button", { name: "授予工具", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "撤销工具", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Skill 版本").selectOption(version);
+  await page.getByLabel("采用理由").fill("复用已有成员的版本");
+  await page.getByRole("button", { name: "确认采用" }).click();
+  await expect(page.getByRole("button", { name: "撤销采用" })).toBeVisible();
+  await capture(page, "a4-studio-authorizations");
+  const project = "sdk-sandbox";
+  const chat = await post<{ id: string }>(request, "conversations", {
+    bot_id: id,
+    project_id: project,
+    title: "能力授权对话",
+  });
+  await page.goto("/#/chat/" + chat.id);
+  await page.getByText("调用组织能力", { exact: true }).click();
+  const grants = await get<{ id: string; capability_id: string }[]>(
+    request,
+    `bots/${id}/capability-bindings`,
+  );
+  const active = grants.find(
+    (item) => item.capability_id === "project.qa.lookup",
+  )!;
+  await page.getByLabel("选择能力").selectOption(active.id);
+  await page
+    .getByLabel("Question", { exact: true })
+    .fill("SDK Chrome 独立样本问题");
+  await page.getByRole("button", { name: "发送能力请求" }).click();
+  await expect(
+    page
+      .getByRole("log", { name: "会话消息" })
+      .getByText(/该项目范围内暂无匹配的已确认记录/),
+  ).toBeVisible();
+  await page.getByText("能力调用与证据", { exact: true }).click();
+  await expect(page.getByText(/knowledge_gap · /)).toBeVisible();
+  await capture(page, "a4-chat-capability-evidence");
+
+  await page.goto(studio + "?section=capabilities");
+  await page.getByRole("button", { name: "撤销工具" }).click();
+  await expect(page.getByRole("button", { name: "授予工具" })).toBeVisible();
+  await page.getByRole("button", { name: "撤销能力" }).click();
+  await expect(page.getByText("已撤权", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "撤销采用" }).click();
+  await expect(page.getByRole("button", { name: "撤销采用" })).toHaveCount(0);
+  const adopt = await get<{ bot_id: string; ended_at: string | null }[]>(
+    request,
+    "assets/adoptions?project_id=" + project,
+  );
+  expect(adopt.find((item) => item.bot_id === sdk.id)?.ended_at).toBeNull();
+  expect(adopt.find((item) => item.bot_id === id)?.ended_at).toBeTruthy();
+});
+
+test("Chrome 审批核验与文档事件交付", async ({ page, request }) => {
+  test.skip(!live, "需要独立 PostgreSQL、API 和 Worker");
+  test.setTimeout(90000);
+  page.setDefaultTimeout(12000);
+  await page.goto("/#/knowledge?tab=reports&project=dolphin");
+  await expect(page.getByText(/合成应用/).first()).toBeVisible();
+  await capture(page, "a4-report-window");
+  await page.getByRole("textbox", { name: /问题/ }).fill("合成问题证据核对");
+  await page.getByRole("button", { name: "核对证据" }).click();
+  await expect(
+    page.getByText("合成问题证据核对", { exact: true }),
+  ).toBeVisible();
+  await page.getByText("提出开发沙盒变更", { exact: true }).click();
+  await page.getByLabel("变更摘要").fill("A4 合成沙盒审批");
+  await page.getByLabel("变更理由与收益").fill("验证独立审批与执行票据");
+  await page.getByLabel("目标标签值").fill("正在核对");
+  await page.getByLabel("验证计划").fill("只读复核");
+  await page.getByLabel("回滚计划").fill("恢复旧标签");
+  const local = (minutes: number) => {
+    const now = new Date(Date.now() + minutes * 60000);
+    return new Date(now.getTime() - now.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 16);
+  };
+  await page.getByLabel("最早执行时间").fill(local(-8));
+  await page.getByLabel("批准有效至").fill(local(30));
+  await page.getByRole("button", { name: "提交审批" }).click();
+  await expect(
+    page.getByRole("heading", { name: "A4 合成沙盒审批" }),
+  ).toBeVisible();
+  const reportUrl = page.url();
+  await page.goto("/#/approvals");
+  await page.getByLabel("决策理由").fill("核准本地合成沙盒");
+  await page.getByRole("button", { name: "批准", exact: true }).click();
+  await expect(page.getByText("已批准", { exact: true })).toBeVisible();
+  await capture(page, "a4-organization-approval");
+  await page.goto(reportUrl);
+  await page.getByRole("button", { name: "执行沙盒变更" }).click();
+  await expect(
+    page.getByRole("button", { name: "回滚沙盒标签" }),
+  ).toBeVisible();
+
+  const assistant = (await bots(request)).find(
+    (item) => item.slug === "personal-assistant",
+  )!;
+  const grants = await get<
+    { id: string; capability_id: string; project_id: string }[]
+  >(request, `bots/${assistant.id}/capability-bindings`);
+  const document = grants.find(
+    (item) =>
+      item.project_id === "documents" &&
+      item.capability_id === "document.excerpt",
+  )!;
+  await page.goto("/#/automations");
+  await page
+    .getByRole("combobox", { name: "项目", exact: true })
+    .selectOption("documents");
+  await page.getByLabel("执行能力").selectOption(document.id);
+  await page.getByLabel("规则标题").fill("Chrome 文档事件验收");
+  await page.getByLabel("触发方式").selectOption("event");
+  await page.getByLabel("来源事件").selectOption("document.saved");
+  await page.getByRole("button", { name: "保存规则" }).click();
+  await page.getByText("Chrome 文档事件验收 · 已停用", { exact: true }).click();
+  await page.getByRole("button", { name: "启用规则" }).click();
+  await expect(page.getByText("Chrome 文档事件验收 · 已启用")).toBeVisible();
+  await page.goto("/#/knowledge?tab=documents&project=documents");
+  await page.getByLabel("文档标题").fill("Chrome 合成来源");
+  await page.getByLabel("文档内容").fill("第一句。第二句。第三句留在原件。");
+  await page.getByRole("button", { name: "保存文档版本" }).click();
+  await expect(
+    page.getByText("Chrome 合成来源", { exact: true }),
+  ).toBeVisible();
+  await page.goto("/#/automations");
+  await page
+    .getByRole("combobox", { name: "项目", exact: true })
+    .selectOption("documents");
+  await page.getByText("Chrome 文档事件验收 · 已启用", { exact: true }).click();
+  await page.getByRole("link", { name: "查看任务" }).click();
+  await expect(page.getByText("运行记录 · pao-capability")).toBeVisible();
+  await expect(page.getByText("已完成", { exact: true }).first()).toBeVisible();
+  await page.getByText("运行记录 · pao-capability").click();
+  await page.getByText("能力调用与证据", { exact: true }).click();
+  await expect(page.getByText(/document · /)).toBeVisible();
+  await capture(page, "a4-document-task-evidence");
+});

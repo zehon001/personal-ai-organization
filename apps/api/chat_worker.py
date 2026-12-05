@@ -1,11 +1,8 @@
-"""Chat delivery and context assembly for the shared Agent Worker and local text."""
+"""Chat context and delivery for the shared Agent Worker."""
 
-import json
 import logging
-import time
 from uuid import UUID
 
-import httpx
 from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
@@ -17,9 +14,7 @@ from apps.api import (
     bot_workspaces,
     chat_attachments,
     chat_delivery,
-    chat_images,
     chat_prompt,
-    chat_registry,
     db,
     execution_ledger,
 )
@@ -30,77 +25,30 @@ from apps.api.runtime_contract import (
     RuntimeInput,
     RuntimeResult,
 )
+from apps.extensions.assets import inspect_content
 
-from .assets import inspect_content
-
-router = APIRouter(tags=["本机模型"])
+router = APIRouter(tags=["Chat Worker"])
 LOG = logging.getLogger(__name__)
-MODEL = "Qwen2.5-0.5B-Instruct-Q4_K_M"
-MODEL_HASH = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
 
 
-def available(c):
-    return bool(
-        c.execute(
-            "SELECT 1 FROM text_runtime_health WHERE model=%s AND last_seen>now()-interval '90 seconds'",
-            (MODEL,),
-        ).fetchone()
-    )
-
-
-def pending(c, text):
-    if not available(c):
-        return None
-    inspect_content(text)
-    if len(text) > 4000:
-        return {
-            "text": "请将单次自由讨论的输入缩短至 4000 字以内。",
-            "source": "system",
-        }
-    return {
-        "text": "等待本机模型…",
-        "source": "local_model",
-        "model": MODEL,
-        "generation_state": "queued",
-    }
-
-
-def enqueue(c, invocation, config):
+def enqueue(c, invocation):
     c.execute(
-        """INSERT INTO text_jobs(message_id,user_message_id,profile_version_id,model,invocation_id)
+        """INSERT INTO chat_deliveries(message_id,user_message_id,profile_version_id,model,invocation_id)
            VALUES(%s,%s,%s,%s,%s) ON CONFLICT(message_id) DO UPDATE SET model=excluded.model,
            status='queued',generated_tokens=0,completed_at=NULL""",
         (
             invocation["reply_message_id"],
             invocation["user_message_id"],
             invocation["profile_version_id"],
-            config["model"],
+            "Agent",
             invocation["id"],
         ),
     )
 
 
-class RuntimeInfo(BaseModel):
-    model: str
-    available: bool
-    max_output_tokens: int
-    tool_access: bool
-
-
-@router.get("/runtime/local-text", response_model=RuntimeInfo)
-def status():
-    with db.command() as c:
-        return {
-            "model": MODEL,
-            "available": available(c),
-            "max_output_tokens": 240,
-            "tool_access": False,
-        }
-
-
 def write_message(c, job, state, text, tokens=0, *, runtime_failure=None):
     c.execute(
-        """UPDATE text_jobs SET status=%s,generated_tokens=%s,
+        """UPDATE chat_deliveries SET status=%s,generated_tokens=%s,
         completed_at=CASE WHEN %s IN ('completed','failed','cancelled') THEN now() ELSE NULL END WHERE message_id=%s""",
         (state, tokens, state, job["message_id"]),
     )
@@ -146,42 +94,16 @@ def write_message(c, job, state, text, tokens=0, *, runtime_failure=None):
 
 JOB_SELECT = """SELECT j.*,v.id AS conversation_id,v.owner_id,v.bot_id AS primary_bot,v.project_id,
  m.sequence,m.thread_id,b.id AS bot_id,b.lifecycle,i.runtime_snapshot,i.attempt,i.agent_invocation_id,i.failure_reason
- FROM text_jobs j JOIN messages m ON m.id=j.message_id JOIN conversations v ON v.id=m.conversation_id
+ FROM chat_deliveries j JOIN messages m ON m.id=j.message_id JOIN conversations v ON v.id=m.conversation_id
  JOIN bots b ON b.id=m.sender_id LEFT JOIN chat_invocations i ON i.id=j.invocation_id"""
-LEGACY_CONFIG = {
-    "runtime_adapter_id": "llama.cpp",
-    "model": MODEL,
-    "temperature": 0.3,
-    "top_p": 1.0,
-    "max_tokens": 240,
-    "timeout": 65,
-    "vision": False,
-}
 
 
-def authorized(c, job, *, stopping=False):
+def authorize_delivery(c, job):
     if job["owner_id"] != db.OWNER:
         raise HTTPException(403, "会话授权已变化")
     if job["project_id"] is not None:
         db.authorize_project(c, job["project_id"], job["primary_bot"])
         db.authorize_project(c, job["project_id"], job["bot_id"])
-    bot = c.execute("SELECT * FROM bots WHERE id=%s", (job["bot_id"],)).fetchone()
-    profile = profile_for(bot_studio.lookup_version(c, bot, job["profile_version_id"]))
-    if stopping:
-        return profile
-    finish = (
-        job["status"] == "generating"
-        and profile.behavior_norms.policy.interruption_policy == "finish_running"
-    )
-    if bot["lifecycle"] != "active" and not (bot["lifecycle"] == "paused" and finish):
-        raise HTTPException(403, "成员已暂停或退役")
-    current_id = bot["current_profile_version_id"]
-    policy = profile
-    if current_id and current_id != job["profile_version_id"]:
-        policy = profile_for(bot_studio.current(c, bot))
-    if not current_id or not chat_delivery.profile_allowed(policy, job["project_id"]):
-        raise HTTPException(403, "聊天许可已变化")
-    return profile
 
 
 class StopResult(BaseModel):
@@ -200,16 +122,15 @@ def stop(message_id: UUID):
 
 
 def stop_job(c, job):
-    authorized(c, job, stopping=True)
+    authorize_delivery(c, job)
     if job["status"] not in ("generating", "queued"):
         return {"status": job["status"]}
-    if job["agent_invocation_id"]:
-        original = execution_ledger.cancel(c, job["agent_invocation_id"])
-        project_agent_result(c, job["agent_invocation_id"])
-        if original == "unknown_outcome":
-            return {"status": "requested", "message_id": job["message_id"]}
-    else:
-        write_message(c, job, "cancelled", "已停止生成。", job["generated_tokens"])
+    if not job["agent_invocation_id"]:
+        raise HTTPException(409, "缺少可停止的 Agent 调用")
+    original = execution_ledger.cancel(c, job["agent_invocation_id"])
+    project_agent_result(c, job["agent_invocation_id"])
+    if original == "unknown_outcome":
+        return {"status": "requested", "message_id": job["message_id"]}
     return {"status": "cancelled", "message_id": job["message_id"]}
 
 
@@ -489,7 +410,7 @@ def deliver_agent_result(invocation_id):
         bot_workspaces.record_run(*progress, "对话执行完成")
 
 
-def claim(*, compatible=False, identity=None):
+def claim(*, identity=None):
     candidate = agent_worker.candidate("chat")
     if candidate:
         acquired = agent_worker.claim(candidate)
@@ -506,17 +427,6 @@ def claim(*, compatible=False, identity=None):
             if identity is not None:
                 identify(identity, job)
         return job["message_id"], acquired
-    if compatible:
-        return None
-    with db.command() as c:
-        job = c.execute(
-            JOB_SELECT
-            + """ WHERE j.status='queued' AND i.agent_invocation_id IS NULL
-                 AND coalesce(i.runtime_snapshot->>'runtime_adapter_id','llama.cpp')='llama.cpp'
-                 ORDER BY j.created_at,j.message_id LIMIT 1 FOR UPDATE OF j SKIP LOCKED"""
-        ).fetchone()
-        if job:
-            return claim_local(c, job, identity)
     return None
 
 
@@ -525,152 +435,10 @@ def identify(identity, job):
         identity[key] = job[key]
 
 
-def claim_local(c, job, identity):
-    try:
-        profile = authorized(c, job)
-        user = c.execute(
-            "SELECT * FROM messages WHERE id=%s", (job["user_message_id"],)
-        ).fetchone()
-        chat_attachments.recheck_sources(c, job, user)
-        blocks = user["content"].get("blocks", [])
-        current = user["content"].get("text", "")
-        inspect_content(current)
-        attachments = c.execute(
-            "SELECT name,mime_type,content FROM message_attachments WHERE message_id=%s ORDER BY scanned_at,id",
-            (user["id"],),
-        ).fetchall()
-        settings = job["runtime_snapshot"] or LEGACY_CONFIG
-        explicit = any(item["type"] == "mention" for item in blocks)
-        prompt = chat_prompt.prompt(
-            profile,
-            current,
-            project=job["project_id"],
-            project_context={"id": job["project_id"]}
-            if explicit and job["project_id"] is not None
-            else project_context(c, job, profile),
-            history=prior_history(c, job, user, profile)
-            if job["thread_id"] or not explicit
-            else [],
-            quoted=quoted_text(c, job, user),
-            include_project=bool(job["thread_id"]),
-            attachments=attachments,
-            images=chat_images.vision_input(c, blocks) if settings["vision"] else [],
-        )
-    except HTTPException as error:
-        write_message(c, job, "failed", str(error.detail))
-        return None
-    write_message(c, job, "generating", "正在本机生成…")
-    if identity is not None:
-        identify(identity, job)
-    return job["message_id"], prompt
-
-
-def checkpoint(message_id, state, text, tokens, *, attempt=None):
-    with db.command() as c:
-        job = c.execute(
-            JOB_SELECT + " WHERE j.message_id=%s FOR UPDATE OF j", (message_id,)
-        ).fetchone()
-        if job["status"] != "generating" or (
-            attempt is not None and job["attempt"] != attempt
-        ):
-            return False
-        try:
-            authorized(c, job)
-        except HTTPException:
-            write_message(c, job, "failed", "会话范围已变化，生成已停止。")
-            return False
-        write_message(c, job, state, text, tokens)
-        return True
-
-
-INFERENCE_ERRORS = (
-    httpx.HTTPError,
-    ValueError,
-    KeyError,
-    IndexError,
-    TypeError,
-    TimeoutError,
-)
-
-
-def infer(client, prompt, config, update=None):
-    answer = ""
-    started = last = time.monotonic()
-    parts = 0
-    finished = False
-    with client.stream(
-        "POST",
-        "chat/completions",
-        json={
-            "model": config["model"],
-            "messages": prompt,
-            "temperature": config["temperature"],
-            "top_p": config["top_p"],
-            "max_tokens": config["max_tokens"],
-            "stream": True,
-        },
-        timeout=min(config["timeout"], 30),
-    ) as response:
-        response.raise_for_status()
-        for line in response.iter_lines():
-            now = time.monotonic()
-            if now - started > config["timeout"] or len(answer) > 12000:
-                raise TimeoutError
-            if not line.startswith("data: "):
-                continue
-            packet = line[6:]
-            if packet == "[DONE]":
-                break
-            chunk = json.loads(packet)
-            choices = chunk.get("choices") or []
-            if choices:
-                answer += choices[0].get("delta", {}).get("content") or ""
-                finished = finished or choices[0].get("finish_reason") in (
-                    "stop",
-                    "length",
-                )
-            parts = int((chunk.get("usage") or {}).get("completion_tokens") or parts)
-            if update and now - last > 0.3:
-                if not update(answer, parts):
-                    return None, parts
-                last = now
-    if not finished or not answer.strip():
-        raise ValueError("incomplete output")
-    return answer.strip(), parts
-
-
-def generate(client, job, *, identity=None):
-    message_id, prompt = job
-    if isinstance(prompt, execution_ledger.ExecutionClaim):
-        agent_worker.run(prompt, chat_input, stage=stage_agent_inputs)
-        deliver_agent_result(prompt.invocation_id)
-        return
-    with db.command() as c:
-        job = c.execute(JOB_SELECT + " WHERE j.message_id=%s", (message_id,)).fetchone()
-    if identity is not None and (
-        not job
-        or job["status"] != "generating"
-        or any(
-            job[key] != identity[key]
-            for key in ("invocation_id", "attempt", "agent_invocation_id")
-        )
-    ):
-        return
-    config = job["runtime_snapshot"] or LEGACY_CONFIG
-    try:
-        with chat_registry.model_client(client, config) as transport:
-            answer, parts = infer(
-                transport,
-                prompt,
-                config,
-                lambda text, tokens: checkpoint(
-                    message_id, "generating", text or "正在本机生成…", tokens
-                ),
-            )
-        if answer:
-            checkpoint(message_id, "completed", answer, parts)
-    except (*INFERENCE_ERRORS, HTTPException):
-        checkpoint(message_id, "failed", "本机模型未能完成回复，可重新发送。", 0)
+def generate(job):
+    _, claim = job
+    agent_worker.run(claim, chat_input, stage=stage_agent_inputs)
+    deliver_agent_result(claim.invocation_id)
 
 
 def recover_execution(identity):

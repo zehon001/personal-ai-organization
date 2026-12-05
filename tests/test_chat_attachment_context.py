@@ -12,9 +12,9 @@ import pytest
 from fastapi import HTTPException
 
 from apps.api import agent_sessions, chat_prompt, db, dsh_agent
+from apps.api import chat_worker as text_runtime
 from apps.api.agent_adapter import desktop
 from apps.api.profile_schema import BotProfile
-from apps.extensions import text_runtime
 from tests.fixtures.desktop_workspaces import temporary_registrations
 from tests.test_bot_profiles import command
 from tests.test_phase1_chat import conversation, messages, registry, send
@@ -36,9 +36,9 @@ def metadata(content, name="本轮资料.txt", mime="text/plain"):
 
 
 def complete(client, chat):
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     assert claimed is not None, messages(client, chat)[-1]["content"]
-    text_runtime.generate(None, claimed)
+    text_runtime.generate(claimed)
     result = messages(client, chat)[-1]
     assert result["delivery_status"] == "completed", result
     return result
@@ -304,9 +304,9 @@ def test_native_upload_failure_is_explicit_and_retry_reuses_message_attachments(
     )
     assert sent.status_code == 201, sent.text
     source = sent.json()
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     assert claimed is not None
-    text_runtime.generate(None, claimed)
+    text_runtime.generate(claimed)
     failed = messages(client, chat)[-1]
     assert failed["delivery_status"] == "failed", failed
     assert "原生附件上传失败" in failed["content"]["text"]

@@ -10,10 +10,10 @@ from unittest.mock import Mock
 
 import pytest
 
+from apps.api import chat_worker as text_runtime
 from apps.api import db, dsh_agent, execution_ledger
 from apps.api.agent_adapter import desktop
 from apps.api.dsh_runtime_adapter import dsh_runtime
-from apps.extensions import text_runtime
 from tests.fixtures.desktop_workspaces import temporary_registrations
 from tests.test_a1_runtime_bindings import get, save
 from tests.test_bot_profiles import command
@@ -121,9 +121,9 @@ def test_dsh_fixed_instructions_permission_narrowing_and_real_usage(
         def turn(text):
             response = send(client, chat, text=text)
             assert response.status_code == 201, response.text
-            job = text_runtime.claim(compatible=True)
+            job = text_runtime.claim()
             if job:
-                text_runtime.generate(None, job)
+                text_runtime.generate(job)
             return messages(client, chat)[-1]
 
         first_message = "本角色的固定校验词是什么？"
@@ -241,9 +241,9 @@ def test_dsh_stop_checks_the_original_native_turn(client, tmp_path, monkeypatch)
         )
         assert response.status_code == 201, response.text
         (assistant_id,) = response.json()["assistant_message_ids"]
-        job = text_runtime.claim(compatible=True)
+        job = text_runtime.claim()
         assert job
-        running = background.submit(text_runtime.generate, None, job)
+        running = background.submit(text_runtime.generate, job)
         try:
             assert submitted.wait(15)
             acknowledgement = command(client, f"messages/{assistant_id}/stop", {})
@@ -298,9 +298,9 @@ def test_dsh_stop_checks_the_original_native_turn(client, tmp_path, monkeypatch)
             send(client, chat, text="请只回复合成校验词 PAO-RESUME-931。").status_code
             == 201
         )
-        next_job = text_runtime.claim(compatible=True)
+        next_job = text_runtime.claim()
         assert next_job
-        text_runtime.generate(None, next_job)
+        text_runtime.generate(next_job)
         next_reply = messages(client, chat)[-1]
         assert next_reply["delivery_status"] == "completed"
         assert "PAO-RESUME-931" in next_reply["content"]["text"]

@@ -2,7 +2,6 @@
 
 from uuid import UUID, uuid5
 
-import psycopg
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
@@ -11,6 +10,7 @@ from . import (
     agent_sessions,
     bot_studio,
     bot_workspaces,
+    capabilities,
     chat_attachments,
     chat_images,
     chat_prompt,
@@ -552,35 +552,37 @@ def event(conn, chat, message, kind="message.created", invocation=None):
     )
 
 
-def response(conn, chat, user, target):
+def response(conn, chat, user, target, *, attempt, previous):
     bot, version, profile, routes = target
     mode = profile.organization_context.response_mode
     text = user["content"]["text"]
-    if mode != "model_runtime" and text and not user.get("attachments"):
-        # Fixed services may persist existing business evidence. A failed response rolls back only that service.
-        try:
-            with conn.transaction():
-                reply = core.chat_reply(
-                    conn, bot, chat["project_id"], text, match_only=mode == "hybrid"
-                )
-        except (HTTPException, psycopg.Error):
-            return (
-                {"text": "该 Bot 未能完成本次业务回复，可重试。", "source": "system"},
-                {},
-                "failed",
-                "固定服务回复失败",
-            )
-        if reply:
-            return (
-                reply,
-                {
-                    "runtime_adapter_id": "builtin.service",
-                    "runtime_profile_id": "builtin-service-v1",
-                    "strategy": mode,
-                },
-                "completed",
-                None,
-            )
+    try:
+        result, invocation_id = capabilities.chat_dispatch(
+            conn, chat, user, bot["id"], profile, attempt=attempt, previous=previous
+        )
+    except HTTPException as error:
+        message = (
+            error.detail if isinstance(error.detail, str) else "请核对能力所需输入。"
+        )
+        return (
+            {"text": message, "source": "capability", "capability_status": "blocked"},
+            {},
+            "failed",
+            message,
+        )
+    if result and result.status != "not_applicable":
+        status = "failed" if result.status in ("blocked", "failed") else "completed"
+        return (
+            {
+                "text": result.text,
+                "source": "capability",
+                "capability_status": result.status,
+                "options": result.data.get("options"),
+            },
+            {"capability_invocation_id": str(invocation_id)} if invocation_id else {},
+            status,
+            result.text if status == "failed" else None,
+        )
     if not text and not user.get("attachments"):
         return (
             {
@@ -637,10 +639,18 @@ def response(conn, chat, user, target):
 
 
 def invoke(conn, chat, user, target, *, sequence=None, prior=None):
-    from apps.extensions.text_runtime import enqueue
+    from .chat_worker import enqueue
 
     bot, version, profile, _ = target
-    result, route, status, error = response(conn, chat, user, target)
+    result, route, status, error = response(
+        conn,
+        chat,
+        user,
+        target,
+        attempt=(prior["attempt"] + 1 if prior else 1),
+        previous=prior["capability_invocation_id"] if prior else None,
+    )
+    capability_invocation = route.get("capability_invocation_id")
     if prior:
         if prior["runtime_snapshot"].get("project_context_used"):
             route["project_context_used"] = True
@@ -650,8 +660,9 @@ def invoke(conn, chat, user, target, *, sequence=None, prior=None):
         ).fetchone()
         invocation = conn.execute(
             """UPDATE chat_invocations SET status=%s,runtime_snapshot=%s,failure_reason=%s,
-                completed_at=CASE WHEN %s='queued' THEN NULL ELSE now() END,attempt=attempt+1 WHERE id=%s RETURNING *""",
-            (status, Jsonb(route), error, status, prior["id"]),
+                completed_at=CASE WHEN %s='queued' THEN NULL ELSE now() END,attempt=attempt+1,
+                capability_invocation_id=COALESCE(%s,capability_invocation_id) WHERE id=%s RETURNING *""",
+            (status, Jsonb(route), error, status, capability_invocation, prior["id"]),
         ).fetchone()
     else:
         reply = insert_message(
@@ -667,8 +678,8 @@ def invoke(conn, chat, user, target, *, sequence=None, prior=None):
         )
         invocation = conn.execute(
             """INSERT INTO chat_invocations(conversation_id,bot_id,profile_version_id,user_message_id,reply_message_id,
-               status,runtime_snapshot,bot_name,failure_reason,completed_at)
-               VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='queued' THEN NULL ELSE now() END) RETURNING *""",
+               status,runtime_snapshot,bot_name,failure_reason,capability_invocation_id,completed_at)
+               VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='queued' THEN NULL ELSE now() END) RETURNING *""",
             (
                 chat["id"],
                 bot["id"],
@@ -679,6 +690,7 @@ def invoke(conn, chat, user, target, *, sequence=None, prior=None):
                 Jsonb(route),
                 profile.role_card.display_label or profile.identity.display_name,
                 error,
+                capability_invocation,
                 status,
             ),
         ).fetchone()
@@ -698,7 +710,7 @@ def invoke(conn, chat, user, target, *, sequence=None, prior=None):
             conn, row, request, attempt=invocation["attempt"], chat=invocation
         )
         invocation["agent_invocation_id"] = item["id"]
-        enqueue(conn, invocation, {"model": "Agent"})
+        enqueue(conn, invocation)
     event(
         conn,
         chat,
@@ -733,7 +745,11 @@ def send(conn, chat, data):
     if len(text) > 12000 or len(images) > 10 or len(mentions) > 3:
         raise HTTPException(422, "每条消息支持 12000 字、10 张图片、3 个提及")
     if (
-        not text and not images and not data.attachments and not data.attachment_refs
+        not text
+        and not images
+        and not data.attachments
+        and not data.attachment_refs
+        and not data.capability
     ) or len({b["attachment_id"] for b in images}) != len(images):
         raise HTTPException(422, "请输入文字或添加附件，图片不能重复")
     if len({b["bot_id"] for b in mentions}) != len(mentions):
@@ -753,6 +769,10 @@ def send(conn, chat, data):
     targets = [
         recipient(conn, chat, b, topic, mention=bool(mentions)) for b in recipients
     ]
+    if data.capability and (
+        len(recipients) != 1 or images or data.attachments or data.attachment_refs
+    ):
+        raise HTTPException(422, "显式能力调用需要一个接收者和结构化输入")
     attachment_inputs = [
         *data.attachments,
         *chat_attachments.resolve_refs(
@@ -803,6 +823,11 @@ def send(conn, chat, data):
         {
             "text": text,
             "blocks": blocks,
+            **(
+                {"capability": data.capability.model_dump(mode="json")}
+                if data.capability
+                else {}
+            ),
             **(
                 {
                     "attachment_sources": [

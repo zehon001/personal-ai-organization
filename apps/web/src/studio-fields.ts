@@ -69,6 +69,13 @@ export const sections = [
     fields: [],
   },
   {
+    id: "capabilities",
+    name: "能力与 Skill",
+    english: "Capabilities and Skills",
+    description: "查看成员在项目中的能力和工具授权，管理 Skill 采用。",
+    fields: [],
+  },
+  {
     id: "runtime",
     name: "回复策略",
     english: "Response Policy",
@@ -76,8 +83,8 @@ export const sections = [
     fields: [
       f("response_mode", "回复策略", "choice", [
         ["model_runtime", "模型回复"],
-        ["deterministic_service", "固定业务服务"],
-        ["hybrid", "固定服务与模型"],
+        ["deterministic_service", "组织能力"],
+        ["hybrid", "组织能力与模型"],
       ]),
       f("session_policy", "会话版本策略", "choice", [
         ["per_conversation", "整个会话"],

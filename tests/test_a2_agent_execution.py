@@ -22,6 +22,7 @@ from apps.api.runtime_contract import (
     RuntimeResult,
 )
 from apps.api.turn_based_adapter import turn_based
+from scripts.migrations.initialize_before_empty import migrate as migrate_database
 from tests.test_a1_runtime_bindings import base, choices, get, payload, save
 from tests.test_phase1_chat import conversation
 from tests.test_phase1_chat import registry as bots
@@ -30,7 +31,7 @@ from tests.test_phase1_chat import registry as bots
 @pytest.fixture
 def stage(client, monkeypatch):
     monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
-    main.initialize()
+    migrate_database()
     bot = bots(client)["personal-assistant"]
     instances = {
         row["agent_type_id"]: row["id"]
@@ -99,8 +100,8 @@ def test_controlled_instance_is_opt_in_and_registered_once(client, monkeypatch):
         row["id"] for row in get(client, "agent-runtime/types")
     }
     monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
-    main.initialize()
-    main.initialize()
+    migrate_database()
+    migrate_database()
     (instance,) = [
         row
         for row in get(client, "agent-runtime/instances")
@@ -637,7 +638,7 @@ def test_chat_and_task_share_ledger_with_no_native_resources(
     client, stage, monkeypatch
 ):
     from apps.api import agent_worker, worker
-    from apps.extensions import text_runtime
+    from apps.api import chat_worker as text_runtime
     from tests.test_bot_profiles import command
     from tests.test_phase1_chat import messages, send
 
@@ -662,15 +663,15 @@ def test_chat_and_task_share_ledger_with_no_native_resources(
     chat = {"id": str(request.conversation_id)}
     first = send(client, chat, text="第一轮提供项目线索")
     assert first.status_code == 201, first.text
-    _, first_claim = text_runtime.claim(compatible=True)
+    _, first_claim = text_runtime.claim()
     agent_worker.run(first_claim, text_runtime.chat_input)
     assert messages(client, chat)[-1]["delivery_status"] == "running"
 
     response = send(client, chat, text="第二轮引用前一轮")
     assert response.status_code == 201, response.text
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     assert claimed
-    text_runtime.generate(None, claimed)
+    text_runtime.generate(claimed)
     assert messages(client, chat)[-1]["content"]["text"] == "逐轮回执"
     text_runtime.deliver_agent_result(first_claim.invocation_id)
 
@@ -735,17 +736,12 @@ def test_chat_and_task_share_ledger_with_no_native_resources(
     native.assert_not_called()
 
 
-def test_task_explicit_binding_gate_and_delivery_recovery(
-    client, stage, monkeypatch, tmp_path
-):
-    import json
+def test_task_explicit_binding_gate_and_delivery_recovery(client, stage, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
     from apps.api import gates, task_agent, worker
     from apps.extensions import assets
-    from apps.extensions.pilot import import_report
     from tests.test_bot_profiles import command
-    from tests.test_pilot_changes import example
 
     _, bot, turn, native = stage
     assert choices(client, bot, native["id"], turn["id"], revision=2).is_success
@@ -754,32 +750,19 @@ def test_task_explicit_binding_gate_and_delivery_recovery(
         "requests",
         {"project_id": "dolphin", "title": "核验任务", "objective": "整理合成材料"},
     )
-    fixture = tmp_path / "synthetic-counts.json"
-    fixture.write_text(json.dumps(example()))
-    with db.transaction() as conn:
-        assert import_report(conn, fixture, "archive")
-    report = get(client, "pilot/reports?project_id=dolphin")[0]
-    finding = save(
-        client,
-        "pilot/investigations",
-        {
-            "report_id": report["id"],
-            "project_id": "dolphin",
-            "issue": "验收范围",
-        },
-    )
     now = datetime.now(UTC)
     proposal = save(
         client,
-        "changes",
+        "approvals",
         {
-            "finding_id": finding["id"],
+            "action": "task.execute",
+            "resource_type": "request",
+            "resource_id": req["id"],
+            "bot_id": bot["id"],
             "project_id": "dolphin",
+            "risk": "R0",
             "summary": "本地合成审批",
             "reason": "核对执行边界",
-            "sandbox_label": "已核对",
-            "validation_plan": "只读核验",
-            "rollback_plan": "恢复前值",
             "execute_after": (now - timedelta(minutes=1)).isoformat(),
             "expires_at": (now + timedelta(hours=1)).isoformat(),
         },
@@ -914,7 +897,7 @@ def test_task_explicit_binding_gate_and_delivery_recovery(
 def test_native_reuse_across_worker_restart_and_profile_reset(
     client, desktop_dsh, monkeypatch
 ):
-    from apps.extensions import text_runtime
+    from apps.api import chat_worker as text_runtime
     from tests.test_bot_profiles import command
     from tests.test_phase1_chat import messages, send
 
@@ -937,7 +920,7 @@ def test_native_reuse_across_worker_restart_and_profile_reset(
     monkeypatch.setattr(desktop, "invoke", invoke)
     assert get(client, path) is None
     assert send(client, chat, text="第一轮私有线索").status_code == 201
-    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    text_runtime.generate(text_runtime.claim())
     first = get(client, path)
     assert first["native_session_id"] and first["native_workspace_id"]
     for _ in range(3):
@@ -949,7 +932,7 @@ def test_native_reuse_across_worker_restart_and_profile_reset(
     script = """import sys
 from unittest.mock import Mock
 from apps.api.agent_adapter import desktop
-from apps.extensions import text_runtime
+from apps.api import chat_worker as text_runtime
 
 def resume(config):
     assert config['session_id'] == sys.argv[1]
@@ -965,9 +948,9 @@ def invoke(config, key, prompt, active):
 desktop.create_session = Mock(side_effect=AssertionError('重启不得创建原生会话'))
 desktop.resume = resume
 desktop.invoke = invoke
-job = text_runtime.claim(compatible=True)
+job = text_runtime.claim()
 assert job
-text_runtime.generate(None, job)
+text_runtime.generate(job)
 desktop.create_session.assert_not_called()
 """
     process = subprocess.run(
@@ -1001,7 +984,7 @@ desktop.create_session.assert_not_called()
     )
     assert published.is_success, published.text
     assert send(client, chat, text="第三轮继续原生对话").status_code == 201
-    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    text_runtime.generate(text_runtime.claim())
     third = get(client, path)
     assert third["profile_version_id"] == first["profile_version_id"]
     assert third["native_session_id"] == first["native_session_id"] == received[-1][0]
@@ -1021,7 +1004,7 @@ desktop.create_session.assert_not_called()
             ),
         )
         assert send(client, chat, text="拒绝改写固定映射").status_code == 201
-        text_runtime.generate(None, text_runtime.claim(compatible=True))
+        text_runtime.generate(text_runtime.claim())
         assert messages(client, chat)[-1]["delivery_status"] == "failed"
         assert get(client, path)["native_session_id"] == first["native_session_id"]
         created.assert_called_once()
@@ -1037,7 +1020,7 @@ desktop.create_session.assert_not_called()
         assert observed.is_success and observed.json()["status"] == "needs_reset"
         assert observed.json()["native_session_id"] == first["native_session_id"]
         assert send(client, chat, text="普通消息不能重建").status_code == 201
-        assert text_runtime.claim(compatible=True) is None
+        assert text_runtime.claim() is None
         assert get(client, path)["id"] == first["id"]
         created.assert_called_once()
 
@@ -1051,7 +1034,7 @@ desktop.create_session.assert_not_called()
     assert new["profile_version_id"] == published.json()["id"]
     assert new["context_start_sequence"] > first["context_start_sequence"]
     assert send(client, chat, text="新代次首轮").status_code == 201
-    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    text_runtime.generate(text_runtime.claim())
     assert get(client, path)["native_session_id"] != first["native_session_id"]
     assert created.call_count == 2
 
@@ -1099,7 +1082,7 @@ def test_dispatched_cancel_preserves_active_worker_fence(stage, monkeypatch):
 def test_chat_stops_queued_turn_but_preserves_dispatched_turn_without_interrupt(
     client, stage, monkeypatch
 ):
-    from apps.extensions import text_runtime
+    from apps.api import chat_worker as text_runtime
     from tests.test_bot_profiles import command
     from tests.test_phase1_chat import messages, send
 
@@ -1113,7 +1096,7 @@ def test_chat_stops_queued_turn_but_preserves_dispatched_turn_without_interrupt(
         get(client, f"agent-sessions/{request.pao_session_id}/events")[-1]["event_type"]
         == "execution_interrupted"
     )
-    assert text_runtime.claim(compatible=True) is None
+    assert text_runtime.claim() is None
     retry = f"conversations/{chat['id']}/invocations/{reply['invocation']['id']}/retry"
     assert command(client, retry, {}).is_success
 
@@ -1128,7 +1111,7 @@ def test_chat_stops_queued_turn_but_preserves_dispatched_turn_without_interrupt(
         )
 
     monkeypatch.setattr(turn_based, "invoke", invoke)
-    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    text_runtime.generate(text_runtime.claim())
     final = messages(client, chat)[-1]
     assert final["id"] == reply["id"] and final["delivery_status"] == "completed"
     assert final["content"]["text"] == "原轮次完成"
@@ -1137,7 +1120,7 @@ def test_chat_stops_queued_turn_but_preserves_dispatched_turn_without_interrupt(
 def test_runtime_events_dedupe_without_losing_distinct_deltas_or_accepting_late_events(
     client, stage, monkeypatch
 ):
-    from apps.extensions import text_runtime
+    from apps.api import chat_worker as text_runtime
     from tests.test_bot_profiles import command
     from tests.test_phase1_chat import send
 
@@ -1194,8 +1177,8 @@ def test_runtime_events_dedupe_without_losing_distinct_deltas_or_accepting_late_
 
     monkeypatch.setattr(turn_based, "invoke", invoke)
     assert send(client, chat, text="运行事件验收").status_code == 201
-    _, claim = job = text_runtime.claim(compatible=True)
-    text_runtime.generate(None, job)
+    _, claim = job = text_runtime.claim()
+    text_runtime.generate(job)
     late[0]()
     path = f"agent-sessions/{request.pao_session_id}/events"
     stored = get(client, path)
@@ -1244,7 +1227,7 @@ def test_runtime_events_dedupe_without_losing_distinct_deltas_or_accepting_late_
 def test_runtime_events_recheck_recipient_acl_for_thread_and_conversation(
     client, stage
 ):
-    from apps.extensions import text_runtime
+    from apps.api import chat_worker as text_runtime
     from tests.test_phase1_chat import send
 
     request, _, turn, _ = stage
@@ -1256,7 +1239,7 @@ def test_runtime_events_recheck_recipient_acl_for_thread_and_conversation(
     assert choices(client, recipient, binding["id"], revision=revision).is_success
     chat = {"id": str(request.conversation_id)}
     owner = send(client, chat, text="合成分支根")
-    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    text_runtime.generate(text_runtime.claim())
     topic = save(client, f"messages/{owner.json()['id']}/threads", {})
     mentioned = send(
         client,
@@ -1272,7 +1255,7 @@ def test_runtime_events_recheck_recipient_acl_for_thread_and_conversation(
         ],
     )
     assert mentioned.status_code == 201, mentioned.text
-    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    text_runtime.generate(text_runtime.claim())
     (session,) = get(client, f"threads/{topic['id']}")["agent_sessions"]
 
     def agent_events():
@@ -1311,7 +1294,7 @@ def test_104_imports_unknown_receipt_without_a_second_dispatch(
 
     from psycopg.types.json import Jsonb
 
-    main.initialize(target_version=104)
+    migrate_database(target_version=104)
     session_id, invocation_id = uuid4(), uuid4()
     native_id, ws = f"session-pao-{session_id}", "original-workspace"
     with db.command() as conn:
@@ -1372,8 +1355,8 @@ def test_104_imports_unknown_receipt_without_a_second_dispatch(
             "dispatched_at"
         ]
 
-    main.initialize()
-    main.initialize()
+    migrate_database()
+    migrate_database()
     assert invocation_row(invocation_id)["dispatched_at"] == intent
     assert invocation_row(invocation_id)["status"] == "unknown_outcome"
     with db.transaction() as conn:

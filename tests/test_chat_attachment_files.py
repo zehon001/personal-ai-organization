@@ -7,10 +7,10 @@ import pytest
 from fastapi import HTTPException
 
 from apps.api import agent_sessions, chat_attachments, db, execution_ledger
+from apps.api import chat_worker as text_runtime
 from apps.api import workspace_files as fs
 from apps.api.agent_execution import execution, saved_request
 from apps.api.runtime_contract import RuntimeResult
-from apps.extensions import text_runtime
 from tests.test_bot_profiles import command
 from tests.test_phase1_chat import conversation, registry, send
 

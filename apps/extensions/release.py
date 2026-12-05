@@ -7,9 +7,10 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import AwareDatetime, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
-from apps.api.db import OWNER, emit, once, transaction
+from apps.api import approvals
+from apps.api.db import command, emit, once
 
 from .governance import Ticket, locked
 from .pilot import Body
@@ -22,23 +23,18 @@ class Rehearsal(Body):
     expires_at: AwareDatetime
 
 
-class Release(Body):
+class Release(BaseModel):
     id: UUID
     proposal_id: UUID
     project_id: str
     digest: str
     reason: str
-    status: Literal["pending", "approved", "rejected", "recorded"]
+    status: Literal[
+        "pending", "approved", "rejected", "deferred", "needs_input", "executed"
+    ]
     expires_at: datetime
     created_at: datetime
-    decided_by: UUID | None
-    decision_reason: str | None
     recorded_at: datetime | None
-
-
-class Review(Ticket):
-    decision: Literal["approved", "rejected"]
-    reason: str = Field(min_length=1, max_length=500)
 
 
 def manifest(c, p):
@@ -71,46 +67,69 @@ def fingerprint(data, expiry):
     ).hexdigest()
 
 
-@router.get("/changes/{pid}/release-tickets", response_model=list[Release])
+SELECT = """SELECT a.*,r.proposal_id,r.recorded_at FROM sandbox_releases r JOIN approvals a USING(id)"""
+
+
+@router.get(
+    "/extensions/dolphin-data/changes/{pid}/release-tickets",
+    response_model=list[Release],
+)
 def tickets(pid: UUID):
-    with transaction() as c:
-        locked(c, pid)
+    with command() as c:
+        locked(c, pid, require_enabled=False)
         return c.execute(
-            "SELECT * FROM sandbox_releases WHERE proposal_id=%s ORDER BY created_at DESC",
-            (pid,),
+            SELECT + " WHERE r.proposal_id=%s ORDER BY a.created_at DESC,a.id", (pid,)
         ).fetchall()
 
 
-@router.post("/changes/{pid}/release-tickets", status_code=201, response_model=Release)
+@router.post(
+    "/extensions/dolphin-data/changes/{pid}/release-tickets",
+    status_code=201,
+    response_model=Release,
+)
 def request(
     pid: UUID,
     body: Rehearsal,
     key: str = Header(alias="Idempotency-Key", min_length=1, max_length=160),
 ):
-    with transaction() as c:
+    with command() as c:
         p = locked(c, pid)
 
         def write():
-            if body.expires_at <= datetime.now(UTC):
-                raise HTTPException(422, "有效期已结束")
             data = manifest(c, p)
-            c.execute(
-                "UPDATE sandbox_releases SET status='rejected',decision_reason='票据到期' WHERE proposal_id=%s AND status IN ('pending','approved') AND expires_at<=now()",
+            now = datetime.now(UTC)
+            for prior in c.execute(
+                SELECT
+                + " WHERE r.proposal_id=%s AND a.status NOT IN ('rejected','rolled_back')",
                 (pid,),
-            )
-            row = c.execute(
-                """INSERT INTO sandbox_releases(proposal_id,project_id,digest,reason,status,expires_at)
-                VALUES(%s,%s,%s,%s,'pending',%s) ON CONFLICT DO NOTHING RETURNING *""",
-                (
-                    pid,
-                    p["project_id"],
-                    fingerprint(data, body.expires_at),
-                    body.reason,
-                    body.expires_at,
+            ).fetchall():
+                if prior["status"] == "executed" or prior["expires_at"] > now:
+                    raise HTTPException(409, "该资源已有票据或演练清单")
+                c.execute(
+                    "UPDATE approvals SET status='rejected' WHERE id=%s", (prior["id"],)
+                )
+                approvals.audit(c, prior, "rejected", "票据到期")
+            row = approvals.create(
+                c,
+                approvals.Ticket(
+                    project_id=p["project_id"],
+                    action="sandbox.record_release",
+                    resource_type="change",
+                    resource_id=str(pid),
+                    resource_version=p["digest"],
+                    parameters=data,
+                    summary="本地发布演练",
+                    reason=body.reason,
+                    risk="R3",
+                    execute_after=now,
+                    expires_at=body.expires_at,
                 ),
-            ).fetchone()
-            if not row:
-                raise HTTPException(409, "该资源已有票据，或已生成演练清单")
+                digest=fingerprint(data, body.expires_at),
+            )
+            c.execute(
+                "INSERT INTO sandbox_releases(id,proposal_id) VALUES(%s,%s)",
+                (row["id"], pid),
+            )
             emit(
                 c,
                 "sandbox_release.requested",
@@ -119,74 +138,58 @@ def request(
                 project=p["project_id"],
                 correlation=pid,
             )
-            return row
+            return {**row, "proposal_id": pid, "recorded_at": None}
 
         return once(c, key, "release.request/" + str(pid), body, write, True)
 
 
-def verify(c, rid, digest):
-    parent = c.execute(
-        """SELECT r.proposal_id FROM sandbox_releases r JOIN current_owner_projects g USING(project_id)
-      WHERE r.id=%s AND g.owner_id=%s""",
-        (rid, OWNER),
-    ).fetchone()
-    if not parent:
-        raise HTTPException(404, "无此发布演练票据")
-    p = locked(c, parent["proposal_id"])
-    r = c.execute(
-        "SELECT * FROM sandbox_releases WHERE id=%s FOR UPDATE", (rid,)
-    ).fetchone()
-    if digest != r["digest"] or r["expires_at"] <= datetime.now(UTC):
-        raise HTTPException(403, "发布演练需要独立且有效的票据")
-    data = manifest(c, p)
-    if fingerprint(data, r["expires_at"]) != digest:
-        raise HTTPException(409, "票据绑定资源已经变化")
-    return r, data
-
-
-@router.post("/release-tickets/{rid}/review", response_model=Release)
-def review(rid: UUID, body: Review):
-    with transaction() as c:
-        r, _ = verify(c, rid, body.digest)
-        if r["status"] != "pending":
-            raise HTTPException(409, "票据不处于待审状态")
-        result = c.execute(
-            "UPDATE sandbox_releases SET status=%s,decided_by=%s,decision_reason=%s WHERE id=%s RETURNING *",
-            (body.decision, OWNER, body.reason, rid),
-        ).fetchone()
-        emit(
-            c,
-            "sandbox_release." + body.decision,
-            "release",
-            rid,
-            project=r["project_id"],
-            correlation=r["proposal_id"],
-        )
-        return result
-
-
-@router.post("/release-tickets/{rid}/record", response_model=Release)
+@router.post(
+    "/extensions/dolphin-data/release-tickets/{rid}/record", response_model=Release
+)
 def record(rid: UUID, body: Ticket):
-    with transaction() as c:
-        r, data = verify(c, rid, body.digest)
-        if r["status"] == "recorded":
-            return r
-        if r["status"] != "approved" or r["decided_by"] != OWNER:
+    with command() as c:
+        current = approvals.get(c, rid, lock=True)
+        if (
+            current["digest"] != body.digest
+            or current["action"] != "sandbox.record_release"
+        ):
+            raise HTTPException(403, "发布演练需要独立且有效的票据")
+        row = c.execute(SELECT + " WHERE r.id=%s", (rid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "无此发布演练票据")
+        if row["status"] == "executed":
+            return row
+        if row["status"] != "approved" or row["expires_at"] <= datetime.now(UTC):
             raise HTTPException(403, "需要独立的 Owner 发布演练批准")
+        parent = locked(c, row["proposal_id"])
+        data = manifest(c, parent)
+        if fingerprint(data, row["expires_at"]) != body.digest:
+            raise HTTPException(409, "票据绑定资源已经变化")
+        approvals.require_execution(
+            c,
+            rid,
+            project=row["project_id"],
+            bot_id=None,
+            action="sandbox.record_release",
+            resource_type="change",
+            resource_id=str(row["proposal_id"]),
+            resource_version=parent["digest"],
+            parameters=data,
+            risk="R3",
+        )
         c.execute(
             "INSERT INTO sandbox_release_manifests(release_id,manifest) VALUES(%s,%s::jsonb)",
             (rid, json.dumps(data)),
         )
-        result = c.execute(
-            "UPDATE sandbox_releases SET status='recorded',recorded_at=now() WHERE id=%s RETURNING *",
-            (rid,),
-        ).fetchone()
+        c.execute("UPDATE sandbox_releases SET recorded_at=now() WHERE id=%s", (rid,))
+        c.execute("UPDATE approvals SET status='executed' WHERE id=%s", (rid,))
+        approvals.audit(c, row, "executed", "开发库发布演练清单已核验")
         emit(
             c,
             "sandbox_release.recorded",
             "release",
             rid,
-            project=r["project_id"],
-            correlation=r["proposal_id"],
+            project=row["project_id"],
+            correlation=row["proposal_id"],
         )
-        return result
+        return c.execute(SELECT + " WHERE r.id=%s", (rid,)).fetchone()

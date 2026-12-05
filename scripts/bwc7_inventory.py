@@ -10,6 +10,7 @@ from apps.api import db, dsh_agent
 from apps.api import workspace_domain as domain
 from apps.api import workspace_files as files
 from apps.api.workspace_migration import category
+from scripts.migrations.initialize_before_empty import SEED
 
 
 def inventory():
@@ -25,7 +26,7 @@ def inventory():
         native = {w["workspaceId"]: w for w in res.json()["workspaces"]}
     with db.transaction() as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        for slug, *_ in db.SEED:
+        for slug, *_ in SEED:
             bot = conn.execute(
                 "SELECT b.id,w.id binding,w.absolute_path,w.status,w.quota_bytes FROM bots b JOIN bot_workspace_bindings w ON b.id=w.bot_id WHERE b.slug=%s",
                 (slug,),

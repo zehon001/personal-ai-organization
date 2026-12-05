@@ -45,8 +45,8 @@ def test_missing_native_directory_requires_explicit_reset(
     client, desktop_dsh, monkeypatch
 ):
     from apps.api import agent_sessions as ledger
+    from apps.api import chat_worker as text_runtime
     from apps.api.agent_adapter import desktop
-    from apps.extensions import text_runtime
 
     bot = next(
         b["id"]
@@ -68,7 +68,7 @@ def test_missing_native_directory_requires_explicit_reset(
     assert command(
         client, f"conversations/{chat['id']}/messages", {"text": "建立原生会话"}
     ).is_success
-    text_runtime.generate(None, text_runtime.claim(compatible=True))
+    text_runtime.generate(text_runtime.claim())
     with db.transaction() as c:
         old = ledger.current(c, chat["id"], bot)
         path = Path(old["working_directory"])

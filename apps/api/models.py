@@ -180,6 +180,12 @@ class AttachmentReferenceCheck(Input):
     thread_id: UUID | None = None
 
 
+class CapabilitySelection(Input):
+    binding_id: UUID
+    action: Short = "execute"
+    input: dict = Field(default_factory=dict)
+
+
 class MessageCreate(Input):
     attachments: list[AttachmentInput] = Field(default_factory=list, max_length=10)
     attachment_refs: list[AttachmentRef] = Field(default_factory=list, max_length=10)
@@ -189,10 +195,12 @@ class MessageCreate(Input):
     thread_id: UUID | None = None
     client_message_id: UUID | None = None
     allow_unread_images: bool | None = None
+    capability: CapabilitySelection | None = None
 
 
 class InvocationView(BaseModel):
     agent_invocation_id: UUID | None = None
+    capability_invocation_id: UUID | None = None
     outcome_certainty: str | None = None
     dispatched: bool = False
     interrupt_supported: bool | None = None
@@ -334,16 +342,26 @@ class RequestView(BaseModel):
     updated_at: datetime
 
 
-class FromQuote(Input):
-    execution_mode: Literal["demo_receipt", "agent_runtime"] = "demo_receipt"
+class TaskTarget(Input):
+    execution_mode: Literal["agent_runtime", "capability"] = "agent_runtime"
     binding_id: UUID | None = None
+    capability: CapabilitySelection | None = None
+
+    @model_validator(mode="after")
+    def target_matches_mode(self):
+        if (self.execution_mode == "capability") != (self.capability is not None):
+            raise ValueError("能力任务需要选择一个能力授权")
+        if self.capability is not None and self.binding_id is not None:
+            raise ValueError("任务只能选择一种执行目标")
+        return self
+
+
+class FromQuote(TaskTarget):
     title: Short | None = None
     objective: Text | None = None
 
 
-class TaskCreate(Input):
-    execution_mode: Literal["demo_receipt", "agent_runtime"] = "demo_receipt"
-    binding_id: UUID | None = None
+class TaskCreate(TaskTarget):
     input_question: Text | None = None
     approval_id: UUID | None = None
     request_id: UUID
@@ -351,7 +369,7 @@ class TaskCreate(Input):
     title: Short
     objective: Text
     acceptance_criteria: list[Text] = Field(
-        default_factory=lambda: ["生成带 DEMO 来源标注的 Markdown 工作回执"],
+        default_factory=lambda: ["按目标交付并记录来源"],
         min_length=1,
         max_length=20,
     )
@@ -359,11 +377,11 @@ class TaskCreate(Input):
 
 
 class TaskView(BaseModel):
-    execution_mode: Literal["demo_receipt", "local_readonly", "agent_runtime"] = (
-        "demo_receipt"
-    )
+    execution_mode: Literal["agent_runtime", "capability", "historical"]
     id: UUID
     binding_id: UUID | None = None
+    capability_binding_id: UUID | None = None
+    capability_action: str | None = None
     request_id: UUID
     assignee_bot_id: UUID
     project_id: str
@@ -388,6 +406,7 @@ class Run(BaseModel):
     runtime_session_ref: str | None
     pao_session_id: UUID | None = None
     agent_invocation_id: UUID | None = None
+    capability_invocation_id: UUID | None = None
     agent_invocation_status: str | None = None
     dispatched: bool = False
     interrupt_supported: bool | None = None
@@ -451,6 +470,7 @@ class Action(Input):
 class Assign(Action):
     assignee_bot_id: UUID
     binding_id: UUID | None = None
+    capability_binding_id: UUID | None = None
 
 
 class Dependencies(Input):

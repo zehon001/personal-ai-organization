@@ -1584,7 +1584,7 @@ function Registry({
   );
 }
 export default function Assets({ page }: { page: string }) {
-  const [preferredProject, setProject] = useState("dolphin"),
+  const [preferredProject, setProject] = useState(""),
     [botId, setBot] = useState(""),
     [revision, bump] = useState(0);
   const projects = useRead<{ id: string; title: string }[]>(

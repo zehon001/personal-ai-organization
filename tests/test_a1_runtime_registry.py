@@ -9,8 +9,9 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from apps.api import db, dsh_agent, main
+from apps.api import db, dsh_agent
 from apps.api import runtime_registry as registry
+from scripts.migrations.initialize_before_empty import migrate as migrate_database
 
 API = "/api/v1/agent-runtime"
 
@@ -67,15 +68,15 @@ def test_migration_and_legacy_registration_are_idempotent(
     probe = Mock(side_effect=AssertionError("migration must not probe DSH"))
     monkeypatch.setattr(dsh_agent, "rpc", probe)
 
-    main.initialize(target_version=102)
+    migrate_database(target_version=102)
     with db.transaction() as conn:
         before = fingerprints(conn)
         original = registry.get_instance(
             conn, conn.execute("SELECT id FROM runtime_instances").fetchone()["id"]
         )
 
-    main.initialize(target_version=104)
-    main.initialize(target_version=104)
+    migrate_database(target_version=104)
+    migrate_database(target_version=104)
     with db.transaction() as conn:
         registry.register_legacy(conn)
         versions = conn.execute(
@@ -147,7 +148,7 @@ def test_new_static_registration_works_without_a_schema_change(client, monkeypat
     monkeypatch.setitem(registry.PROVIDERS, provider.id, provider)
     monkeypatch.setitem(registry.TYPES, kind.id, kind)
     monkeypatch.setitem(registry.ADAPTERS, kind.adapter_id, implementation)
-    main.initialize()
+    migrate_database()
 
     with db.transaction() as conn:
         row = conn.execute(
@@ -374,9 +375,15 @@ def test_native_catalog_is_served_by_the_registered_instance(client, desktop_dsh
     contract = read(client, path + "/configuration")
     assert instance["adapter_id"] == "dsh-desktop"
     assert instance["declared_capabilities"]["resume"] is True
-    assert health["status"] == "ready" and "read-only" in health["observed_permission_modes"]
+    assert (
+        health["status"] == "ready"
+        and "read-only" in health["observed_permission_modes"]
+    )
     assert "read-only" in contract["choices"]["native_permission"]
     assert contract["high_permission_modes"] == ["danger-full-access"]
-    assert contract["configuration_schema"]["properties"]["model"]["default"] == "dsh-default"
+    assert (
+        contract["configuration_schema"]["properties"]["model"]["default"]
+        == "dsh-default"
+    )
     for path in ("runtime/dsh/capabilities", "runtime/dsh/health", "plugins/dsh-agent"):
         assert client.get("/api/v1/" + path).status_code == 404

@@ -3,8 +3,9 @@ from uuid import uuid4
 import pytest
 
 from apps.api import agent_sessions, chat_delivery, db, dsh_agent, worker
+from apps.api import chat_worker as text_runtime
 from apps.api.agent_adapter import desktop
-from apps.extensions import text_runtime
+from scripts.migrations.initialize_before_empty import migrate as migrate_database
 
 
 class WorkerLost(BaseException):
@@ -36,9 +37,9 @@ def lose_after_intent(config, key, prompt, active):
 
 
 def deliver_chat():
-    queued = text_runtime.claim(compatible=True)
+    queued = text_runtime.claim()
     assert queued
-    text_runtime.generate(None, queued)
+    text_runtime.generate(queued)
 
 
 def personal_assistant(client):
@@ -162,7 +163,7 @@ def test_chat_worker_loss_and_offline_provision(client, desktop_dsh, monkeypatch
     saved = client.get(f"/api/v1/agent-invocations/{item_id}").json()
     assert saved["status"] == "unknown_outcome"
     assert submit(client, retry).status_code == 409
-    assert not text_runtime.claim(compatible=True)
+    assert not text_runtime.claim()
 
 
 def test_thread_runtime_unavailable_and_unknown_preserve_branch(
@@ -237,7 +238,7 @@ def test_thread_runtime_unavailable_and_unknown_preserve_branch(
     expire(item_id)
     monkeypatch.setattr(desktop, "result", lambda *_: None)
     text_runtime.recover_agent_jobs()
-    assert text_runtime.claim(compatible=True) is None
+    assert text_runtime.claim() is None
     assert (
         submit(
             client, main_path + f"/invocations/{user['invocation_ids'][0]}/retry"
@@ -299,7 +300,6 @@ def test_legacy_chat_requires_explicit_reset_and_keeps_demo_message(
 
 
 def test_startup_upgrades_revision_99_and_repeats(revision_99_database, request):
-    from apps.api.main import initialize
 
     def ledger():
         with db.transaction() as conn:
@@ -319,7 +319,7 @@ def test_startup_upgrades_revision_99_and_repeats(revision_99_database, request)
         )
     before = ledger()
     assert before[-1]["version"] == 99
-    initialize()
+    migrate_database()
     after = ledger()
     assert after[: len(before)] == before
     assert [row["version"] for row in after[len(before) :]] == list(range(100, 108))
@@ -327,7 +327,7 @@ def test_startup_upgrades_revision_99_and_repeats(revision_99_database, request)
     directory = client.get("/api/v1/agent-runtime/instances")
     assert directory.status_code == 200
     assert [row["agent_type_id"] for row in directory.json()] == ["dsh.desktop"]
-    initialize()
+    migrate_database()
     assert ledger() == after
     with db.transaction() as conn:
         assert (
@@ -339,7 +339,6 @@ def test_startup_upgrades_revision_99_and_repeats(revision_99_database, request)
 def test_reporter_migrates_open_native_chat_and_routes_each_message(
     revision_99_database, desktop_dsh, request, monkeypatch
 ):
-    from apps.api.main import initialize
     from scripts.migrations import profile_cards, profile_instructions
 
     with db.command() as c:
@@ -396,7 +395,7 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
             == old
         )
 
-    initialize()
+    migrate_database()
     with db.command() as c:
         versions = c.execute(
             "SELECT version FROM pao_migrations WHERE version>=99 ORDER BY version"
@@ -436,9 +435,9 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
         queued["delivery_status"] == "queued"
         and queued["content"]["runtime"] == "agent"
     )
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     assert claimed is not None
-    text_runtime.generate(None, claimed)
+    text_runtime.generate(claimed)
     rows = client.get(url).json()
     assert rows[0]["id"] == str(prior["id"]) and rows[0]["content"] == prior["content"]
     assert (
@@ -455,9 +454,9 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
         raise dsh_agent.DSHErr("桌面 DSH 已断开", code="bridge/unavailable")
 
     monkeypatch.setattr(desktop, "resume", disconnected)
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     assert claimed is not None
-    text_runtime.generate(None, claimed)
+    text_runtime.generate(claimed)
     offline = client.get(url).json()[-1]
     assert (
         offline["delivery_status"] == "failed"

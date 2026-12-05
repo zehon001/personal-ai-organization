@@ -3,7 +3,7 @@ from subprocess import CompletedProcess
 from unittest.mock import Mock
 
 from apps.api import bot_workspaces, dsh_agent
-from apps.extensions import text_runtime
+from apps.api import chat_worker as text_runtime
 from tests.test_bot_profiles import command
 from tests.test_phase1_chat import registry, send
 
@@ -85,9 +85,9 @@ def test_queued_turn_protects_workspace_and_retired_sandbox_preferences_are_reje
             ).status_code
             == 409
         )
-        job = text_runtime.claim(compatible=True)
+        job = text_runtime.claim()
         assert job is not None
-        text_runtime.generate(None, job)
+        text_runtime.generate(job)
     first, second = [call.args[0] for call in native.call_args_list]
     session = client.get(f"/api/v1/conversations/{chat['id']}/agent-session").json()
     assert first["session_id"] == second["session_id"] == session["native_session_id"]

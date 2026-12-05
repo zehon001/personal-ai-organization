@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 
 from apps.api import db, main, workspace_domain
+from scripts.migrations.initialize_before_empty import migrate as migrate_database
 from tests.fixtures.desktop_dsh import stub_desktop_dsh
 from tests.fixtures.desktop_workspaces import temporary_registrations
 
@@ -47,13 +48,14 @@ def client(isolated_database, tmp_path, request):
     )
     with (
         temporary_registrations(tmp_path) if live else nullcontext(),
-        TestClient(
-            main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
-        ) as client,
     ):
-        yield client
+        migrate_database()
+        with TestClient(
+            main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
+        ) as test_client:
+            yield test_client
 
 
 @pytest.fixture
 def revision_99_database(isolated_database):
-    main.initialize(target_version=99)
+    migrate_database(target_version=99)

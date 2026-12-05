@@ -4,23 +4,20 @@ import json
 from datetime import datetime
 from pathlib import Path
 from time import monotonic
-from typing import Annotated, Any, Literal
-from uuid import UUID, uuid5
+from typing import Annotated, Any
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Header, HTTPException
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import BaseModel, Field, JsonValue, model_validator
 
-from apps.api import core, db
+from apps.api import capabilities, core, db
 from apps.api import models as m
 from apps.api.runtime import digest
 
 from .assets import apply_skill, inspect_content, version_row
-from .automation import excerpt
-from .pilot import Question, lookup
 
 router = APIRouter(tags=["成长评估"])
-Suite = Literal["sdk_qa", "document_excerpt", "skill_regression"]
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=160)]
 
 
@@ -35,9 +32,10 @@ def migrate(c):
 
 class Case(m.Input):
     asset_id: UUID | None = None
+    binding_id: UUID | None = None
     project_id: m.Project
     bot_id: UUID
-    suite: Suite
+    suite: m.Short
     name: m.Short
     input: dict[str, JsonValue] = Field(max_length=40)
     expected: dict[str, JsonValue] = Field(max_length=40)
@@ -45,45 +43,30 @@ class Case(m.Input):
 
     @model_validator(mode="after")
     def external_expectation(self):
-        if self.suite == "sdk_qa":
-            if (
-                set(self.input) != {"question"}
-                or not isinstance(self.input["question"], str)
-                or not (1 <= len(self.input["question"]) <= 600)
-            ):
-                raise ValueError("QA 样本需指定一个有效问题")
-            if set(self.expected) - {
-                "status",
-                "answer",
-                "source_ref",
-            } or self.expected.get("status") not in ("confirmed", "unknown"):
-                raise ValueError("请提供独立的 confirmed/unknown 预期")
-            if self.expected["status"] == "confirmed" and not (
-                self.expected.get("answer") and self.expected.get("source_ref")
-            ):
-                raise ValueError("已确认样本需有参考答案和独立证据引用")
-        elif self.suite == "document_excerpt":
-            if (
-                set(self.input) != {"text"}
-                or not isinstance(self.input["text"], str)
-                or not self.input["text"].strip()
-            ):
-                raise ValueError("文档样本缺少正文")
-            if set(self.expected) != {"excerpt"} or not isinstance(
-                self.expected["excerpt"], str
-            ):
-                raise ValueError("请提供独立标注的摘录")
-        elif set(self.expected) != {"output"} or not (
-            self.expected["output"] is None or isinstance(self.expected["output"], dict)
+        if (self.asset_id is None) == (self.binding_id is None):
+            raise ValueError("请选择一个 Skill 资产或能力授权")
+        if self.asset_id and (
+            set(self.expected) != {"output"}
+            or self.expected["output"] is not None
+            and not isinstance(self.expected["output"], dict)
         ):
-            raise ValueError("Skill 样本需提供预期输出，预期拒绝时 output 为 null")
+            raise ValueError("Skill 样本需要标注输出")
         if len(json.dumps([self.input, self.expected], ensure_ascii=False)) > 20000:
             raise ValueError("样本超过 20000 字符")
         return self
 
 
-class CaseView(Case):
-    model_config = ConfigDict(extra="ignore")
+class CaseView(BaseModel):
+    project_id: str
+    bot_id: UUID
+    suite: str
+    name: str
+    input: dict
+    expected: dict
+    source_ref: str
+    asset_id: UUID | None
+    capability_id: str | None
+    capability_version: int | None
     id: UUID
     created_at: datetime
 
@@ -91,15 +74,16 @@ class CaseView(Case):
 class Eval(m.Input):
     project_id: m.Project
     bot_id: UUID
-    suite: Suite
+    suite: m.Short
     skill_version_id: UUID | None = None
+    binding_id: UUID | None = None
 
 
 class EvalSummary(BaseModel):
     id: UUID
     project_id: str
     bot_id: UUID
-    suite: Suite
+    suite: m.Short
     profile_version_id: UUID
     skill_version_id: UUID | None
     signature: str
@@ -116,6 +100,7 @@ class CaseResult(BaseModel):
     actual: dict[str, Any]
     passed: bool
     evidence_match: bool
+    capability_invocation_id: UUID | None = None
     duration_ms: int
 
 
@@ -126,7 +111,7 @@ class EvalDetail(EvalSummary):
 class Reflection(BaseModel):
     id: UUID
     project_id: str
-    bot_id: UUID
+    bot_id: UUID | None
     task_id: UUID | None
     run_id: UUID | None
     stage: str
@@ -137,31 +122,36 @@ class Reflection(BaseModel):
     created_at: datetime
 
 
-def check_suite(c, project, bot, suite):
-    db.authorize_project(c, project, bot)
-    if suite == "document_excerpt" and (
-        project != "documents" or bot != uuid5(db.OWNER, "personal-assistant")
-    ):
-        raise HTTPException(403, "该成员没有文档评估范围")
-    if suite == "sdk_qa" and bot != uuid5(db.OWNER, "sdk-qa"):
-        raise HTTPException(403, "该评估套件需要 SDK 客服角色")
+def evaluation_target(c, binding_id, project, bot):
+    grant, spec = capabilities.binding(c, binding_id, project=project, bot_id=bot)
+    capabilities.validate_scope(spec, project, "evaluation", "execute")
+    if spec.risk != "R0":
+        raise HTTPException(403, "评估只能运行声明了评估用途的 R0 能力")
+    return grant, spec
 
 
 @router.post("/evaluation/cases", status_code=201, response_model=CaseView)
 def add_case(body: Case, key: Key):
-    with db.transaction() as c:
-        check_suite(c, body.project_id, body.bot_id, body.suite)
+    with db.command() as c:
+        core.active_bot(c, body.bot_id, body.project_id)
+        spec = None
+        if body.binding_id:
+            _, spec = evaluation_target(
+                c, body.binding_id, body.project_id, body.bot_id
+            )
+            capabilities.validate_input(spec, body.input)
+            if (
+                not body.expected
+                or not body.expected.keys() <= spec.output_model.model_fields.keys()
+            ):
+                raise HTTPException(422, "请提供能力契约中的独立预期字段")
 
         def add():
             inspect_content(body.name, body.input, body.expected, body.source_ref)
-            if body.suite == "skill_regression":
-                if not body.asset_id:
-                    raise HTTPException(422, "Skill 的独立样本需要绑定稳定资产")
+            if body.asset_id:
                 asset = core.row(c, "org_assets", body.asset_id, lock=True)
                 if asset["project_id"] != body.project_id or asset["kind"] != "skill":
                     raise HTTPException(403, "该资产不在评估范围")
-            elif body.asset_id:
-                raise HTTPException(422, "该套件不使用 Skill 资产")
             # Repeated labels of the same input cannot inflate a trend's sample count.
             signature = json.dumps(
                 [
@@ -179,22 +169,25 @@ def add_case(body: Case, key: Key):
             )
             previous = c.execute(
                 """SELECT id FROM evaluation_cases WHERE project_id=%s AND bot_id=%s AND suite=%s
-                                  AND asset_id IS NOT DISTINCT FROM %s AND input=%s""",
+                                  AND asset_id IS NOT DISTINCT FROM %s AND input=%s
+                                  AND (capability_id,capability_version) IS NOT DISTINCT FROM (%s,%s)""",
                 (
                     body.project_id,
                     body.bot_id,
                     body.suite,
                     body.asset_id,
                     Jsonb(body.input),
+                    spec.id if spec else None,
+                    spec.version if spec else None,
                 ),
             ).fetchone()
             if previous:
                 raise HTTPException(409, "该套件已登记相同输入")
             return c.execute(
-                """INSERT INTO evaluation_cases(domain,project_id,bot_id,suite,name,input,expected,source_ref,created_by,asset_id)
-                                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                """INSERT INTO evaluation_cases(project_id,bot_id,suite,name,input,expected,source_ref,created_by,asset_id,
+                                  capability_id,capability_version)
+                                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                 (
-                    "documents" if body.project_id == "documents" else "engineering",
                     body.project_id,
                     body.bot_id,
                     body.suite,
@@ -204,6 +197,8 @@ def add_case(body: Case, key: Key):
                     body.source_ref,
                     db.OWNER,
                     body.asset_id,
+                    spec.id if spec else None,
+                    spec.version if spec else None,
                 ),
             ).fetchone()
 
@@ -220,23 +215,6 @@ def cases(project_id: m.Project):
         ).fetchall()
 
 
-def actual(c, case, skill):
-    params = case["input"]
-    if case["suite"] == "document_excerpt":
-        return {"excerpt": excerpt(params["text"])}
-    if case["suite"] == "sdk_qa":
-        # A missed lookup creates a gap in normal operation. Roll back that side effect for evaluation.
-        with c.transaction(force_rollback=True):
-            answer = lookup(
-                c, Question(project_id=case["project_id"], question=params["question"])
-            )
-        return {key: answer.get(key) for key in case["expected"]}
-    try:
-        return {"output": apply_skill(skill, params)}
-    except ValueError:
-        return {"output": None}
-
-
 def detail(c, record):
     rows = c.execute(
         """SELECT r.*,v.name,v.source_ref,v.expected FROM evaluation_results r JOIN evaluation_cases v ON v.id=r.case_id
@@ -248,15 +226,19 @@ def detail(c, record):
 
 @router.post("/evaluation/runs", status_code=201, response_model=EvalDetail)
 def run_suite(body: Eval, key: Key):
-    with db.transaction() as c:
-        check_suite(c, body.project_id, body.bot_id, body.suite)
+    with db.command() as c:
         bot = core.active_bot(c, body.bot_id, body.project_id)
+        if (body.skill_version_id is None) == (body.binding_id is None):
+            raise HTTPException(422, "请选择一个 Skill 版本或能力授权")
+        grant, spec = (
+            evaluation_target(c, body.binding_id, body.project_id, body.bot_id)
+            if body.binding_id
+            else (None, None)
+        )
 
         def evaluate():
             skill = None
-            if body.suite == "skill_regression":
-                if not body.skill_version_id:
-                    raise HTTPException(422, "请选择确切的 Skill 版本")
+            if body.skill_version_id:
                 version = version_row(c, body.skill_version_id)
                 if (
                     version["kind"] != "skill"
@@ -264,23 +246,47 @@ def run_suite(body: Eval, key: Key):
                 ):
                     raise HTTPException(403, "Skill 不在评估项目范围")
                 skill = version["body"]
-            elif body.skill_version_id:
-                raise HTTPException(422, "此套件不使用 Skill 版本")
             rows = c.execute(
-                """SELECT * FROM evaluation_cases WHERE suite=%s AND bot_id=%s AND project_id=%s AND asset_id IS NOT DISTINCT FROM %s ORDER BY id LIMIT 201""",
+                """SELECT * FROM evaluation_cases WHERE suite=%s AND bot_id=%s AND project_id=%s AND asset_id IS NOT DISTINCT FROM %s
+                   AND (capability_id,capability_version) IS NOT DISTINCT FROM (%s,%s) ORDER BY id LIMIT 201""",
                 (
                     body.suite,
                     body.bot_id,
                     body.project_id,
-                    version["asset_id"] if skill else None,
+                    version["asset_id"] if body.skill_version_id else None,
+                    spec.id if spec else None,
+                    spec.version if spec else None,
                 ),
             ).fetchall()
             if not rows or len(rows) > 200:
                 raise HTTPException(409, "套件需要 1 至 200 个独立标注样本")
             values = []
+            ident = uuid4()
             for case in rows:
                 start = monotonic()
-                result = actual(c, case, skill)
+                invocation_id = None
+                if spec:
+                    item = capabilities.execute(
+                        c,
+                        spec,
+                        case["input"],
+                        key=f"eval:{ident}:{case['id']}",
+                        actor="evaluation",
+                        project=body.project_id,
+                        grant=grant,
+                    )
+                    invocation_id = item["id"]
+                    output = item["result"]
+                    result = (
+                        {name: output["data"].get(name) for name in case["expected"]}
+                        if output["status"] == "handled"
+                        else {"status": output["status"]}
+                    )
+                else:
+                    try:
+                        result = {"output": apply_skill(skill, case["input"])}
+                    except ValueError:
+                        result = {"output": None}
                 match = result == case["expected"]
                 source_match = (
                     result.get("source_ref") == case["expected"].get("source_ref")
@@ -294,12 +300,14 @@ def run_suite(body: Eval, key: Key):
                         Jsonb(result),
                         int((monotonic() - start) * 1000),
                         source_match,
+                        invocation_id,
                     )
                 )
             record = c.execute(
-                """INSERT INTO evaluation_runs(project_id,bot_id,suite,skill_version_id,profile_version_id,signature,sample_count,pass_count)
-                                VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                """INSERT INTO evaluation_runs(id,project_id,bot_id,suite,skill_version_id,profile_version_id,signature,sample_count,pass_count)
+                                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                 (
+                    ident,
                     body.project_id,
                     body.bot_id,
                     body.suite,
@@ -312,7 +320,7 @@ def run_suite(body: Eval, key: Key):
             ).fetchone()
             for v in values:
                 c.execute(
-                    "INSERT INTO evaluation_results(run_id,case_id,passed,actual,duration_ms,evidence_match) VALUES(%s,%s,%s,%s,%s,%s)",
+                    "INSERT INTO evaluation_results(run_id,case_id,passed,actual,duration_ms,evidence_match,capability_invocation_id) VALUES(%s,%s,%s,%s,%s,%s,%s)",
                     (record["id"], *v),
                 )
             failing = [str(v[0]) for v in values if not v[1]]
@@ -404,7 +412,7 @@ def check_release_regression(c, version):
     for suite in suites:
         signature = digest(",".join(str(x) for x in suite["ids"]))
         latest = c.execute(
-            """SELECT sample_count,pass_count FROM evaluation_runs WHERE suite='skill_regression' AND bot_id=%s
+            """SELECT sample_count,pass_count FROM evaluation_runs WHERE bot_id=%s
                             AND project_id=%s AND skill_version_id=%s AND signature=%s ORDER BY created_at DESC LIMIT 1""",
             (suite["bot_id"], version["project_id"], version["version_id"], signature),
         ).fetchone()
@@ -418,7 +426,7 @@ def tick(c):
     ).fetchone()
     events = c.execute(
         """SELECT e.* FROM event_outbox e JOIN current_owner_projects p USING(project_id)
-                        WHERE p.owner_id=%s AND e.cursor>%s AND e.event_type IN ('change.rejected','change.denied','skill.test.failed','task.unknown_outcome')
+                        WHERE p.owner_id=%s AND e.cursor>%s AND e.event_type IN ('approval.rejected','skill.test.failed','task.unknown_outcome')
                         ORDER BY e.cursor LIMIT 40""",
         (db.OWNER, clock["event_cursor"]),
     ).fetchall()
@@ -429,7 +437,7 @@ def tick(c):
                      ON CONFLICT(trigger_key) DO NOTHING""",
             (
                 event["project_id"],
-                uuid5(db.OWNER, "personal-assistant"),
+                None,
                 "event:" + str(event["event_id"]),
                 event["event_type"],
                 Jsonb([str(event["event_id"]), str(event["aggregate_id"])]),

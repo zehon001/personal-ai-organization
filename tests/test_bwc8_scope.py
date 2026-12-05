@@ -1,8 +1,8 @@
 from pathlib import Path
 
+from apps.api import chat_worker as text_runtime
 from apps.api import db, dsh_agent
 from apps.api.agent_adapter import desktop
-from apps.extensions import text_runtime
 from tests.test_bot_profiles import command, make_bot
 
 API = "/api/v1/"
@@ -80,9 +80,9 @@ def test_global_bot_default_and_chat(client, desktop_dsh, monkeypatch):
     monkeypatch.setattr(desktop, "invoke", invoke)
     reply = command(client, chat_api + "/messages", {"text": "合成组织会话"})
     assert reply.status_code == 201, reply.text
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     assert claimed
-    text_runtime.generate(None, claimed)
+    text_runtime.generate(claimed)
     history = client.get(API + chat_api + "/messages").json()
     assert [item["content"]["text"] for item in history] == [
         "合成组织会话",

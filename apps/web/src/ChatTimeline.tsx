@@ -46,6 +46,7 @@ import useMessageScroll from "./useMessageScroll";
 import RichText from "./RichText";
 import MessageAttachments from "./MessageAttachments";
 import ChatComposer from "./ChatComposer";
+import { CapabilityChat, CapabilityReceipt } from "./Capabilities";
 import { referenceToComposer } from "./chat-drafts";
 import { BotMenu } from "./ChatMenus";
 import { RuntimeBindingSelect } from "./RuntimeBindingPanel";
@@ -687,6 +688,7 @@ export default function ChatTimeline({
             {invocation?.agent_invocation_id && state === "completed" && (
               <small>{cacheUsage(invocation.usage?.cached_input_tokens)}</small>
             )}
+            {invocation?.capability_invocation_id && <CapabilityReceipt id={invocation.capability_invocation_id} />}
             {!archivedConversation &&
               (state === "queued" || state === "generating") &&
               (cannotInterrupt ? (
@@ -1026,6 +1028,11 @@ export default function ChatTimeline({
                 )
               }
             />
+            {!archivedConversation && <CapabilityChat conv={conv} sent={(m) => {
+              mainScroll.current.follow = true;
+              messages.refresh();
+              sent(m);
+            }} />}
             <ChatComposer
               conv={conv}
               bot={bot}
@@ -1205,6 +1212,10 @@ export default function ChatTimeline({
                 className="thread-compose"
                 hidden={id !== topic?.id || id !== topicId}
               >
+                {id === topicId && <CapabilityChat conv={conv} topic={id} sent={() => {
+                  replyScroll.current.follow = true;
+                  refreshMessages();
+                }} />}
                 <ChatComposer
                   conv={conv}
                   bot={bot}

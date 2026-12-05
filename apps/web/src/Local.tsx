@@ -30,6 +30,7 @@ import {
 } from "./core-client";
 import { cacheUsage, executionEventName } from "./AgentPanels";
 import ProfilePanel from "./ProfilePanel";
+import { CapabilityReceipt, TaskCreator } from "./Capabilities";
 import { Pending, botDisplay, statusName, time } from "./local-display";
 
 interface SummaryApproval {
@@ -65,16 +66,19 @@ export function LocalOverview() {
     }[]
   >("organization/agent-activity", 4000);
   const decisions = useData<SummaryApproval[]>(
-    "approvals?project_id=dolphin&status=pending",
+    "approvals?status=pending",
     8000,
   );
   const summary = useData<{ pending: number }>(
-    "approvals/summary?project_id=dolphin",
+    "approvals/summary",
     8000,
   );
+  const projects = useData<{ id: string; title: string }[]>("projects");
+  const [selectedProject, setSelectedProject] = useState("");
+  const project = projects.data?.find((p) => p.id === selectedProject) ?? projects.data?.[0];
   const readCards = useData<
     { id: string; version_id: string; title: string; status: string }[]
-  >("knowledge/experience-cards?project_id=dolphin", 12000);
+  >(project ? "knowledge/experience-cards?project_id=" + encodeURIComponent(project.id) : "", 12000);
   const pending = decisions.data?.filter((p) => p.status === "pending") ?? [];
   const running = jobs.data?.filter((t) => t.status === "running") ?? [],
     waiting = jobs.data?.filter((t) => holds.includes(t.status)) ?? [];
@@ -117,7 +121,7 @@ export function LocalOverview() {
       label: "待我决策",
       value: summary.data?.pending,
       to: "approvals",
-      note: summary.error ? "暂时无法读取提案总数" : "Dolphin · 待决策提案",
+      note: summary.error ? "暂时无法读取审批总数" : "待决策审批",
     },
     {
       label: "已完成任务",
@@ -254,7 +258,10 @@ export function LocalOverview() {
         </Panel>
         <Panel>
           <Section title="知识进展" to="knowledge" />
-          {readCards.data ? (
+          {project && <label>项目<select value={project.id} onChange={(e) => setSelectedProject(e.target.value)}>
+            {projects.data?.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+          </select></label>}
+          {!project && projects.data ? <State kind="empty" title="暂无可访问项目" /> : readCards.data ? (
             readCards.data.length ? (
               readCards.data.slice(0, 3).map((c) => (
                 <a
@@ -264,7 +271,7 @@ export function LocalOverview() {
                 >
                   <div className="grow">
                     <strong>{c.title}</strong>
-                    <small>Dolphin · 经验卡片版本</small>
+                    <small>经验卡片版本</small>
                   </div>
                   <Tag>{statusName(c.status)}</Tag>
                 </a>
@@ -272,7 +279,7 @@ export function LocalOverview() {
             ) : (
               <State
                 kind="empty"
-                title="暂无 Dolphin 经验版本"
+                title="暂无经验版本"
                 body="当前项目登记经验候选后会显示在此处。"
               />
             )
@@ -607,6 +614,7 @@ export function LocalTasks({
                       )}
                     </dl>
                   )}
+                  {r.capability_invocation_id && <CapabilityReceipt id={r.capability_invocation_id} />}
                 </details>
               ))}
               <TaskActions
@@ -636,6 +644,7 @@ export function LocalTasks({
         </Panel>
       ) : (
         <Panel>
+          <TaskCreator onCreated={(id) => { location.hash = "/tasks/" + id; }} />
           <div className="tabs">
             {["任务列表", "需求列表"].map((k) => (
               <button

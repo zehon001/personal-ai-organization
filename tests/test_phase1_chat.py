@@ -7,8 +7,8 @@ import pytest
 from PIL import Image, PngImagePlugin
 
 from apps.api import chat_prompt, db, dsh_agent
+from apps.api import chat_worker as text_runtime
 from apps.api.main import read_events
-from apps.extensions import text_runtime
 from tests.test_bot_profiles import command
 
 pytestmark = pytest.mark.usefixtures("desktop_dsh")
@@ -69,9 +69,9 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
         sent = send(client, chat, **body)
         assert sent.status_code == 201, sent.text
         assert sent.json() == send(client, chat, **body).json()
-        claimed = text_runtime.claim(compatible=True)
+        claimed = text_runtime.claim()
         assert claimed is not None
-        text_runtime.generate(None, claimed)
+        text_runtime.generate(claimed)
         assert messages(client, chat)[-1]["delivery_status"] == "completed"
         with db.transaction() as conn:
             session = conn.execute(
@@ -395,7 +395,7 @@ def test_mentions_are_directed_and_acl_audited(client):
         target["id"]: "queued",
         second["id"]: "completed",
     }
-    reply_id, _ = text_runtime.claim(compatible=True)
+    reply_id, _ = text_runtime.claim()
     assert text_runtime.checkpoint(reply_id, "completed", "多接收者单元测试回执", 2)
     assert all(
         m["invocation"]["status"] == "completed" for m in messages(client, chat)[1:]
@@ -427,7 +427,7 @@ def test_mentions_are_directed_and_acl_audited(client):
 
 def test_thread_context_response_and_image(client):
     def drain_reply():
-        message_id, _ = text_runtime.claim(compatible=True)
+        message_id, _ = text_runtime.claim()
         assert text_runtime.checkpoint(message_id, "completed", "已收到", 1)
 
     bot = registry(client)["personal-assistant"]
@@ -497,7 +497,7 @@ def test_thread_context_response_and_image(client):
             ],
         ).json()
     )
-    msg, prompt = text_runtime.claim(compatible=True)
+    msg, prompt = text_runtime.claim()
     assert "ROOT_CONTEXT" in str(prompt) and "THREAD_INPUT" in str(prompt)
     assert all(
         excluded not in str(prompt)
@@ -633,7 +633,7 @@ def test_thread_survives_unavailable_runtime_and_retries(client, desktop_dsh):
     bot = registry(client)["personal-assistant"]
     chat = conversation(client, bot["id"])
     root = send(client, chat, text="运行时恢复检查").json()
-    identity, _ = text_runtime.claim(compatible=True)
+    identity, _ = text_runtime.claim()
     assert text_runtime.checkpoint(identity, "completed", "根消息回执", 2)
     topic = command(client, f"messages/{root['id']}/threads", {}).json()
     detail = f"/api/v1/threads/{topic['id']}"
@@ -652,7 +652,7 @@ def test_thread_survives_unavailable_runtime_and_retries(client, desktop_dsh):
     )
     assert retry.status_code == 200, retry.text
     assert retry.json()["id"] == failed["id"]
-    identity, _ = text_runtime.claim(compatible=True)
+    identity, _ = text_runtime.claim()
     assert text_runtime.checkpoint(identity, "completed", "运行时已恢复", 2)
     recovered = client.get(detail).json()
     assert recovered["runtime_state"] == "available"
@@ -776,7 +776,7 @@ def test_independent_partial_failure_and_same_message_retry(client, desktop_dsh)
         retried.json()["id"] == prior["id"]
         and retried.json()["invocation"]["attempt"] == 2
     )
-    msg, prompt = text_runtime.claim(compatible=True)
+    msg, prompt = text_runtime.claim()
     assert "最近报表" in str(prompt)
     assert text_runtime.checkpoint(msg, "completed", "已恢复", 2)
     assert [row["delivery_status"] for row in messages(client, chat)] == [

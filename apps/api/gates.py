@@ -1,27 +1,10 @@
 """Resolve task inputs and version-bound approvals before dispatching a read-only follow-up."""
 
 from datetime import UTC, datetime
-from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import core, db
-
-
-def migrate(c):
-    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=3").fetchone():
-        c.execute(Path(__file__).with_name("003_task_constraints.sql").read_text())
-        c.execute("INSERT INTO pao_migrations(version) VALUES(3)")
-    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=31").fetchone():
-        c.execute("""ALTER TABLE tasks ADD COLUMN execution_mode text NOT NULL DEFAULT 'demo_receipt'
-                     CHECK(execution_mode IN ('demo_receipt','local_readonly'))""")
-        c.execute(
-            """UPDATE tasks SET execution_mode='local_readonly' WHERE id IN (SELECT task_id FROM automation_runs)"""
-        )
-        c.execute("INSERT INTO pao_migrations(version) VALUES(31)")
-    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=32").fetchone():
-        c.execute(Path(__file__).with_name("032_execution_evidence.sql").read_text())
-        c.execute("INSERT INTO pao_migrations(version) VALUES(32)")
+from . import approvals, core, db
 
 
 def attach(c, task, question, approval_id):
@@ -29,9 +12,15 @@ def attach(c, task, question, approval_id):
         return
     digest = None
     if approval_id:
-        proposal = core.row(c, "change_proposals", approval_id)
-        if proposal["project_id"] != task["project_id"]:
-            raise HTTPException(403, "任务与审批的项目不一致")
+        proposal = approvals.get(c, approval_id)
+        if (
+            proposal["project_id"] != task["project_id"]
+            or proposal["bot_id"] not in (None, task["assignee_bot_id"])
+            or proposal["action"] != "task.execute"
+            or proposal["resource_type"] != "request"
+            or proposal["resource_id"] != str(task["request_id"])
+        ):
+            raise HTTPException(403, "审批与任务主体、项目或请求不一致")
         if proposal["status"] in ("rejected", "rolled_back") or proposal[
             "expires_at"
         ] <= datetime.now(UTC):
@@ -55,23 +44,14 @@ def required_state(c, task):
     except HTTPException:
         return "blocked", "等待期间项目或成员授权已变化"
     if gate["approval_id"]:
-        from apps.extensions.governance import bind
-
-        p = c.execute(
-            "SELECT * FROM change_proposals WHERE id=%s FOR SHARE",
-            (gate["approval_id"],),
-        ).fetchone()
-        current = bind(
-            p["project_id"],
-            p["target"],
-            p["parameters"],
-            p["execute_after"],
-            p["expires_at"],
-        )
+        try:
+            p = approvals.get(c, gate["approval_id"])
+        except HTTPException:
+            return "blocked", "当前审批不可访问"
         if (
-            current != gate["approval_digest"]
-            or p["digest"] != current
+            p["digest"] != gate["approval_digest"]
             or p["project_id"] != task["project_id"]
+            or p["bot_id"] not in (None, task["assignee_bot_id"])
         ):
             return "blocked", "审批的项目、动作或参数已变更"
         if p["status"] in ("rejected", "rolled_back") or p[
@@ -92,7 +72,7 @@ def refresh(c, task):
     status, reason = required_state(c, task)
     if (
         status == "running"
-        and task["execution_mode"] == "agent_runtime"
+        and task["execution_mode"] in ("agent_runtime", "capability")
         and task["status"] in ("waiting_for_input", "waiting_approval")
         and not c.execute(
             "SELECT 1 FROM task_runs WHERE task_id=%s AND attempt=%s",

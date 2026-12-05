@@ -60,9 +60,9 @@ def test_native_chat_checks_acl_before_allocating_and_replays(client, monkeypatc
     assert send(client, chat, text="请解释彩虹。").status_code == 201
     native = Mock(return_value=("DSH fixture reply", 4))
     monkeypatch.setattr(dsh_agent, "native_turn", native)
-    job = text_runtime.claim(compatible=True)
+    job = text_runtime.claim()
     assert job is not None
-    text_runtime.generate(None, job)
+    text_runtime.generate(job)
     native.assert_called_once()
     assert native.call_args.args[0]["session_id"] == chat["dsh_session_id"]
     assert messages(client, chat)[-1]["content"]["runtime"] == "dsh"
@@ -216,9 +216,9 @@ def test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox(
     assert ensure.call_args.kwargs["permission"] == "read-only"
     assert ensure.call_args.kwargs["follow_default"] is False
     assert send(client, chat.json(), text="请写一句问候").status_code == 201
-    job = text_runtime.claim(compatible=True)
+    job = text_runtime.claim()
     assert job is not None
-    text_runtime.generate(None, job)
+    text_runtime.generate(job)
     assert run_native.call_args.args[0]["selection"]["model"] == "local-alternative"
     assert run_native.call_args.args[0]["follow_default"] is False
 

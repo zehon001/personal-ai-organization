@@ -7,6 +7,7 @@ import pytest
 
 from apps.api import db
 from apps.api import managed_workspaces as work
+from scripts.migrations.initialize_before_empty import migrate as migrate_database
 from tests.test_bot_profiles import command
 
 
@@ -67,17 +68,17 @@ def test_migrated_active_tree_can_evolve_but_sealed_source_and_receipts_cannot(c
 def test_thread_reset_is_scoped_idempotent_and_has_durable_boundary(
     client, monkeypatch
 ):
-    from apps.api import agent_sessions, main
+    from apps.api import agent_sessions
+    from apps.api import chat_worker as text_runtime
     from apps.api import runtime_registry as runtime
     from apps.api.runtime_contract import RuntimeHealth
     from apps.api.turn_based_adapter import turn_based
-    from apps.extensions import text_runtime
     from tests.test_a1_runtime_bindings import base, choices, get, payload, save
     from tests.test_bwc8_recovery import post
     from tests.test_phase1_chat import conversation, registry
 
     monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
-    main.initialize()
+    migrate_database()
     bot = registry(client)["personal-assistant"]
     instances = {
         row["agent_type_id"]: row["id"]
@@ -99,9 +100,9 @@ def test_thread_reset_is_scoped_idempotent_and_has_durable_boundary(
     monkeypatch.setattr(turn_based, "invoke", record)
 
     def finish():
-        job = text_runtime.claim(compatible=True)
+        job = text_runtime.claim()
         assert job
-        text_runtime.generate(None, job)
+        text_runtime.generate(job)
         assert get(client, path + "/messages")[-1]["delivery_status"] == "completed"
 
     roots = []
@@ -180,8 +181,8 @@ def test_paused_native_work_finishes_only_when_pinned_policy_allows(
     client, desktop_dsh, monkeypatch, policy
 ):
     from apps.api import agent_sessions
+    from apps.api import chat_worker as text_runtime
     from apps.api.agent_adapter import desktop
-    from apps.extensions import text_runtime
     from tests.test_bwc8_recovery import post
 
     bot = client.get("/api/v1/bots").json()[0]
@@ -208,7 +209,7 @@ def test_paused_native_work_finishes_only_when_pinned_policy_allows(
     )
     path = "conversations/" + chat["id"]
     post(client, path + "/messages", {"text": "运行中暂停"})
-    job = text_runtime.claim(compatible=True)
+    job = text_runtime.claim()
     assert job
 
     def invoke(config, request_id, prompt, active):
@@ -242,7 +243,7 @@ def test_paused_native_work_finishes_only_when_pinned_policy_allows(
         return ("完成原轮次", 1) if continues else None
 
     monkeypatch.setattr(desktop, "invoke", invoke)
-    text_runtime.generate(None, job)
+    text_runtime.generate(job)
     assert (
         command(client, path + "/messages", {"text": "暂停后新工作"}).status_code == 409
     )
@@ -256,7 +257,7 @@ def test_history_and_workspace_references_are_regranted_and_scope_checked(
     client, desktop_dsh, monkeypatch
 ):
     from apps.api import agent_sessions, dsh_agent
-    from apps.extensions import text_runtime
+    from apps.api import chat_worker as text_runtime
     from tests.test_bwc8_recovery import post
 
     monkeypatch.setattr(dsh_agent, "release_attachments", lambda *_: None)
@@ -292,7 +293,7 @@ def test_history_and_workspace_references_are_regranted_and_scope_checked(
         params={"client_message_id": first["client_message_id"]},
     ).json()
     assert len(known) == 1 and known[0]["id"] == first["id"]
-    job = text_runtime.claim(compatible=True)
+    job = text_runtime.claim()
     first_files = job[1][-1]["attachment_files"]
     with db.transaction() as conn:
         session = agent_sessions.current(conn, chat["id"], bot["id"])
@@ -313,7 +314,7 @@ def test_history_and_workspace_references_are_regranted_and_scope_checked(
         },
     )
     assert second["attachments"][0]["id"] != original["id"]
-    job = text_runtime.claim(compatible=True)
+    job = text_runtime.claim()
     files = job[1][-1]["attachment_files"]
     assert (
         files[0]["path"] != first_files[0]["path"]
@@ -392,7 +393,7 @@ def test_history_and_workspace_references_are_regranted_and_scope_checked(
         == 409
     )
     assert (
-        text_runtime.claim(compatible=True) is None
+        text_runtime.claim() is None
     )  # The queued reference is rechecked before native dispatch.
     failed = client.get(
         f"/api/v1/{path}/messages/{accepted['assistant_message_ids'][0]}"
@@ -414,9 +415,9 @@ def test_bounded_worker_overlaps_independent_sessions_and_keeps_session_order(
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
+    from apps.api import chat_worker as text_runtime
     from apps.api import dsh_agent
     from apps.api.agent_adapter import desktop
-    from apps.extensions import text_runtime
     from scripts.model_service import dispatch, heartbeat
     from tests.test_bwc8_recovery import conversation, post
 
@@ -457,7 +458,7 @@ def test_bounded_worker_overlaps_independent_sessions_and_keeps_session_order(
                 assert conn.execute(
                     "SELECT last_seen>now()-interval '10 seconds' live FROM worker_liveness WHERE name='chat-worker'"
                 ).fetchone()["live"]
-            assert text_runtime.claim(compatible=True) is None
+            assert text_runtime.claim() is None
             release.set()
             first.result(timeout=10)
             second.result(timeout=10)
@@ -466,22 +467,22 @@ def test_bounded_worker_overlaps_independent_sessions_and_keeps_session_order(
         stopped.set()
         pulse.join(timeout=2)
     assert len(calls) == 2 and len({session for session, _ in calls}) == 2
-    next_job = text_runtime.claim(compatible=True)
+    next_job = text_runtime.claim()
     assert next_job and "A2" in str(next_job[1])
     assert text_runtime.checkpoint(next_job[0], "completed", "A2 顺序执行", 1)
-    assert text_runtime.claim(compatible=True) is None
+    assert text_runtime.claim() is None
 
 
 def test_recent_activity_and_bidirectional_history_pages(client, desktop_dsh):
     from apps.api import chat_delivery
-    from apps.extensions import text_runtime
+    from apps.api import chat_worker as text_runtime
     from tests.test_bwc8_recovery import conversation, post
 
     chat_a, path_a = conversation(client)
     chat_b, path_b = conversation(client)
     for path, label in [(path_a, "A1"), (path_b, "B1"), (path_a, "A2")]:
         post(client, path + "/messages", {"text": label})
-        job = text_runtime.claim(compatible=True)
+        job = text_runtime.claim()
         assert text_runtime.checkpoint(job[0], "completed", label + " 最终摘要", 1)
     recent = client.get("/api/v1/conversations").json()
     assert [row["id"] for row in recent[:2]] == [chat_a["id"], chat_b["id"]]
@@ -544,7 +545,7 @@ def test_sandbox_chat_fairness_and_bot_limits_share_the_existing_budget(
     trial = sandbox.claim(local=False)
     assert trial and str(trial["bot_id"]) == a["id"]
     # The older A chat is capped by its running trial; B still gets a slot.
-    job = text_runtime.claim(compatible=True)
+    job = text_runtime.claim()
     assert job
     with db.transaction() as conn:
         selected = conn.execute(
@@ -552,7 +553,7 @@ def test_sandbox_chat_fairness_and_bot_limits_share_the_existing_budget(
         ).fetchone()
         assert str(selected["bot_id"]) == b["id"]
     assert sandbox.claim(local=False) is None
-    assert text_runtime.claim(compatible=True) is None
+    assert text_runtime.claim() is None
     assert text_runtime.checkpoint(job[0], "completed", "已完成 B", 1)
     with db.transaction() as conn:
         conn.execute(

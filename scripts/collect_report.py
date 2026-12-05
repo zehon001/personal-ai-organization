@@ -9,8 +9,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from apps.api.db import transaction
-from apps.extensions.pilot import check, import_report
+from apps.api.capabilities import require_enabled
+from apps.api.db import authorize_project, transaction
+from apps.extensions.pilot import EXTENSION, import_report
 
 PINS = {
     "bizarch-dolphin-skills": "99b0dd6e7e2b1f532c87dceae1784035b3389a6a",
@@ -20,6 +21,7 @@ PINS = {
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--project", required=True)
     p.add_argument("--skill-root", type=Path, required=True)
     p.add_argument("--appname", required=True)
     p.add_argument("--platform", choices=["ios", "android"], required=True)
@@ -32,11 +34,12 @@ def main():
     if not timedelta(0) <= end - start <= timedelta(days=7):
         p.error("单次采集限 7 天")
     with transaction() as conn:
-        check(conn, "dolphin", "dolphin-reporter")
+        authorize_project(conn, args.project)
+        require_enabled(conn, EXTENSION)
         scope = conn.execute(
-            """SELECT app_label FROM pilot_reports WHERE project_id='dolphin'
+            """SELECT app_label FROM pilot_reports WHERE project_id=%s
             AND appname=%s AND platform=%s ORDER BY end_time DESC LIMIT 1""",
-            (args.appname, args.platform),
+            (args.project, args.appname, args.platform),
         ).fetchone()
         if not scope:
             p.error("该应用和平台尚无已核验的来源映射")
@@ -116,6 +119,7 @@ def main():
                 result / "counts.result.json",
                 "live",
                 (args.appname, scope["app_label"], args.platform, start, end),
+                project_id=args.project,
             )
         print("采集、范围校验和本地入库完成" if inserted else "该结果已入库")
 

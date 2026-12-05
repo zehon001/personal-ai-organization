@@ -18,12 +18,13 @@ from apps.api import (
     dsh_agent,
     worker,
 )
+from apps.api import chat_worker as text_runtime
 from apps.api import (
     dsh_instructions as profile_instructions,
 )
 from apps.api.agent_adapter import desktop
 from apps.api.profile_schema import BotProfile, TextSection, profile_for
-from apps.extensions import text_runtime
+from scripts.migrations.initialize_before_empty import migrate as migrate_database
 from scripts.migrations.profile_binding_separation import organization_profile
 from scripts.migrations.profile_cards import from_v2
 from tests.fixtures.desktop_workspaces import temporary_registrations
@@ -200,9 +201,9 @@ def test_published_file_and_session_snapshots(client, desktop_dsh, monkeypatch):
         path = f"conversations/{conversation['id']}/messages"
         sent = command(client, path, {"text": text})
         assert sent.is_success, sent.text
-        claimed = text_runtime.claim(compatible=True)
+        claimed = text_runtime.claim()
         assert claimed
-        text_runtime.generate(None, claimed)
+        text_runtime.generate(claimed)
         return client.get("/api/v1/" + path).json()[-1]
 
     first = publish(client, bot)
@@ -312,9 +313,9 @@ def test_native_thread_only_seeds_root_once(client, desktop_dsh, monkeypatch):
     monkeypatch.setattr(desktop, "invoke", invoke)
 
     def complete():
-        job = text_runtime.claim(compatible=True)
+        job = text_runtime.claim()
         assert job
-        text_runtime.generate(None, job)
+        text_runtime.generate(job)
         return str(prompts[-1])
 
     root = send("线程的根消息")
@@ -370,9 +371,9 @@ def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path
                 {"text": text, "client_message_id": str(uuid4())},
             )
             assert sent.is_success, sent.text
-            claimed = text_runtime.claim(compatible=True)
+            claimed = text_runtime.claim()
             assert claimed is not None
-            text_runtime.generate(None, claimed)
+            text_runtime.generate(claimed)
             replies = client.get(
                 f"/api/v1/conversations/{conversation['id']}/messages"
             ).json()
@@ -432,9 +433,9 @@ def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path
             {"text": "核对新发布的固定指令"},
         )
         assert sent.is_success, sent.text
-        claimed = text_runtime.claim(compatible=True)
+        claimed = text_runtime.claim()
         assert claimed
-        text_runtime.generate(None, claimed)
+        text_runtime.generate(claimed)
         fresh_row = row_for(fresh)
         assert fresh_row["profile_version_id"] != row["profile_version_id"]
         assert "银杏六八" in content(fresh_row).decode()
@@ -531,9 +532,7 @@ def test_migration_preserves_published_instruction_bytes_and_receipt(
         ).fetchone()
         assert pinned["archived_instructions"].count(marker) == 3
 
-    from apps.api.main import initialize
-
-    initialize()
+    migrate_database()
     with db.transaction() as conn:
 
         def unexpected_dispatch():

@@ -14,12 +14,32 @@ def ok(res):
 
 
 def document(api, text="整理版本记录。保留回滚路径。第三句。"):
-    return ok(post(api, "/automation/documents", {"title": "工作手记", "body": text}))
+    return ok(
+        post(
+            api,
+            "/documents",
+            {"project_id": "documents", "title": "工作手记", "body": text},
+        )
+    )
 
 
 def create_rule(api, trigger, extra):
+    bot = str(uuid5(db.OWNER, "personal-assistant"))
+    binding = next(
+        item
+        for item in ok(api.get(f"/api/v1/bots/{bot}/capability-bindings"))
+        if item["capability_id"] == "document.excerpt"
+        and item["project_id"] == "documents"
+    )
+    extra = dict(extra)
+    source = extra.pop("document_id", None)
     cfg = {
-        "target": "document_excerpt",
+        "project_id": "documents",
+        "bot_id": bot,
+        "capability": {
+            "binding_id": binding["id"],
+            "input": {"source_id": source} if source else {},
+        },
         "title": "文档摘录",
         "trigger_type": trigger,
         **extra,
@@ -46,9 +66,12 @@ def test_manual_document_real_run_quota_replay_and_reflection(api):
     assert worker.claim_one()
     assert worker.finish_one()
     task = ok(api.get("/api/v1/tasks/" + r["task_id"]))
-    assert task["runs"][0]["runtime_adapter"] == "builtin.document_excerpt"
-    assert task["runs"][0]["input_snapshot"]["input_artifacts"] == [doc["id"]]
-    assert task["runs"][0]["input_snapshot"]["scope"]["domain_ids"] == ["documents"]
+    assert task["runs"][0]["runtime_adapter"] == "pao-capability"
+    assert task["runs"][0]["input_snapshot"]["capability"]["input"] == {
+        "source_id": doc["id"],
+        "source_digest": doc["checksum"],
+    }
+    assert task["runs"][0]["input_snapshot"]["scope"]["project_id"] == "documents"
     assert "第三句" not in task["artifacts"][0]["content"]
     assert doc["id"] in task["artifacts"][0]["content"]
     refs = ok(api.get("/api/v1/growth/reflections?project_id=documents"))
@@ -95,7 +118,18 @@ def test_event_schedule_restart_stop_and_revoke(api):
 
 def test_owner_goldens_fail_and_do_not_create_gaps(api):
     bot = str(uuid5(db.OWNER, "sdk-qa"))
-    args = {"bot_id": bot, "project_id": "sdk-sandbox", "suite": "sdk_qa"}
+    binding = next(
+        item
+        for item in ok(api.get(f"/api/v1/bots/{bot}/capability-bindings"))
+        if item["capability_id"] == "project.qa.lookup"
+        and item["project_id"] == "sdk-sandbox"
+    )
+    args = {
+        "bot_id": bot,
+        "project_id": "sdk-sandbox",
+        "suite": "sdk_qa",
+        "binding_id": binding["id"],
+    }
     scope = "/evaluation"
     for name, expected in [
         ("未收录问题应未知", {"status": "unknown"}),
@@ -226,7 +260,7 @@ def test_major_events_and_daily_consolidation_are_candidates_once(api):
             "UPDATE reflections SET created_at=created_at-interval '1 day' WHERE task_id=%s",
             (r["task_id"],),
         )
-        db.emit(c, "change.denied", "proposal", uuid4(), project="documents")
+        db.emit(c, "approval.rejected", "approval", uuid4(), project="documents")
         assert growth.tick(c)
         assert not growth.tick(c)
     rows = ok(api.get("/api/v1/growth/reflections?project_id=documents"))

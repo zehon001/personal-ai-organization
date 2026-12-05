@@ -87,7 +87,7 @@ def test_failed_future_recovers_only_original_attempt_despite_database_outage(
             "completed" if result_available else "unknown_outcome"
         )
         other = conn.execute(
-            "SELECT status FROM text_jobs WHERE message_id<>%s AND status<>'queued'",
+            "SELECT status FROM chat_deliveries WHERE message_id<>%s AND status<>'queued'",
             (identity["message_id"],),
         ).fetchone()
         assert other["status"] == "completed"
@@ -99,7 +99,7 @@ def test_failed_future_recovers_only_original_attempt_despite_database_outage(
     assert not recovering
     assert invoked == list(dict.fromkeys(invoked)) and len(invoked) == 2
     assert all(key == first["invocation_ids"][0] + ":1" for key in reads)
-    next_job = text_runtime.claim(compatible=True)
+    next_job = text_runtime.claim()
     assert next_job and "A2" in str(next_job[1])
     assert original_checkpoint(next_job[0], "completed", "A2", 1)
     # The stale recovery identity cannot act on a later execution in this Session.
@@ -160,12 +160,12 @@ def test_old_future_cannot_generate_or_recover_a_new_attempt(
         "result",
         lambda *_: pytest.fail("stale recovery must not query a new request"),
     )
-    text_runtime.generate(None, claimed, identity=identity)
+    text_runtime.generate(claimed, identity=identity)
     assert text_runtime.recover_execution(identity)
     with db.transaction() as conn:
         assert (
             conn.execute(
-                "SELECT status FROM text_jobs WHERE message_id=%s", (current[0],)
+                "SELECT status FROM chat_deliveries WHERE message_id=%s", (current[0],)
             ).fetchone()["status"]
             == "generating"
         )
@@ -387,18 +387,18 @@ def test_permission_wait_skips_session_and_sync_prioritizes_queued_work(
                     session["id"],
                 ),
             )
-    selected = text_runtime.claim(compatible=True)
+    selected = text_runtime.claim()
     assert selected and "B ready" in str(selected[1])
     with db.transaction() as conn:
         assert (
             conn.execute(
-                "SELECT status FROM text_jobs WHERE message_id=%s",
+                "SELECT status FROM chat_deliveries WHERE message_id=%s",
                 (first["assistant_message_ids"][0],),
             ).fetchone()["status"]
             == "queued"
         )
     assert text_runtime.checkpoint(selected[0], "completed", "B completed first", 1)
-    assert text_runtime.claim(compatible=True) is None
+    assert text_runtime.claim() is None
     synchronized = []
     monkeypatch.setattr(
         desktop,
@@ -410,10 +410,10 @@ def test_permission_wait_skips_session_and_sync_prioritizes_queued_work(
     with db.command() as conn:
         assert agent_sessions.sync_chat_permission(conn)
     assert synchronized == [session_a["runtime_session_ref"]]
-    first_a = text_runtime.claim(compatible=True)
+    first_a = text_runtime.claim()
     assert first_a and "A1 permission wait" in str(first_a[1])
-    assert text_runtime.claim(compatible=True) is None
+    assert text_runtime.claim() is None
     assert text_runtime.checkpoint(first_a[0], "completed", "A1", 1)
-    second_a = text_runtime.claim(compatible=True)
+    second_a = text_runtime.claim()
     assert second_a and "A2 same Session" in str(second_a[1])
     assert text_runtime.checkpoint(second_a[0], "completed", "A2", 1)

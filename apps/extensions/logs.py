@@ -15,9 +15,10 @@ from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from apps.api.db import emit, transaction
+from apps.api import capabilities, db
+from apps.api.db import command, emit, transaction
 
-from .pilot import Body, Platform, check
+from .pilot import EXTENSION, Body, Platform
 
 router = APIRouter(tags=["调查日志证据"])
 PIN = "62a4fe97090d18d39ae32983d7248648075a1f9e"
@@ -86,7 +87,7 @@ class LogEvidence(BaseModel):
 
 
 def scoped_finding(conn, fid, project):
-    check(conn, project, "dolphin-investigator")
+    db.authorize_project(conn, project)
     row = conn.execute(
         """SELECT r.* FROM pilot_findings f JOIN pilot_reports r ON r.id=f.report_id AND r.project_id=f.project_id
       WHERE f.id=%s AND f.project_id=%s""",
@@ -98,7 +99,8 @@ def scoped_finding(conn, fid, project):
 
 
 @router.get(
-    "/pilot/investigations/{finding_id}/log-evidence", response_model=list[LogEvidence]
+    "/extensions/dolphin-data/investigations/{finding_id}/log-evidence",
+    response_model=list[LogEvidence],
 )
 def list_evidence(finding_id: UUID, project_id: str):
     with transaction() as c:
@@ -110,10 +112,12 @@ def list_evidence(finding_id: UUID, project_id: str):
 
 
 @router.post(
-    "/pilot/investigations/{finding_id}/log-evidence", response_model=LogEvidence
+    "/extensions/dolphin-data/investigations/{finding_id}/log-evidence",
+    response_model=LogEvidence,
 )
 def log_evidence(finding_id: UUID, body: LogInput):
-    with transaction() as c:
+    with command() as c:
+        capabilities.require_enabled(c, EXTENSION)
         scope = scoped_finding(c, finding_id, body.project_id)
         if (body.appname, body.platform) != (scope["appname"], scope["platform"]):
             raise HTTPException(422, "声明的应用或平台与调查不符")

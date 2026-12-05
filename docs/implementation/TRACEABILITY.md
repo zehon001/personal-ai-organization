@@ -45,6 +45,8 @@ A2.0 已通过 Owner 主体审查。A2.1～A2.6 在 107 上完成联合验收，
 
 A3 的双版本配置、预览、权限与历史归档已完成实机和隔离数据库验收。 [逐项结果和截图](../../reports/agent-agnostic/A3-acceptance.md)
 
+A4 的共享采用、可信执行、通用审批和业务证据链已通过隔离 API／Worker 与真实 Chrome 验收。开发备份在 110 校验，源库和 Workspace 保留。 [A4 验收与设计修正](../../reports/agent-agnostic/A4-acceptance.md)
+
 |阶段和验收项|V2 需求|完成所需证据|
 |---|---|---|
 |[A3 · 双版本配置](A3_A6_FINAL_ROADMAP.md#a3-分离-profile-与-agent-binding)|REQ-02/03/04/14|以 API、DB 和 Chrome 验证两套配置各自发布、差异、回滚、撤权与并发。有更新的发布版时，换绑沿用固定 Profile，重置可采用新版。无 Agent 可发布 Profile，厂商配置请求被 Profile Schema 拒绝。|

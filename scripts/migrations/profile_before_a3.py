@@ -17,7 +17,9 @@ from pydantic import (
 
 from apps.api import dsh_agent
 from apps.api import models as m
-from apps.api.db import OWNER, SEED
+from apps.api.db import OWNER
+
+from .initialize_before_empty import SEED
 
 LOCAL_ADAPTER = "llama.cpp"
 SERVICE_ADAPTER = "builtin.service"

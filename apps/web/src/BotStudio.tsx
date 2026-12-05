@@ -53,6 +53,7 @@ import { SessionsPanel } from "./AgentPanels";
 import { PreviewBindingSelect, RuntimeBindingPanel, type PreviewSelection } from "./RuntimeBindingPanel";
 import { readSaved, savedKeys } from "./draft-storage";
 import { WorkspacePanel } from "./WorkspacePanel";
+import { BotCapabilities } from "./Capabilities";
 import "./bot-studio.css";
 
 const sectionGroups = [
@@ -64,6 +65,7 @@ const sectionGroups = [
       "workspace",
       "sessions",
       "bindings",
+      "capabilities",
       "runtime",
       "context",
       "memory_policy",
@@ -818,6 +820,14 @@ function StudioEditor({
           receipt(route, request),
         );
         onPublished?.();
+        const next = await api<Draft>(base + "/draft");
+        setValue(next.profile);
+        setSaved(next);
+        setValidation(undefined);
+        setView("");
+        if (["draft", "configured"].includes(life)) setLife("active");
+        versions.refresh();
+        setFeedback("已发布 v" + result.version_number);
         if (
           !onPublished &&
           !r.base_published_version_id &&
@@ -828,14 +838,6 @@ function StudioEditor({
           location.hash = href("chat/" + result.default_conversation_id);
           return;
         }
-        const next = await api<Draft>(base + "/draft");
-        setValue(next.profile);
-        setSaved(next);
-        setValidation(undefined);
-        setView("");
-        if (["draft", "configured"].includes(life)) setLife("active");
-        versions.refresh();
-        setFeedback("已发布 v" + result.version_number);
       }
       dialog.current?.close();
     });
@@ -1076,7 +1078,7 @@ function StudioEditor({
                   <h2>{selected.name}</h2>
                   <p>{selected.description}</p>
                 </div>
-                {!["history", "bindings"].includes(selected.id) && (
+                {!["history", "bindings", "capabilities"].includes(selected.id) && (
                   <Tag
                     tone={
                       selected.future
@@ -1126,6 +1128,8 @@ function StudioEditor({
                 readOnly={readOnly}
                 onDirtyChange={setBindingDirty}
               />
+            ) : selected.id === "capabilities" ? (
+              <BotCapabilities botId={bot.id} readOnly={readOnly} />
             ) : selected.id === "history" ? (
               <div className="studio-history">
                 {versions.error && (

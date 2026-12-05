@@ -1,6 +1,6 @@
 # 实施状态
 
-**A3 · Profile 与 Binding 分离验收完成。** 迁移 108、原生配置独立发布和回滚、固定双版本换代、只读预览和 Studio 已验收。真实 DSH 与断连逐轮均经过真实 API、独立 Worker 和 Chrome。开发主库仍为 101，隔离恢复库核对历史原文及原调用。下一阶段按 Owner 澄清实施通用 Skill、Tool 与 Capability。 [A3 阶段报告](../../reports/agent-agnostic/A3-acceptance.md)
+**A4 · 通用成员能力与审批验收完成。** 普通成员共享 Skill、Tool 和 Capability，并各自在项目中授权、撤权和留存证据。迁移 109、110 在历史副本通过，真实 Chrome 和独立 Worker 完成任务及证据回读。开发源库仍为 101。下一阶段实施空白基线、Demo Pack 与离线导入。 [A4 阶段报告](../../reports/agent-agnostic/A4-acceptance.md) · [A3 双版本报告](../../reports/agent-agnostic/A3-acceptance.md)
 
 **A2.6 · 联合验收完成。** 13 项均通过。真实 DSH 和受控逐轮经同一 Chat、Task、执行服务和 Worker 验证。118 项后端定向用例、237 个契约子检查、4 项真实 DSH 专项及 5 项 Chrome 实操通过。开发数据隔离副本升至 107，原开发主库读回 101，历史待核验调用保留原身份。在 A2 验收出口停留，分支待 Owner 合并决策。 [联合验收与证据](../../reports/agent-agnostic/A2.6-acceptance.md)
 

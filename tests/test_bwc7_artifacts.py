@@ -2,8 +2,8 @@ import hashlib
 from pathlib import Path
 
 from apps.api import agent_sessions, db
+from apps.api import chat_worker as text_runtime
 from apps.api.agent_adapter import desktop
-from apps.extensions import text_runtime
 from tests.test_bot_profiles import command
 from tests.test_bwc7_files import ready
 
@@ -36,9 +36,9 @@ def test_promotion_origin_version_integrity_and_access(
             ).status_code
             == 201
         )
-        job = text_runtime.claim(compatible=True)
+        job = text_runtime.claim()
         assert job
-        text_runtime.generate(None, job)
+        text_runtime.generate(job)
         with db.transaction() as conn:
             return agent_sessions.current(conn, c["id"], bot)
 

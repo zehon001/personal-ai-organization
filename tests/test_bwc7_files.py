@@ -290,9 +290,9 @@ def test_binary_quarantine_directory_stat_and_cancel(client):
 
 def test_chat_thread_bot_and_task_stages_cannot_cross(client, desktop_dsh, monkeypatch):
     from apps.api import agent_sessions as ledger
+    from apps.api import chat_worker as text_runtime
     from apps.api import worker
     from apps.api.agent_adapter import desktop
-    from apps.extensions import text_runtime
     from tests.test_a1_runtime_bindings import save
     from tests.test_phase1_chat import registry
 
@@ -320,9 +320,9 @@ def test_chat_thread_bot_and_task_stages_cannot_cross(client, desktop_dsh, monke
             f"conversations/{conversation['id']}/messages",
             {"text": "记录合成目录", **payload},
         )
-        job = text_runtime.claim(compatible=True)
+        job = text_runtime.claim()
         assert job
-        text_runtime.generate(None, job)
+        text_runtime.generate(job)
         return sent
 
     chat = create_chat(bot)

@@ -4,8 +4,8 @@ from uuid import uuid4
 import pytest
 
 from apps.api import agent_sessions, db, dsh_agent
+from apps.api import chat_worker as text_runtime
 from apps.api.agent_adapter import desktop
-from apps.extensions import text_runtime
 
 
 def post(client, path, body=None):
@@ -43,7 +43,7 @@ def test_external_session_replacement_keeps_history(
     session_path = f"/api/v1/{path}/agent-session"
     original = client.get(session_path).json()
     first = post(client, path + "/messages", {"text": "旧会话消息"})
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     assert text_runtime.checkpoint(claimed[0], "completed", "旧会话回执", 1)
     set_native_state(monkeypatch, original, state)
     observed = client.get(session_path).json()
@@ -54,7 +54,7 @@ def test_external_session_replacement_keeps_history(
     assert replacement["id"] != original["id"] and replacement["status"] == "ready"
     assert replacement["profile_version_id"] == original["profile_version_id"]
     assert replacement["workspace_binding_id"] == original["workspace_binding_id"]
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     assert "新会话当前消息" in str(claimed[1]) and "旧会话消息" not in str(claimed[1])
     assert text_runtime.checkpoint(claimed[0], "completed", "新会话回执", 1)
     history = client.get(f"/api/v1/{path}/messages").json()
@@ -87,14 +87,14 @@ def test_queued_invocation_moves_only_before_dispatch(
     original = client.get(f"/api/v1/{path}/agent-session").json()
     sent = post(client, path + "/messages", {"text": "排队期间归档"})
     if claimed_before_archive:
-        first_claim = text_runtime.claim(compatible=True)
+        first_claim = text_runtime.claim()
         assert first_claim and str(first_claim[0]) == sent["assistant_message_ids"][0]
     set_native_state(monkeypatch, original, "archived")
     assert client.get(f"/api/v1/{path}/agent-session").json()["status"] == "archived"
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     assert str(claimed[0]) == sent["assistant_message_ids"][0]
     assert text_runtime.checkpoint(claimed[0], "completed", "排队消息仅完成一次", 1)
-    assert text_runtime.claim(compatible=True) is None
+    assert text_runtime.claim() is None
     with db.command() as conn:
         turns = conn.execute(
             "SELECT * FROM agent_invocations WHERE chat_invocation_id=%s ORDER BY attempt",
@@ -116,7 +116,7 @@ def test_running_external_archive_checks_original_request(
     session_path = f"/api/v1/{path}/agent-session"
     original = client.get(session_path).json()
     first = post(client, path + "/messages", {"text": "等待结果核验"})
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     assert client.get(session_path).json()["status"] == "running"
     with db.command() as conn:
         item = conn.execute(
@@ -146,7 +146,7 @@ def test_running_external_archive_checks_original_request(
         client.post(retry_url, headers={"Idempotency-Key": uuid4().hex}).status_code
         == 409
     )
-    assert text_runtime.claim(compatible=True) is None
+    assert text_runtime.claim() is None
 
 
 def test_desktop_registry_needs_live_projection_to_classify_archive(
@@ -223,7 +223,7 @@ def test_worker_recovers_completed_result_before_pao_save(
 ):
     _, path = conversation(client)
     sent = post(client, path + "/messages", {"text": "完成后进程退出"})
-    claimed = text_runtime.claim(compatible=True)
+    claimed = text_runtime.claim()
     with db.command() as conn:
         item = conn.execute(
             "SELECT * FROM agent_invocations WHERE assistant_message_id=%s",
@@ -243,7 +243,7 @@ def test_worker_recovers_completed_result_before_pao_save(
     text_runtime.recover_native_jobs()
     text_runtime.recover_native_jobs()
     assert reads == [item["idempotency_key"]]
-    assert text_runtime.claim(compatible=True) is None
+    assert text_runtime.claim() is None
     messages = client.get(f"/api/v1/{path}/messages").json()
     assert (
         len(messages) == 2

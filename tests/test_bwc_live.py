@@ -8,8 +8,8 @@ import pytest
 
 from apps.api import agent_sessions as ledger
 from apps.api import bot_studio, db, dsh_agent, task_agent, worker
+from apps.api import chat_worker as text_runtime
 from apps.api.agent_adapter import desktop
-from apps.extensions import text_runtime
 from tests.test_bot_profiles import command
 
 pytestmark = pytest.mark.skipif(
@@ -85,7 +85,7 @@ def test_native_permission_snapshots_and_execution_roots(client):
         assert ledger.finish(c, active, "completed")
 
     reply = post(f"conversations/{old['id']}/messages", {"text": "合成权限验收"})
-    assert text_runtime.claim(compatible=True) is None
+    assert text_runtime.claim() is None
     with db.command() as c:
         assert ledger.sync_chat_permission(c)
     pending = client.get(api + f"agent-sessions/{original['id']}").json()
@@ -285,7 +285,7 @@ def test_native_chat_context_restart_stop_and_reset(client):
             [
                 sys.executable,
                 "-c",
-                "from apps.extensions import text_runtime as w;w.generate(None,w.claim(compatible=True))",
+                "from apps.api import chat_worker as w;w.generate(w.claim())",
             ]
         )
 
@@ -391,12 +391,12 @@ def test_native_thread_context_isolation_and_three_turns(client):
         else:
             body["text"] = text
         user = post(chat_path + "/messages", body)
-        claimed = text_runtime.claim(compatible=True)
+        claimed = text_runtime.claim()
         assert claimed and str(claimed[0]) == user["assistant_message_ids"][0]
         prompt = str(claimed[1])
         assert all(value in prompt for value in in_prompt)
         assert all(value not in prompt for value in excluded)
-        text_runtime.generate(None, claimed)
+        text_runtime.generate(claimed)
         path = f"threads/{topic['id']}" if topic else chat_path + "/messages?scope=main"
         result = client.get(api + path).json()
         messages = result["messages"] if topic else result
@@ -488,9 +488,9 @@ def test_native_task_overlaps_chat_and_replays_once(client):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
+    from apps.api import chat_worker as text_runtime
     from apps.api import worker
     from apps.api.agent_adapter import desktop
-    from apps.extensions import text_runtime
 
     def post(path, body):
         r = client.post(
@@ -529,7 +529,7 @@ def test_native_task_overlaps_chat_and_replays_once(client):
         },
     )
     assert worker.claim_one()
-    chat_job = text_runtime.claim(compatible=True)
+    chat_job = text_runtime.claim()
     # Two independent native prompts. Hold the accepted chat at the observer boundary until task acceptance.
     import unittest.mock
 
@@ -556,7 +556,7 @@ def test_native_task_overlaps_chat_and_replays_once(client):
             unittest.mock.patch.object(desktop, "invoke", overlap),
             ThreadPoolExecutor(2) as pool,
         ):
-            chat_future = pool.submit(text_runtime.generate, None, chat_job)
+            chat_future = pool.submit(text_runtime.generate, chat_job)
             task_future = pool.submit(worker.finish_one)
             assert task_future.result(timeout=75)
             chat_future.result(timeout=75)
@@ -702,12 +702,12 @@ def test_restart_api_and_worker_reconciles_native_final(client):
         )
     # Kill only this test's worker, immediately after its real native response and before its local final write.
     before_checkpoint = """import os
-from apps.extensions import text_runtime as w
+from apps.api import chat_worker as w
 def crash(mid,state,*args,**kwargs):
     if state=='completed': os._exit(73)
     raise AssertionError(state)
 w.checkpoint=crash
-w.generate(None,w.claim(compatible=True))
+w.generate(w.claim())
 """
     try:
         assert (
@@ -720,7 +720,7 @@ w.generate(None,w.claim(compatible=True))
             [
                 sys.executable,
                 "-c",
-                "from apps.extensions.text_runtime import recover_native_jobs; recover_native_jobs()",
+                "from apps.api.chat_worker import recover_native_jobs; recover_native_jobs()",
             ],
             check=True,
             timeout=20,
@@ -740,7 +740,7 @@ w.generate(None,w.claim(compatible=True))
                 [
                     sys.executable,
                     "-c",
-                    "from apps.extensions import text_runtime as w;w.generate(None,w.claim(compatible=True))",
+                    "from apps.api import chat_worker as w;w.generate(w.claim())",
                 ],
                 check=True,
                 timeout=75,
@@ -868,7 +868,7 @@ def test_stability_native_workspace_regrant_and_two_sessions_overlap(
         f"conversations/{chats[1]['id']}/messages",
         {"text": "逐字回答：" + parallel_code},
     )
-    jobs = [text_runtime.claim(compatible=True), text_runtime.claim(compatible=True)]
+    jobs = [text_runtime.claim(), text_runtime.claim()]
     assert all(jobs)
     entered = threading.Barrier(2)
     times, calls = [], []
@@ -890,7 +890,7 @@ def test_stability_native_workspace_regrant_and_two_sessions_overlap(
     monkeypatch.setattr(desktop, "invoke", native)
     monkeypatch.setattr(dsh_agent, "call", observed)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(text_runtime.generate, None, job) for job in jobs]
+        futures = [pool.submit(text_runtime.generate, job) for job in jobs]
         for future in futures:
             future.result(timeout=150)
     assert len(times) == 2 and len({row[2] for row in times}) == 2
@@ -946,9 +946,9 @@ def test_stability_native_workspace_regrant_and_two_sessions_overlap(
             "client_message_id": str(uuid4()),
         },
     )
-    job = text_runtime.claim(compatible=True)
+    job = text_runtime.claim()
     assert job
-    text_runtime.generate(None, job)
+    text_runtime.generate(job)
     reply = client.get(
         f"/api/v1/conversations/{chats[0]['id']}/messages?scope=main"
     ).json()[-1]

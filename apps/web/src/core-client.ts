@@ -10,6 +10,45 @@ export interface LocalBot {
   current_profile_version_id: string | null;
   default_conversation_id: string | null;
 }
+export type ProjectChoice = { id: string; title: string };
+export type CapabilityField = { title?: string; type?: string; format?: string; enum?: string[]; anyOf?: CapabilityField[] };
+export type CapabilityManifest = {
+  id: string;
+  title: string;
+  version: number;
+  actions: string[];
+  purposes: string[];
+  risk: string;
+  owner_action: boolean;
+  requires_project: boolean;
+  extension: string | null;
+  ui_key: string | null;
+  tool_id: string | null;
+  source_events: string[];
+  event_input: string | null;
+  input_schema: { properties?: Record<string, CapabilityField>; required?: string[] };
+};
+export type ToolGrant = { id: string; tool_id: string; revoked_at: string | null };
+export type CapabilityGrant = {
+  id: string;
+  project_id: string | null;
+  bot_id: string;
+  capability_id: string;
+  version: number;
+  actions: string[];
+  revoked_at: string | null;
+  tool_grants: ToolGrant[];
+};
+export type CapabilitySelection = { binding_id: string; action?: string; input: Record<string, unknown> };
+export type CapabilityInvocation = {
+  id: string;
+  capability_id: string;
+  project_id: string | null;
+  version: number;
+  status: string;
+  result: { status: string; text: string; data: Record<string, unknown> } | null;
+  evidence: { id: string; kind: string; source_ref: string; sha256: string | null }[];
+};
 export type ConversationScope = "organization" | "project";
 export type AgentSessionStatus =
   | "ready"
@@ -199,6 +238,7 @@ export interface Msg {
     status: string;
     failure_reason: string | null;
     agent_invocation_id?: string | null;
+    capability_invocation_id?: string | null;
     outcome_certainty?: string | null;
     dispatched?: boolean;
     interrupt_supported?: boolean | null;
@@ -249,7 +289,8 @@ export interface Topic {
 export interface Task {
   id: string;
   binding_id?: string | null;
-  execution_mode?: "demo_receipt" | "local_readonly" | "agent_runtime";
+  execution_mode: "agent_runtime" | "capability" | "historical";
+  capability_binding_id?: string | null;
   title: string;
   objective: string;
   assignee_bot_id: string;
@@ -269,6 +310,7 @@ export interface Task {
     pao_session_id?: string | null;
     runtime_binding_version_id?: string | null;
     agent_invocation_id?: string | null;
+    capability_invocation_id?: string | null;
     agent_invocation_status?: string | null;
     dispatched?: boolean;
     interrupt_supported?: boolean | null;

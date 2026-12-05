@@ -20,6 +20,8 @@ Owner 澄清后，以可复用外部集成或业务服务划定可选 Extension�
 
 通用 Skill 采用、Tool 授权和 Capability Binding 先于可选实现接入。移除固定业务 slug、Bot UUID、项目 ID、旧 `/pilot/*` 及旧派发分支。已交付结果沿原消息、Artifact、Evidence 和业务记录核验。A4 阶段报告记录本次修正和普通 Bot 创建、共享、隔离与撤权的验收。 [A4 现状与交付](A3_A6_FINAL_ROADMAP.md#a4-领域能力扩展) · [成员、资产和扩展模型](../architecture/DOMAIN_EXTENSION_MODEL.md)
 
+A4 用迁移 109、110 切换执行入口。版本化 Skill 采用保持独立撤销。原始审批票据、证据、作用域、发布回执和已派发结果保留在原关联上。旧种子迁至一次性离线入口。 [A4 修正清单与证据](../../reports/agent-agnostic/A4-acceptance.md)
+
 ### ADR-A5-01 · 空白基线、离线导入和 Demo Pack
 
 开发库采用一套最终迁移基线。默认引导只创建 Owner 与组织基础。扩展启用、运行实例登记和 Pack 安装各自显式授权。Pack 按 ADR-A0-11 保留幂等、来源、历史与 Owner 修改。Web 以当前受权数据驱动项目、Bot、配置、聊天、任务和工作区。

@@ -205,3 +205,25 @@
     grid-template-columns: 1fr;
   }
 }
+
+.capability-composer,
+.capability-receipt,
+.task-creator {
+  padding: 0.5rem 0.8rem;
+}
+.capability-composer summary,
+.capability-receipt summary,
+.task-creator summary,
+.module-item summary {
+  cursor: pointer;
+}
+.capability-composer {
+  margin-inline: 1rem;
+}
+.capability-receipt p {
+  overflow-wrap: anywhere;
+}
+.capability-composer form,
+.task-creator form {
+  margin-top: 0.7rem;
+}

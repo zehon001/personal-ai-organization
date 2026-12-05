@@ -5,13 +5,14 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
-from uuid import UUID, uuid5
+from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from apps.api.db import OWNER, authorize_project, emit, once, transaction
+from apps.api import capabilities
+from apps.api.db import OWNER, authorize_project, emit, transaction
 
 from . import responses as response
 
@@ -20,13 +21,7 @@ Platform = Literal["ios", "android"]
 GROUPS = {"RTC 异常", "网络异常", "轮唱流程异常"}
 
 
-def check(conn, project, slug):
-    bot = uuid5(OWNER, slug)
-    authorize_project(conn, project, bot)
-    if not conn.execute(
-        "SELECT 1 FROM bots WHERE id=%s AND lifecycle='active'", (bot,)
-    ).fetchone():
-        raise HTTPException(409, "成员当前不能接受新工作")
+EXTENSION = "dolphin-data"
 
 
 def projection(raw):
@@ -58,9 +53,15 @@ def projection(raw):
 
 
 def import_report(
-    conn, path: Path, mode: Literal["archive", "live"], expected_scope=None
+    conn,
+    path: Path,
+    mode: Literal["archive", "live"],
+    expected_scope=None,
+    *,
+    project_id,
 ):
-    check(conn, "dolphin", "dolphin-reporter")
+    authorize_project(conn, project_id)
+    capabilities.require_enabled(conn, EXTENSION)
     raw = path.read_bytes()
     app, label, platform, start, end, total, errors, dist = projection(json.loads(raw))
     if expected_scope and (app, label, platform, start, end) != expected_scope:
@@ -69,9 +70,10 @@ def import_report(
     row = conn.execute(
         """INSERT INTO pilot_reports(project_id,appname,app_label,platform,begin_time,end_time,
       event_total,error_total,distribution,source_digest,source_mode,collected_at)
-      VALUES('dolphin',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-      ON CONFLICT(source_digest) DO NOTHING RETURNING id""",
+      VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+      ON CONFLICT(project_id,source_digest) DO NOTHING RETURNING id""",
         (
+            project_id,
             app,
             label,
             platform,
@@ -91,13 +93,13 @@ def import_report(
             "dolphin.report.imported",
             "report",
             row["id"],
-            project="dolphin",
+            project=project_id,
             payload={"source_mode": mode},
         )
     return bool(row)
 
 
-@router.get("/pilot/reports", response_model=list[response.Report])
+@router.get("/extensions/dolphin-data/reports", response_model=list[response.Report])
 def reports(
     project_id: str,
     platform: Platform | None = None,
@@ -105,19 +107,52 @@ def reports(
     begin: datetime | None = None,
     end: datetime | None = None,
 ):
+    with transaction() as conn:
+        authorize_project(conn, project_id)
+        capabilities.require_enabled(conn, EXTENSION)
+        return filtered_reports(conn, project_id, platform, appname, begin, end)
+
+
+@router.get(
+    "/extensions/dolphin-data/reports/{report_id}", response_model=response.Report
+)
+def saved_report(report_id: UUID, project_id: str):
+    with transaction() as conn:
+        authorize_project(conn, project_id)
+        row = conn.execute(
+            "SELECT * FROM pilot_reports WHERE id=%s AND project_id=%s",
+            (report_id, project_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "当前项目没有此来源报表")
+        return row
+
+
+def filtered_reports(
+    conn, project_id, platform=None, appname=None, begin=None, end=None, limit=200
+):
     if begin and end and (begin.tzinfo != end.tzinfo or begin > end):
         raise HTTPException(422, "请使用相同的来源时区和有效时间范围")
     if (begin and begin.tzinfo) or (end and end.tzinfo):
-        raise HTTPException(422, "历史结果只记录源端墙钟时间，请按原始时间窗筛选")
-    with transaction() as conn:
-        check(conn, project_id, "dolphin-reporter")
-        return conn.execute(
-            """SELECT * FROM pilot_reports WHERE project_id=%s
+        raise HTTPException(422, "请按原始时间窗筛选历史报表")
+    return conn.execute(
+        """SELECT * FROM pilot_reports WHERE project_id=%s
           AND (%s::text IS NULL OR platform=%s) AND (%s::text IS NULL OR appname=%s)
           AND (%s::timestamp IS NULL OR begin_time>=%s) AND (%s::timestamp IS NULL OR end_time<=%s)
-          ORDER BY end_time DESC,appname,platform,imported_at DESC LIMIT 200""",
-            (project_id, platform, platform, appname, appname, begin, begin, end, end),
-        ).fetchall()
+          ORDER BY end_time DESC,appname,platform,imported_at DESC LIMIT %s""",
+        (
+            project_id,
+            platform,
+            platform,
+            appname,
+            appname,
+            begin,
+            begin,
+            end,
+            end,
+            limit,
+        ),
+    ).fetchall()
 
 
 class Body(BaseModel):
@@ -139,34 +174,17 @@ class Answer(Question):
     supersedes_id: UUID | None = None
 
 
-@router.post(
-    "/pilot/confirmed-records", status_code=201, response_model=response.RecordID
-)
-def confirm_answer(
-    body: Answer,
-    key: str = Header(alias="Idempotency-Key", min_length=1, max_length=160),
-):
-    with transaction() as conn:
-        check(conn, body.project_id, "sdk-qa")
-        return once(
-            conn, key, "pilot.confirm", body, lambda: write_answer(conn, body), True
-        )
-
-
 def write_answer(conn, body):
     from .assets import inspect_content
 
     inspect_content(body.question, body.answer, body.source_ref)
     if not body.valid_until.tzinfo or body.valid_until <= datetime.now(UTC):
         raise HTTPException(422, "请提供未来的带时区复核期限")
-    scope = (body.project_id, body.question, body.platform or "", body.sdk_version)
-    conn.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended(%s,76))", (json.dumps(scope),)
-    )
+    scope = question_scope(conn, body)
     prior = conn.execute(
         """SELECT id,valid_until,revision FROM pilot_answers
-        WHERE project_id=%s AND question=%s AND platform=%s AND sdk_version=%s
-        ORDER BY revision DESC LIMIT 1""",
+        WHERE project_id=%s AND qa_question_key(question)=%s AND platform=%s AND sdk_version=%s
+        ORDER BY confirmed_at DESC,revision DESC LIMIT 1""",
         scope,
     ).fetchone()
     if body.supersedes_id and (not prior or prior["id"] != body.supersedes_id):
@@ -177,7 +195,10 @@ def write_answer(conn, body):
         """INSERT INTO pilot_answers(project_id,question,platform,sdk_version,answer,source_ref,confirmed_by,valid_until,revision,supersedes_id)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
         (
-            *scope,
+            body.project_id,
+            body.question,
+            body.platform or "",
+            body.sdk_version,
             body.answer,
             body.source_ref,
             OWNER,
@@ -190,50 +211,50 @@ def write_answer(conn, body):
     return row
 
 
-def lookup(conn, body: Question):
+def question_scope(conn, body):
+    key = conn.execute(
+        "SELECT qa_question_key(%s) AS key", (body.question,)
+    ).fetchone()["key"]
+    scope = (body.project_id, key, body.platform or "", body.sdk_version)
+    conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended(%s,76))", (json.dumps(scope),)
+    )
+    return scope
+
+
+def lookup(conn, body: Question, *, record_gap=True):
     if not body.project_id:
         return {"status": "needs_input", "answer": "请选择 SDK 项目。"}
-    check(conn, body.project_id, "sdk-qa")
     from .assets import inspect_content
 
     inspect_content(body.question)
-    args = (body.project_id, body.question, body.platform or "", body.sdk_version)
+    args = question_scope(conn, body)
     hit = conn.execute(
         """SELECT id,answer,source_ref,confirmed_at,valid_until FROM pilot_answers
-        WHERE project_id=%s AND question=%s AND platform IN ('',%s) AND sdk_version IN ('',%s)
+        WHERE project_id=%s AND qa_question_key(question)=%s AND platform IN ('',%s) AND sdk_version IN ('',%s)
         AND valid_until>now() AND NOT EXISTS (SELECT 1 FROM pilot_answers newer WHERE newer.supersedes_id=pilot_answers.id) ORDER BY (platform<>'')::int+(sdk_version<>'')::int DESC,confirmed_at DESC LIMIT 1""",
         args,
     ).fetchone()
     if hit:
         return {"status": "confirmed", "certainty": "owner_confirmed", **hit}
+    if not record_gap:
+        return {"status": "unknown", "answer": "该项目范围内暂无匹配的已确认记录。"}
     gap = conn.execute(
-        """INSERT INTO pilot_gaps(project_id,question,platform,sdk_version) VALUES(%s,%s,%s,%s)
-        ON CONFLICT(project_id,question,platform,sdk_version) DO NOTHING RETURNING id""",
+        """SELECT id FROM pilot_gaps WHERE project_id=%s AND qa_question_key(question)=%s
+           AND platform=%s AND sdk_version=%s ORDER BY id LIMIT 1""",
         args,
     ).fetchone()
-    if gap:
-        emit(conn, "qa.gap.created", "gap", gap["id"], project=body.project_id)
-    else:
+    if gap is None:
         gap = conn.execute(
-            "SELECT id FROM pilot_gaps WHERE project_id=%s AND question=%s AND platform=%s AND sdk_version=%s",
-            args,
+            "INSERT INTO pilot_gaps(project_id,question,platform,sdk_version) VALUES(%s,%s,%s,%s) RETURNING id",
+            (body.project_id, body.question, body.platform or "", body.sdk_version),
         ).fetchone()
+        emit(conn, "qa.gap.created", "gap", gap["id"], project=body.project_id)
     return {
         "status": "unknown",
         "answer": "该项目范围内暂无匹配的已确认记录。已登记知识缺口。",
         "gap_id": gap["id"],
     }
-
-
-@router.post(
-    "/pilot/qa",
-    response_model=response.Clarification
-    | response.ConfirmedAnswer
-    | response.KnowledgeGap,
-)
-def qa(body: Question):
-    with transaction() as conn:
-        return lookup(conn, body)
 
 
 class Investigation(Body):
@@ -242,14 +263,7 @@ class Investigation(Body):
     issue: str = Field(min_length=1, max_length=600)
 
 
-@router.post("/pilot/investigations", response_model=response.Finding)
-def investigate(body: Investigation):
-    with transaction() as conn:
-        return finding_from_report(conn, body)
-
-
 def finding_from_report(conn, body: Investigation):
-    check(conn, body.project_id, "dolphin-investigator")
     r = conn.execute(
         "SELECT * FROM pilot_reports WHERE id=%s AND project_id=%s",
         (body.report_id, body.project_id),
@@ -291,7 +305,7 @@ def finding_from_report(conn, body: Investigation):
         )
     else:
         row = conn.execute(
-            "SELECT id FROM pilot_findings WHERE report_id=%s AND issue=%s",
-            (body.report_id, body.issue),
+            "SELECT id FROM pilot_findings WHERE report_id=%s AND project_id=%s AND issue=%s",
+            (body.report_id, body.project_id, body.issue),
         ).fetchone()
     return {**row, **finding}

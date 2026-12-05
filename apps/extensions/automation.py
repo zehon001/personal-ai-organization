@@ -1,23 +1,20 @@
 """Bounded R0 automation. Templates only read project-scoped records in this database."""
 
-import re
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException
+from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
-from apps.api import core, db
+from apps.api import capabilities, core, db
 from apps.api import models as m
-from apps.api.runtime import digest
 
 router = APIRouter(tags=["自动化"])
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=160)]
-Target = Literal["document_excerpt", "report_snapshot"]
 Trigger = Literal["manual", "schedule", "event"]
-EventType = Literal["document.saved", "dolphin.report.imported"]
 
 
 def migrate(conn):
@@ -29,48 +26,27 @@ def migrate(conn):
         conn.execute("INSERT INTO pao_migrations(version) VALUES(71)")
 
 
-class Document(m.Input):
-    title: m.Short
-    body: m.Text
-
-
-class DocumentView(BaseModel):
-    id: UUID
-    title: str
-    checksum: str
-    created_at: datetime
-
-
 class Config(m.Input):
     title: m.Short
-    target: Target
+    project_id: m.Project
+    bot_id: UUID
+    capability: m.CapabilitySelection
     trigger_type: Trigger
-    document_id: UUID | None = None
     interval_minutes: int | None = Field(default=None, ge=1, le=43200)
     first_run_at: AwareDatetime | None = None
-    event_type: EventType | None = None
+    event_type: m.Short | None = None
     max_runs: int = Field(default=5, ge=1, le=100)
     max_concurrency: int = Field(default=1, ge=1, le=4)
     runtime_seconds: int = Field(default=15, ge=1, le=60)
 
     @model_validator(mode="after")
     def consistent(self):
-        if (self.target == "document_excerpt" and self.trigger_type != "event") != (
-            self.document_id is not None
-        ):
-            raise ValueError("手动或定时摘录需固定文档，事件摘录使用触发事件的文档")
         if (self.trigger_type == "schedule") != (self.interval_minutes is not None) or (
             self.trigger_type == "schedule"
         ) != (self.first_run_at is not None):
             raise ValueError("定时规则需要首个时间窗口和分钟间隔")
         if (self.trigger_type == "event") != (self.event_type is not None):
             raise ValueError("事件规则必须选择来源事件")
-        if self.event_type and self.event_type != (
-            "document.saved"
-            if self.target == "document_excerpt"
-            else "dolphin.report.imported"
-        ):
-            raise ValueError("事件与目标项目不匹配")
         return self
 
 
@@ -78,11 +54,12 @@ class AutomationView(BaseModel):
     id: UUID
     title: str
     trigger_type: Trigger
-    target: Target
     enabled: bool
     project_id: str
     bot_id: UUID
-    document_id: UUID | None
+    capability_binding_id: UUID | None
+    capability_action: str
+    capability_input: dict
     event_type: str | None
     next_run_at: datetime | None
     interval_minutes: int | None
@@ -123,48 +100,6 @@ class Switches(BaseModel):
     owner_id: UUID
 
 
-def scope(target):
-    return (
-        ("documents", uuid5(db.OWNER, "personal-assistant"))
-        if target == "document_excerpt"
-        else ("dolphin", uuid5(db.OWNER, "dolphin-reporter"))
-    )
-
-
-@router.get("/automation/documents", response_model=list[DocumentView])
-def documents():
-    with db.transaction() as c:
-        db.authorize_project(c, "documents")
-        return c.execute(
-            "SELECT * FROM reading_documents WHERE owner_id=%s ORDER BY created_at DESC",
-            (db.OWNER,),
-        ).fetchall()
-
-
-@router.post("/automation/documents", status_code=201, response_model=DocumentView)
-def save_document(body: Document, key: Key):
-    with db.transaction() as c:
-        db.authorize_project(c, "documents")
-
-        def save():
-            doc = c.execute(
-                """INSERT INTO reading_documents(project_id,owner_id,title,body,checksum)
-                             VALUES('documents',%s,%s,%s,%s) RETURNING *""",
-                (db.OWNER, body.title, body.body, digest(body.body)),
-            ).fetchone()
-            db.emit(
-                c,
-                "document.saved",
-                "document",
-                doc["id"],
-                project="documents",
-                payload={"checksum": doc["checksum"]},
-            )
-            return DocumentView.model_validate(doc)
-
-        return db.once(c, key, "document.save", body, save)
-
-
 @router.get("/automations", response_model=list[AutomationView])
 def listing():
     with db.transaction() as c:
@@ -177,25 +112,45 @@ def listing():
 
 @router.post("/automations", status_code=201, response_model=AutomationView)
 def create(body: Config, key: Key):
-    project, bot = scope(body.target)
-    with db.transaction() as c:
-        db.authorize_project(c, project, bot)
-        if body.document_id:
-            core.row(c, "reading_documents", body.document_id)
+    with db.command() as c:
+        grant, spec = capabilities.task_target(
+            c,
+            body.capability.binding_id,
+            project=body.project_id,
+            bot_id=body.bot_id,
+            action=body.capability.action,
+        )
+        capabilities.validate_scope(
+            spec, body.project_id, "automation", body.capability.action
+        )
+        if body.event_type:
+            if (
+                body.event_type not in spec.source_events
+                or spec.event_input in body.capability.input
+            ):
+                raise HTTPException(422, "事件类型与能力输入契约不匹配")
+            capabilities.validate_input(
+                spec, {**body.capability.input, spec.event_input: UUID(int=0)}
+            )
+        else:
+            capabilities.validate_input(spec, body.capability.input)
 
         def save():
             data = c.execute(
-                """INSERT INTO automations(owner_id,project_id,bot_id,title,trigger_type,target,document_id,event_type,
-                              event_cursor,next_run_at,interval_minutes,max_runs,max_concurrency,runtime_seconds)
-                              VALUES(%s,%s,%s,%s,%s,%s,%s,%s,(SELECT COALESCE(max(cursor),0) FROM event_outbox),%s,%s,%s,%s,%s) RETURNING *""",
+                """INSERT INTO automations(owner_id,project_id,bot_id,title,trigger_type,
+                     capability_binding_id,capability_action,capability_input,event_type,event_cursor,next_run_at,
+                     interval_minutes,max_runs,max_concurrency,runtime_seconds)
+                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                        (SELECT COALESCE(max(cursor),0) FROM event_outbox),%s,%s,%s,%s,%s) RETURNING *""",
                 (
                     db.OWNER,
-                    project,
-                    bot,
+                    body.project_id,
+                    body.bot_id,
                     body.title,
                     body.trigger_type,
-                    body.target,
-                    body.document_id,
+                    grant["id"],
+                    body.capability.action,
+                    Jsonb(body.capability.input),
                     body.event_type,
                     body.first_run_at,
                     body.interval_minutes,
@@ -204,7 +159,13 @@ def create(body: Config, key: Key):
                     body.runtime_seconds,
                 ),
             ).fetchone()
-            db.emit(c, "automation.created", "automation", data["id"], project=project)
+            db.emit(
+                c,
+                "automation.created",
+                "automation",
+                data["id"],
+                project=body.project_id,
+            )
             return data
 
         return db.once(c, key, "automation.create", body, save)
@@ -220,7 +181,7 @@ def enable(rule_id: UUID, body: Switch, key: Key):
         lock(c)
         rule = core.row(c, "automations", rule_id, lock=True)
         if body.enabled:
-            core.active_bot(c, rule["bot_id"], rule["project_id"])
+            rule_target(c, rule)
 
         def save():
             # Enabling starts a new event subscription at the current cursor; no stale backlog replay.
@@ -352,42 +313,52 @@ def dispatch(c, rule, trigger_key, source=None):
         reason = "成员当天的运行预算已用尽"
     elif count["busy"] >= rule["max_concurrency"]:
         reason = "已达到并发上限"
-    try:
-        core.active_bot(c, rule["bot_id"], rule["project_id"])
-    except HTTPException:
-        reason = "成员或项目授权不可用"
     task_id = None
     if reason is None:
-        req = core.new_request(
-            c,
-            m.RequestCreate(
-                project_id=rule["project_id"],
-                title=rule["title"],
-                objective=rule["title"],
-            ),
-        )
-        task = core.new_task(
-            c,
-            m.TaskCreate(
-                request_id=req["id"],
-                assignee_bot_id=rule["bot_id"],
-                title=rule["title"],
-                objective=rule["title"],
-                acceptance_criteria=["固定来源和校验和，生成可追溯的只读摘录"],
-            ),
-            f"automation/{rule['id']}/{trigger_key}",
-        )
-        task_id = task["id"]
-        c.execute(
-            "UPDATE tasks SET execution_mode='local_readonly' WHERE id=%s", (task_id,)
-        )
+        try:
+            with c.transaction():
+                spec = rule_target(c, rule)
+                values = dict(rule["capability_input"])
+                if source:
+                    values[spec.event_input] = str(source["aggregate_id"])
+                req = core.new_request(
+                    c,
+                    m.RequestCreate(
+                        project_id=rule["project_id"],
+                        title=rule["title"],
+                        objective=rule["title"],
+                    ),
+                )
+                task = core.new_task(
+                    c,
+                    m.TaskCreate(
+                        request_id=req["id"],
+                        assignee_bot_id=rule["bot_id"],
+                        title=rule["title"],
+                        objective=rule["title"],
+                        execution_mode="capability",
+                        capability=m.CapabilitySelection(
+                            binding_id=rule["capability_binding_id"],
+                            action=rule["capability_action"],
+                            input=values,
+                        ),
+                    ),
+                    f"automation/{rule['id']}/{trigger_key}",
+                )
+                task_id = task["id"]
+        except HTTPException as error:
+            reason = (
+                error.detail
+                if isinstance(error.detail, str)
+                else "规则输入未通过契约校验"
+            )
     run = c.execute(
         """INSERT INTO automation_runs(automation_id,trigger_key,source_event_id,task_id,decision,reason)
                      VALUES(%s,%s,%s,%s,%s,%s) RETURNING *""",
         (
             rule["id"],
             trigger_key,
-            source,
+            source["event_id"] if source else None,
             task_id,
             "skipped" if reason else "dispatched",
             reason or "R0 项目授权及预算已校验",
@@ -439,13 +410,17 @@ def tick(c):
             )
             work = True
         else:
+            try:
+                rule_target(c, rule)
+            except HTTPException:
+                continue
             events = c.execute(
                 """SELECT cursor,event_id,aggregate_id FROM event_outbox WHERE project_id=%s AND event_type=%s AND cursor>%s
                                 ORDER BY cursor LIMIT 20""",
                 (rule["project_id"], rule["event_type"], rule["event_cursor"]),
             ).fetchall()
             for event in events:
-                dispatch(c, rule, "event:" + str(event["event_id"]), event["event_id"])
+                dispatch(c, rule, "event:" + str(event["event_id"]), event)
                 c.execute(
                     "UPDATE automations SET event_cursor=%s WHERE id=%s",
                     (event["cursor"], rule["id"]),
@@ -454,107 +429,37 @@ def tick(c):
     return work
 
 
-def excerpt(text):
-    sentences = [
-        s.strip()
-        for s in re.findall(
-            r"[^。！？.!?\n]+(?:[。！？.!?]+|$)", text.strip(), re.MULTILINE
-        )
-        if s.strip()
-    ]
-    return "\n".join(sentences[:2])[:1200] or text.strip()[:1200]
-
-
-class LocalOutput(BaseModel):
-    name: Literal["source-excerpt.md"]
-    mime_type: Literal["text/markdown"]
-    content: str = Field(min_length=1, max_length=16000)
-    source: Literal["local_record"]
-    source_id: UUID
-    source_digest: str = Field(pattern="^[a-f0-9]{64}$")
-
-
-def bind_snapshot(c, task, envelope):
-    rule = c.execute(
-        """SELECT a.*,r.source_event_id FROM automations a JOIN automation_runs r ON a.id=r.automation_id WHERE r.task_id=%s""",
-        (task["id"],),
-    ).fetchone()
-    if not rule:
-        return None
-    gate(c, rule)
-    if rule["target"] == "document_excerpt":
-        document_id = rule["document_id"]
-        if rule["trigger_type"] == "event":
-            document_id = c.execute(
-                "SELECT aggregate_id FROM event_outbox WHERE event_id=%s AND project_id=%s AND event_type='document.saved'",
-                (rule["source_event_id"], task["project_id"]),
-            ).fetchone()["aggregate_id"]
-        doc = core.row(c, "reading_documents", document_id)
-        source_id, checksum = doc["id"], doc["checksum"]
-    else:
-        event = rule["source_event_id"]
-        report = c.execute(
-            """SELECT id,source_digest FROM pilot_reports WHERE project_id=%s AND
-                            (%s::uuid IS NULL OR id=(SELECT aggregate_id FROM event_outbox WHERE event_id=%s))
-                            ORDER BY end_time DESC,imported_at DESC LIMIT 1""",
-            (task["project_id"], event, event),
-        ).fetchone()
-        if not report:
-            raise HTTPException(409, "该项目暂无已导入报表")
-        source_id, checksum = report["id"], report["source_digest"]
-    envelope["input_artifacts"] = [str(source_id)]
-    envelope["scope"]["domain_ids"] = [
-        "documents" if rule["target"] == "document_excerpt" else "engineering"
-    ]
-    envelope["budget"]["max_runtime_seconds"] = rule["runtime_seconds"]
-    envelope["output_contract"] = LocalOutput.model_json_schema()
-    # Snapshot pin references only: the source text stays in its scoped table.
-    return "builtin." + rule["target"], f"{rule['target']}:{source_id}:{checksum}"
-
-
-def gate(c, rule):
-    control = c.execute(
-        "SELECT stopped FROM automation_settings WHERE owner_id=%s", (db.OWNER,)
-    ).fetchone()
-    if control["stopped"] or not rule["enabled"]:
-        raise HTTPException(409, "自动化已停止")
-    core.active_bot(c, rule["bot_id"], rule["project_id"])
-
-
-def execute(c, task, run):
-    rule = c.execute(
-        """SELECT a.* FROM automation_runs r JOIN automations a ON a.id=r.automation_id WHERE r.task_id=%s""",
-        (task["id"],),
-    ).fetchone()
-    if not rule:
-        raise ValueError("缺少自动化来源")
-    gate(c, rule)
-    target, source_id, checksum = run["runtime_session_ref"].split(":")
-    if "builtin." + target != run["runtime_adapter"] or run["input_snapshot"][
-        "input_artifacts"
-    ] != [source_id]:
-        raise ValueError("来源固定版本不符")
-    if target == "document_excerpt":
-        doc = core.row(c, "reading_documents", UUID(source_id))
-        if doc["project_id"] != task["project_id"] or digest(doc["body"]) != checksum:
-            raise ValueError("摘录来源校验失败")
-        body = f"# {doc['title']}\n\n{excerpt(doc['body'])}"
-    else:
-        report = core.row(c, "pilot_reports", UUID(source_id))
-        if (
-            report["project_id"] != task["project_id"]
-            or report["source_digest"] != checksum
-        ):
-            raise ValueError("报表来源校验失败")
-        body = f"# {report['appname']} / {report['platform']}\n\n窗口 {report['begin_time']} 至 {report['end_time']}。事件 {report['event_total']} 次，错误 {report['error_total']} 次。根因未知。"
-    return LocalOutput(
-        name="source-excerpt.md",
-        mime_type="text/markdown",
-        content=body + "\n\n来源：" + source_id,
-        source="local_record",
-        source_id=source_id,
-        source_digest=checksum,
+def rule_target(c, rule):
+    _, spec = capabilities.task_target(
+        c,
+        rule["capability_binding_id"],
+        project=rule["project_id"],
+        bot_id=rule["bot_id"],
+        action=rule["capability_action"],
     )
+    capabilities.validate_scope(
+        spec, rule["project_id"], "automation", rule["capability_action"]
+    )
+    if rule["event_type"] and rule["event_type"] not in spec.source_events:
+        raise HTTPException(403, "该能力版本不接收此来源事件")
+    return spec
+
+
+def guard_task(c, task_id):
+    rule = c.execute(
+        """SELECT a.* FROM automation_runs r JOIN automations a ON a.id=r.automation_id
+           WHERE r.task_id=%s""",
+        (task_id,),
+    ).fetchone()
+    if rule is not None:
+        control = c.execute(
+            "SELECT stopped FROM automation_settings WHERE owner_id=%s",
+            (rule["owner_id"],),
+        ).fetchone()
+        if not control or control["stopped"] or not rule["enabled"]:
+            raise HTTPException(409, "自动化已停止")
+        rule_target(c, rule)
+    return rule
 
 
 class Budget(m.Input):

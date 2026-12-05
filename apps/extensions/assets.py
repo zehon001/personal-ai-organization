@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator, ValidationError
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, Field, JsonValue, StringConstraints
 
-from apps.api import db
+from apps.api import core, db
 from apps.api.models import Action, Input, Project, Short, Text
 
 router = APIRouter(tags=["Knowledge and memory"])
@@ -383,17 +383,16 @@ VERSIONS = """SELECT a.id AS asset_id,a.kind,a.project_id,a.author_bot_id,v.id A
     JOIN LATERAL (SELECT stage FROM asset_reviews WHERE version_id=v.id ORDER BY id DESC LIMIT 1) r ON true"""
 
 
-def version_row(c, version_id):
+def version_row(c, version_id, *, bot_id=None):
     # Acquire the asset lock in a separate statement to read the latest review after a concurrent commit.
-    c.execute(
-        "SELECT a.id FROM org_assets a JOIN asset_versions v ON a.id=v.asset_id WHERE v.id=%s FOR UPDATE OF a",
+    scope = c.execute(
+        "SELECT a.project_id FROM org_assets a JOIN asset_versions v ON a.id=v.asset_id WHERE v.id=%s FOR UPDATE OF a",
         (version_id,),
     ).fetchone()
-    row = c.execute(VERSIONS + " WHERE v.id=%s", (version_id,)).fetchone()
-    if not row:
+    if not scope:
         raise HTTPException(404, "找不到版本")
-    db.authorize_project(c, row["project_id"])
-    return row
+    db.authorize_project(c, scope["project_id"], bot_id)
+    return c.execute(VERSIONS + " WHERE v.id=%s", (version_id,)).fetchone()
 
 
 def add_review(c, version_id, stage, reason, detail=None):
@@ -725,9 +724,8 @@ def check_published(c, row):
     status_code=201,
 )
 def request_adoption(version_id: UUID, body: AdoptionInput, key: Key):
-    with db.transaction() as c:
-        row = version_row(c, version_id)
-        db.authorize_project(c, row["project_id"], body.bot_id)
+    with db.command() as c:
+        row = version_row(c, version_id, bot_id=body.bot_id)
         assert_visible(c, version_id, body.bot_id, row["project_id"])
 
         def write():
@@ -774,7 +772,7 @@ class AdoptionDecision(Action):
     "/assets/adoption-requests/{request_id}/decide", response_model=AdoptionRequestView
 )
 def decide_adoption(request_id: UUID, body: AdoptionDecision, key: Key):
-    with db.transaction() as c:
+    with db.command() as c:
         req = c.execute(
             "SELECT * FROM adoption_requests WHERE id=%s FOR UPDATE", (request_id,)
         ).fetchone()
@@ -787,7 +785,7 @@ def decide_adoption(request_id: UUID, body: AdoptionDecision, key: Key):
                 raise HTTPException(409, "申请已有决定")
             inspect_content(body.reason)
             if body.decision == "approve":
-                row = version_row(c, req["version_id"])
+                row = version_row(c, req["version_id"], bot_id=req["bot_id"])
                 assert_visible(c, req["version_id"], req["bot_id"], req["project_id"])
                 check_published(c, row)
                 previous = c.execute(
@@ -848,6 +846,37 @@ def list_adoptions(project_id: Project):
             "SELECT * FROM asset_adoptions WHERE project_id=%s ORDER BY adopted_at DESC",
             (project_id,),
         ).fetchall()
+
+
+@router.post("/assets/adoptions/{adoption_id}/revoke", response_model=AdoptionView)
+def revoke_adoption(adoption_id: UUID, body: Action, key: Key):
+    with db.command() as c:
+        row = core.row(c, "asset_adoptions", adoption_id, lock=True)
+
+        def write():
+            inspect_content(body.reason)
+            updated = c.execute(
+                """UPDATE asset_adoptions SET ended_at=now() WHERE id=%s AND ended_at IS NULL
+                   RETURNING *""",
+                (adoption_id,),
+            ).fetchone()
+            if not updated:
+                raise HTTPException(409, "采用已结束")
+            db.emit(
+                c,
+                "adoption.revoked",
+                "adoption",
+                adoption_id,
+                project=row["project_id"],
+                payload={
+                    "bot_id": row["bot_id"],
+                    "version_id": row["version_id"],
+                    "reason": body.reason,
+                },
+            )
+            return updated
+
+        return db.once(c, key, f"adoption.revoke/{adoption_id}", body, write)
 
 
 def pins(conn, bot_id, project_id):

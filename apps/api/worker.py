@@ -11,10 +11,10 @@ from pydantic import ValidationError
 
 from apps.extensions import automation, growth
 
-from . import agent_worker, core, gates, task_agent
+from . import agent_worker, capabilities, core, gates, task_agent
 from . import runtime_binding_preflight as preflight
 from .db import authorize_project, command, transaction
-from .runtime import adapter, deliver_output, demo_receipt, snapshot
+from .runtime import deliver_output, snapshot
 from .runtime_contract import AdapterError
 
 logger = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ def claim_one():
     with transaction() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(71305)")
         task = conn.execute("""SELECT t.* FROM tasks t JOIN bots b ON b.id=t.assignee_bot_id
-                               WHERE t.status IN ('queued','assigned','retrying') AND t.available_at<=now() AND b.lifecycle='active'
+                               WHERE t.execution_mode IN ('agent_runtime','capability') AND t.status IN ('queued','assigned','retrying') AND t.available_at<=now() AND b.lifecycle='active'
                                AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id=d.prerequisite_id
                                  WHERE d.task_id=t.id AND p.status NOT IN ('completed','cancelled','failed','unknown_outcome'))
                                ORDER BY t.priority DESC,t.created_at,t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED""").fetchone()
@@ -56,12 +56,11 @@ def claim_one():
             core.sync_request(conn, task["request_id"])
             return True
         bot = core.row(conn, "bots", task["assignee_bot_id"])
-        if task["execution_mode"] == task_agent.MODE:
-            required, reason = gates.required_state(conn, task)
-            if required != "running":
-                core.change_status(conn, task, required, "worker", reason=reason)
-                core.sync_request(conn, task["request_id"])
-                return True
+        required, reason = gates.required_state(conn, task)
+        if required != "running":
+            core.change_status(conn, task, required, "worker", reason=reason)
+            core.sync_request(conn, task["request_id"])
+            return True
         if task["status"] != "assigned":
             task = core.change_status(conn, task, "assigned", "worker")
         run_id = uuid4()
@@ -85,31 +84,43 @@ def claim_one():
                 )
                 core.sync_request(conn, task["request_id"])
                 return True
-        if conn.execute(
-            "SELECT to_regclass('asset_adoptions') AS table_name"
-        ).fetchone()["table_name"]:
             from apps.extensions.assets import pins, read_memories
 
             envelope.update(pins(conn, bot["id"], task["project_id"]))
             envelope["memory_refs"] = [
-                str(m["id"])
-                for m in read_memories(
+                str(item["id"])
+                for item in read_memories(
                     conn, bot["id"], task["project_id"], task["objective"], limit=8
                 )
             ]
-        try:
-            binding = (
-                (task_agent.RUN_ADAPTER, None)
-                if task["execution_mode"] == task_agent.MODE
-                else automation.bind_snapshot(conn, task, envelope)
-            )
-        except HTTPException as error:
-            core.change_status(
-                conn, task, "blocked", "worker", reason=str(error.detail)
-            )
-            core.sync_request(conn, task["request_id"])
-            return True
-        name, ref = binding or (adapter.name, adapter.create_session(envelope))
+            name = task_agent.RUN_ADAPTER
+        else:
+            try:
+                grant, spec = capabilities.task_target(
+                    conn,
+                    task["capability_binding_id"],
+                    project=task["project_id"],
+                    bot_id=bot["id"],
+                    action=task["capability_action"],
+                )
+                rule = automation.guard_task(conn, task["id"])
+            except HTTPException as error:
+                core.change_status(
+                    conn, task, "blocked", "worker", reason=str(error.detail)
+                )
+                core.sync_request(conn, task["request_id"])
+                return True
+            envelope["capability"] = {
+                "id": spec.id,
+                "version": spec.version,
+                "binding_id": str(grant["id"]),
+                "action": task["capability_action"],
+                "input": task["capability_input"],
+            }
+            envelope["output_contract"] = spec.output_model.model_json_schema()
+            if rule:
+                envelope["budget"]["max_runtime_seconds"] = rule["runtime_seconds"]
+            name = "pao-capability"
         attempt = task["attempt"] + 1
         conn.execute(
             """INSERT INTO task_runs(id,task_id,attempt,runtime_adapter,runtime_session_ref,profile_version_id,input_snapshot,status)
@@ -119,7 +130,7 @@ def claim_one():
                 task["id"],
                 attempt,
                 name,
-                ref,
+                None,
                 bot["current_profile_version_id"],
                 Jsonb(envelope),
             ),
@@ -136,7 +147,7 @@ def finish_one():
     with transaction() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(71305)")
         task = conn.execute(
-            "SELECT * FROM tasks WHERE status='running' AND execution_mode<>'agent_runtime' ORDER BY updated_at,id LIMIT 1 FOR UPDATE SKIP LOCKED"
+            "SELECT * FROM tasks WHERE status='running' AND execution_mode='capability' ORDER BY updated_at,id LIMIT 1 FOR UPDATE SKIP LOCKED"
         ).fetchone()
         if not task:
             return False
@@ -146,61 +157,89 @@ def finish_one():
         ).fetchone()
         if gates.refresh(conn, task):
             return True
-        status, reason, retryable = "completed", None, False
-        builtin = run and run["runtime_adapter"] in (
-            "builtin.document_excerpt",
-            "builtin.report_snapshot",
-        )
-        output = None
-        elapsed = 0
-        if not run or (run["runtime_adapter"] != adapter.name and not builtin):
-            status, reason = (
-                "unknown_outcome",
-                "运行会话无法核验，等待所有者确认执行结果",
-            )
+        status, reason, elapsed = "completed", None, 0.0
+        if not run or run["runtime_adapter"] != "pao-capability":
+            status, reason = "unknown_outcome", "执行记录缺失，请核对原运行"
         else:
+            started = time.monotonic()
             try:
-                authorize_project(conn, task["project_id"], task["assignee_bot_id"])
-                if datetime.fromisoformat(
-                    run["input_snapshot"]["deadline"]
-                ) <= datetime.now(UTC):
-                    raise TimeoutError("任务快照已过期")
-                started = time.monotonic()
-                output = (
-                    automation.execute(conn, task, run)
-                    if builtin
-                    else demo_receipt(conn, run)
-                )
-                elapsed = time.monotonic() - started
-                if elapsed > run["input_snapshot"]["budget"]["max_runtime_seconds"]:
-                    raise TimeoutError("超出运行预算")
                 with conn.transaction():
-                    deliver_output(
+                    envelope = run["input_snapshot"]
+                    pinned = envelope["capability"]
+                    if datetime.fromisoformat(envelope["deadline"]) <= datetime.now(
+                        UTC
+                    ):
+                        raise TimeoutError("任务快照已过期")
+                    grant, spec = capabilities.task_target(
                         conn,
-                        task,
-                        run,
-                        output,
-                        "source_excerpt" if builtin else "demo_receipt",
-                        str(output.source_id)
-                        if builtin
-                        else run["runtime_session_ref"],
-                        output.source_digest if builtin else None,
+                        pinned["binding_id"],
+                        project=task["project_id"],
+                        bot_id=task["assignee_bot_id"],
+                        action=pinned["action"],
                     )
-                if not builtin:
-                    adapter.close_session(run["runtime_session_ref"])
-            except HTTPException:
-                status, reason = "blocked", "交付前授权已变更"
-            except TimeoutError:
-                # This adapter has no external side effects. Networked adapters must reconcile first.
-                status, reason, retryable = "failed", "本地演示运行超时", True
+                    if (spec.id, spec.version) != (pinned["id"], pinned["version"]):
+                        raise HTTPException(409, "能力版本与任务快照不符")
+                    automation.guard_task(conn, task["id"])
+                    approval = conn.execute(
+                        "SELECT approval_id FROM task_requirements WHERE task_id=%s",
+                        (task["id"],),
+                    ).fetchone()
+                    item = capabilities.execute(
+                        conn,
+                        spec,
+                        pinned["input"],
+                        key=f"task:{run['id']}",
+                        actor="task",
+                        project=task["project_id"],
+                        action=pinned["action"],
+                        grant=grant,
+                        attempt=run["attempt"],
+                        task_run_id=run["id"],
+                        approval_id=approval["approval_id"] if approval else None,
+                    )
+                    result = capabilities.Result.model_validate(item["result"])
+                    if result.status == "handled" and result.artifact:
+                        output = result.artifact
+                        deliver_output(
+                            conn,
+                            task,
+                            run,
+                            output,
+                            "capability_result",
+                            str(output.source_id),
+                            source_checksum=output.source_digest,
+                        )
+                    if (
+                        time.monotonic() - started
+                        > envelope["budget"]["max_runtime_seconds"]
+                    ):
+                        raise TimeoutError("超出任务运行预算")
+                    status = {
+                        "handled": "completed",
+                        "blocked": "blocked",
+                        "needs_input": "blocked",
+                        "not_applicable": "failed",
+                        "failed": "failed",
+                    }[result.status]
+                    reason = result.text[:500] or None
+            except HTTPException as error:
+                status, reason = (
+                    "blocked",
+                    error.detail
+                    if isinstance(error.detail, str)
+                    else "能力输入未通过校验",
+                )
+            except TimeoutError as error:
+                status, reason = "failed", str(error)
             except (OSError, ValueError, ValidationError):
-                status, reason = "failed", "运行结果不符合输出契约"
+                status, reason = "failed", "能力交付未通过提交或输出校验"
+            elapsed = time.monotonic() - started
         if run:
             conn.execute(
                 "UPDATE task_runs SET status=%s,output_summary=%s,cost_metadata=%s,updated_at=now() WHERE id=%s",
                 (
                     status,
-                    reason or ("本地只读来源摘录" if builtin else "DEMO 交付回执"),
+                    reason,
                     Jsonb(
                         {
                             "elapsed_ms": round(elapsed * 1000),
@@ -212,15 +251,12 @@ def finish_one():
                     run["id"],
                 ),
             )
-        next_status = status
-        if retryable and task["attempt"] < 3:
-            next_status = "retrying"
-            conn.execute(
-                "UPDATE tasks SET available_at=now()+make_interval(secs=>%s) WHERE id=%s",
-                (2 ** task["attempt"], task["id"]),
-            )
         core.change_status(
-            conn, task, next_status, "worker", reason=reason, retryable=retryable
+            conn,
+            task,
+            status,
+            "worker",
+            reason=None if status == "completed" else reason,
         )
         core.sync_request(conn, task["request_id"])
         growth.reflect_task(conn, task, run, status, reason)

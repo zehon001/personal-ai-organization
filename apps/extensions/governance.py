@@ -7,13 +7,13 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException
-from psycopg.types.json import Jsonb
 from pydantic import Field
 
+from apps.api import approvals, capabilities, db
 from apps.api.db import OWNER, authorize_project, emit, once, transaction
 
 from . import responses as response
-from .pilot import Body
+from .pilot import EXTENSION, Body
 
 router = APIRouter(tags=["变更治理"])
 
@@ -60,13 +60,18 @@ def audit(c, p, decision, reason):
     )
 
 
-@router.post("/changes", status_code=201, response_model=response.ProposalRecord)
+@router.post(
+    "/extensions/dolphin-data/changes",
+    status_code=201,
+    response_model=response.ProposalRecord,
+)
 def propose(
     body: Proposal,
     key: str = Header(alias="Idempotency-Key", min_length=1, max_length=160),
 ):
-    with transaction() as c:
+    with db.command() as c:
         authorize_project(c, body.project_id)
+        capabilities.require_enabled(c, EXTENSION)
         return once(
             c, key, "changes.propose", body, lambda: create_proposal(c, body), True
         )
@@ -95,98 +100,75 @@ def create_proposal(c, body: Proposal):
         body.execute_after,
         body.expires_at,
     )
-    row = c.execute(
-        """INSERT INTO change_proposals(finding_id,project_id,summary,reason,validation_plan,rollback_plan,risk,action,
-      target,parameters,digest,expires_at,execute_after) VALUES(%s,%s,%s,%s,%s,%s,'R2','sandbox.set_label',%s,%s,%s,%s,%s)
-      RETURNING *""",
-        (
-            body.finding_id,
-            body.project_id,
-            body.summary,
-            body.reason,
-            body.validation_plan,
-            body.rollback_plan,
-            body.finding_id,
-            Jsonb(params),
-            digest,
-            body.expires_at,
-            body.execute_after,
+    ticket = approvals.create(
+        c,
+        approvals.Ticket(
+            project_id=body.project_id,
+            action="sandbox.set_label",
+            resource_type="finding",
+            resource_id=str(body.finding_id),
+            parameters=params,
+            summary=body.summary,
+            reason=body.reason,
+            risk="R2",
+            execute_after=body.execute_after,
+            expires_at=body.expires_at,
         ),
-    ).fetchone()
+        digest=digest,
+    )
+    c.execute(
+        """INSERT INTO change_proposals(id,finding_id,validation_plan,rollback_plan)
+           VALUES(%s,%s,%s,%s)""",
+        (ticket["id"], body.finding_id, body.validation_plan, body.rollback_plan),
+    )
+    row = locked(c, ticket["id"])
     record_decision(c, body.finding_id, body.project_id, "propose_change", body.reason)
     audit(c, row, "requested", body.reason)
     return row
-
-
-@router.get("/approvals", response_model=list[response.ProposalRecord])
-def approvals(project_id: str, status: str | None = None):
-    with transaction() as c:
-        authorize_project(c, project_id)
-        return c.execute(
-            "SELECT * FROM change_proposals WHERE project_id=%s AND (%s::text IS NULL OR status=%s) ORDER BY created_at DESC LIMIT 100",
-            (project_id, status, status),
-        ).fetchall()
-
-
-class ApprovalSummary(Body):
-    pending: int
-
-
-@router.get("/approvals/summary", response_model=ApprovalSummary)
-def summary(project_id: str):
-    with transaction() as c:
-        authorize_project(c, project_id)
-        return c.execute(
-            "SELECT count(*) AS pending FROM change_proposals WHERE project_id=%s AND status='pending'",
-            (project_id,),
-        ).fetchone()
-
-
-class Decision(Body):
-    decision: Literal["approved", "rejected", "deferred", "needs_input"]
-    reason: str = Field(min_length=1, max_length=500)
-    digest: str = Field(pattern="^[0-9a-f]{64}$")
 
 
 class Ticket(Body):
     digest: str = Field(pattern="^[0-9a-f]{64}$")
 
 
-def locked(c, pid):
-    p = c.execute(
-        """SELECT p.* FROM change_proposals p JOIN current_owner_projects g USING(project_id)
-      WHERE p.id=%s AND g.owner_id=%s FOR UPDATE OF p""",
-        (pid, OWNER),
+def locked(c, pid, *, require_enabled=True):
+    ticket = approvals.get(c, pid, lock=True)
+    if require_enabled:
+        capabilities.require_enabled(c, EXTENSION)
+    proposal = c.execute(
+        "SELECT finding_id,validation_plan,rollback_plan FROM change_proposals WHERE id=%s",
+        (pid,),
     ).fetchone()
-    if not p:
-        raise HTTPException(404, "无此审批")
-    return p
+    if (
+        not proposal
+        or ticket["resource_type"] != "finding"
+        or ticket["action"] != "sandbox.set_label"
+    ):
+        raise HTTPException(404, "无此调查变更")
+    return {**ticket, **proposal, "target": UUID(ticket["resource_id"])}
 
 
-@router.post("/approvals/{pid}/decision", response_model=response.ChangeDecision)
-def decide(pid: UUID, body: Decision):
+@router.get(
+    "/extensions/dolphin-data/changes", response_model=list[response.ProposalRecord]
+)
+def history(project_id: str, finding_id: UUID):
     with transaction() as c:
-        p = locked(c, pid)
-        if (
-            p["status"] not in {"pending", "deferred", "needs_input"}
-            or p["digest"] != body.digest
-            or p["expires_at"] <= datetime.now(UTC)
-        ):
-            error = "审批状态、期限或绑定摘要已变化"
-            audit(c, p, "denied", error)
-        else:
-            c.execute(
-                "UPDATE change_proposals SET status=%s WHERE id=%s",
-                (body.decision, pid),
-            )
-            audit(c, p, body.decision, body.reason)
-            return {"status": body.decision}
-    raise HTTPException(409, error)
+        authorize_project(c, project_id)
+        return c.execute(
+            """SELECT a.*,c.finding_id,c.validation_plan,c.rollback_plan,a.resource_id AS target
+               FROM approvals a JOIN change_proposals c USING(id)
+               WHERE a.owner_id=%s AND a.project_id=%s AND c.finding_id=%s
+               ORDER BY a.created_at DESC,a.id""",
+            (OWNER, project_id, finding_id),
+        ).fetchall()
 
 
-@router.post("/changes/{pid}/execute", response_model=response.ChangeReceipt)
+@router.post(
+    "/extensions/dolphin-data/changes/{pid}/execute",
+    response_model=response.ChangeReceipt,
+)
 def execute(pid: UUID, body: Ticket):
-    with transaction() as c:
+    with db.command() as c:
         p = locked(c, pid)
         now = datetime.now(UTC)
         digest = bind(
@@ -226,18 +208,20 @@ def execute(pid: UUID, body: Ticket):
                 "INSERT INTO change_results(proposal_id,previous_label,previous_proposal,verified_value) VALUES(%s,%s,%s,%s)",
                 (pid, old.get("label"), old.get("proposal_id"), row["label"]),
             )
-            c.execute(
-                "UPDATE change_proposals SET status='executed' WHERE id=%s", (pid,)
-            )
+            c.execute("UPDATE approvals SET status='executed' WHERE id=%s", (pid,))
             audit(c, p, "executed", "开发库标签写后复核")
+            approvals.audit(c, p, "executed", "开发库标签写后复核")
             return {"status": "executed", "replay": False}
         audit(c, p, "denied", error)
     raise HTTPException(403, error)
 
 
-@router.post("/changes/{pid}/rollback", response_model=response.ChangeReceipt)
+@router.post(
+    "/extensions/dolphin-data/changes/{pid}/rollback",
+    response_model=response.ChangeReceipt,
+)
 def rollback(pid: UUID, body: Ticket):
-    with transaction() as c:
+    with db.command() as c:
         p = locked(c, pid)
         c.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 61))",
@@ -271,10 +255,9 @@ def rollback(pid: UUID, body: Ticket):
                         p["target"],
                     ),
                 )
-            c.execute(
-                "UPDATE change_proposals SET status='rolled_back' WHERE id=%s", (pid,)
-            )
+            c.execute("UPDATE approvals SET status='rolled_back' WHERE id=%s", (pid,))
             audit(c, p, "rolled_back", "Owner 回滚开发库标签")
+            approvals.audit(c, p, "rolled_back", "Owner 回滚开发库标签")
             return {"status": "rolled_back"}
     raise HTTPException(409, error)
 
@@ -309,14 +292,18 @@ def get_finding(c, finding_id, project, lock=False):
     return {"id": row["id"], **row["finding"]}
 
 
-@router.get("/pilot/investigations/{finding_id}", response_model=response.Finding)
+@router.get(
+    "/extensions/dolphin-data/investigations/{finding_id}",
+    response_model=response.Finding,
+)
 def investigation_record(finding_id: UUID, project_id: str):
     with transaction() as c:
         return get_finding(c, finding_id, project_id)
 
 
 @router.get(
-    "/pilot/investigations/{finding_id}/decisions", response_model=list[DecisionRecord]
+    "/extensions/dolphin-data/investigations/{finding_id}/decisions",
+    response_model=list[DecisionRecord],
 )
 def decision_history(finding_id: UUID, project_id: str):
     with transaction() as c:
@@ -346,7 +333,7 @@ def record_decision(c, finding_id, project, intent, reason):
 
 
 @router.post(
-    "/pilot/investigations/{finding_id}/decisions",
+    "/extensions/dolphin-data/investigations/{finding_id}/decisions",
     response_model=DecisionRecord,
     status_code=201,
 )
@@ -356,6 +343,7 @@ def finding_decision(
     key: str = Header(alias="Idempotency-Key", min_length=1, max_length=160),
 ):
     with transaction() as c:
+        capabilities.require_enabled(c, EXTENSION)
         get_finding(c, finding_id, body.project_id, lock=True)
         return once(
             c,

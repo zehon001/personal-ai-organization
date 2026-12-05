@@ -4,14 +4,19 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
-from apps.api.db import transaction
-from apps.extensions.pilot import import_report
+from apps.api.capabilities import require_enabled
+from apps.api.db import authorize_project, transaction
+from apps.extensions.pilot import EXTENSION, import_report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--project", required=True)
     args = parser.parse_args()
+    with transaction() as conn:
+        authorize_project(conn, args.project)
+        require_enabled(conn, EXTENSION)
     root = args.archive.expanduser().resolve(strict=True)
     counts = Counter()
     for p in sorted(root.rglob("counts.result.json")):
@@ -21,7 +26,9 @@ def main():
         try:
             with transaction() as conn:
                 counts[
-                    "inserted" if import_report(conn, p, "archive") else "duplicate"
+                    "inserted"
+                    if import_report(conn, p, "archive", project_id=args.project)
+                    else "duplicate"
                 ] += 1
         except (ValueError, KeyError, TypeError) as exc:
             counts[

@@ -5,7 +5,6 @@ import hashlib
 import json
 from contextlib import asynccontextmanager
 from ipaddress import ip_address
-from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -31,10 +30,13 @@ from apps.extensions import router as extensions
 from . import (
     agent_runtime_bindings,
     agent_sessions,
+    approvals,
     bot_workspaces,
+    capabilities,
     chat_attachments,
     chat_delivery,
     chat_images,
+    chat_worker,
     core,
     db,
     dsh_management,
@@ -53,169 +55,23 @@ from . import (
 from . import workspace_models as workspace_view
 from .agent_execution import execution
 from .dependencies import Conn, Key, RequiredKey
-from .runtime import adapter
 from .runtime_contract import AdapterError
 from .workspace_routes import router as file_router
 
 
-def initialize(
-    *, target_version: Literal[99, 102, 103, 104, 105, 106, 107] | None = None
-):
-    """Apply startup migrations, with checkpoints for isolated migration tests."""
-    # Migrations may emit events before later revisions also acquire the command lock.
+def initialize():
     with db.command() as conn:
-        db.migrate(conn)
-        extensions.migrate(conn)
-        gates.migrate(conn)
-        for version, name in (
-            (73, "bot_profile"),
-            (74, "bot_drafts"),
-            (75, "bot_publication"),
-            (76, "provider_secrets"),
-            (77, "chat_sessions"),
-            (78, "chat_images"),
-            (79, "chat_invocations"),
-            (80, "chat_threads"),
-            (81, "sandbox_context"),
-            (82, "dsh_agent"),
-            (83, "dsh_runtime"),
-            (84, "unify_dsh_default"),
-            (85, "bot_workspaces"),
-            (86, "workspace_bindings"),
-            (87, "agent_sessions"),
-            (88, "task_agent"),
-            (89, "session_history"),
+        if (
+            not conn.execute(
+                "SELECT to_regclass('pao_migrations') IS NOT NULL AS ready"
+            ).fetchone()["ready"]
+            or not conn.execute(
+                "SELECT 1 FROM pao_migrations WHERE version=110"
+            ).fetchone()
         ):
-            if not conn.execute(
-                "SELECT 1 FROM pao_migrations WHERE version=%s", (version,)
-            ).fetchone():
-                conn.execute(
-                    Path(__file__).with_name(f"{version:03d}_{name}.sql").read_text()
-                )
-                conn.execute(
-                    "INSERT INTO pao_migrations(version) VALUES(%s)", (version,)
-                )
-
-        if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=90").fetchone():
-            from scripts.migrations.service_chat import upgrade_service_seed
-
-            upgrade_service_seed(
-                conn,
-                "dolphin-investigator",
-                "BWC：自由对话使用 DSH，报表调查沿用取证服务",
-            )
-            conn.execute("INSERT INTO pao_migrations(version) VALUES(90)")
-        if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=91").fetchone():
-            conn.execute(
-                Path(__file__).with_name("091_workspace_retention.sql").read_text()
-            )
-            conn.execute("INSERT INTO pao_migrations(version) VALUES(91)")
-        if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=92").fetchone():
-            from scripts.migrations.service_chat import upgrade_reporter_chat
-
-            upgrade_reporter_chat(conn)
-            conn.execute("INSERT INTO pao_migrations(version) VALUES(92)")
-        for version, name in (
-            (93, "canonical_workspace"),
-            (94, "workspace_migrations"),
-            (95, "workspace_gateway"),
-            (96, "workspace_artifacts"),
-            (97, "workspace_source_modes"),
-            (98, "conversation_scope"),
-            (99, "workspace_organization"),
-        ):
-            if not conn.execute(
-                "SELECT 1 FROM pao_migrations WHERE version=%s", (version,)
-            ).fetchone():
-                conn.execute(
-                    Path(__file__).with_name(f"{version:03d}_{name}.sql").read_text()
-                )
-                conn.execute(
-                    "INSERT INTO pao_migrations(version) VALUES(%s)", (version,)
-                )
-
-        if target_version == 99:
-            return
-
-        if not conn.execute(
-            "SELECT 1 FROM pao_migrations WHERE version=100"
-        ).fetchone():
-            from scripts.migrations.profile_cards import migrate
-
-            migrate(conn)
-        if not conn.execute(
-            "SELECT 1 FROM pao_migrations WHERE version=101"
-        ).fetchone():
-            from scripts.migrations.profile_instructions import (
-                migrate as freeze_instructions,
-            )
-
-            freeze_instructions(conn)
-
-        if not conn.execute(
-            "SELECT 1 FROM pao_migrations WHERE version=102"
-        ).fetchone():
-            conn.execute(
-                Path(__file__).with_name("102_runtime_registry.sql").read_text()
-            )
-            runtime_registry.register_legacy(conn)
-            conn.execute("INSERT INTO pao_migrations(version) VALUES(102)")
-        if target_version == 102:
-            return
-        if not conn.execute(
-            "SELECT 1 FROM pao_migrations WHERE version=103"
-        ).fetchone():
-            conn.execute(
-                Path(__file__)
-                .with_name("103_runtime_adapter_registrations.sql")
-                .read_text()
-            )
-            conn.execute("INSERT INTO pao_migrations(version) VALUES(103)")
+            raise RuntimeError("数据库须先通过一次性迁移脚本迁移至 A4")
         runtime_registry.register_adapters(conn)
-        if target_version == 103:
-            return
-        if not conn.execute(
-            "SELECT 1 FROM pao_migrations WHERE version=104"
-        ).fetchone():
-            conn.execute(
-                Path(__file__).with_name("104_agent_runtime_bindings.sql").read_text()
-            )
-            from scripts.migrations.runtime_bindings import migrate as register_bindings
-
-            register_bindings(conn)
-            conn.execute("INSERT INTO pao_migrations(version) VALUES(104)")
-        if target_version == 104:
-            return
-        if not conn.execute(
-            "SELECT 1 FROM pao_migrations WHERE version=105"
-        ).fetchone():
-            from scripts.migrations.pao_execution import migrate as migrate_execution
-
-            migrate_execution(conn)
-        if target_version == 105:
-            return
-        for version, name in (
-            (106, "task_runtime_binding"),
-            (107, "runtime_event_identity"),
-        ):
-            if not conn.execute(
-                "SELECT 1 FROM pao_migrations WHERE version=%s",
-                (version,),
-            ).fetchone():
-                conn.execute(
-                    Path(__file__).with_name(f"{version}_{name}.sql").read_text()
-                )
-                conn.execute(
-                    "INSERT INTO pao_migrations(version) VALUES(%s)", (version,)
-                )
-            if target_version == version:
-                return
-        if not conn.execute(
-            "SELECT 1 FROM pao_migrations WHERE version=108"
-        ).fetchone():
-            from scripts.migrations.profile_binding_separation import migrate
-
-            migrate(conn)
+        capabilities.seed_versions(conn)
 
 
 @asynccontextmanager
@@ -325,9 +181,12 @@ async def redact_studio_input(request: Request, error: RequestValidationError):
 
 
 router.include_router(file_router)
+router.include_router(chat_worker.router)
 router.include_router(runtime_registry.router)
 router.include_router(dsh_management.router)
 router.include_router(agent_runtime_bindings.router)
+router.include_router(capabilities.router)
+router.include_router(approvals.router)
 
 
 @router.get("/health", response_model=m.Health)
@@ -352,7 +211,7 @@ def health(conn: Conn):
         **task_counts,
         "api": "ready",
         "db": "postgresql",
-        "runtime": adapter.health_check(),
+        "runtime": "registered",
         **counts,
     }
 
@@ -380,8 +239,22 @@ def project_workspace_artifacts(project_id: str, conn: Conn):
 
 
 @router.get("/bots", response_model=list[m.Bot])
-def bots(conn: Conn, include_archived: bool = False):
-    return studio.registry(conn, include_archived=include_archived)
+def bots(
+    conn: Conn, include_archived: bool = False, project_id: m.Project | None = None
+):
+    if project_id is not None:
+        db.authorize_project(conn, project_id)
+    rows = studio.registry(conn, include_archived=include_archived)
+    if project_id is None:
+        return rows
+    eligible = {
+        row["bot_id"]
+        for row in conn.execute(
+            "SELECT bot_id FROM current_bot_memberships WHERE project_id=%s",
+            (project_id,),
+        )
+    }
+    return [row for row in rows if row["id"] in eligible]
 
 
 @router.get("/bots/mention-picker", response_model=list[m.Recipient])
@@ -488,7 +361,7 @@ def agent_invocation(invocation_id: UUID, conn: Conn):
     response_model=execution_ledger.InvocationView,
 )
 def reconcile_agent_invocation(invocation_id: UUID):
-    from apps.extensions import sandbox, text_runtime
+    from apps.extensions import sandbox
 
     with db.transaction() as conn:
         item = execution_ledger.get(conn, invocation_id)
@@ -499,7 +372,7 @@ def reconcile_agent_invocation(invocation_id: UUID):
     if session["kind"] == "preview":
         sandbox.project_result(invocation_id)
     else:
-        text_runtime.deliver_agent_result(invocation_id)
+        chat_worker.deliver_agent_result(invocation_id)
     with db.transaction() as conn:
         return execution_ledger.get(conn, invocation_id)
 
@@ -516,16 +389,16 @@ def resume_agent_session(session_id: UUID):
     response_model=execution_ledger.InvocationView,
 )
 def cancel_agent_invocation(invocation_id: UUID, conn: Conn):
-    from apps.extensions import sandbox, text_runtime
+    from apps.extensions import sandbox
 
     item = execution_ledger.get(conn, invocation_id)
     if item["assistant_message_id"]:
         job = conn.execute(
-            text_runtime.JOB_SELECT + " WHERE j.message_id=%s FOR UPDATE OF j",
+            chat_worker.JOB_SELECT + " WHERE j.message_id=%s FOR UPDATE OF j",
             (item["assistant_message_id"],),
         ).fetchone()
         if job and job["agent_invocation_id"] == item["id"]:
-            text_runtime.stop_job(conn, job)
+            chat_worker.stop_job(conn, job)
     elif item["status"] in ("queued", "running"):
         row = agent_sessions.session(conn, item["agent_session_id"])
         if row["kind"] == "preview":

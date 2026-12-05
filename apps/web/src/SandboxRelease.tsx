@@ -7,12 +7,11 @@ interface Release {
   status: string;
   reason: string;
   expires_at: string;
-  decision_reason: string | null;
 }
 const states: Record<string, string> = {
   pending: "待单独审批",
   approved: "已批准演练",
-  recorded: "已生成演练清单",
+  executed: "已生成演练清单",
   rejected: "已拒绝",
 };
 export default function SandboxRelease({
@@ -22,7 +21,7 @@ export default function SandboxRelease({
   proposal: string;
   executed: boolean;
 }) {
-  const path = "changes/" + proposal + "/release-tickets";
+  const path = "extensions/dolphin-data/changes/" + proposal + "/release-tickets";
   const [entries, setEntries] = useState<Release[]>([]),
     [tick, setTick] = useState(0),
     [error, setError] = useState(""),
@@ -81,7 +80,7 @@ export default function SandboxRelease({
       {executed &&
       (!current ||
         current.status === "rejected" ||
-        (expired && current.status !== "recorded")) ? (
+        (expired && current.status !== "executed")) ? (
         <form className="module-form" onSubmit={create}>
           <label>
             演练理由
@@ -109,7 +108,7 @@ export default function SandboxRelease({
                 className="button"
                 disabled={working || !note.trim()}
                 onClick={() =>
-                  save("release-tickets/" + current.id + "/review", {
+                  save("approvals/" + current.id + "/decision", {
                     digest: current.digest,
                     decision: d,
                     reason: note,
@@ -127,7 +126,7 @@ export default function SandboxRelease({
           className="button"
           disabled={working}
           onClick={() =>
-            save("release-tickets/" + current.id + "/record", {
+            save("extensions/dolphin-data/release-tickets/" + current.id + "/record", {
               digest: current.digest,
             })
           }

@@ -18,12 +18,14 @@
 
 浏览器打开 http://127.0.0.1:5173。API 文档在 http://127.0.0.1:8875/docs。脚本启动开发库、API、任务 Worker、Web 和独立的桌面 DSH 对话 Worker。Ctrl-C 结束该次启动的应用进程。数据库单独使用 `scripts/db.sh stop` 关闭。只绑定本机，PostgreSQL socket 位于权限为 0700 的 .local 目录。
 
-新 checkout 使用 Python 3.12+ 和 Node 22.12+。macOS 可通过 Homebrew 安装 postgresql@17，其他环境可指定 PAO_PG_BIN 为 PostgreSQL 17 的 bin 目录。已有专用 PostgreSQL dev 库可设 PAO_DATABASE_URL 跳过本地集群初始化。API 和 Worker 在启动事务中迁移数据库。
+以下准备命令适用于独立开发实例。新 checkout 使用 Python 3.12+ 和 Node 22.12+。macOS 可通过 Homebrew 安装 postgresql@17，其他环境可指定 PAO_PG_BIN 为 PostgreSQL 17 的 bin 目录。已有专用 PostgreSQL dev 库可设 PAO_DATABASE_URL 跳过本地集群初始化。A4 的数据库切换通过一次性离线脚本完成。API 和 Worker 只启动已准备的 A4 数据库。开发数据和 Workspace 的恢复验证见 [A4 验收](reports/agent-agnostic/A4-acceptance.md)。
 
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.lock
 npm --prefix apps/web ci
+./scripts/db.sh start
+PAO_DATABASE_URL="$(./scripts/db.sh url)" .venv/bin/python -m scripts.migrations.initialize_before_empty
 ./scripts/dev.sh
 ```
 
@@ -44,10 +46,10 @@ Phase 1 的 [实施记录](docs/phase-1-bot-chat/STATUS.md) 和 [浏览器验收
 
 - 聊天输入框左侧回形针可多选 UTF-8 `.txt` / `.md`，预览和移除后随消息提交；提交失败保留草稿和文件。单文件最多 64 KiB、文本合计 256 KiB、与图片合计最多 10 个。DSH 使用 Session 只读临时文件与原生附件卡片按需读取，用户消息不附加内部 JSON 或工具说明。完成后清理 PAO 临时副本，历史附件仍可查看和下载；不自动导入长期 Workspace 或 Artifact。已发送消息不能再追加附件。
 - 演示总览的任务、待决策和知识候选可下钻。聊天的上下文可收起。经验卡首屏给出结论和适用条件，可展开证据和版本。
-- 本地模式选择项目会话，再向总助手发送“最近报表”或“任务进度”。向 SDK 客服查询已核验的问题，缺失记录进入项目知识缺口。可在知识进化的“SDK 客服记录”登记带来源和期限的 Owner 确认记录。
-- 在“Dolphin 报表与调查”按应用、平台、起止时间筛选。选报表并填写症状，生成带 Evidence 的调查。可补充同范围的脱敏日志节选，提取固定版本解析器支持的音频/播放事件，保留源行号。默认与相邻 dolphin-behavior-analysis checkout 对接，也可设置 PAO_DOLPHIN_BEHAVIOR_REPO。
+- 本地模式选择项目会话，再向总助手发送“最近报表”或“任务进度”。向 SDK 客服查询已核验的问题，缺失记录进入项目知识缺口。可在知识进化的“项目问答”登记带来源和期限的 Owner 确认记录。
+- 启用 Dolphin 数据集成后，在“报表与调查”按应用、平台、起止时间筛选。选报表并填写症状，生成带 Evidence 的调查。可补充同范围的脱敏日志节选，提取固定版本解析器支持的音频/播放事件，保留源行号。默认与相邻 dolphin-behavior-analysis checkout 对接，也可设置 PAO_DOLPHIN_BEHAVIOR_REPO。
 - 调查详情可发起开发沙盒变更。Owner 选择批准、拒绝、暂缓或补资料。批准后的本地标签写入、验证及回滚各自留痕，执行须在票据窗口内。
-- 工作台的真实能力、尚缺验收的子项及原规格来源逐项见 docs/implementation/TRACEABILITY.md 与 reports。任务详情会注明 DEMO 回执或真实只读适配器产物。
+- 工作台的真实能力、尚缺验收的子项及原规格来源逐项见 docs/implementation/TRACEABILITY.md 与 reports。任务详情记录固定 Agent 运行或能力调用、Evidence 和产物。
 
 ## 只读采集与回放
 
