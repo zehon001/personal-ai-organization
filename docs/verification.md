@@ -1,5 +1,9 @@
 # PAO 验收记录
 
+## UX-0 全站审计 · 2026-12-06
+
+- 以 `4b8e692` 为基线，逐条核对 Web 路由、授权与实际执行。Chrome 使用独立合成组织覆盖桌面、窄屏和静态 DEMO。审计记录 33 项问题，包含两个已复现的 P0，后续设计及分阶段验收见 [UX-0 全站审计](ux/ux-audit.md)。
+
 ## DSH Desktop 本机接入 · 2026-12-06
 
 - **实机连接。** 从 Chrome 所用的 Vite 代理追到同一 checkout 的 API、Chat Worker 和 Task Worker。在实际 API 与 Chat Worker 的启动环境运行正式桥接示例，0.2.2 的发现记录与协议 v1 握手一致。原检测请求仍连接 checkout 下缺失的旧 socket，底层返回 `ENOENT`。基线从 112 升至 113 后，原 PAO 登记沿用同一个 ID 并通过网页检测。该运行库在验收前没有 Bot 运行绑定。
