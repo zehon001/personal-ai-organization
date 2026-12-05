@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from apps.api import db
+
 
 def post(c, path, json_body):
     return c.post(
@@ -16,7 +18,7 @@ def capability(client, ident, body):
         "capability-invocations",
         {
             "capability_id": ident,
-            "version": 1,
+            "version": 2,
             "project_id": project,
             "input": body,
         },
@@ -33,7 +35,7 @@ def test_confirmed_unknown_and_scope(client):
     body = {
         "project_id": "atlas",
         "question": "统计范围？",
-        "platform": "android",
+        "platform": "web",
         "target_version": "1",
     }
     assert (
@@ -49,13 +51,28 @@ def test_confirmed_unknown_and_scope(client):
         ).status_code
         == 201
     )
-    legacy = {key: value for key, value in body.items() if key != "target_version"}
-    assert (
-        receipt_result(
-            capability(client, "project.qa.lookup", {**legacy, "sdk_version": "1"})
-        )["data"]["status"]
-        == "confirmed"
-    )
+    listing = client.get("/api/v1/capabilities").json()
+    qa = {
+        entry["id"]: entry for entry in listing if entry["id"].startswith("project.qa.")
+    }
+    assert set(qa) == {"project.qa.lookup", "project.qa.confirm"}
+    assert all(entry["version"] == 2 for entry in qa.values())
+    assert set(qa["project.qa.lookup"]["input_schema"]["properties"]) == {
+        "question",
+        "platform",
+        "target_version",
+    }
+    lookup = capability(client, "project.qa.lookup", body)
+    assert receipt_result(lookup)["data"]["status"] == "confirmed"
+    with db.transaction() as conn:
+        row = conn.execute(
+            "SELECT version,input FROM capability_invocations WHERE id=%s",
+            (lookup.json()["id"],),
+        ).fetchone()
+    assert row == {
+        "version": 2,
+        "input": {key: value for key, value in body.items() if key != "project_id"},
+    }
     assert (
         capability(client, "project.qa.lookup", {"question": "统计范围？"}).status_code
         == 403
@@ -66,20 +83,23 @@ def test_confirmed_unknown_and_scope(client):
         ).status_code
         == 403
     )
+    gaps = set()
     for change in [
-        {"platform": "ios"},
+        {"platform": "cli"},
         {"project_id": "field-notes"},
         {"target_version": "2"},
     ]:
         req = {**body, **change}
         data = receipt_result(capability(client, "project.qa.lookup", req))["data"]
         assert data["status"] == "unknown"
+        gaps.add(data["gap_id"])
         assert (
             data["gap_id"]
             == receipt_result(capability(client, "project.qa.lookup", req))["data"][
                 "gap_id"
             ]
         )
+    assert len(gaps) == 3
     assert client.get("/api/v1/tasks").json() == []
     assert client.get("/api/v1/approvals?project_id=atlas").json() == []
 

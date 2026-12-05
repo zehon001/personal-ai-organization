@@ -15,8 +15,8 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from apps.api import chat_worker, db, main
-from apps.api.bootstrap import BASELINE
 from apps.api.agent_adapter import desktop
+from apps.api.bootstrap import BASELINE
 from scripts.import_history import sha256
 from tests.fixtures.organization import seed_organization
 from tests.test_a1_runtime_bindings import get, save
@@ -46,10 +46,15 @@ def databases():
                 admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
 
 
-def shell(module, *args):
+def shell(module, *args, cwd=None):
     command = [sys.executable, "-m", module, *map(str, args)]
     result = subprocess.run(
-        command, env=os.environ.copy(), capture_output=True, text=True, check=False
+        command,
+        cwd=cwd,
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)

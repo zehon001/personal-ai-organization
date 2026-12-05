@@ -38,11 +38,15 @@ def rows(conn, table, where=ALL_ROWS, params=()):
 def export(conn, source_tables, path, revision, backup_digest):
     present = TABLES.intersection(source_tables)
     if not present:
-        if any(
-            rows(conn, table, sql.SQL("extension_id=%s"), (EXTENSION,))
-            for table in REGISTRATION
-        ):
-            raise ValueError("已退役集成登记存在，但缺少业务表")
+        if conn.execute(
+            "SELECT 1 FROM domain_extension_schemas WHERE extension_id=%s", (EXTENSION,)
+        ).fetchone():
+            raise ValueError("已退役集成的安装回执存在，但缺少业务表")
+        if conn.execute(
+            "SELECT 1 FROM domain_extension_states WHERE extension_id=%s AND enabled",
+            (EXTENSION,),
+        ).fetchone():
+            raise ValueError("已退役集成处于启用状态，但缺少业务表")
         return None
     if present != TABLES:
         raise ValueError("已退役集成的备份结构不完整")

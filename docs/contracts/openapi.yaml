@@ -2878,6 +2878,60 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DomainError'
+  /api/v1/capabilities/{capability_id}/versions/{version}:
+    get:
+      tags:
+      - 组织能力
+      summary: Version Manifest
+      operationId: version_manifest_api_v1_capabilities__capability_id__versions__version__get
+      parameters:
+      - name: capability_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 200
+          title: Capability Id
+      - name: version
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Version Manifest Api V1 Capabilities  Capability Id  Versions  Version  Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/bots/{bot_id}/capability-bindings:
     get:
       tags:

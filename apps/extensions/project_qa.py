@@ -3,11 +3,11 @@
 import json
 import re
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from apps.api import capabilities as cap
 from apps.api import models as m
@@ -21,17 +21,14 @@ class RecordID(BaseModel):
 
 
 class Question(m.Input):
-    # Serialize v1 requests under their original key for approval and retry digests.
-    model_config = ConfigDict(serialize_by_alias=True)
-
     question: str = Field(min_length=1, max_length=600)
-    platform: Literal["ios", "android"] | None = None
-    target_version: str = Field(
-        default="",
-        max_length=64,
-        validation_alias=AliasChoices("sdk_version", "target_version"),
-        serialization_alias="sdk_version",
-    )
+    platform: (
+        Annotated[
+            str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+        ]
+        | None
+    ) = Field(default=None, title="平台")
+    target_version: str = Field(default="", max_length=64, title="适用版本")
 
 
 class Answer(Question):

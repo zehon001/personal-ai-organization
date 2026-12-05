@@ -30,7 +30,10 @@ shasum -a 256 .local/backups/organization.dump .local/backups/workspace.tar.gz \
   --workspace-manifest "$PAO_MANIFEST" --manifest-sha256 "$PAO_MANIFEST_SHA256"
 ```
 
-111 备份若包含已退役的 Dolphin 表，同一条命令还需传入 `--retired-output "$PAO_RETIRED_OUTPUT"`。指定私有目录下新的 JSON 文件名。导出保留报表及关联记录的原 ID、范围和摘要，并在恢复回执中记录文件 SHA-256 和行数。通用审批、Evidence、Artifact 和旧调用记录可通过正常 API 读取。拒绝覆盖已有导出。如果后续恢复失败，先保留成功生成的导出，选择新的导出路径再试。
+- 组织从未安装 Dolphin 时，111 备份可能只有一条 `enabled=false` 的扩展状态。可以直接恢复，原状态和修订保存在 `offline_import_facts`，原状态变更事件继续可回查。
+- 111 备份包含完整的 Dolphin 表时，同一条命令还需传入 `--retired-output "$PAO_RETIRED_OUTPUT"`，指定私有目录下新的 JSON 文件名。导出保留报表及关联记录的原 ID、范围和摘要，恢复回执记录文件 SHA-256 和行数。已有安装回执却缺少全部业务表、处于启用状态却没有业务表、或业务表残缺时，导入会明确报错。若已生成导出后恢复失败，保留该文件并选择新的导出路径重试。
+- 恢复 111 或 112 时，导入器撤销退役能力的活动绑定与工具授权，并停用依赖这些绑定的自动化。`retired_changes` 记录处理数量，`offline_import_facts` 按原 ID 保存变更前的行。规则、历史运行、调用、审批、Evidence 和 Artifact 保留原关联，可用正式 API 回查。通用自动化会按原计划继续调度。
+- 项目问答 v1 的契约、调用和审批按原值保留。Owner 可按当前项目范围撤销 v1 绑定并授予 v2。已有问题、答案、修订和知识缺口由 v2 使用原适用版本读取。
 
 核对恢复回执后，让 API 和 Worker 共用目标数据库，并从仓库根目录用恢复时的根路径启动。
 
@@ -56,6 +59,13 @@ export PAO_AVATAR_ROOT="$PAO_RESTORE_ROOT"
 
 2. 另建一个空的中间数据库和空的 Workspace。切换到旧 checkout，将上段恢复命令开头的 `.venv/bin/python` 改成 `"$PAO_REPO/.venv/bin/python"`，使用旧快照的三份输入、各自的 SHA-256 和中间目标。此阶段开始时使用原快照的清单及权限记录，导入回执的 `source_revision` 应为原快照版本。
 3. 保持当前目录为旧 checkout，令 `PAO_DATABASE_URL` 指向刚得到的中间库，`PAO_WORKSPACE_ROOT` 和 `PAO_AVATAR_ROOT` 指向中间 Workspace。用同一解释器运行 `-m scripts.backup --output "$PAO_BASELINE_111_DUMP" --workspace-output "$PAO_BASELINE_111_ARCHIVE"`，记录新文件和清单的 SHA-256。
-4. 回到当前 checkout。以基线 111 的新备份为输入，按上段操作恢复进另一个空目标库，准备新的 Workspace 和 `--retired-output`。保留三份原备份、中间阶段回执和最终导出，核对完成后再单独决定是否切换日常连接。
+4. 回到当前 checkout。以基线 111 的新备份为输入，按上段操作恢复进另一个空目标库。准备新的 Workspace，包含完整 Dolphin 表时指定 `--retired-output`。保留三份原备份、中间阶段回执和生成的导出，核对完成后再单独决定是否切换日常连接。
 
 固定提交包含旧迁移器及其历史证据。 [旧快照验收](https://github.com/zehon001/personal-ai-organization/blob/8272c3d5aa0b7b1794d76f37a21ead202d65da1a/reports/agent-agnostic/A5-acceptance.md#离线历史导入)
+
+在当前 checkout 运行下列专项可复现 111 恢复与调度检查。`PAO_DATABASE_URL` 使用专用本机测试实例，测试会在该实例创建临时数据库和私有 Workspace。
+
+```sh
+PAO_TEST_111_CHECKOUT="$PWD/.local/recovery/source-111" \
+  .venv/bin/python -m pytest -q tests/test_retired_dolphin_restore.py
+```

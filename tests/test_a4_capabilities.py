@@ -35,6 +35,12 @@ def new_member(client, label, *projects):
     return value, profile
 
 
+def current_version(capability_id):
+    return max(
+        version for ident, version in capabilities.CATALOG if ident == capability_id
+    )
+
+
 def grant(client, bot_id, project, capability_id):
     return post(
         client,
@@ -42,7 +48,7 @@ def grant(client, bot_id, project, capability_id):
         {
             "project_id": project,
             "capability_id": capability_id,
-            "version": 1,
+            "version": current_version(capability_id),
             "actions": ["execute"],
             "reason": "合成项目授权",
         },
@@ -66,7 +72,7 @@ def invoke(
         "capability-invocations",
         {
             "capability_id": capability_id,
-            "version": 1,
+            "version": current_version(capability_id),
             "project_id": project,
             "input": values,
             "binding_id": binding,

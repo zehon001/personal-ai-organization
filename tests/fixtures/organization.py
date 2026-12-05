@@ -115,19 +115,19 @@ def seed_organization(*, project_specs=PROJECTS, member_specs=MEMBERS):
                 )
             defaults = {
                 "personal-assistant": (
-                    ("documents", "document.excerpt"),
-                    ("atlas", "project.progress"),
+                    ("documents", "document.excerpt", 1),
+                    ("atlas", "project.progress", 1),
                 ),
-                "knowledge-member": (("field-notes", "project.qa.lookup"),),
-                "document-editor": (("atlas", "document.excerpt"),),
+                "knowledge-member": (("field-notes", "project.qa.lookup", 2),),
+                "document-editor": (("atlas", "document.excerpt", 1),),
             }
-            for project, ability in defaults.get(slug, ()):
+            for project, ability, version in defaults.get(slug, ()):
                 if project in scopes:
                     grant = capabilities.grant_capability(
                         bot_id,
                         capabilities.Grant(
                             capability_id=ability,
-                            version=1,
+                            version=version,
                             project_id=project,
                             actions=["execute"],
                             reason="合成验收授权",
@@ -135,7 +135,7 @@ def seed_organization(*, project_specs=PROJECTS, member_specs=MEMBERS):
                         conn,
                         uuid4().hex,
                     )
-                    tool_id = capabilities.CATALOG[ability, 1].tool_id
+                    tool_id = capabilities.CATALOG[ability, version].tool_id
                     capabilities.grant_tool(
                         bot_id,
                         grant["id"],

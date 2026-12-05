@@ -93,6 +93,56 @@ async function skill(request: APIRequestContext, author: string) {
   return version.version_id;
 }
 
+test("项目问答用 Web 平台和适用版本提交确认与查询", async ({ page }) => {
+  test.skip(!live, "需要独立 PostgreSQL 和 API");
+  await page.goto("/#/knowledge?tab=questions&project=atlas");
+  const action = page.getByRole("combobox", { name: "操作", exact: true });
+  const question = "Web 项目的交付入口在哪里？";
+  async function submit(ability: string, version: string) {
+    await page.getByLabel("Question", { exact: true }).fill(question);
+    await page.getByLabel("平台", { exact: true }).fill("web");
+    const versionField = page.getByLabel("适用版本", { exact: true });
+    await expect(versionField).toHaveAttribute("name", "input.target_version");
+    await versionField.fill(version);
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (item) =>
+          item.url().endsWith("/capability-invocations") &&
+          item.request().method() === "POST",
+      ),
+      page.getByRole("button", { name: "执行能力" }).click(),
+    ]);
+    expect(response.ok(), await response.text()).toBeTruthy();
+    expect(response.request().postDataJSON()).toMatchObject({
+      capability_id: ability,
+      version: 2,
+      project_id: "atlas",
+      input: { question, platform: "web", target_version: version },
+    });
+  }
+
+  const confirm = "project.qa.confirm";
+  const lookup = "project.qa.lookup";
+  await action.selectOption(confirm);
+  for (const version of ["1.4", "2.0"]) {
+    await page.getByLabel("Answer", { exact: true }).fill(`入口 ${version}`);
+    await page
+      .getByLabel("Source Ref", { exact: true })
+      .fill(`合成手册 ${version}`);
+    await page
+      .getByLabel("Valid Until", { exact: true })
+      .fill(new Date(Date.now() + 86_400_000).toISOString());
+    await submit(confirm, version);
+    await expect(page.getByRole("status")).toContainText("已保存项目确认记录");
+  }
+  await action.selectOption(lookup);
+  for (const version of ["2.0", "1.4"]) {
+    await submit(lookup, version);
+    await expect(page.getByRole("status")).toContainText(`入口 ${version}`);
+  }
+  await capture(page, "project-qa-web-versions");
+});
+
 test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具", async ({
   page,
   request,
@@ -125,7 +175,7 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   expect(access.ok(), await access.text()).toBeTruthy();
 
   await page.goto(studio + "?section=capabilities");
-  await page.getByLabel("能力版本").selectOption("project.qa.lookup:1");
+  await page.getByLabel("能力版本").selectOption("project.qa.lookup:2");
   await page.getByLabel("授予理由").fill("许可新成员检索项目问答");
   await page.getByRole("button", { name: "授予能力", exact: true }).click();
   await page.getByRole("button", { name: "授予工具", exact: true }).click();
@@ -155,7 +205,7 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   await page.getByLabel("选择能力").selectOption(active.id);
   await page
     .getByLabel("Question", { exact: true })
-    .fill("SDK Chrome 独立样本问题");
+    .fill("Chrome 独立样本问题");
   await page.getByRole("button", { name: "发送能力请求" }).click();
   await expect(
     page

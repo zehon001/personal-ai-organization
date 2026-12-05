@@ -16,7 +16,8 @@ PAO 在本机保存一个由 Owner 管理的组织。Bot 的身份、角色卡�
 
 ## 授权、执行和恢复
 
-- 项目访问以 Owner ACL、成员 ACL 和已发布 Profile 的范围交集为准。项目问答在授权后读取已确认记录，按项目、平台、适用版本和有效期匹配。未命中创建对应范围的知识缺口。问答 v1 兼容原 `sdk_version` 请求键，内部列为 `target_version`。
+- 项目访问以 Owner ACL、成员 ACL 和已发布 Profile 的范围交集为准。`project.qa.lookup` 和 `project.qa.confirm` 的当前版本均为 v2。能力目录、界面表单和新调用记录统一使用 `target_version`。`platform` 可省略，也可填写 `web` 等项目使用的平台。已确认记录按项目、问题、平台、适用版本和有效期匹配，优先使用指定范围的答案，允许使用仍有效的通用答案。每个范围单独保留修订，查询未命中时在同一范围内登记并复用知识缺口。
+- 能力绑定固定版本。Owner 需要撤销项目问答 v1 的旧绑定，再按所需项目范围授予 v2 及对应工具。`GET /api/v1/capabilities/{capability_id}/versions/{version}` 回读原版本契约。历史调用与审批保留原版本、参数及摘要。
 - 运行实例、Agent Binding 和 Bot Profile 各自版本化。主聊天与 Thread 有自己的 PAO Session。它们固定 Profile、运行版本、上下文和原生映射。任务每个 Run 使用独立会话和受管目录。
 - Chat Worker 和 Task Worker 共用 [执行服务](../apps/api/agent_execution.py) 与持久调用账本。选择 Adapter 前先校验授权，运行前复核工具、项目、权限和审批。正式 Agent Task 只运行 R0。在有审批门槛时，执行主体、项目、绑定或能力版本、参数和执行窗口都需吻合。
 - Command 通过 `Idempotency-Key` 去重。状态和事件提交到 PostgreSQL，SSE 按游标读取。派发结果不确定时，Worker 沿原 Invocation、attempt 和原生引用对账。重新投递产物沿原 Run，交付保存来源引用和 SHA-256。

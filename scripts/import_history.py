@@ -201,6 +201,70 @@ def preserve_table(source, target, table, ident):
         archive_fact(target, ident, table, index, item["row"])
 
 
+def retire_references(source, target, ident):
+    changes = Counter()
+    for state in source.execute(
+        """SELECT owner_id, to_jsonb(t) AS original FROM domain_extension_states t
+           WHERE extension_id=%s""",
+        (retired_dolphin.EXTENSION,),
+    ):
+        key = f"{retired_dolphin.EXTENSION}:{state['owner_id']}"
+        archive_fact(target, ident, "domain_extension_states", key, state["original"])
+        changes["domain_extension_states"] += 1
+
+    retired = [
+        row["id"]
+        for row in target.execute(
+            """SELECT b.id FROM capability_bindings b
+               JOIN capability_versions v USING (capability_id,version)
+               WHERE v.manifest->>'extension'=%s""",
+            (retired_dolphin.EXTENSION,),
+        )
+    ]
+    if not retired:
+        return dict(changes)
+    for table, reference, active, update in (
+        (
+            "capability_bindings",
+            "id",
+            "revoked_at IS NULL",
+            "revoked_at=now(), revoke_reason='离线恢复退役能力'",
+        ),
+        (
+            "capability_tool_grants",
+            "binding_id",
+            "revoked_at IS NULL",
+            "revoked_at=now()",
+        ),
+        (
+            "automations",
+            "capability_binding_id",
+            "enabled",
+            "enabled=false, updated_at=now()",
+        ),
+    ):
+        result = target.execute(
+            sql.SQL(
+                """WITH archived AS (
+                     INSERT INTO offline_import_facts(import_id,fact_type,source_key,original)
+                     SELECT %s,%s,t.id::text,to_jsonb(t) FROM {table} t
+                     WHERE {reference}=ANY(%s) AND {active}
+                     RETURNING source_key
+                   )
+                   UPDATE {table} t SET {update} FROM archived a WHERE t.id=a.source_key::uuid"""
+            ).format(
+                table=sql.Identifier(table),
+                reference=sql.Identifier(reference),
+                active=sql.SQL(active),
+                update=sql.SQL(update),
+            ),
+            (ident, table, retired),
+        )
+        if result.rowcount:
+            changes[table] = result.rowcount
+    return dict(changes)
+
+
 def path_map(entries, root):
     paths = {}
     for name, value in entries.items():
@@ -488,6 +552,7 @@ def migrate_data(
     boundary = directory_sources(target, ident, root, entries)
     artifact_count, avatar_count = verify_assets(target, root, entries)
     recovered, held = reconcile_boundaries(target, ident, boundary)
+    retired_changes = retire_references(source, target, ident)
     verification = {
         "tables": comparison,
         "workspace_entries": len(entries),
@@ -499,6 +564,8 @@ def migrate_data(
     }
     if retired is not None:
         verification["retired_export"] = retired
+    if retired_changes:
+        verification["retired_changes"] = retired_changes
     target.execute(
         """INSERT INTO offline_imports(id,owner_id,source_revision,backup_sha256,verification)
            VALUES(%s,%s,%s,%s,%s)""",
@@ -525,6 +592,7 @@ def migrate_data(
         "dispatch_states_changed": recovered,
         "native_archive_requests_held": held,
         **({"retired_export": retired} if retired is not None else {}),
+        **({"retired_changes": retired_changes} if retired_changes else {}),
     }
 
 

@@ -775,6 +775,17 @@ def directory(conn: Conn):
     ]
 
 
+@router.get("/capabilities/{capability_id}/versions/{version}")
+def version_manifest(capability_id: m.Short, version: int, conn: Conn) -> dict:
+    row = conn.execute(
+        "SELECT manifest FROM capability_versions WHERE capability_id=%s AND version=%s",
+        (capability_id, version),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "未找到能力版本契约")
+    return row["manifest"]
+
+
 class Grant(m.Input):
     capability_id: m.Short
     version: int = Field(gt=0)

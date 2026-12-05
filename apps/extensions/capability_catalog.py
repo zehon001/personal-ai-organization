@@ -110,7 +110,7 @@ def assemble():
         cap.Capability(
             "project.qa.lookup",
             "项目问答",
-            1,
+            2,
             project_qa.Question,
             project_qa.QuestionResult,
             project_qa.lookup,
@@ -125,7 +125,7 @@ def assemble():
         cap.Capability(
             "project.qa.confirm",
             "确认项目问答",
-            1,
+            2,
             project_qa.Answer,
             project_qa.RecordID,
             project_qa.confirm_answer,
