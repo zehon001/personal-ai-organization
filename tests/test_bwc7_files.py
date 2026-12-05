@@ -207,6 +207,24 @@ def test_path_file_and_lifecycle_policy(client, tmp_path, monkeypatch):
     )
 
 
+def claim_chat(client, chat):
+    from apps.api import chat_worker, execution_ledger
+    from apps.api.agent_execution import execution, saved_request
+
+    message = command(
+        client, f"conversations/{chat['id']}/messages", {"text": "合成工作区授权"}
+    )
+    assert message.is_success, message.text
+    job = chat_worker.claim()
+    assert str(job[0]) == message.json()["assistant_message_ids"][0]
+    claim = job[1]
+    with db.transaction() as conn:
+        item, session = execution_ledger.load(conn, claim.invocation_id)
+        request = saved_request(conn, item, session)
+    execution.prepare(claim, request, chat_worker.chat_input)
+    return claim.invocation_id
+
+
 def test_short_lived_server_capability(client, desktop_dsh):
     from apps.api import agent_sessions as ledger
 
@@ -222,16 +240,16 @@ def test_short_lived_server_capability(client, desktop_dsh):
         "conversations",
         {"project_id": "atlas", "bot_id": bot, "title": "另一会话"},
     ).json()
+    invocation = claim_chat(client, first)
+    claim_chat(client, second)
     with db.transaction() as c:
         a = ledger.current(c, first["id"], bot)
         b = ledger.current(c, second["id"], bot)
-        i = ledger.new_invocation(c, a, "synthetic")
-        assert ledger.acquire(c, i)
         sa = gateway.authorize(c, bot, "atlas", a["id"], body["generation"])
         sb = gateway.authorize(c, bot, "atlas", b["id"])
-        token = gateway.issue_capability(c, sa, i["id"])
+        token = gateway.issue_capability(c, sa, invocation)
         assert (
-            gateway.capability(c, token, i["id"], "read_text", "input/x.txt").sid
+            gateway.capability(c, token, invocation, "read_text", "input/x.txt").sid
             == a["id"]
         )
         with pytest.raises(HTTPException):
@@ -244,10 +262,10 @@ def test_short_lived_server_capability(client, desktop_dsh):
         ).fetchone()["id"]
         with pytest.raises(HTTPException):
             gateway.authorize(c, other, "atlas", a["id"])
-        assert gateway.revoke_capability(c, sb, i["id"]) == 0
-        assert gateway.revoke_capability(c, sa, i["id"]) == 1
+        assert gateway.revoke_capability(c, sb, invocation) == 0
+        assert gateway.revoke_capability(c, sa, invocation) == 1
         with pytest.raises(HTTPException):
-            gateway.capability(c, token, i["id"], "list", "output")
+            gateway.capability(c, token, invocation, "list", "output")
 
 
 def test_binary_quarantine_directory_stat_and_cancel(client):
@@ -413,12 +431,11 @@ def test_capability_checks_generation_expiry_and_lifecycle(client, desktop_dsh):
         "conversations",
         {"project_id": "atlas", "bot_id": bot, "title": "授权时效"},
     ).json()
+    invocation = claim_chat(client, chat)
     with db.transaction() as c:
         a = ledger.current(c, chat["id"], bot)
-        i = ledger.new_invocation(c, a, "synthetic")
-        assert ledger.acquire(c, i)
         scope = gateway.authorize(c, bot, "atlas", a["id"])
-        token = gateway.issue_capability(c, scope, i["id"])
+        token = gateway.issue_capability(c, scope, invocation)
         for change in [
             "UPDATE workspace_file_capabilities SET expires_at=now()",
             "UPDATE agent_sessions SET lease_expires_at=now()",
@@ -428,8 +445,8 @@ def test_capability_checks_generation_expiry_and_lifecycle(client, desktop_dsh):
         ]:
             with pytest.raises(HTTPException), c.transaction():
                 c.execute(change)
-                gateway.capability(c, token, i["id"], "list", "output")
-        assert gateway.capability(c, token, i["id"], "list", "output").sid == a["id"]
+                gateway.capability(c, token, invocation, "list", "output")
+        assert gateway.capability(c, token, invocation, "list", "output").sid == a["id"]
 
 
 def test_recheck_file_descriptor_and_refuse_oversize_or_secret(

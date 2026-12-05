@@ -9,7 +9,6 @@ import pytest
 
 from apps.api import db, dsh_agent
 from apps.api import runtime_binding_preflight as preflight
-from scripts.migrations.initialize_before_empty import migrate as migrate_database
 from tests.test_a1_runtime_registry import fingerprints
 from tests.test_bot_profiles import command
 from tests.test_phase1_chat import conversation, registry, send
@@ -95,6 +94,10 @@ def pair(client, member):
 
 def test_multiple_bindings_immutable_versions_preferences_and_audit(client, member):
     bot, _, instance = member
+    with db.transaction() as conn:
+        before = conn.execute(
+            "SELECT max(cursor) AS cursor FROM event_outbox"
+        ).fetchone()["cursor"]
     path = base(bot)
     first = save(client, path, payload(instance, "主绑定"), key="create-one")
     second = save(client, path, payload(instance, "备用绑定"))
@@ -165,8 +168,8 @@ def test_multiple_bindings_immutable_versions_preferences_and_audit(client, memb
     with db.transaction() as conn:
         audit = conn.execute(
             """SELECT event_type,payload FROM event_outbox WHERE aggregate_id=%s
-               AND event_type LIKE 'bot.agent_runtime_binding.%%' ORDER BY cursor""",
-            (bot["id"],),
+               AND event_type LIKE 'bot.agent_runtime_binding.%%' AND cursor>%s ORDER BY cursor""",
+            (bot["id"], before),
         ).fetchall()
     assert [event["event_type"].split(".")[-1] for event in audit] == [
         "created",
@@ -476,40 +479,3 @@ def test_existing_session_and_unknown_outcome_keep_original_history(
         )
         assert fingerprints(conn) == before
     probe.assert_not_called()
-
-
-def test_104_registration_resumes_without_changing_legacy_tables(isolated_database):
-    migrate_database(target_version=103)
-    with db.transaction() as conn:
-        before = fingerprints(conn)
-        bot = conn.execute(
-            "SELECT id FROM bots WHERE slug='personal-assistant'"
-        ).fetchone()["id"]
-    migrate_database(target_version=104)
-    with db.transaction() as conn:
-        registered = conn.execute(
-            "SELECT * FROM agent_runtime_bindings WHERE bot_id=%s ORDER BY id", (bot,)
-        ).fetchall()
-        assert registered
-        assert (
-            conn.execute(
-                "SELECT 1 FROM bot_agent_runtime_preferences WHERE bot_id=%s", (bot,)
-            ).fetchone()
-            is None
-        )
-    migrate_database(target_version=104)
-    with db.transaction() as conn:
-        assert (
-            conn.execute(
-                "SELECT * FROM agent_runtime_bindings WHERE bot_id=%s ORDER BY id",
-                (bot,),
-            ).fetchall()
-            == registered
-        )
-        assert fingerprints(conn) == before
-        assert (
-            conn.execute(
-                "SELECT count(*) AS n FROM pao_migrations WHERE version=104"
-            ).fetchone()["n"]
-            == 1
-        )

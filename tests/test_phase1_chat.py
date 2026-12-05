@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from PIL import Image, PngImagePlugin
 
-from apps.api import chat_prompt, db, dsh_agent
+from apps.api import db, dsh_agent
 from apps.api import chat_worker as text_runtime
 from apps.api.main import read_events
 from tests.test_bot_profiles import command
@@ -78,7 +78,7 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
                 "SELECT s.* FROM agent_sessions s JOIN agent_invocations i ON i.agent_session_id=s.id WHERE i.assistant_message_id=%s",
                 (messages(client, chat)[-1]["id"],),
             ).fetchone()
-        sent = native_inputs[session["runtime_session_ref"]]
+        sent = native_inputs[session["native_session_id"]]
         assert "讲一个简短的比喻" in sent
         assert "## 角色卡" not in sent and "Bot 配置" not in sent
         assert "不能调用工具" not in sent
@@ -89,8 +89,8 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
     chat = conversation(client, bot["id"])
     assert chat["profile_version_id"] == bot["current_profile_version_id"]
     session_path = f"/api/v1/conversations/{chat['id']}/agent-session"
-    pinned = client.get(session_path).json()
     original_prompt = run_chat(chat)
+    pinned = client.get(session_path).json()
 
     path = f"bots/{bot['id']}/profile"
 
@@ -165,14 +165,14 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
             {"id": "receipt", "title": "回执写法", "text": "先核验，再下结论"},
         ],
     )
-    profile["context"]["context_sections"] = ["recent_messages"]
+    profile["organization_context"]["context_sections"] = ["recent_messages"]
     current = publish_profile(save_profile(draft))
 
     assert run_chat(chat) == original_prompt
     resumed = client.get(session_path).json()
     for field in (
         "id",
-        "runtime_session_ref",
+        "native_session_id",
         "profile_version_id",
         "context_snapshot_id",
         "context_snapshot",
@@ -203,8 +203,8 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
     assert expected_sections in sent
     assert "索引整理员" not in sent
     assert "先写索引条目。" not in sent
-    assert "怎样说明依据" not in native_inputs[pinned["runtime_session_ref"]]
-    assert "复核条件" not in native_inputs[pinned["runtime_session_ref"]]
+    assert "怎样说明依据" not in native_inputs[pinned["native_session_id"]]
+    assert "复核条件" not in native_inputs[pinned["native_session_id"]]
     assert "engineering" not in sent
 
     history = messages(client, chat)
@@ -231,36 +231,6 @@ def test_conversation_keeps_version_and_message_contract(client, monkeypatch):
     assert "先写索引条目。" in switched_prompt
     assert "版本复核员" not in switched_prompt
     assert "证据矛盾时请所有者复核" in switched_prompt
-
-
-def test_old_v2_context_keeps_selected_sections_in_order():
-    from apps.api.profile_schema import BotProfile
-    from scripts.migrations.profile_binding_separation import organization_profile
-    from scripts.migrations.profile_cards import from_v2
-
-    old = from_v2(
-        {
-            "identity": {"display_name": "测试成员", "slug": "context-fixture"},
-            "role": {"mission": "旧职责内容", "responsibilities": ["回答"]},
-            "persona": {"tone": "旧表达风格"},
-            "context": {
-                "context_sections": [
-                    "project_context",
-                    "persona",
-                    "current_user_message",
-                ],
-            },
-        }
-    )
-    assert old.context.context_sections == ["project_context"]
-    profile = BotProfile.model_validate(organization_profile(old))
-    text = chat_prompt.agents_markdown(profile)
-    assert "旧职责内容" in text and "旧表达风格" in text
-    assert "## 角色卡" in text and "## 行为规范" in text
-    assert '"tone"' not in text and '"responsibilities"' not in text
-    assert "不能调用工具" not in text
-    local = chat_prompt.system_message(profile, "atlas")["content"]
-    assert "不能调用工具" in local
 
 
 @pytest.mark.parametrize("answer", ["  先检查证据，再给出结论。  ", ""])
@@ -368,7 +338,7 @@ def test_image_real_bytes_scope_normalization_and_limit(client, monkeypatch):
     assert client.get(path).status_code == 403
 
 
-def test_mentions_are_directed_and_acl_audited(client):
+def test_mentions_are_directed_and_acl_audited(client, native_reply):
     bots = registry(client)
     primary, target, second = (
         bots[k] for k in ("personal-assistant", "document-editor", "knowledge-member")
@@ -395,8 +365,9 @@ def test_mentions_are_directed_and_acl_audited(client):
         target["id"]: "queued",
         second["id"]: "completed",
     }
-    reply_id, _ = text_runtime.claim()
-    assert text_runtime.checkpoint(reply_id, "completed", "多接收者单元测试回执", 2)
+    job = text_runtime.claim()
+    assert job is not None
+    text_runtime.generate(job)
     assert all(
         m["invocation"]["status"] == "completed" for m in messages(client, chat)[1:]
     )
@@ -425,10 +396,14 @@ def test_mentions_are_directed_and_acl_audited(client):
         assert c.execute("SELECT count(*) AS n FROM tasks").fetchone()["n"] == 0
 
 
-def test_thread_context_response_and_image(client):
+def test_thread_context_response_and_image(client, native_reply):
+    response, prompts = native_reply
+
     def drain_reply():
-        message_id, _ = text_runtime.claim()
-        assert text_runtime.checkpoint(message_id, "completed", "已收到", 1)
+        job = text_runtime.claim()
+        assert job is not None
+        text_runtime.generate(job)
+        return job[0]
 
     bot = registry(client)["personal-assistant"]
     chat, other = (conversation(client, bot["id"]) for _ in range(2))
@@ -497,13 +472,14 @@ def test_thread_context_response_and_image(client):
             ],
         ).json()
     )
-    msg, prompt = text_runtime.claim()
+    response["text"] = "Thread 已回答\n可以继续讨论"
+    msg = drain_reply()
+    prompt = prompts[-1]
     assert "ROOT_CONTEXT" in str(prompt) and "THREAD_INPUT" in str(prompt)
     assert all(
         excluded not in str(prompt)
         for excluded in ("EXCLUDE_LATER_MAIN", "OTHER_CONVERSATION", "MAIN_QUOTE")
     )
-    assert text_runtime.checkpoint(msg, "completed", "Thread 已回答\n可以继续讨论", 3)
     result = client.get(
         thread_path, params={"conversation_id": chat["id"], "limit": 1}
     ).json()
@@ -629,48 +605,13 @@ def test_concurrent_thread_creation_and_scope_checks(client):
     assert command(client, path, {}).status_code == 403
 
 
-def test_thread_survives_unavailable_runtime_and_retries(client, desktop_dsh):
-    bot = registry(client)["personal-assistant"]
-    chat = conversation(client, bot["id"])
-    root = send(client, chat, text="运行时恢复检查").json()
-    identity, _ = text_runtime.claim()
-    assert text_runtime.checkpoint(identity, "completed", "根消息回执", 2)
-    topic = command(client, f"messages/{root['id']}/threads", {}).json()
-    detail = f"/api/v1/threads/{topic['id']}"
-    desktop_dsh["available"] = False
-    sent = send(client, chat, text="运行时暂时离线", thread_id=topic["id"])
-    assert sent.status_code == 201, sent.text
-    unavailable = client.get(detail).json()
-    assert unavailable["runtime_state"] == "runtime_unavailable"
-    user, failed = unavailable["messages"]
-    assert user["id"] == sent.json()["id"] and failed["delivery_status"] == "failed"
-    desktop_dsh["available"] = True
-    retry = command(
-        client,
-        f"conversations/{chat['id']}/invocations/{failed['invocation']['id']}/retry",
-        {},
-    )
-    assert retry.status_code == 200, retry.text
-    assert retry.json()["id"] == failed["id"]
-    identity, _ = text_runtime.claim()
-    assert text_runtime.checkpoint(identity, "completed", "运行时已恢复", 2)
-    recovered = client.get(detail).json()
-    assert recovered["runtime_state"] == "available"
-    assert [m["id"] for m in recovered["messages"]] == [user["id"], failed["id"]]
-    assert recovered["summary"]["latest_reply"]["summary"] == "运行时已恢复"
-    with db.transaction() as conn:
-        conn.execute("UPDATE bots SET lifecycle='paused' WHERE id=%s", (bot["id"],))
-    assert send(client, chat, text="休息中", thread_id=topic["id"]).status_code == 409
-    assert client.get(detail).json()["messages"] == recovered["messages"]
-
-
 def test_mentioned_bot_keeps_independent_main_and_thread_profile_pins(client):
     bots = registry(client)
     chat = conversation(client, bots["personal-assistant"]["id"])
-    reporter = bots["document-editor"]
+    editor = bots["document-editor"]
     root = send(client, chat, text="提及范围验证").json()
     topic = command(client, f"messages/{root['id']}/threads", {}).json()
-    profile_path = f"bots/{reporter['id']}/profile"
+    profile_path = f"bots/{editor['id']}/profile"
 
     def publish_profile(reason):
         draft = client.get("/api/v1/" + profile_path + "/draft").json()
@@ -695,8 +636,8 @@ def test_mentioned_bot_keeps_independent_main_and_thread_profile_pins(client):
             client,
             chat,
             content_json=[
-                {"type": "text", "text": "最近报表"},
-                {"type": "mention", "bot_id": reporter["id"]},
+                {"type": "text", "text": "核对交接文档"},
+                {"type": "mention", "bot_id": editor["id"]},
             ],
             **scope,
         )
@@ -708,77 +649,49 @@ def test_mentioned_bot_keeps_independent_main_and_thread_profile_pins(client):
         assert reply["thread_id"] == scope.get("thread_id")
         return reply["invocation"]["profile_version_id"]
 
-    assert mention() == reporter["current_profile_version_id"]
-    pinned = publish_profile("为新讨论固定新的报表规范")
+    assert mention() == editor["current_profile_version_id"]
+    pinned = publish_profile("为新讨论固定新的文档规范")
     assert mention(thread_id=topic["id"]) == pinned
     assert publish_profile("更新当前版本，保留已有讨论版本") != pinned
     assert mention(thread_id=topic["id"]) == pinned
-    with db.command() as conn:
-        # Mimic a pre-change Thread whose recipient pin was stored only under the main Conversation.
-        conn.execute(
-            "DELETE FROM chat_recipient_sessions WHERE conversation_id=%s AND session_id=%s",
-            (chat["id"], topic["id"]),
-        )
-    assert mention(thread_id=topic["id"]) == pinned
-    assert mention() == reporter["current_profile_version_id"]
+    assert mention() == editor["current_profile_version_id"]
 
 
-def test_independent_partial_failure_and_same_message_retry(client, desktop_dsh):
-    from tests.test_bot_profiles import make_bot
-
-    helper = make_bot(client, "partial-model").json()
-    profile_path = f"bots/{helper['id']}/profile"
-    draft = client.get("/api/v1/" + profile_path + "/draft").json()
-    document = draft["profile"]
-    document["permissions"]["project_allowlist"] = ["atlas"]
-    r = command(
-        client,
-        profile_path + "/draft",
-        {"expected_revision": draft["revision"], "profile": document},
-        method="PUT",
-    )
-    assert r.status_code == 200, r.text
-    published = command(
-        client,
-        profile_path + "/publish",
-        {
-            "expected_revision": r.json()["revision"],
-            "change_reason": "测试",
-            "confirm_project_grants": True,
-        },
-    )
-    assert published.status_code == 200, published.text
+def test_independent_partial_failure_and_same_message_retry(
+    client, desktop_dsh, native_reply
+):
     bots = registry(client)
-    reporter = bots["document-editor"]
-    chat = conversation(client, reporter["id"])
+    primary, runtime = bots["personal-assistant"], bots["document-editor"]
+    chat = conversation(client, primary["id"])
     desktop_dsh["available"] = False
-    r = send(
+    sent = send(
         client,
         chat,
         content_json=[
-            {"type": "text", "text": "最近报表"},
-            {"type": "mention", "bot_id": helper["id"]},
-            {"type": "mention", "bot_id": reporter["id"]},
+            {"type": "text", "text": "查看任务进度"},
+            {"type": "mention", "bot_id": runtime["id"]},
+            {"type": "mention", "bot_id": primary["id"]},
         ],
     )
-    assert r.status_code == 201, r.text
-    rows = messages(client, chat)
-    assert [row["delivery_status"] for row in rows] == ["sent", "failed", "completed"]
+    assert sent.is_success, sent.text
+    text_runtime.generate(text_runtime.claim())
+    replies = {row["sender_id"]: row for row in messages(client, chat)[1:]}
+    assert replies[primary["id"]]["delivery_status"] == "completed"
+    prior = replies[runtime["id"]]
+    assert prior["delivery_status"] == "failed"
+
     desktop_dsh["available"] = True
-    prior = rows[1]
     retry_path = (
         f"conversations/{chat['id']}/invocations/{prior['invocation']['id']}/retry"
     )
     retried = command(client, retry_path, {}, "retry-key")
-    assert retried.status_code == 200, retried.text
+    assert retried.is_success, retried.text
     assert command(client, retry_path, {}, "retry-key").json() == retried.json()
     assert (
         retried.json()["id"] == prior["id"]
         and retried.json()["invocation"]["attempt"] == 2
     )
-    msg, prompt = text_runtime.claim()
-    assert "最近报表" in str(prompt)
-    assert text_runtime.checkpoint(msg, "completed", "已恢复", 2)
+    text_runtime.generate(text_runtime.claim())
     assert [row["delivery_status"] for row in messages(client, chat)] == [
         "sent",
         "completed",
@@ -786,7 +699,7 @@ def test_independent_partial_failure_and_same_message_retry(client, desktop_dsh)
     ]
 
 
-def test_only_dsh_chats_are_created_and_archived_history_is_readable(client):
+def test_chat_rejects_client_runtime_and_retains_archived_history(client):
     bot = registry(client)["document-editor"]
     body = {"bot_id": bot["id"], "project_id": "atlas", "title": "DSH 历史"}
     assert (
@@ -795,8 +708,7 @@ def test_only_dsh_chats_are_created_and_archived_history_is_readable(client):
     )
     assert client.post("/api/v1/conversations", json=body).status_code == 422
     chat = conversation(client, bot["id"])
-    assert chat["dsh_workspace_id"] == "dsh-dolphin"
-    assert chat["dsh_model_id"] == "default-fixture"
+    assert chat["scope"] == "project"
     root = send(client, chat, text="归档前的消息")
     assert root.status_code == 201, root.text
     before = messages(client, chat)

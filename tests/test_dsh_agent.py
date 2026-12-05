@@ -66,7 +66,7 @@ def test_native_chat_checks_acl_before_allocating_and_replays(
     first = generated(chat)
     native.assert_called_once()
     ensure.assert_called_once()
-    assert first["native_workspace_id"] == "workspace-dolphin"
+    assert first["native_workspace_id"] == "workspace-atlas"
     assert first["model"] == "local-fixture"
     assert ensure.call_args.kwargs["follow_default"] is False
     assert native.call_args.args[0]["session_id"] == first["native_session_id"]

@@ -83,6 +83,26 @@ def test_blank_boot_without_bot_project_runtime_or_extension(blank):
     call(blank, "GET", "extensions/dolphin-data/reports?project_id=unknown", status=404)
 
 
+def test_startup_leaves_an_older_database_for_offline_recovery(isolated_database):
+    with db.command() as conn:
+        conn.execute(
+            "CREATE TABLE pao_migrations(version integer PRIMARY KEY); "
+            "INSERT INTO pao_migrations VALUES (111)"
+        )
+    with pytest.raises(RuntimeError, match="离线导入"):
+        main.initialize()
+    with db.transaction() as conn:
+        assert conn.execute("SELECT version FROM pao_migrations").fetchall() == [
+            {"version": 111}
+        ]
+        assert (
+            conn.execute("SELECT to_regclass('owners') AS relation").fetchone()[
+                "relation"
+            ]
+            is None
+        )
+
+
 def test_project_acl_intersects_the_published_profile_and_blocks_unconfigured_work(
     blank,
 ):

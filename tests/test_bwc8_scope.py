@@ -17,6 +17,15 @@ def publish(client, bot, revision=1, key=None):
     )
 
 
+def set_organization_binding(client, bot):
+    from tests.test_a1_runtime_bindings import choices
+    from tests.test_a3_configuration import create_binding
+
+    instance = client.get(API + "agent-runtime/instances").json()[0]
+    binding = create_binding(client, bot, instance)
+    assert choices(client, bot, binding["id"]).is_success
+
+
 def test_global_bot_default_and_chat(client, desktop_dsh, monkeypatch):
     response = make_bot(client, "bwc8-organization")
     assert response.status_code == 201, response.text
@@ -61,20 +70,18 @@ def test_global_bot_default_and_chat(client, desktop_dsh, monkeypatch):
     chat = defaults[0]
     assert chat["title"] == "与 验收成员 聊天"
     assert chat["scope"] == "organization" and chat["project_id"] is None
-    assert (
-        chat["profile_version_id"] == version["id"] and chat["agent_state"] == "ready"
-    )
+    assert chat["profile_version_id"] == version["id"]
     chat_api = f"conversations/{chat_id}"
-    session = client.get(API + chat_api + "/agent-session").json()
-    assert (
-        session["profile_version_id"] == version["id"] and session["project_id"] is None
-    )
+    assert client.get(API + chat_api + "/agent-session").json() is None
+    set_organization_binding(client, bot)
 
     def invoke(config, request_id, prompt, active):
         assert config["project_id"] is None
         assert Path(config["workspace_path"]).is_relative_to(workspace["absolute_path"])
         assert "合成组织会话" in str(prompt)
         assert active()
+        config["observe"]("dispatching")
+        config["observe"]("accepted")
         return "组织会话测试回执", 2
 
     monkeypatch.setattr(desktop, "invoke", invoke)
@@ -83,6 +90,10 @@ def test_global_bot_default_and_chat(client, desktop_dsh, monkeypatch):
     claimed = text_runtime.claim()
     assert claimed
     text_runtime.generate(claimed)
+    session = client.get(API + chat_api + "/agent-session").json()
+    assert (
+        session["profile_version_id"] == version["id"] and session["project_id"] is None
+    )
     history = client.get(API + chat_api + "/messages").json()
     assert [item["content"]["text"] for item in history] == [
         "合成组织会话",
@@ -137,13 +148,15 @@ def test_global_bot_default_and_chat(client, desktop_dsh, monkeypatch):
         )
 
 
-def test_project_authorization_and_organization_data_boundary(client, desktop_dsh):
+def test_project_authorization_and_organization_data_boundary(client, native_reply):
+    from tests.test_a4_capabilities import grant
+
     reporter = next(
         bot
         for bot in client.get(API + "bots").json()
         if bot["slug"] == "document-editor"
     )
-    body = {"bot_id": reporter["id"], "title": "报表验收"}
+    body = {"bot_id": reporter["id"], "title": "范围验收"}
     assert (
         command(client, "conversations", {**body, "scope": "project"}).status_code
         == 422
@@ -181,22 +194,25 @@ def test_project_authorization_and_organization_data_boundary(client, desktop_ds
         == project_chat
     )
 
-    def report(chat, **payload):
-        path = f"conversations/{chat['id']}/messages"
-        return command(client, path, {"text": "最近报表", **payload})
+    binding = grant(client, reporter["id"], "atlas", "project.progress")
 
-    assert report(global_chat, project_id="atlas").status_code == 422
-    sent = report(global_chat)
+    def post(chat, **payload):
+        path = f"conversations/{chat['id']}/messages"
+        return command(client, path, {"text": "查看项目进度", **payload})
+
+    assert post(global_chat, project_id="atlas").status_code == 422
+    explicit = {"capability": {"binding_id": binding["id"], "input": {}}}
+    sent = post(global_chat, **explicit)
     assert sent.status_code == 201, sent.text
-    assert report(project_chat).status_code == 201
+    assert post(project_chat, **explicit).status_code == 201
     global_messages = client.get(
         API + f"conversations/{global_chat['id']}/messages"
     ).json()
     project_messages = client.get(
         API + f"conversations/{project_chat['id']}/messages"
     ).json()
-    assert "请先选择已授权项目" in global_messages[-1]["content"]["text"]
-    assert "当前项目" in project_messages[-1]["content"]["text"]
+    assert global_messages[-1]["content"]["capability_status"] == "blocked"
+    assert project_messages[-1]["content"]["capability_status"] == "handled"
     assert (
         command(client, f"messages/{sent.json()['id']}/create-task", {}).status_code
         == 403
@@ -204,14 +220,6 @@ def test_project_authorization_and_organization_data_boundary(client, desktop_ds
     assert (
         client.get(API + f"conversations/{global_chat['id']}/linked-tasks").json() == []
     )
-
-    qa = next(bot for bot in client.get(API + "bots").json() if bot["slug"] == "knowledge-member")
-    qa_chat = command(
-        client, "conversations", {"bot_id": qa["id"], "title": "QA 验收"}
-    ).json()
-    assert report(qa_chat, text="SDK 测试问题").status_code == 201
-    qa_messages = client.get(API + f"conversations/{qa_chat['id']}/messages").json()
-    assert "请先选择已授权项目" in qa_messages[-1]["content"]["text"]
 
     with db.transaction() as conn:
         conn.execute(
@@ -250,21 +258,30 @@ def test_project_authorization_and_organization_data_boundary(client, desktop_ds
     )
 
 
-def test_offline_default_is_created_and_retried(client, desktop_dsh):
+def test_offline_default_is_created_and_retried(client, desktop_dsh, native_reply):
     desktop_dsh["available"] = False
     bot = make_bot(client, "bwc8-offline").json()
     published = publish(client, bot)
     assert published.status_code == 200, published.text
     chat_id = published.json()["default_conversation_id"]
-    chat = next(
-        item
-        for item in client.get(API + "conversations").json()
-        if item["id"] == chat_id
-    )
-    assert chat["agent_state"] == "runtime_unavailable"
-    assert client.get(API + f"conversations/{chat_id}/agent-session").json() is None
+    path = f"conversations/{chat_id}"
+    assert client.get(API + path + "/agent-session").json() is None
+    set_organization_binding(client, bot)
+    sent = command(client, path + "/messages", {"text": "运行实例暂时不可用"})
+    assert sent.is_success, sent.text
+    text_runtime.generate(text_runtime.claim())
+    failed = client.get(API + path + "/messages").json()[-1]
+    assert failed["delivery_status"] == "failed"
+
     desktop_dsh["available"] = True
-    resumed = command(client, f"conversations/{chat_id}/agent-session", {})
-    assert resumed.status_code == 200, resumed.text
-    assert resumed.json()["status"] == "ready"
-    assert resumed.json()["profile_version_id"] == published.json()["id"]
+    retry = command(
+        client, path + f"/invocations/{failed['invocation']['id']}/retry", {}
+    )
+    assert retry.is_success, retry.text
+    text_runtime.generate(text_runtime.claim())
+    session = client.get(API + path + "/agent-session").json()
+    assert session["profile_version_id"] == published.json()["id"]
+    delivered = client.get(API + path + "/messages").json()[-1]
+    assert (
+        delivered["id"] == failed["id"] and delivered["delivery_status"] == "completed"
+    )

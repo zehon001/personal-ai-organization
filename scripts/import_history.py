@@ -34,16 +34,7 @@ from scripts.workspace_backup import avatar_path, avatar_references, verify_rest
 
 PREVIOUS_BASELINE = 111
 SUPPORTED = {PREVIOUS_BASELINE, BASELINE}
-ARCHIVE = {
-    "pao_migrations",
-    "extension_migrations",
-    "chat_runtime_profiles",
-    "model_profiles",
-    "provider_connections",
-    "provider_secrets",
-    "dsh_agent_settings",
-    "historical_text_runtime_health",
-}
+ARCHIVE = {"pao_migrations"}
 RUNTIME_PULSES = {"worker_liveness"}
 
 

@@ -81,7 +81,7 @@ def test_promotion_origin_version_integrity_and_access(
         first["sha256"] == hashlib.sha256("原文".encode()).hexdigest()
         and first["version"] == 1
     )
-    assert client.get("/api/v1/projects/dolphin/workspace-artifacts").json() == []
+    assert client.get("/api/v1/projects/atlas/workspace-artifacts").json() == []
     assert first["session_id"] == str(a["id"]) and first["visibility"] == "bot_private"
     assert command(client, base + "/artifacts", data).json()["id"] == first["id"]
     second = command(
@@ -98,8 +98,7 @@ def test_promotion_origin_version_integrity_and_access(
         == "project"
     )
     assert [
-        x["id"]
-        for x in client.get("/api/v1/projects/dolphin/workspace-artifacts").json()
+        x["id"] for x in client.get("/api/v1/projects/atlas/workspace-artifacts").json()
     ] == [first["id"]]
     saved = root / "artifacts" / first["id"] / "content"
     saved.chmod(0o600)

@@ -4,7 +4,9 @@ from apps.api import chat_worker as runtime
 from apps.api import db
 
 
-def test_model_jobs_access_and_replay(client, desktop_dsh):
+def test_chat_worker_scopes_inputs_and_honors_stop(client, native_reply):
+    _, calls = native_reply
+
     def post(path, data, key=None):
         return client.post(
             "/api/v1/" + path,
@@ -26,37 +28,40 @@ def test_model_jobs_access_and_replay(client, desktop_dsh):
 
     private = chat("atlas")
     project = chat("documents")
-    post(f"conversations/{private}/messages", {"text": "PRIVATE_DOLPHIN_ONLY"})
-    private_result, _ = runtime.claim()
-    assert runtime.checkpoint(private_result, "completed", "私有项目结果", 2)
+    post(f"conversations/{private}/messages", {"text": "PRIVATE_ATLAS_ONLY"})
+    runtime.generate(runtime.claim())
     path = f"conversations/{project}/messages"
     key = uuid4().hex
     for _ in range(2):
         assert post(path, {"text": "简单解释摘录"}, key).status_code == 201
     messages = client.get("/api/v1/" + path).json()
     assert len(messages) == 2
-    msg, prompt = runtime.claim()
-    assert runtime.claim() is None and str(msg) == messages[-1]["id"]
-    assert "PRIVATE_DOLPHIN_ONLY" not in str(prompt) and "简单解释摘录" in str(prompt)
-    assert runtime.checkpoint(msg, "generating", "示例", 1)
-    assert post(f"messages/{msg}/stop", {}).json()["status"] == "cancelled"
-    assert not runtime.checkpoint(msg, "completed", "不会覆盖", 4)
-    assert (
-        client.get("/api/v1/" + path).json()[-1]["content"]["generation_state"]
-        == "cancelled"
+    job = runtime.claim()
+    assert str(job[0]) == messages[-1]["id"]
+    runtime.generate(job)
+    assert "PRIVATE_ATLAS_ONLY" not in str(calls[-1]) and "简单解释摘录" in str(
+        calls[-1]
     )
+
+    assert post(path, {"text": "确认可取消"}).status_code == 201
+    job = runtime.claim()
+    assert post(f"messages/{job[0]}/stop", {}).json()["status"] == "cancelled"
+    runtime.generate(job)
+    assert len(calls) == 2
+    assert client.get("/api/v1/" + path).json()[-1]["delivery_status"] == "cancelled"
     assert post(path, {"text": "说明读书计划"}).status_code == 201
-    other, _ = runtime.claim()
-    with db.transaction() as c:
-        c.execute(
+    job = runtime.claim()
+    with db.transaction() as conn:
+        conn.execute(
             "DELETE FROM bot_memberships WHERE bot_id=%s AND project_id='documents'",
             (bot["id"],),
         )
-    assert not runtime.checkpoint(other, "completed", "被撤权", 2)
-    with db.transaction() as c:
+    runtime.generate(job)
+    assert len(calls) == 2
+    with db.transaction() as conn:
         assert (
-            c.execute(
-                "SELECT status FROM chat_deliveries WHERE message_id=%s", (other,)
+            conn.execute(
+                "SELECT status FROM chat_deliveries WHERE message_id=%s", (job[0],)
             ).fetchone()["status"]
             == "failed"
         )

@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
 
-from apps.api import bot_studio, db, main, profile_avatars
+from apps.api import bot_studio, db, main
 from apps.api.profile_schema import profile_for
 from tests.fixtures.organization import seed_organization
 from tests.test_bot_profiles import command
@@ -22,7 +22,7 @@ def image_bytes(color):
 
 def test_avatar_upload_binding_and_profile_version(client, monkeypatch, tmp_path):
     root = tmp_path / "profile-assets"
-    monkeypatch.setattr(profile_avatars, "ROOT", root)
+    monkeypatch.setenv("PAO_AVATAR_ROOT", str(root))
     bots = {bot["slug"]: bot for bot in client.get("/api/v1/bots").json()}
     bot_id = bots["personal-assistant"]["id"]
     other_id = bots["document-editor"]["id"]
@@ -109,7 +109,7 @@ def test_avatar_upload_binding_and_profile_version(client, monkeypatch, tmp_path
 def test_opaque_legacy_avatar_survives_modern_profile_save(
     isolated_database, monkeypatch, tmp_path
 ):
-    monkeypatch.setattr(profile_avatars, "ROOT", tmp_path / "profile-assets")
+    monkeypatch.setenv("PAO_AVATAR_ROOT", str(tmp_path / "profile-assets"))
 
     seed_organization()
     with db.command() as conn:

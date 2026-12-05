@@ -23,10 +23,7 @@ from apps.api import (
     dsh_instructions as profile_instructions,
 )
 from apps.api.agent_adapter import desktop
-from apps.api.profile_schema import BotProfile, TextSection, profile_for
-from scripts.migrations.initialize_before_empty import migrate as migrate_database
-from scripts.migrations.profile_binding_separation import organization_profile
-from scripts.migrations.profile_cards import from_v2
+from apps.api.profile_schema import profile_for
 from tests.fixtures.desktop_workspaces import temporary_registrations
 from tests.test_bot_profiles import command
 
@@ -130,50 +127,19 @@ def test_markdown_versions_and_runtime_boundaries(client):
         ).fetchone()
         original = copy.deepcopy(raw["profile"])
         profile = profile_for(bot_studio.lookup_version(conn, stored_bot, raw["id"]))
-        legacy_v1 = chat_prompt.agents_markdown(profile)
+        markdown = chat_prompt.agents_markdown(profile)
         assert raw["profile"] == original
-    assert "## 角色卡" in legacy_v1 and "## 行为规范" in legacy_v1
-    assert profile.role_card.active_card.lead in legacy_v1
-    split = from_v2(
-        {
-            "identity": {"display_name": "旧版验收", "slug": "legacy-fixture"},
-            "role": {
-                "mission": "旧使命",
-                "responsibilities": ["旧职责"],
-                "non_responsibilities": ["旧边界"],
-                "quality_standards": ["旧质量"],
-                "escalation_rules": ["旧升级"],
-            },
-            "persona": {
-                "tone": "旧语气",
-                "summary": "旧人设",
-                "communication_rules": ["旧沟通"],
-            },
-        }
-    )
-    split = BotProfile.model_validate(organization_profile(split))
-    markdown = chat_prompt.agents_markdown(split)
-    for phrase in (
-        "旧使命",
-        "旧职责",
-        "旧边界",
-        "旧质量",
-        "旧升级",
-        "旧语气",
-        "旧人设",
-        "旧沟通",
-    ):
-        assert phrase in markdown
-    assert '"responsibilities"' not in markdown and '"tone"' not in markdown
+    assert "## 角色卡" in markdown and "## 行为规范" in markdown
+    assert profile.role_card.active_card.lead in markdown
     assert "不能调用工具" not in markdown
     assert "运行实例提供的工具" in markdown
     assert "DSH" not in markdown
-    assert "不能调用工具" in chat_prompt.prompt(split, "本机消息")[0]["content"]
-    current = chat_prompt.native_session_prompt(split, "本轮消息")
+    assert "不能调用工具" in chat_prompt.prompt(profile, "本机消息")[0]["content"]
+    current = chat_prompt.native_session_prompt(profile, "本轮消息")
     assert current == [{"role": "user", "content": "本轮消息"}]
-    split.organization_context.context_sections.append("knowledge")
+    profile.organization_context.context_sections.append("knowledge")
     dynamic = chat_prompt.native_session_prompt(
-        split,
+        profile,
         "本轮消息",
         project="atlas",
         include_project=True,
@@ -181,7 +147,7 @@ def test_markdown_versions_and_runtime_boundaries(client):
         quoted=[{"role": "user", "content": "显式引用：证据"}],
     )
     assert "atlas" in dynamic[0]["content"] and "显式引用：证据" in str(dynamic)
-    assert "旧职责" not in str(dynamic)
+    assert profile.role_card.active_card.lead not in str(dynamic)
     assert "authorized-version" in str(dynamic)
 
 
@@ -471,103 +437,3 @@ def test_live_agents_two_turns_and_native_baseline(client, monkeypatch, tmp_path
             assert command(
                 client, f"agent-sessions/{snapshot['id']}/close", {}
             ).is_success
-
-
-def test_migration_preserves_published_instruction_bytes_and_receipt(
-    revision_99_database,
-):
-    from psycopg.types.json import Jsonb
-
-    from scripts.migrations import profile_cards
-    from scripts.migrations import profile_instructions as instruction_migration
-
-    with db.transaction() as conn:
-        bot = conn.execute(
-            "SELECT * FROM bots WHERE slug='personal-assistant'"
-        ).fetchone()
-        seed = conn.execute(
-            "SELECT profile FROM bot_profile_versions WHERE id=%s",
-            (bot["current_profile_version_id"],),
-        ).fetchone()
-        profile = profile_cards.from_v1(bot, seed["profile"])
-        marker = "去重验收专用正文"
-        shared = "同时写进角色卡和规范小节的正文"
-        profile.role_card.active_card.sections.append(
-            TextSection(id="card-overlap", title="工作约定", text=shared)
-        )
-        profile.behavior_norms.sections.append(
-            TextSection(id="norm-overlap", title="共同要求", text=shared)
-        )
-        profile.behavior_norms.lead = marker
-        profile.context.system_instruction = marker
-        profile.advanced.custom_prompt_appendix = marker
-        historical = profile.model_dump(mode="json")
-        historical["context"]["context_sections"] = [
-            "role",
-            "persona",
-            "current_user_message",
-        ]
-        version = conn.execute(
-            """INSERT INTO bot_profile_versions
-            (bot_id,version_number,profile_schema_version,profile,change_reason,created_by)
-            VALUES (%s,2,2,%s,'重复指令历史',%s) RETURNING id""",
-            (bot["id"], Jsonb(historical), db.OWNER),
-        ).fetchone()
-        key = "historical-profile-receipt"
-        route = f"profile_publish/{bot['id']}"
-        body = {"expected_revision": 4, "change_reason": "重复指令历史"}
-        signature = hashlib.sha256(
-            json.dumps([route, body], ensure_ascii=False, sort_keys=True).encode()
-        ).hexdigest()
-        response = {"id": str(version["id"]), "profile": historical}
-        conn.execute(
-            "INSERT INTO command_receipts(key,signature,response) VALUES (%s,%s,%s)",
-            (key, signature, Jsonb(response)),
-        )
-        profile_cards.migrate(conn)
-        instruction_migration.migrate(conn)
-        pinned = conn.execute(
-            "SELECT archived_instructions FROM effective_profile_versions WHERE id=%s",
-            (version["id"],),
-        ).fetchone()
-        assert pinned["archived_instructions"].count(marker) == 3
-
-    migrate_database()
-    with db.transaction() as conn:
-
-        def unexpected_dispatch():
-            pytest.fail("不能重放已提交命令")
-
-        replay = db.once(conn, key, route, body, unexpected_dispatch)
-        assert replay["id"] == response["id"]
-        assert replay["profile"]["organization_context"]["context_sections"] == []
-        assert (
-            conn.execute(
-                "SELECT original FROM configuration_migration_archive WHERE record_type='command_receipts' AND source_key=%s",
-                (key,),
-            ).fetchone()["original"]["response"]
-            == response
-        )
-        retained = conn.execute(
-            """SELECT original FROM configuration_migration_archive
-               WHERE record_type='published_instruction_bytes' AND source_key=%s""",
-            (str(version["id"]),),
-        ).fetchone()["original"]
-        assert retained["markdown"] == pinned["archived_instructions"]
-        assert (
-            retained["sha256"]
-            == hashlib.sha256(retained["markdown"].encode()).hexdigest()
-        )
-        profile = BotProfile.model_validate(replay["profile"])
-        assert chat_prompt.agents_markdown(profile).count(marker) == 1
-        assert chat_prompt.system_message(profile)["content"].count(marker) == 1
-        for rendered in (
-            chat_prompt.agents_markdown(profile),
-            chat_prompt.system_message(profile)["content"],
-        ):
-            assert rendered.count(shared) == 1
-            assert "#### 工作约定" in rendered
-            assert rendered.index("## 行为规范") < rendered.index(
-                "### 共同要求\n" + shared
-            )
-        assert marker not in str(chat_prompt.native_session_prompt(profile, "消息"))

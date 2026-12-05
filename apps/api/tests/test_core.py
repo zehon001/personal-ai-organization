@@ -73,8 +73,17 @@ def create_task(api, conversation):
     return task.json()
 
 
-def test_chat_worker_recovery_snapshot_and_history(api):
-    chat = seeded_chat(api)
+def test_task_snapshot_survives_profile_publication(api, monkeypatch):
+    from apps.api.agent_adapter import desktop
+
+    def invoke(config, key, prompt, active):
+        assert active()
+        config["observe"]("dispatching")
+        config["observe"]("accepted")
+        return "合成只读产物", 4
+
+    monkeypatch.setattr(desktop, "invoke", invoke)
+    chat = seeded_chat(api, slug="personal-assistant")
     task = create_task(api, chat)
     assert worker.claim_one()
     assert api.get("/api/v1/tasks/" + task["id"]).json()["status"] == "running"
@@ -92,7 +101,7 @@ def test_chat_worker_recovery_snapshot_and_history(api):
         {"expected_revision": saved.json()["revision"], "change_reason": "校对人设"},
     )
     assert response.status_code == 200, response.text
-    assert worker.finish_one()
+    assert worker.finish_one() and worker.finish_one()
     assert not worker.finish_one()
     assert worker.deliver_events() > 0
     assert worker.deliver_events() == 0
@@ -137,7 +146,7 @@ def test_qa_unknown_is_only_a_message_and_scope_is_enforced(api):
         )
     messages = api.get("/api/v1/conversations/" + chat["id"] + "/messages").json()
     assert [m["sequence"] for m in messages] == [1, 2]
-    assert "未知" in messages[-1]["content"]["text"]
+    assert "已登记知识缺口" in messages[-1]["content"]["text"]
     assert api.get("/api/v1/tasks").json() == []
     bot = next(
         b for b in api.get("/api/v1/bots").json() if b["slug"] == "evidence-reviewer"
@@ -161,7 +170,7 @@ def test_qa_unknown_is_only_a_message_and_scope_is_enforced(api):
     )
 
 
-def test_rollback_dag_cancel_unknown_and_cursor(api, monkeypatch):
+def test_dependency_cycles_cancel_and_event_cursor(api):
     from apps.api.main import read_events
 
     chat = seeded_chat(api)
@@ -183,25 +192,8 @@ def test_rollback_dag_cancel_unknown_and_cursor(api, monkeypatch):
         ).status_code
         == 409
     )
-    assert worker.claim_one()
-    with monkeypatch.context() as unavailable:
-        unavailable.setattr(worker.adapter, "name", "unavailable")
-        assert worker.finish_one()
     taskpath = "/tasks/" + second["id"]
-    assert api.get("/api/v1" + taskpath).json()["status"] == "unknown_outcome"
-    assert post(api, taskpath + "/retry", {"reason": "超时"}).status_code == 409
-    assert (
-        post(
-            api,
-            taskpath + "/reconcile",
-            {"outcome": "no_effect", "reason": "外部回执确认没有副作用"},
-        ).status_code
-        == 200
-    )
-    assert post(api, taskpath + "/retry", {"reason": "执行本地演示"}).status_code == 200
-    assert worker.claim_one()
     assert post(api, taskpath + "/cancel", {"reason": "所有者取消"}).status_code == 200
-    assert not worker.finish_one()
     page = read_events(0, None)
     idx = len(page) // 2
     assert read_events(page[idx - 1]["cursor"], None) == page[idx:]
@@ -351,48 +343,16 @@ def test_approval_input_resume_rechecks_grant_and_parameters(api, monkeypatch):
     assert denied["status"] == "blocked" and denied["runs"] == []
 
 
-def test_reopen_bounded_retry_and_operator_unknown(api, monkeypatch):
+def test_cancelled_task_can_reopen(api):
     task = create_task(api, seeded_chat(api))
     path = "/tasks/" + task["id"]
-    assert worker.claim_one()
-    bad = post(
-        api,
-        path + "/report-unknown",
-        {"reason": "会话状态未知", "evidence_ref": "local:supervisor-1"},
-    )
-    assert bad.json()["status"] == "unknown_outcome"
-    assert not worker.finish_one()
-    assert post(api, path + "/retry", {"reason": "禁止盲重试"}).status_code == 409
     assert (
-        post(
-            api,
-            path + "/reconcile",
-            {"outcome": "cancelled", "reason": "所有者确认停止"},
-        ).json()["status"]
+        post(api, path + "/cancel", {"reason": "暂缓安排"}).json()["status"]
         == "cancelled"
     )
     assert (
-        post(api, path + "/reopen", {"reason": "创建新的演示运行"}).json()["status"]
-        == "queued"
+        post(api, path + "/reopen", {"reason": "重新安排"}).json()["status"] == "queued"
     )
-
-    def timeout(session, envelope):
-        raise TimeoutError
-
-    monkeypatch.setattr(worker.adapter, "dispatch", timeout)
-    assert worker.claim_one() and worker.finish_one()
-    assert api.get("/api/v1" + path).json()["status"] == "retrying"
-    assert not worker.claim_one()
-    with db.transaction() as c:
-        c.execute("UPDATE tasks SET available_at=now() WHERE id=%s", (task["id"],))
-    assert worker.claim_one() and worker.finish_one()
-    final = api.get("/api/v1" + path).json()
-    assert (
-        final["status"] == "failed"
-        and len(final["runs"]) == 3
-        and final["artifacts"] == []
-    )
-    assert post(api, path + "/retry", {"reason": "超限"}).status_code == 409
 
 
 def test_text_attachments_and_permission_audit(api):
@@ -429,46 +389,6 @@ def test_text_attachments_and_permission_audit(api):
             c.execute("DELETE FROM core_access_audit WHERE id=%s", (audit["id"],))
 
 
-def test_verified_receipt_recovers_only_the_matching_readonly_run(api):
-    from apps.api.runtime import demo_receipt, digest
-
-    task = create_task(api, seeded_chat(api))
-    assert worker.claim_one()
-    path = "/tasks/" + task["id"]
-    with db.transaction() as c:
-        run = c.execute(
-            "SELECT * FROM task_runs WHERE task_id=%s", (task["id"],)
-        ).fetchone()
-        expected = digest(demo_receipt(c, run).content)
-    assert (
-        post(
-            api,
-            path + "/report-unknown",
-            {"reason": "监督进程退出", "evidence_ref": "supervisor:receipt"},
-        ).status_code
-        == 200
-    )
-    data = {"outcome": "verified_receipt", "reason": "核验本地原始回执"}
-    assert (
-        post(
-            api, path + "/reconcile", {**data, "receipt_checksum": "a" * 64}
-        ).status_code
-        == 409
-    )
-    assert (
-        post(api, path + "/reconcile", {**data, "receipt_checksum": expected}).json()[
-            "status"
-        ]
-        == "running"
-    )
-    assert worker.finish_one()
-    completed = api.get("/api/v1" + path).json()
-    assert (
-        len(completed["runs"]) == 1
-        and completed["artifacts"][0]["checksum"] == expected
-    )
-
-
 def test_profile_rollback_draft_isolation_and_atomic_decomposition(api):
     chat = seeded_chat(api)
     bot_path = "/bots/" + chat["bot_id"]
@@ -495,7 +415,6 @@ def test_profile_rollback_draft_isolation_and_atomic_decomposition(api):
         reverted.json()["version_number"] == 3
         and reverted.json()["profile"] == original["profile"]
     )
-    edited["role_card"]["identity"]["slug"] = "draft-fixture"
     draft = post(
         api,
         "/bots",

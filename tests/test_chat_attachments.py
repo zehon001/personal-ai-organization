@@ -158,7 +158,10 @@ def test_message_failure_rolls_back_attachments_and_same_draft_can_retry(
     assert counts(chat["id"]) == {"messages": 2, "attachments": 2}
 
 
-def test_pinned_reference_budget_checked_before_message_commit(client):
+def test_pinned_reference_budget_checked_before_runtime_dispatch(client, native_reply):
+    from apps.api import chat_worker
+
+    _, calls = native_reply
     bot = registry(client)["personal-assistant"]
     memory = command(
         client,
@@ -180,7 +183,7 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
     draft["profile"]["memory_policy"].update(
         {"enabled": True, "read_scope_refs": ["private_bot"]}
     )
-    draft["profile"]["context"]["context_sections"].append("memory")
+    draft["profile"]["organization_context"]["context_sections"].append("memory")
     saved = command(
         client,
         base + "/draft",
@@ -203,14 +206,9 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
         stored = conn.execute("SELECT * FROM bots WHERE id=%s", (bot["id"],)).fetchone()
         version = bot_studio.lookup_version(conn, stored, chat["profile_version_id"])
         profile = profile_for(version)
-        pinned = conn.execute(
-            "SELECT context_snapshot FROM agent_sessions WHERE conversation_id=%s",
-            (chat["id"],),
-        ).fetchone()["context_snapshot"]
-        assert pinned["memory_refs"] == refs["memory_refs"]
     # Only the user text and short file manifest count towards the PAO prompt budget.
     candidate = None
-    for length in range(profile.context.context_token_budget):
+    for length in range(profile.organization_context.context_token_budget):
         text = "中" * (length + 1)
         try:
             chat_prompt.native_session_prompt(
@@ -234,10 +232,19 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
             authorized_refs=refs,
         )
     result = send(client, chat, text=candidate, attachments=[TEXT])
-    assert result.status_code == 422, result.text
-    assert "超出预算" in result.text
-    assert counts(chat["id"]) == {"messages": 0, "attachments": 0}
-    assert send(client, chat, text="读取资料", attachments=[TEXT]).status_code == 201
+    assert result.is_success, result.status_code
+    with db.transaction() as conn:
+        pinned = conn.execute(
+            "SELECT context_snapshot FROM agent_sessions WHERE conversation_id=%s",
+            (chat["id"],),
+        ).fetchone()["context_snapshot"]
+        assert pinned["memory_refs"] == refs["memory_refs"]
+    chat_worker.generate(chat_worker.claim())
+    reply = messages(client, chat)[-1]
+    assert reply["delivery_status"] == "failed"
+    assert "超出预算" in reply["content"]["text"]
+    assert calls == []
+    assert counts(chat["id"]) == {"messages": 2, "attachments": 1}
 
 
 def test_attachment_conversation_bot_and_project_isolation(client):

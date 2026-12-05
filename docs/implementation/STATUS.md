@@ -2,6 +2,8 @@
 
 **仓库整理 · Dolphin 业务已退役。** 基线 112 从空库启动，正式目录只登记通用项目问答、文档摘录和项目进度。111 快照可离线转换。22 份真实历史报表在独立副本逐条核对，合成案例通过关联审批和证据复验。见 [整理验收](../../reports/repository-cleanup.md)。
 
+**仓库整理 · 现行开发基线。** 普通测试从 112 生成合成组织。现行备份回读原代次 Artifact 与引用头像，101、107、110 快照从固定提交离线转换至 112。 [恢复手册](../recovery.md)
+
 **A6 · 真实双 Agent 联合验收完成。** Codex 接入后，真实 DSH 和 Codex 用同一 Core 完成 Chat、Thread、Task 和 Artifact。Chrome 验证同一 Bot 换绑、固定 Profile、组织资产和原运行记录，定向核验 Worker 重启续接、原轮次中断及结果待核验。当前开发基线为 111。 [A6 阶段报告](../../reports/agent-agnostic/A6-acceptance.md)
 
 **A6 合并前复验。** 真实 Codex 在回包丢失和本地映射写入前退出两个窗口均找回原轮次并续聊。跨页歧义保持待核验。通用投递按固定 Session 写入模型标签。 [原轮次与模型证据](../../reports/agent-agnostic/A6-acceptance.md#合并前原轮次与模型复验)

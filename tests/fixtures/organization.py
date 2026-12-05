@@ -147,3 +147,13 @@ def seed_organization(*, project_specs=PROJECTS, member_specs=MEMBERS):
 
 if __name__ == "__main__":
     seed_organization()
+    if runtime_registry.turn_based_enabled():
+        with db.command() as conn:
+            runtime_registry.create_instance(
+                conn,
+                runtime_registry.RegisterInstance(
+                    agent_type_id=runtime_registry.TURN_TYPE,
+                    instance_key=runtime_registry.TURN_INSTANCE_KEY,
+                    display_name="受控逐轮验收实例",
+                ),
+            )

@@ -11,8 +11,6 @@ from psycopg import sql
 
 from apps.api import bootstrap, db, dsh_agent
 from apps.api import runtime_registry as registry
-from scripts.migrations.initialize_before_empty import migrate as migrate_database
-from scripts.migrations.initialize_before_empty import register_legacy
 
 API = "/api/v1/agent-runtime"
 
@@ -74,38 +72,6 @@ def test_registry_resolves_static_provider_type_and_instance_without_probing(
         ).status_code
         == 422
     )
-    probe.assert_not_called()
-
-
-def test_migration_and_legacy_registration_are_idempotent(
-    isolated_database, monkeypatch
-):
-    probe = Mock(side_effect=AssertionError("migration must not probe DSH"))
-    monkeypatch.setattr(dsh_agent, "rpc", probe)
-
-    migrate_database(target_version=102)
-    with db.transaction() as conn:
-        before = fingerprints(conn, "dsh_agent_settings")
-        original = registry.get_instance(
-            conn, conn.execute("SELECT id FROM runtime_instances").fetchone()["id"]
-        )
-
-    migrate_database(target_version=104)
-    migrate_database(target_version=104)
-    with db.transaction() as conn:
-        register_legacy(conn)
-        versions = conn.execute(
-            "SELECT version FROM pao_migrations WHERE version >= 102 ORDER BY version"
-        ).fetchall()
-        assert versions == [{"version": 102}, {"version": 103}, {"version": 104}]
-        assert (
-            conn.execute(
-                "SELECT count(*) AS count FROM runtime_adapter_registrations"
-            ).fetchone()["count"]
-            == 1
-        )
-        assert fingerprints(conn, "dsh_agent_settings") == before
-        assert registry.get_instance(conn, original["id"]) == original
     probe.assert_not_called()
 
 

@@ -52,12 +52,18 @@ def test_organization_workspace_isolated_from_projects(client):
     )
 
 
-def test_organization_session_files_and_artifact_are_bot_private(client, desktop_dsh):
+def test_organization_session_files_and_artifact_are_bot_private(client, native_reply):
+    from apps.api import chat_worker
+
     base, project, _ = ready(client)
     bot = base.split("/")[1]
     chat = command(client, "conversations", {"bot_id": bot, "title": "组织产物验收"})
     assert chat.is_success
     ident = chat.json()["id"]
+    assert command(
+        client, f"conversations/{ident}/messages", {"text": "建立工作会话"}
+    ).is_success
+    chat_worker.generate(chat_worker.claim())
     session = client.get(f"/api/v1/conversations/{ident}/agent-session").json()["id"]
     org = {**project, "project_id": None, "session_id": session}
     stage = command(
@@ -80,8 +86,7 @@ def test_organization_session_files_and_artifact_are_bot_private(client, desktop
         == "组织产物"
     )
     assert (
-        client.get(path + "/preview", params={"project_id": "atlas"}).status_code
-        == 404
+        client.get(path + "/preview", params={"project_id": "atlas"}).status_code == 404
     )
     assert (
         command(

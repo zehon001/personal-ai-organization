@@ -2,6 +2,8 @@
 
 基线 112 将 REQ-06 及 REQ-07、REQ-10 中的报表、专属调查、日志取证和发布演练移出正式产品。项目问答、审批、任务、Artifact、Evidence 仍通过通用入口验收。现行与历史范围见 [整理验收](../../reports/repository-cleanup.md)。
 
+REQ-13 的现行备份与旧快照转换使用独立库。普通测试的启动路径只使用 112，旧版本由固定提交中的离线工具转换。 [恢复手册](../recovery.md)
+
 ## A0 架构决策与验收追踪
 
 A0 的证据为源码审计和当时的验收对照。下表沿用 V2 需求编号。已验收阶段的记录适用于当时范围，A3～A6 的完成条件见本页最终验收追踪。 [A0 报告](../architecture/AGENT_AGNOSTIC_AUDIT.md) · [68 项耦合](../architecture/COUPLING_INVENTORY.md) · [最终验收追踪](#a3a6-最终验收追踪)

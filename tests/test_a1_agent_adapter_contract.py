@@ -22,7 +22,6 @@ from apps.api.runtime_contract import (
     WorkspaceView,
 )
 from apps.api.turn_based_adapter import turn_based
-from scripts.migrations.initialize_before_empty import migrate as migrate_database
 from tests.fixtures.turn_based_adapter import TurnBasedTestAdapter
 from tests.test_a1_runtime_registry import fingerprints
 from tests.test_bot_profiles import command
@@ -47,7 +46,8 @@ def turn_instance(client, monkeypatch):
     monkeypatch.setitem(registry.PROVIDERS, provider.id, provider)
     monkeypatch.setitem(registry.TYPES, kind.id, kind)
     monkeypatch.setitem(registry.ADAPTERS, kind.adapter_id, entry)
-    migrate_database()
+    with db.command() as conn:
+        registry.register_adapters(conn)
 
     bot = bots(client)["personal-assistant"]
     instance_id, binding_id, version_id = uuid4(), uuid4(), uuid4()

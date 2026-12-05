@@ -5,13 +5,11 @@ from uuid import uuid4
 
 import pytest
 from psycopg.errors import CheckViolation
-from pydantic import ValidationError
 
 from apps.api import db
 from apps.api.runtime_contract import AdapterError, RuntimeEvent
 from apps.api.turn_based_adapter import turn_based
 from apps.extensions import sandbox
-from scripts.migrations.initialize_before_empty import migrate as migrate_database
 
 
 def call(client, method, path, body=None, *, key=None, status=200):
@@ -27,11 +25,11 @@ def call(client, method, path, body=None, *, key=None, status=200):
 
 @pytest.fixture
 def controlled(monkeypatch, request):
+    from tests.test_a2_agent_execution import controlled_instance
+
     monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
     client = request.getfixturevalue("client")
-    instances = call(client, "GET", "agent-runtime/instances")
-    instance = next(item for item in instances if item["adapter_id"] == "turn-based")
-    return client, instance
+    return client, controlled_instance(client)
 
 
 def draft(client, name="A3 合成成员"):
@@ -372,23 +370,3 @@ def test_preview_unknown_keeps_the_original_invocation(controlled, monkeypatch):
         == "unknown_outcome"
     )
     assert sandbox.claim() is None and len(invoked) == 1
-
-
-def test_invalid_historical_draft_rolls_back_the_whole_migration(isolated_database):
-    migrate_database(target_version=107)
-    with db.command() as conn:
-        conn.execute(
-            """INSERT INTO profile_drafts(bot_id,base_published_version_id,profile)
-               SELECT id,current_profile_version_id,
-                  '{"schema_version":2,"role_card":[],"behavior_norms":{}}'::jsonb
-               FROM bots WHERE slug='personal-assistant'"""
-        )
-    with pytest.raises(ValidationError):
-        migrate_database()
-    with db.transaction() as conn:
-        row = conn.execute(
-            """SELECT (SELECT max(version) FROM pao_migrations) AS version,
-               to_regclass('effective_profile_versions') IS NOT NULL AS old_model,
-               to_regclass('configuration_migration_archive') IS NULL AS rolled_back"""
-        ).fetchone()
-        assert row == {"version": 107, "old_model": True, "rolled_back": True}

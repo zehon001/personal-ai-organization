@@ -87,6 +87,7 @@ def run(port):
                     **os.environ,
                     "PAO_DATABASE_URL": make_conninfo(**{**params, "dbname": name}),
                     "PAO_WORKSPACE_ROOT": str(root / "managed"),
+                    "PAO_AVATAR_ROOT": str(root / "avatars"),
                 }
                 env.pop("PAO_TEST_DSH_TOKEN", None)
                 if mode:
