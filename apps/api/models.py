@@ -492,6 +492,8 @@ class Health(BaseModel):
     dead_letters: int
     worker: Literal["ready", "stale", "not_started"]
     worker_last_seen: datetime | None
+    chat_worker: Literal["ready", "stale", "not_started"]
+    chat_worker_last_seen: datetime | None
     running_tasks: int
     blocked_tasks: int
 

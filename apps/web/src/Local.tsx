@@ -145,7 +145,7 @@ export function LocalOverview() {
         <Section title="开始设置组织" />
         <div className="actions">
           <Action primary to="projects">创建项目</Action>
-          <Action to="bots/new/studio?return=overview">新建 Bot</Action>
+          <Action to={"bots/new/studio?" + new URLSearchParams({ return: "overview", ...(project ? { project: project.id } : {}) })}>新建 Bot</Action>
           <Action to="settings">查看可选演示包</Action>
         </div>
       </Panel>}
@@ -327,6 +327,8 @@ export function LocalOrg({ detail }: { detail: string }) {
         <State kind="empty" title="成员不存在" />
       ) : record ? (
         <ProfilePanel key={record.id} bot={record} refresh={reg.refresh} />
+      ) : !members?.length ? (
+        <State kind="empty" title="还没有可用的 Bot" body="新建 Bot 后可以续办角色发布、项目访问和运行配置。" />
       ) : (
         <div className="org-grid">
           {members?.map((b) => (

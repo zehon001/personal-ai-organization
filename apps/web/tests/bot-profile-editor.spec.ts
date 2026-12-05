@@ -82,10 +82,18 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
         return route.fulfill({ json: draft });
       case `${profilePath}/versions`:
         return route.fulfill({ json: versions });
+      case `/bots/${bot.id}/agent-runtime-bindings`:
+        return route.fulfill({ json: { bindings: [{
+          id: "polish-binding", enabled: true,
+          version: {
+            id: "polish-version", version_number: 1, display_name: "受控润色",
+            native_configuration: {}, purposes: ["chat"], allow_organization: true, project_ids: [],
+          },
+        }] } });
       case `${profilePath}/polish`:
         polishRequests.push(route.request().postDataJSON());
         return route.fulfill({
-          json: { text: "核对临时发布窗口，保留依据。" },
+          json: { id: "polish-result", status: "completed", result: "核对临时发布窗口，保留依据。" },
         });
       case `${profilePath}/publish`: {
         expect(route.request().postDataJSON().expected_revision).toBe(
@@ -157,6 +165,7 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
     name: "AI 润色",
     exact: true,
   });
+  await page.getByRole("combobox", { name: "润色运行版本", exact: true }).selectOption("polish-version");
   await polish.click();
   await expect(
     background.getByText("核对临时发布窗口，保留依据。"),
@@ -170,10 +179,12 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
     .getByRole("button", { name: "用润色版", exact: true })
     .click();
   await expect(backgroundText).toHaveValue("核对临时发布窗口，保留依据。");
-  expect(saves).toHaveLength(0);
+  expect(saves).toHaveLength(1);
   expect(polishRequests).toHaveLength(2);
   expect(polishRequests[0]).toMatchObject({
-    expected_revision: 1,
+    expected_revision: 2,
+    binding_id: "polish-binding",
+    binding_version_id: "polish-version",
     kind: "card",
     title: "背景",
     text: "核对临时发布窗口。",
@@ -236,7 +247,7 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
   await expect(lead).toHaveValue("负责检查发布记录。");
   await save.click();
   await expect(page.getByText("已保存本分区", { exact: true })).toBeVisible();
-  const card = saves[0].profile.role_card;
+  const card = saves.at(-1)!.profile.role_card;
   expect(card.active_card_id).toBe(
     card.cards.find(({ name }) => name === "季度复盘")?.id,
   );
@@ -265,7 +276,7 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
   await save.click();
   await expect(page.getByText("已保存本分区", { exact: true })).toBeVisible();
   expect(
-    saves[1].profile.behavior_norms.sections.map(({ title }) => title),
+    saves.at(-1)!.profile.behavior_norms.sections.map(({ title }) => title),
   ).toEqual(["工作质量标准", "证据核对"]);
 
   await page.reload();
@@ -281,7 +292,7 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
   await publish.getByLabel("变更理由").fill("更新角色卡与规范");
   await publish.getByRole("button", { name: "确认发布" }).click();
   await expect(page.getByText("已发布 v2", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "管理", exact: true }).click();
+  await page.getByRole("button", { name: "权限与版本", exact: true }).click();
   await nav.getByRole("button", { name: "版本历史" }).click();
   await page
     .locator("article")
@@ -320,11 +331,10 @@ test("新建 Bot 的向导提交可切换的角色卡草稿", async ({ page }) =
   });
   await page.goto("/#/bots/new/studio");
   await page.getByLabel("显示名称").fill(bot.display_name);
+  await page.getByText("高级选项", { exact: true }).click();
   await page.getByLabel("稳定标识").fill(bot.slug);
   await expect(page.getByLabel("简介", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "下一步" }).click();
-  await page.getByLabel("开场").fill("负责检查发布记录。");
-  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByLabel("开场与职责").fill("负责检查发布记录。");
   const request = page.waitForRequest(
     (req) => req.url().endsWith("/api/v1/bots") && req.method() === "POST",
   );
@@ -335,7 +345,6 @@ test("新建 Bot 的向导提交可切换的角色卡草稿", async ({ page }) =
     profile: {
       role_card: {
         identity: {
-          slug: bot.slug,
           display_name: bot.display_name,
         },
         active_card_id: "default",
@@ -351,9 +360,9 @@ test("新建 Bot 的向导提交可切换的角色卡草稿", async ({ page }) =
       },
     },
   });
-  await expect(
-    page.getByRole("region", { name: "角色卡", exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "配置进度", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "编辑角色", exact: true }).click();
+  await expect(page.getByRole("region", { name: "角色卡", exact: true })).toBeVisible();
 });
 
 test("在页头编辑名字和头像，角色卡始终展示固定的 Bot 标识", async ({

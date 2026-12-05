@@ -79,8 +79,8 @@ test("页面切换和数据模式切换共享深色主题", async ({ page }) => 
         });
       }
     }
-    await page.getByRole("button", { name: "搜索工作区" }).click();
-    await expect(page.getByRole("dialog", { name: "搜索工作区" })).toHaveCSS(
+    await page.getByRole("button", { name: "跳转到页面" }).click();
+    await expect(page.getByRole("dialog", { name: "跳转到页面" })).toHaveCSS(
       "background-color",
       "rgb(25, 27, 33)",
     );

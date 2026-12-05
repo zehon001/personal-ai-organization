@@ -442,7 +442,7 @@ function InstanceCard({
   );
 }
 
-export default function RuntimeRegistry() {
+export default function RuntimeRegistry({ returnTo }: { returnTo: string | null }) {
   const providers = useData<AgentProvider[]>("agent-runtime/providers");
   const types = useData<AgentType[]>("agent-runtime/types");
   const instances = useData<RuntimeInstance[]>("agent-runtime/instances");
@@ -477,7 +477,9 @@ export default function RuntimeRegistry() {
       <Heading
         title="运行连接"
         sub="检测或移除连接。在 Bot 的运行配置中选择 DSH Desktop。"
-      />
+      >
+        {returnTo && <Action to={returnTo}>返回 Bot 配置</Action>}
+      </Heading>
       {error ? (
         <Panel>
           <State kind="error" body={error.message} retry={refresh} />

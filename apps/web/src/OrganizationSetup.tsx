@@ -3,9 +3,11 @@ import { useCommand } from "./Capabilities";
 import { useData, type LocalBot, type ProjectChoice } from "./core-client";
 import { href } from "./data";
 import { Action, Heading, Panel, State, Tag } from "./ui";
+import { ProjectScopeNotice, projectScope } from "./project-scope";
+import { readSaved } from "./draft-storage";
 import "./modules.css";
 
-type Membership = {
+export type Membership = {
   bot_id: string;
   revision: number;
   enabled: boolean;
@@ -23,6 +25,11 @@ function ProjectMembers({
   const memberships = useData<Membership[]>(`projects/${project.id}/members`);
   const [selected, setSelected] = useState("");
   const state = useCommand(memberships.refresh);
+  const availableBots = bots.filter((bot) => !["archived", "retired"].includes(bot.lifecycle));
+  const returnTo = `projects/${encodeURIComponent(project.id)}`;
+  const context = new URLSearchParams({ project: project.id, return: returnTo });
+  const setup = readSaved<{ botId: string }>(`pao-project-setup:${project.id}`);
+  const continuing = availableBots.find((bot) => bot.id === setup?.botId);
   async function update(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
@@ -44,6 +51,10 @@ function ProjectMembers({
   return (
     <Panel>
       <h2>项目成员授权</h2>
+      <div className="actions">
+        <Action to={`bots/new/studio?${context}`}>创建成员</Action>
+        {continuing && <Action to={`bots/${continuing.id}/studio?section=setup&${context}`}>继续设置 {continuing.display_name}</Action>}
+      </div>
       {memberships.data?.map((row) => {
         const bot = bots.find((member) => member.id === row.bot_id);
         return (
@@ -66,7 +77,7 @@ function ProjectMembers({
             {bot && (
               <a
                 className="button"
-                href={href(`bots/${bot.id}/studio?section=permissions`)}
+                href={href(`bots/${bot.id}/studio?section=permissions&${context}`)}
               >
                 项目权限上限
               </a>
@@ -94,7 +105,7 @@ function ProjectMembers({
           </div>
         );
       })}
-      {bots.length ? (
+      {availableBots.length > 0 && (
         <form className="module-form" onSubmit={(event) => void update(event)}>
           <label>
             选择成员
@@ -104,11 +115,7 @@ function ProjectMembers({
               required
             >
               <option value="">请选择成员</option>
-              {bots
-                .filter(
-                  (bot) => !["archived", "retired"].includes(bot.lifecycle),
-                )
-                .map((bot) => (
+              {availableBots.map((bot) => (
                   <option key={bot.id} value={bot.id}>
                     {bot.display_name}
                   </option>
@@ -130,8 +137,6 @@ function ProjectMembers({
             授予项目访问
           </button>
         </form>
-      ) : (
-        <Action to="bots/new/studio?return=projects">创建成员</Action>
       )}
       {(state.error || memberships.error) && (
         <p role="alert">{state.error || memberships.error?.message}</p>
@@ -140,12 +145,11 @@ function ProjectMembers({
   );
 }
 
-export function ProjectsPage() {
+export function ProjectsPage({ detail }: { detail: string }) {
   const projects = useData<ProjectChoice[]>("projects");
   const bots = useData<LocalBot[]>("bots?include_archived=true");
-  const [selected, setSelected] = useState("");
-  const project =
-    projects.data?.find((item) => item.id === selected) ?? projects.data?.[0];
+  const scope = projectScope(projects, detail || null);
+  const project = scope.kind === "ready" ? scope.project : undefined;
   const state = useCommand(projects.refresh);
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -154,14 +158,14 @@ export function ProjectsPage() {
       title: new FormData(form).get("title"),
     });
     if (saved) {
-      setSelected(saved.id);
       form.reset();
+      location.hash = href(`projects/${encodeURIComponent(saved.id)}`);
     }
   }
   return (
     <div className="module-stack">
       <Heading
-        title="项目"
+        title={project?.title ?? "项目"}
         sub="创建项目并管理成员访问。发布 Profile 可设置成员的权限上限。"
       />
       <Panel>
@@ -179,15 +183,16 @@ export function ProjectsPage() {
           <p role="alert">{state.error || projects.error?.message}</p>
         )}
       </Panel>
-      {project ? (
-        <>
+      {!!projects.data?.length && (
           <div className="module-filters">
             <label>
               项目
               <select
-                value={project.id}
-                onChange={(event) => setSelected(event.target.value)}
+                value={project?.id ?? ""}
+                disabled={scope.kind === "loading" || scope.kind === "error"}
+                onChange={(event) => { location.hash = href(`projects/${encodeURIComponent(event.target.value)}`); }}
               >
+                <option value="" disabled>请选择项目</option>
                 {projects.data?.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.title}
@@ -196,14 +201,15 @@ export function ProjectsPage() {
               </select>
             </label>
           </div>
+      )}
+      {project ? (
           <ProjectMembers
             key={project.id}
             project={project}
             bots={bots.data ?? []}
           />
-        </>
       ) : (
-        projects.data && <State kind="empty" title="暂无项目" />
+        <ProjectScopeNotice scope={scope} retry={projects.refresh} hasProjects={!!projects.data?.length} />
       )}
     </div>
   );

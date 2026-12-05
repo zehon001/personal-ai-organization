@@ -34,6 +34,13 @@ const choice = (key: string, label: string, values: string[]) =>
   f(key, label, "choice", pairs(values));
 export const sections = [
   {
+    id: "setup",
+    name: "配置进度",
+    english: "",
+    description: "查看已经生效的角色、项目访问和 Agent 连接。",
+    fields: [],
+  },
+  {
     id: "role_card",
     name: "角色卡",
     english: "Role Card",
@@ -108,17 +115,15 @@ export const sections = [
         ["knowledge", "授权知识引用"],
         ["skills", "授权 Skill 引用"],
         ["memory", "授权记忆引用"],
-        ["conversation_summary", "对话摘要偏好（尚未接入）"],
         ["recent_messages", "最近消息"],
       ]),
       f("history_strategy", "历史策略", "choice", [
         ["last_n", "最近消息"],
         ["token_budget", "按预算裁剪"],
-        ["summary_plus_recent", "摘要与最近消息 · 摘要未接入"],
       ]),
       f("max_history_messages", "历史消息上限", "number"),
       f("context_token_budget", "上下文 token 预算", "number"),
-      f("compression_enabled", "保存压缩偏好", "flag"),
+      { ...f("compression_enabled", "历史压缩偏好", "flag"), readonly: true },
       f("include_tool_results", "包含授权工具结果", "flag"),
       f("include_images", "允许图片上下文", "flag"),
       f("language", "回复语言"),

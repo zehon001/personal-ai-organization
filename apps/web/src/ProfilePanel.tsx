@@ -1,9 +1,7 @@
 import { useRef, useState } from "react";
-import { useData, type LocalBot } from "./core-client";
+import { useData, type LocalBot, type ProjectChoice } from "./core-client";
 import BotStudioModal from "./BotStudioModal";
 import {
-  asList,
-  asValues,
   lifeNames,
   profileRoleDescription,
   profileRoleSections,
@@ -24,18 +22,17 @@ export default function ProfilePanel({
   const opener = useRef<HTMLButtonElement | null>(null);
   const path = "bots/" + bot.id + "/profile";
   const data = useData<Version>(bot.current_profile_version_id ? path : "");
+  const projects = useData<ProjectChoice[]>(`projects?bot_id=${bot.id}`);
   const profile = data.data?.profile;
   const sections = profileRoleSections(profile);
   const tags = profile ? profileRoleTags(profile) : (bot.tags ?? []);
-  const permissions = asValues(profile?.permissions);
   return (
     <div className="article-grid">
       <Panel className="article">
         {profile ? (
           <>
             <div className="article-meta">
-              <Tag tone="jade">Profile v{data.data?.version_number}</Tag>
-              {bot.slug}
+              <Tag tone="jade">已发布 v{data.data?.version_number}</Tag>
             </div>
             <h2>角色卡</h2>
             <RichText text={profileRoleDescription(profile, bot.description)} />
@@ -62,13 +59,15 @@ export default function ProfilePanel({
           />
         )}
       </Panel>
-      <Panel className="metadata">
+      <Panel className="metadata member-context">
         <Section title="成员上下文" />
         <dl>
           <Info label="状态">{lifeNames[bot.lifecycle]}</Info>
           {!!tags.length && <Info label="标签">{tags.join("、")}</Info>}
-          <Info label="项目">
-            {asList(permissions.project_allowlist).join("、") || "无"}
+          <Info label="可访问项目">
+            {projects.error ? "读取失败"
+              : projects.data ? projects.data.map(({ title }) => title).join("、") || "暂无有效访问"
+              : "正在读取"}
           </Info>
         </dl>
         <div className="actions">
@@ -77,12 +76,12 @@ export default function ProfilePanel({
             className="button primary"
             onClick={(event) => {
               opener.current = event.currentTarget;
-              setStudio("");
+              setStudio(bot.current_profile_version_id ? "" : "section=setup");
             }}
           >
             {["archived", "retired"].includes(bot.lifecycle)
               ? "查看 Bot Profile"
-              : "编辑 Bot"}
+              : bot.current_profile_version_id ? "编辑 Bot" : "继续配置 Bot"}
           </button>
           <button
             type="button"
@@ -110,6 +109,7 @@ export default function ProfilePanel({
             setStudio(null);
             if (published) {
               data.refresh();
+              projects.refresh();
               refresh();
             }
             opener.current?.focus();

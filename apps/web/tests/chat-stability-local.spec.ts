@@ -45,7 +45,7 @@ test("稳定性真实本地 API：文件草稿、丢失回执与 Workspace 输�
     await page.getByRole("button", { name: "Bot 更多操作" }).click();
     await page.getByRole("button", { name: "编辑 Bot", exact: true }).click();
     const modal = page.getByRole("dialog", { name: "Bot 编辑", exact: true });
-    await modal.getByRole("button", { name: "能力", exact: true }).click();
+    await modal.getByRole("button", { name: "运行与会话", exact: true }).click();
     await modal.getByRole("button", { name: "工作区", exact: true }).click();
     await modal.getByRole("button", { name: "文件", exact: true }).click();
     const project = modal.getByRole("combobox", {

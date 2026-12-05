@@ -12,7 +12,7 @@ test("查看任务、知识证据，浏览器返回恢复导航", async ({ page 
     .click();
   await expect(page.getByRole("heading", { name: "需求与任务" })).toBeVisible();
   await page.goBack();
-  await page.getByRole("link", { name: "知识进化", exact: true }).click();
+  await page.getByRole("link", { name: "知识与 Skills", exact: true }).click();
   await page
     .getByRole("link", { name: /核对交接文档版本/ })
     .first()
@@ -75,7 +75,7 @@ test("十一项导航及五种通用状态均可呈现；搜索和筛选可恢�
   await page.addInitScript(() => localStorage.setItem("org-mode", "demo"));
   await page.goto("/#/overview");
   await expect(page.locator("nav a")).toHaveCount(11);
-  await page.getByRole("button", { name: "搜索工作区", exact: true }).click();
+  await page.getByRole("button", { name: "跳转到页面", exact: true }).click();
   await page.getByRole("textbox", { name: "搜索词" }).fill("交接文档范围");
   await page
     .getByRole("dialog")

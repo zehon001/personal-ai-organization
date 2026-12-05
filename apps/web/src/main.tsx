@@ -27,6 +27,7 @@ import Knowledge from "./Knowledge";
 import { DemoOrg, DemoOther, DemoTasks, ModeSettings } from "./DemoPages";
 import { LocalActivity, LocalOrg, LocalOverview, LocalTasks } from "./Local";
 import { Heading, Panel, State, states, type ViewState } from "./ui";
+import { ServiceStatus, useServiceStatus } from "./ServiceStatus";
 const Modules = lazy(() => import("./Modules"));
 import "./style.css";
 import "./workbench.css";
@@ -60,6 +61,7 @@ function App() {
     }
   });
   const [online, setOnline] = useState(navigator.onLine);
+  const service = useServiceStatus(mode === "local" && online);
   const [menu, setMenu] = useState(false),
     [search, setSearch] = useState(false),
     [term, setTerm] = useState("");
@@ -84,6 +86,8 @@ function App() {
       setRoute(readRoute());
       setSearch(false);
       setMenu(false);
+      if (sidebar.current?.contains(document.activeElement))
+        requestAnimationFrame(() => document.getElementById("main")?.focus());
       window.scrollTo(0, 0);
     };
     window.addEventListener("hashchange", update);
@@ -106,13 +110,22 @@ function App() {
   }, []);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (!menu && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearch((x) => !x);
       }
       if (e.key === "Escape" && menu) {
         setMenu(false);
-        menuButton.current?.focus();
+        requestAnimationFrame(() => menuButton.current?.focus());
+      }
+      if (e.key === "Tab" && menu) {
+        const links = sidebar.current?.querySelectorAll<HTMLElement>("a[href], button:not([disabled])");
+        if (!links?.length) return;
+        const first = links[0], last = links[links.length - 1];
+        if (e.shiftKey ? document.activeElement === first : document.activeElement === last) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
       }
     };
     window.addEventListener("keydown", handler);
@@ -120,10 +133,15 @@ function App() {
   }, [menu]);
   useEffect(() => {
     if (menu)
-      sidebar.current
-        ?.querySelector<HTMLElement>('.nav-item[aria-current="page"]')
-        ?.focus();
+      (sidebar.current?.querySelector<HTMLElement>('.nav-item[aria-current="page"]') ??
+        sidebar.current?.querySelector<HTMLElement>("a[href]"))?.focus();
   }, [menu]);
+  useEffect(() => {
+    const desktop = matchMedia("(min-width: 761px)");
+    const closeDrawer = () => { if (desktop.matches) setMenu(false); };
+    desktop.addEventListener("change", closeDrawer);
+    return () => desktop.removeEventListener("change", closeDrawer);
+  }, []);
   useEffect(() => {
     if (search) {
       setTerm("");
@@ -162,7 +180,7 @@ function App() {
     content =
       mode === "local" ? (
         detail === "new" ? (
-          <NewBot key={query.get("from") ?? "new"} query={query} />
+          <NewBot key={JSON.stringify([query.get("from"), query.getAll("project")])} query={query} />
         ) : (
           <BotStudio key={detail} id={detail} query={query} guard={guard} />
         )
@@ -189,7 +207,7 @@ function App() {
       </>
     );
   else if (page === "settings")
-    content = <><ModeSettings mode={mode} setMode={setMode} />{mode === "local" && <DemoPacks />}</>;
+    content = <><ModeSettings mode={mode} setMode={setMode} />{mode === "local" && <><ServiceStatus health={service} /><DemoPacks /></>}</>;
   else if (mode === "local") {
     if (!online && page !== "chat")
       content = (
@@ -200,7 +218,7 @@ function App() {
       );
     else if (page === "overview") content = <LocalOverview />;
     else if (page === "organization") content = <LocalOrg detail={detail} />;
-    else if (page === "projects") content = <ProjectsPage />;
+    else if (page === "projects") content = <ProjectsPage detail={detail} />;
     else if (page === "chat")
       content = (
         <LocalChat
@@ -212,7 +230,7 @@ function App() {
     else if (page === "tasks")
       content = <LocalTasks detail={detail} query={query} />;
     else if (page === "activity") content = <LocalActivity />;
-    else if (page === "runtime") content = <RuntimeRegistry />;
+    else if (page === "runtime") content = <RuntimeRegistry returnTo={query.get("return")} />;
     else content = <Modules page={page} detail={detail} query={query} />;
   } else if (page === "overview") content = <Overview />;
   else if (page === "organization")
@@ -252,6 +270,7 @@ function App() {
     >
       <a
         className="skip"
+        inert={menu}
         href="#main"
         onClick={(e) => {
           e.preventDefault();
@@ -264,13 +283,20 @@ function App() {
         <button
           className="nav-scrim"
           aria-label="关闭导航"
+          tabIndex={-1}
           onClick={() => {
             setMenu(false);
-            menuButton.current?.focus();
+            requestAnimationFrame(() => menuButton.current?.focus());
           }}
         />
       )}
-      <aside className={"sidebar " + (menu ? "open" : "")} ref={sidebar}>
+      <aside id="workspace-navigation" className={"sidebar " + (menu ? "open" : "")} ref={sidebar}
+        role={menu ? "dialog" : undefined} aria-label={menu ? "工作区导航" : undefined} aria-modal={menu || undefined}>
+        {menu && <button type="button" className="icon-button nav-close" aria-label="收起导航"
+          onClick={() => {
+            setMenu(false);
+            requestAnimationFrame(() => menuButton.current?.focus());
+          }}><X size={19} /></button>}
         <a className="brand" href={href("overview")}>
           <img src="/org.svg" alt="" />
           <div>
@@ -279,7 +305,7 @@ function App() {
           </div>
         </a>
         <nav aria-label="主导航">
-          {["工作台", "组织资产", "管理"].map((g) => (
+          {[...new Set(menuItems.map((item) => item.group))].map((g) => (
             <div key={g} className="nav-group">
               <span className="nav-label">{g}</span>
               {menuItems
@@ -288,7 +314,12 @@ function App() {
                   <a
                     key={n.id}
                     href={href(n.id)}
-                    onClick={() => setMenu(false)}
+                    onClick={() => {
+                      if (menu && page === n.id) {
+                        setMenu(false);
+                        requestAnimationFrame(() => menuButton.current?.focus());
+                      }
+                    }}
                     className={"nav-item " + (page === n.id ? "active" : "")}
                     aria-current={page === n.id ? "page" : undefined}
                   >
@@ -312,13 +343,15 @@ function App() {
           </div>
         </div>
       </aside>
-      <main id="main" tabIndex={-1}>
+      <main id="main" tabIndex={-1} inert={menu}>
         <header className="topbar">
           <button
             ref={menuButton}
             className="icon-button mobile-menu"
             onClick={() => setMenu(!menu)}
             aria-label="打开导航"
+            aria-expanded={menu}
+            aria-controls="workspace-navigation"
           >
             <Menu size={20} />
           </button>
@@ -332,10 +365,10 @@ function App() {
             <button
               className="search-button"
               onClick={() => setSearch(true)}
-              aria-label="搜索工作区"
+              aria-label="跳转到页面"
             >
               <Search size={15} />
-              <span>搜索工作区</span>
+              <span>跳转到页面</span>
               <kbd>
                 <Command size={10} /> K
               </kbd>
@@ -346,7 +379,7 @@ function App() {
               ) : (
                 <HardDrive size={13} />
               )}
-              <span>{mode === "demo" ? "DEMO 演示" : "本地服务"}</span>
+              <span>{mode === "demo" ? "DEMO 演示" : !online || service.error ? "本地服务离线" : "本地服务"}</span>
               <ChevronDown size={12} />
             </a>
           </div>
@@ -362,14 +395,14 @@ function App() {
         onClick={(e) => {
           if (e.target === dialog.current) setSearch(false);
         }}
-        aria-label="搜索工作区"
+        aria-label="跳转到页面"
       >
         <div className="search-input">
           <Search size={20} />
           <input
             aria-label="搜索词"
             autoFocus
-            placeholder="搜索页面或演示记录…"
+            placeholder={mode === "demo" ? "搜索页面或演示记录…" : "输入页面名称…"}
             value={term}
             onChange={(e) => setTerm(e.target.value)}
           />

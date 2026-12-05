@@ -50,6 +50,7 @@ class ConfigureVersion(VersionSettings):
 class CreateBinding(ConfigureVersion):
     runtime_instance_id: UUID
     expected_revision: Literal[0] = 0
+    chat_default_revision: Revision | None = None
 
 
 class PublishVersion(ConfigureVersion):
@@ -379,17 +380,38 @@ def create_binding(bot_id: UUID, body: CreateBinding, conn: Conn, key: RequiredK
     bot = owned_bot(conn, bot_id)
     require_editable(bot)
     authorize_scopes(conn, bot, body)
-    runtime_registry.registered_adapter(
-        runtime_registry.get_instance(conn, body.runtime_instance_id)
-    )
+    instance = runtime_registry.get_instance(conn, body.runtime_instance_id)
+    runtime_registry.registered_adapter(instance)
+
+    def save():
+        if body.chat_default_revision is not None and (
+            "chat" not in body.purposes
+            or not runtime_registry.instance_enabled(instance)
+        ):
+            raise HTTPException(422, "聊天默认需要包含聊天用途的可用运行连接")
+        binding = note_version(conn, "created", create(conn, bot, instance["id"], body))
+        if body.chat_default_revision is not None:
+            current = preferences(conn, bot_id, "chat")
+            save_preferences(
+                conn,
+                bot_id,
+                SetPreferences(
+                    purpose="chat",
+                    default_binding_id=binding.id,
+                    backup_binding_id=current.backup_binding_id,
+                    expected_revision=body.chat_default_revision,
+                ),
+            )
+        return binding
+
     return db.once(
         conn,
         key,
         f"agent_runtime_binding/{bot_id}",
-        body,
-        lambda: note_version(
-            conn, "created", create(conn, bot, body.runtime_instance_id, body)
-        ),
+        body.model_dump(exclude={"chat_default_revision"})
+        if body.chat_default_revision is None
+        else body,
+        save,
     )
 
 

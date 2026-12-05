@@ -316,6 +316,8 @@ function VersionEditor({
   close,
   saved,
   suggestion,
+  initialProject,
+  chatPreferences,
   onDirtyChange,
 }: {
   base: string;
@@ -325,21 +327,28 @@ function VersionEditor({
   close: () => void;
   saved: () => void;
   suggestion: Directory["configuration_suggestion"];
+  initialProject?: Project;
+  chatPreferences: BindingPreferences;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const previous = binding?.version;
+  const firstInstance = instances.find((item) => item.enabled);
+  const [makeChatDefault, setChatDefault] = useState(() =>
+    !binding && !!initialProject && !chatPreferences.default_binding_id,
+  );
+  const [chatDefaultRevision] = useState(chatPreferences.revision);
   const [instanceId, setInstanceId] = useState(
-    instances.find((item) => item.enabled)?.id ?? "",
+    firstInstance?.id ?? "",
   );
   const [value, update] = useState<VersionSettings>(() => ({
-    display_name: previous?.display_name ?? "",
+    display_name: previous?.display_name ?? (initialProject && firstInstance ? firstInstance.display_name + " · 聊天" : ""),
     purposes: previous?.purposes ?? ["chat"],
-    allow_organization: previous?.allow_organization ?? true,
+    allow_organization: previous?.allow_organization ?? !initialProject,
     project_ids:
       previous?.project_ids.filter((id) =>
         projects.some((project) => project.id === id),
-      ) ?? [],
-    change_reason: "",
+      ) ?? (initialProject ? [initialProject.id] : []),
+    change_reason: !previous && initialProject ? "配置项目聊天运行" : "",
   }));
   const command = useCommand();
   const [settings, setSettings] = useState<Record<string, unknown>>(previous?.native_configuration ?? {});
@@ -391,6 +400,7 @@ function VersionEditor({
             ...body,
             runtime_instance_id: instanceId,
             expected_revision: 0,
+          ...(makeChatDefault && value.purposes.includes("chat") && { chat_default_revision: chatDefaultRevision }),
           });
     if (result) saved();
   }
@@ -437,6 +447,12 @@ function VersionEditor({
                 </option>
               ))}
           </select>
+        </label>
+      )}
+      {!binding && value.purposes.includes("chat") && (
+        <label className="binding-check">
+          <input type="checkbox" checked={makeChatDefault} onChange={(event) => setChatDefault(event.target.checked)} />
+          用作聊天默认
         </label>
       )}
       {contract.error && <State kind="error" body={contract.error.message} retry={contract.refresh} />}
@@ -778,12 +794,16 @@ export function RuntimeBindingPanel({
   botId,
   conversationId,
   focusBinding,
+  initialProject,
+  returnToStudio,
   readOnly,
   onDirtyChange,
 }: {
   botId: string;
   conversationId?: string | null;
   focusBinding?: string | null;
+  initialProject?: string | null;
+  returnToStudio?: string;
   readOnly: boolean;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
@@ -800,6 +820,7 @@ export function RuntimeBindingPanel({
   const primaryInstance = instances.data?.find((item) => item.id === primary?.runtime_instance_id);
   const configuredDsh = primaryInstance?.agent_type_id === dshType ? primaryInstance : undefined;
   const showDsh = (agent ?? (configuredDsh ? "dsh" : "bindings")) === "dsh";
+  const setupProject = data?.projects.find((project) => project.id === initialProject);
 
   return (
     <div className="studio-runtime-bindings">
@@ -867,6 +888,8 @@ export function RuntimeBindingPanel({
               instances={instances.data}
               projects={data.projects}
               suggestion={data.configuration_suggestion}
+              initialProject={setupProject}
+              chatPreferences={data.preferences.chat}
               onDirtyChange={onDirtyChange}
               close={() => setEditor(undefined)}
               saved={() => {
@@ -876,7 +899,10 @@ export function RuntimeBindingPanel({
             />
           )}
           {!data.bindings.length && !showDsh && (
-            <State kind="empty" title="尚未设置 Agent" body="选择 DSH Desktop，或新增已登记的其他运行绑定。" />
+            <>
+              <State kind="empty" title="尚未设置 Agent" body="选择 DSH Desktop，或从已登记的本机连接建立运行绑定。" />
+              <a className="button" href={returnToStudio ? `#/runtime?return=${encodeURIComponent(returnToStudio)}` : "#/runtime"}>管理本机连接</a>
+            </>
           )}
           {data.bindings.map((binding) => (
             <section className="bwc-card" key={binding.id} aria-label={binding.version.display_name}>

@@ -28,12 +28,14 @@ class CreateBot(m.Input):
     slug: Slug
     profile: BotProfile
     change_reason: m.Text
+    initial_project_id: m.Project | None = None
 
 
 class CopyBot(m.Input):
     slug: Slug
     display_name: Name
     change_reason: m.Text
+    initial_project_id: m.Project | None = None
 
 
 class DraftView(m.Input):
@@ -137,13 +139,15 @@ def put_draft(conn, bot_id, base, revision, value, *, dirty=True):
     ).fetchone()
 
 
-def create(conn, slug, value, reason, source=None):
+def create(conn, slug, value, reason, source=None, *, initial_project_id=None):
     from apps.extensions.assets import inspect_content
 
     from . import managed_workspaces
 
     value.role_card.sync_identity()
     inspect_content(value.model_dump(mode="json"))
+    if initial_project_id is not None:
+        db.authorize_project(conn, initial_project_id)
     bot = conn.execute(
         """INSERT INTO bots(slug,display_name,description,lifecycle)
            VALUES(%s,%s,%s,'draft') ON CONFLICT(slug) DO NOTHING RETURNING *""",
@@ -152,7 +156,9 @@ def create(conn, slug, value, reason, source=None):
     if not bot:
         raise HTTPException(409, "成员标识已存在")
     # Creation establishes identity only. Project grants require a separate publication decision.
-    value.organization_permissions = Permissions()
+    value.organization_permissions = Permissions(
+        project_allowlist=[initial_project_id] if initial_project_id is not None else []
+    )
     put_draft(conn, bot["id"], None, 1, value)
     managed_workspaces.reconcile(conn, bot["id"])
     db.emit(
@@ -169,7 +175,13 @@ def new_bot(conn, body):
     value = body.profile
     if value.identity.avatar_asset_id:
         raise HTTPException(422, "请先创建成员，再上传头像")
-    return create(conn, body.slug, value, body.change_reason)
+    return create(
+        conn,
+        body.slug,
+        value,
+        body.change_reason,
+        initial_project_id=body.initial_project_id,
+    )
 
 
 def duplicate(conn, bot, body):
@@ -185,7 +197,14 @@ def duplicate(conn, bot, body):
     value.memory_policy = MemoryPolicy()
     value.organization_context.knowledge_policy = KnowledgePolicy()
     value.organization_context.skill_refs = []
-    return create(conn, body.slug, value, body.change_reason, source=bot["id"])
+    return create(
+        conn,
+        body.slug,
+        value,
+        body.change_reason,
+        source=bot["id"],
+        initial_project_id=body.initial_project_id,
+    )
 
 
 def change_lifecycle(conn, bot, body):

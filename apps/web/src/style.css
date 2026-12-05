@@ -1097,6 +1097,14 @@ main {
 .metadata h2 {
   font-size: 17px;
 }
+.member-context .actions {
+  flex-wrap: wrap;
+}
+.member-context :is(.button, dd) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .article p {
   line-height: 1.85;
   color: var(--muted);
@@ -1606,6 +1614,10 @@ select,
   .sidebar.open {
     visibility: visible;
     transform: translateX(0);
+  }
+  .nav-close {
+    position: absolute;
+    inset: 13px 6px auto auto;
   }
   .nav-scrim {
     display: block;

@@ -74,6 +74,81 @@ class ExecutionSelectionSnapshot(PreparedRuntime):
     deadline: datetime | None = None
 
 
+class RuntimePreview(BaseModel):
+    bot_id: UUID
+    project_id: str | None
+    purpose: bindings.Purpose
+    observed_at: datetime
+    binding_id: UUID | None = None
+    binding_version_id: UUID | None = None
+    binding_name: str | None = None
+    binding_version: int | None = None
+    profile_version_id: UUID | None = None
+    runtime_instance_id: UUID | None = None
+    connection: str | None = None
+    agent_type: str | None = None
+    model: str | None = None
+    reasoning: str | None = None
+    permission: str | None = None
+    selected_by: Choice | None = None
+    error: RuntimeErrorView | None = None
+    default_error: RuntimeErrorView | None = None
+
+
+def reasoning(configuration):
+    return configuration.get("selection", {}).get("reasoning") or configuration.get(
+        "effort"
+    )
+
+
+def preview(bot_id: UUID, purpose: bindings.Purpose, project_id: str | None):
+    with db.transaction() as conn:
+        if project_id is not None:
+            db.authorize_project(conn, project_id)
+        bot = bindings.owned_bot(conn, bot_id)
+    result = RuntimePreview(
+        bot_id=bot_id,
+        project_id=project_id,
+        purpose=purpose,
+        observed_at=datetime.now(UTC),
+    )
+    if bot["current_profile_version_id"] is None:
+        result.error = Rejected("configuration_error", "请先发布角色与行为配置").error
+        return result
+    request = ExecutionRequest(
+        bot_id, bot["current_profile_version_id"], purpose, project_id
+    )
+    try:
+        selected = select(request)
+        with db.transaction() as conn:
+            validate_pinned(conn, selected, request, new_plan=True)
+            instance = runtime_registry.get_instance(conn, selected.runtime_instance_id)
+            version = bindings.require_version(
+                conn, bot_id, selected.binding_id, selected.binding_version_id
+            )
+    except Rejected as error:
+        result.error = error.error
+        return result
+    return result.model_copy(
+        update={
+            "observed_at": datetime.now(UTC),
+            "binding_id": selected.binding_id,
+            "binding_version_id": selected.binding_version_id,
+            "binding_name": version.display_name,
+            "binding_version": version.version_number,
+            "profile_version_id": selected.profile_version_id,
+            "runtime_instance_id": selected.runtime_instance_id,
+            "connection": instance["display_name"],
+            "agent_type": selected.agent_type_id,
+            "model": selected.model_label,
+            "reasoning": reasoning(selected.native_configuration),
+            "permission": selected.permission_snapshot.get("permission"),
+            "selected_by": selected.selected_by,
+            "default_error": selected.default_error,
+        }
+    )
+
+
 def check_deadline(deadline):
     if deadline is not None and (
         deadline.utcoffset() is None or deadline <= datetime.now(UTC)

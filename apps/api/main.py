@@ -44,6 +44,7 @@ from . import (
     managed_workspaces,
     profile_avatars,
     profile_preview,
+    runtime_binding_preflight,
     runtime_registry,
 )
 from . import bot_studio as studio
@@ -186,9 +187,14 @@ def health(conn: Conn):
         + EVENT_ACL,
         (db.OWNER,),
     ).fetchone()
-    pulse = conn.execute("""SELECT last_seen AS worker_last_seen,
-                          CASE WHEN last_seen>now()-interval '45 seconds' THEN 'ready' ELSE 'stale' END AS worker
-                          FROM worker_liveness WHERE name='task-worker'""").fetchone()
+    pulses = {
+        row["name"]: row
+        for row in conn.execute("""SELECT name,last_seen,
+                          CASE WHEN last_seen>now()-interval '45 seconds' THEN 'ready' ELSE 'stale' END AS status
+                          FROM worker_liveness WHERE name IN ('chat-worker','task-worker')""")
+    }
+    task_pulse = pulses.get("task-worker", {})
+    chat_pulse = pulses.get("chat-worker", {})
     task_counts = conn.execute(
         """SELECT count(*) FILTER(WHERE t.status='running') AS running_tasks,
                          count(*) FILTER(WHERE t.status IN ('blocked','unknown_outcome')) AS blocked_tasks
@@ -196,13 +202,28 @@ def health(conn: Conn):
         (db.OWNER,),
     ).fetchone()
     return {
-        **(pulse or {"worker_last_seen": None, "worker": "not_started"}),
+        "worker_last_seen": task_pulse.get("last_seen"),
+        "worker": task_pulse.get("status", "not_started"),
+        "chat_worker_last_seen": chat_pulse.get("last_seen"),
+        "chat_worker": chat_pulse.get("status", "not_started"),
         **task_counts,
         "api": "ready",
         "db": "postgresql",
         "runtime": "registered",
         **counts,
     }
+
+
+@router.get(
+    "/bots/{bot_id}/agent-runtime-preflight",
+    response_model=runtime_binding_preflight.RuntimePreview,
+)
+def runtime_preflight(
+    bot_id: UUID,
+    purpose: agent_runtime_bindings.Purpose = "chat",
+    project_id: m.Project | None = None,
+):
+    return runtime_binding_preflight.preview(bot_id, purpose, project_id)
 
 
 @router.get("/projects", response_model=list[m.ProjectView])
@@ -1439,7 +1460,9 @@ def draft_bot(body: studio.CreateBot, conn: Conn, key: RequiredKey):
         conn,
         key,
         "bot_draft",
-        body,
+        body.model_dump(exclude={"initial_project_id"})
+        if body.initial_project_id is None
+        else body,
         lambda: studio.new_bot(conn, body),
     )
 
@@ -1451,7 +1474,9 @@ def copy_bot(bot_id: UUID, body: studio.CopyBot, conn: Conn, key: RequiredKey):
         conn,
         key,
         f"bot_duplicate/{bot_id}",
-        body,
+        body.model_dump(exclude={"initial_project_id"})
+        if body.initial_project_id is None
+        else body,
         lambda: studio.duplicate(conn, bot, body),
     )
 

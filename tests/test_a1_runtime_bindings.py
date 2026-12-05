@@ -227,6 +227,45 @@ def test_concurrent_revision_and_idempotency(client, member):
     assert accepted["revision"] == 1
 
 
+def test_chat_setup_preflight_and_atomic_default_leave_task_route_intact(
+    client, member, desktop_dsh
+):
+    bot, _, instance = member
+    path = base(bot)
+    task = save(
+        client,
+        path,
+        payload(instance, "任务处理", purposes=["task"], allow_organization=False),
+    )
+    assert choices(client, bot, task["id"]).is_success
+
+    before = get(client, path)
+    chat = payload(
+        instance,
+        "项目对话",
+        purposes=["chat"],
+        allow_organization=False,
+        chat_default_revision=1,
+    )
+    assert command(client, path, chat).status_code == 409
+    assert get(client, path) == before
+    chat["chat_default_revision"] = 0
+    saved = save(client, path, chat, key="chat-setup-atomic")
+    assert save(client, path, chat, key="chat-setup-atomic") == saved
+    assert get(client, path)["preferences"]["task"] == before["preferences"]["task"]
+
+    preview = f"bots/{bot['id']}/agent-runtime-preflight"
+    ready = get(client, preview + "?project_id=atlas")
+    assert ready["binding_version_id"] == saved["version"]["id"]
+    assert ready["model"] == "default-fixture" and ready["permission"] == "read-only"
+    assert ready["selected_by"] == "default"
+    assert get(client, preview)["error"]["code"] == "permission_denied"
+    assert (
+        client.get("/api/v1/" + preview + "?project_id=unavailable-ux2").status_code
+        == 403
+    )
+
+
 def test_owner_and_bot_guards_run_before_replaying_receipts(client, member):
     bot, other, instance = member
     foreign_owner = uuid4()

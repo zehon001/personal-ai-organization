@@ -239,10 +239,9 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   const slug = "browser-member-" + crypto.randomUUID();
   await page.goto("/#/bots/new/studio");
   await page.getByLabel("显示名称").fill("A4 独立资料成员");
+  await page.getByText("高级选项", { exact: true }).click();
   await page.getByLabel("稳定标识").fill(slug);
-  await page.getByRole("button", { name: "下一步" }).click();
-  await page.getByLabel("开场").fill("根据项目记录回答问题并列出证据。");
-  await page.getByRole("button", { name: "下一步" }).click();
+  await page.getByLabel("开场与职责").fill("根据项目记录回答问题并列出证据。");
   await page.getByRole("button", { name: "保存草稿" }).click();
   await expect(page).toHaveURL(/#\/bots\/[0-9a-f-]+\/studio\?/);
   const id = page.url().match(/#\/bots\/([0-9a-f-]+)\/studio/)![1];
@@ -253,7 +252,7 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   const modal = page.getByRole("dialog", { name: "发布 Bot Profile" });
   await modal.getByLabel("变更理由").fill("发布普通数字成员");
   await modal.getByRole("button", { name: "确认发布" }).click();
-  await expect(page).toHaveURL(/#\/chat\//);
+  await expect(page.getByText("已发布 v1", { exact: true })).toBeVisible();
   const access = await request.put(prefix + "projects/field-notes/members/" + id, { headers: key(),
     data: {enabled: true, expected_revision: 0, reason: "隔离验收项目授权"} });
   expect(access.ok(), await access.text()).toBeTruthy();

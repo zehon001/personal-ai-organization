@@ -240,6 +240,30 @@ def test_profile_active_card_metadata_and_stable_slug(client, desktop_dsh):
     assert client.get(api).json()["tags"] == []
 
 
+def test_create_bot_with_project_only_prepares_draft_scope(client):
+    body = {
+        "slug": "ux2-project-draft",
+        "change_reason": "从指定项目创建",
+        "initial_project_id": "atlas",
+        "profile": {
+            "role_card": {"identity": {"display_name": "项目草稿成员"}},
+            "organization_permissions": {"project_allowlist": ["documents"]},
+        },
+    }
+    invalid = command(client, "bots", {**body, "initial_project_id": "unavailable-ux2"})
+    assert invalid.status_code == 403
+    first = command(client, "bots", body, key="project-draft-ux2")
+    assert first.status_code == 201, first.text
+    assert command(client, "bots", body, key="project-draft-ux2").json() == first.json()
+    bot = first.json()
+    assert bot["current_profile_version_id"] is None
+    draft = client.get(f"/api/v1/bots/{bot['id']}/profile/draft").json()
+    assert draft["profile"]["organization_permissions"]["project_allowlist"] == [
+        "atlas"
+    ]
+    assert client.get("/api/v1/projects", params={"bot_id": bot["id"]}).json() == []
+
+
 def test_registry_create_duplicate_and_archive(client):
     missing = command(client, "bots", {"slug": "missing", "change_reason": "测试"})
     assert missing.status_code == 422

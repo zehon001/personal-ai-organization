@@ -3706,6 +3706,69 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DomainError'
+  /api/v1/bots/{bot_id}/agent-runtime-preflight:
+    get:
+      summary: Runtime Preflight
+      operationId: runtime_preflight_api_v1_bots__bot_id__agent_runtime_preflight_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: purpose
+        in: query
+        required: false
+        schema:
+          enum:
+          - chat
+          - task
+          type: string
+          default: chat
+          title: Purpose
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Project Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuntimePreview'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/projects/{project_id}/workspace-artifacts:
     get:
       summary: Project Workspace Artifacts
@@ -12471,6 +12534,13 @@ components:
           maxLength: 12000
           minLength: 1
           title: Change Reason
+        initial_project_id:
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
+          title: Initial Project Id
       additionalProperties: false
       type: object
       required:
@@ -12538,6 +12608,13 @@ components:
           const: 0
           title: Expected Revision
           default: 0
+        chat_default_revision:
+          anyOf:
+          - type: integer
+            maximum: 2147483646.0
+            minimum: 0.0
+          - type: 'null'
+          title: Chat Default Revision
       additionalProperties: false
       type: object
       required:
@@ -12563,6 +12640,13 @@ components:
           maxLength: 12000
           minLength: 1
           title: Change Reason
+        initial_project_id:
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
+          title: Initial Project Id
       additionalProperties: false
       type: object
       required:
@@ -13814,6 +13898,19 @@ components:
             format: date-time
           - type: 'null'
           title: Worker Last Seen
+        chat_worker:
+          type: string
+          enum:
+          - ready
+          - stale
+          - not_started
+          title: Chat Worker
+        chat_worker_last_seen:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Chat Worker Last Seen
         running_tasks:
           type: integer
           title: Running Tasks
@@ -13829,6 +13926,8 @@ components:
       - dead_letters
       - worker
       - worker_last_seen
+      - chat_worker
+      - chat_worker_last_seen
       - running_tasks
       - blocked_tasks
       title: Health
@@ -16466,6 +16565,111 @@ components:
       - chat
       - task
       title: RuntimePreferences
+    RuntimePreview:
+      properties:
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        project_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Project Id
+        purpose:
+          type: string
+          enum:
+          - chat
+          - task
+          title: Purpose
+        observed_at:
+          type: string
+          format: date-time
+          title: Observed At
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
+        binding_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Version Id
+        binding_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Binding Name
+        binding_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Binding Version
+        profile_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Profile Version Id
+        runtime_instance_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Instance Id
+        connection:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Connection
+        agent_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Agent Type
+        model:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model
+        reasoning:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reasoning
+        permission:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Permission
+        selected_by:
+          anyOf:
+          - type: string
+            enum:
+            - default
+            - backup
+            - explicit
+            - pinned
+          - type: 'null'
+          title: Selected By
+        error:
+          anyOf:
+          - $ref: '#/components/schemas/RuntimeErrorView'
+          - type: 'null'
+        default_error:
+          anyOf:
+          - $ref: '#/components/schemas/RuntimeErrorView'
+          - type: 'null'
+      type: object
+      required:
+      - bot_id
+      - project_id
+      - purpose
+      - observed_at
+      title: RuntimePreview
     SandboxRequest:
       properties:
         expected_revision:

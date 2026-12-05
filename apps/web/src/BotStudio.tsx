@@ -12,6 +12,7 @@ import {
   Check,
   ClipboardCheck,
   Component,
+  Cable,
   FlaskConical,
   IdCard,
   LoaderCircle,
@@ -51,41 +52,20 @@ import { formatTextCards, parseTextCards } from "./studio-text";
 import { StudioSelect } from "./StudioSelect";
 import { SessionsPanel } from "./AgentPanels";
 import { PreviewBindingSelect, RuntimeBindingPanel, type PreviewSelection } from "./RuntimeBindingPanel";
-import { readSaved, savedKeys } from "./draft-storage";
+import { readSaved, saveLocal, savedKeys } from "./draft-storage";
 import { WorkspacePanel } from "./WorkspacePanel";
-import { BotCapabilities } from "./Capabilities";
-import { projectFromQuery } from "./project-scope";
+import { BotCapabilities, useCommand } from "./Capabilities";
+import { ProjectScopeNotice, projectFromQuery, projectScope } from "./project-scope";
+import { BotSetup } from "./BotSetup";
 import "./bot-studio.css";
 
 const sectionGroups = [
-  { name: "资料", icon: IdCard, sections: ["role_card", "behavior_norms"] },
-  {
-    name: "能力",
-    icon: Component,
-    sections: [
-      "workspace",
-      "sessions",
-      "bindings",
-      "capabilities",
-      "runtime",
-      "context",
-      "memory_policy",
-      "knowledge_policy",
-      "tools",
-    ],
-  },
-  {
-    name: "管理",
-    icon: ShieldCheck,
-    sections: [
-      "permissions",
-      "behavior",
-      "notifications",
-      "appearance",
-      "advanced",
-      "history",
-    ],
-  },
+  { name: "开始使用", icon: ClipboardCheck, sections: ["setup"] },
+  { name: "角色与行为", icon: IdCard, sections: ["role_card", "behavior_norms"] },
+  { name: "运行与会话", icon: Cable, sections: ["bindings", "sessions", "workspace"] },
+  { name: "能力", icon: Component, sections: ["capabilities", "tools"] },
+  { name: "权限与版本", icon: ShieldCheck, sections: ["permissions", "history"] },
+  { name: "高级设置", icon: Pencil, sections: ["runtime", "context", "behavior", "memory_policy", "knowledge_policy", "notifications", "appearance", "advanced"] },
 ];
 const requiredCards = {
   context: ["system_instruction"],
@@ -481,7 +461,7 @@ export default function BotStudio({
     );
   return (
     <StudioEditor
-      key={bot.data.id + ":" + (query.get("section") ?? "")}
+      key={JSON.stringify([bot.data.id, query.get("section"), projectFromQuery(query)])}
       bot={bot.data}
       original={saved.data}
       base={base}
@@ -513,9 +493,10 @@ function StudioEditor({
     (item) => item.id === sectionFor(query.get("section") ?? ""),
   );
   const [index, setIndex] = useState(
-    initialSection ? sections.indexOf(initialSection) : 0,
+    initialSection ? sections.indexOf(initialSection) : sections.findIndex(({ id }) => id === "role_card"),
   );
   const [life, setLife] = useState(bot.lifecycle);
+  const [defaultChat, setDefaultChat] = useState(bot.default_conversation_id);
   const [validation, setValidation] = useState<Validation>();
   const [issues, setIssues] = useState<Issue[]>([]);
   const [feedback, setFeedback] = useState("");
@@ -610,11 +591,18 @@ function StudioEditor({
       : "",
   );
   const activeRun = runs.data?.[0];
-  const scope = asList(asValues(value.organization_permissions).project_allowlist);
+  const scope = asList(asValues(value.organization_permissions).project_allowlist).map(String);
   const testScopes = saved.base_published_version_id
     ? projects.data?.filter((project) => scope.includes(project.id)) ?? []
     : [];
   const back = query.get("return") || "organization/" + bot.id;
+  const requestedProject = projectFromQuery(query);
+  const [setupProject, setSetupProject] = useState(requestedProject);
+
+  function openSection(id: string) {
+    const position = sections.findIndex((section) => section.id === id);
+    if (position >= 0) choose(position);
+  }
 
   useEffect(() => {
     if (!dirty && !bindingDirty && !fileDirty && !busy) return;
@@ -780,7 +768,7 @@ function StudioEditor({
     if (cardError) return;
     setModal(kind);
     setRestore(version);
-    setReason("");
+    setReason(kind === "publish" && !saved.base_published_version_id ? "首次发布角色与行为规范" : "");
     setError("");
     dialog.current?.showModal();
   }
@@ -819,19 +807,10 @@ function StudioEditor({
         setSaved(next);
         setValidation(undefined);
         setView("");
+        if (result.default_conversation_id) setDefaultChat(result.default_conversation_id);
         if (["draft", "configured"].includes(life)) setLife("active");
         versions.refresh();
         setFeedback("已发布 v" + result.version_number);
-        if (
-          !onPublished &&
-          !r.base_published_version_id &&
-          result.default_conversation_id
-        ) {
-          guard.current = null;
-          dialog.current?.close();
-          location.hash = href("chat/" + result.default_conversation_id);
-          return;
-        }
       }
       dialog.current?.close();
     });
@@ -998,7 +977,7 @@ function StudioEditor({
               {nameError}
             </small>
           )}
-          <small>Bot Studio · {bot.slug}</small>
+          <small>Bot 配置</small>
         </div>
         <Tag tone={life === "active" ? "jade" : "amber"}>{lifeNames[life]}</Tag>
         <button
@@ -1036,10 +1015,11 @@ function StudioEditor({
             </button>
           ))}
         </div>
-        <nav className="studio-nav" ref={subnav} aria-label="Bot 配置分区">
-          {sections.map(
-            (s, i) =>
-              group.sections.includes(s.id) && (
+        {group.sections.length > 1 && <nav className="studio-nav" ref={subnav} aria-label="Bot 配置分区">
+          {group.sections.map((id) => {
+            const i = sections.findIndex((s) => s.id === id);
+            const s = sections[i];
+            return (
                 <button
                   key={s.id}
                   type="button"
@@ -1055,9 +1035,9 @@ function StudioEditor({
                     <span className="studio-error-dot" aria-label="有错误" />
                   )}
                 </button>
-              ),
-          )}
-        </nav>
+            );
+          })}
+        </nav>}
       </div>
       <div className={"studio-body " + (summary ? "has-summary" : "")}>
         <section
@@ -1066,7 +1046,7 @@ function StudioEditor({
           aria-label={selected.name}
         >
           <div className="studio-editor-inner">
-            {selected.id !== "workspace" && !profileCardsSection && (
+            {!["workspace", "setup"].includes(selected.id) && !profileCardsSection && (
               <div className="studio-title">
                 <div>
                   <h2>{selected.name}</h2>
@@ -1107,7 +1087,36 @@ function StudioEditor({
                 </button>
               </p>
             )}
-            {selected.id === "workspace" ? (
+            {selected.id === "setup" ? (
+              <BotSetup
+                botId={bot.id}
+                defaultChat={defaultChat}
+                published={!!saved.base_published_version_id}
+                editable={!readOnly && !busy}
+                requestedProject={setupProject}
+                changeProject={(project) => {
+                  if (onPublished) setSetupProject(project);
+                  else {
+                    const target = new URLSearchParams(query);
+                    target.set("section", "setup");
+                    if (project) target.set("project", project);
+                    else target.delete("project");
+                    location.hash = href(`bots/${bot.id}/studio?${target}`);
+                  }
+                }}
+                readyProjects={current ? asList(asValues(current.profile.organization_permissions).project_allowlist).map(String) : null}
+                draftProjects={scope}
+                openSection={openSection}
+                publish={() => start("publish")}
+                allow={(project) => {
+                  setValue((profile) => writeSection(profile, "permissions", {
+                    project_allowlist: [...new Set([...scope, project])],
+                  }));
+                  setValidation(undefined);
+                  start("publish");
+                }}
+              />
+            ) : selected.id === "workspace" ? (
               <WorkspacePanel
                 key={JSON.stringify(projectFromQuery(query))}
                 botId={bot.id}
@@ -1123,6 +1132,8 @@ function StudioEditor({
                 botId={bot.id}
                 conversationId={bot.default_conversation_id}
                 focusBinding={query.get("binding")}
+                initialProject={setupProject}
+                returnToStudio={`bots/${bot.id}/studio?${new URLSearchParams({ ...Object.fromEntries(query), section: "bindings" })}`}
                 readOnly={readOnly}
                 onDirtyChange={setBindingDirty}
               />
@@ -1160,7 +1171,7 @@ function StudioEditor({
                         className="button"
                         onClick={() => {
                           setView(v.id);
-                          choose(0);
+                          openSection("role_card");
                         }}
                       >
                         查看快照
@@ -1273,7 +1284,7 @@ function StudioEditor({
               </>
             ) : (
               <>
-                <fieldset className="studio-fields" disabled={readOnly || busy}>
+                <fieldset className="studio-fields" disabled={readOnly || busy || !!selected.future}>
                   {!cardsFirst && sectionFields.map(editField)}
                   {!!textFields.length && (
                     <div className="studio-card-bar">
@@ -1420,7 +1431,7 @@ function StudioEditor({
                     />
                   )}
                 </fieldset>
-                {!readOnly && (
+                {!readOnly && !selected.future && (
                   <button
                     type="button"
                     className="button studio-save-section"
@@ -1456,11 +1467,9 @@ function StudioEditor({
                 <dd>{dirty ? "有" : "无"}</dd>
               </div>
               <div>
-                <dt>项目范围</dt>
+                <dt>草稿允许的项目</dt>
                 <dd>
-                  {asList(asValues(value.organization_permissions).project_allowlist).join(
-                    "、",
-                  ) || "未授权"}
+                  {scope.map((id) => projects.data?.find((project) => project.id === id)?.title ?? "项目待核验").join("、") || "未设置"}
                 </dd>
               </div>
             </dl>
@@ -1679,7 +1688,7 @@ function StudioEditor({
                   ? "旧版本会生成一条新发布记录。请确认当前草稿可被覆盖。"
                   : saved.base_published_version_id
                     ? "新会话将采用发布版本。"
-                    : "发布后启用 Bot，并打开组织全局会话。"}
+                    : "发布首版后启用 Bot。可在配置进度核对项目访问与 Agent 连接。"}
               </p>
               <label>
                 变更理由
@@ -1727,181 +1736,95 @@ function StudioEditor({
 export function NewBot({ query }: { query: URLSearchParams }) {
   const source = query.get("from");
   const registry = useData<LocalBot[]>("bots");
-  const sources = registry.data?.filter((bot) => bot.lifecycle !== "archived");
-  const sourceBot = registry.data?.find((bot) => bot.id === source);
-  const [step, setStep] = useState(0);
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
-  const [lead, setLead] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState("");
-  const back = query.get("return") ?? "chat";
-  async function create(configure: boolean) {
-    if (busy) return;
-    setBusy(true);
-    setProblem("");
-    try {
-      const record = source
-        ? await api<LocalBot>("bots/" + source + "/duplicate", {
-            slug,
-            display_name: name,
-            change_reason: "从成员复制",
-          })
-        : await api<LocalBot>("bots", {
-            slug,
-            profile: {
-              role_card: {
-                identity: { display_name: name },
-                active_card_id: "default",
-                cards: [
-                  {
-                    id: "default",
-                    name: "默认角色卡",
-                    tags: [],
-                    lead,
-                    sections: [],
-                  },
-                ],
-              },
-            },
-            change_reason: "创建 Bot 草稿",
-          });
-      location.hash = href(
-        "bots/" +
-          record.id +
-          "/studio?" +
-          new URLSearchParams({
-            return: back,
-            section: configure ? "bindings" : "role_card",
-          }),
-      );
-    } catch (reason) {
-      setProblem((reason as Error).message);
-    } finally {
-      setBusy(false);
+  const projects = useData<{ id: string; title: string }[]>("projects");
+  const sources = registry.data?.filter((bot) => !["archived", "retired"].includes(bot.lifecycle));
+  const sourceBot = sources?.find((bot) => bot.id === source);
+  const [requestedProject, setProject] = useState(projectFromQuery(query));
+  const scope = projectScope(projects, requestedProject);
+  const project = scope.kind === "ready" ? scope.project : undefined;
+  const [generatedSlug] = useState(() => "bot-" + crypto.randomUUID());
+  const command = useCommand();
+  const back = query.get("return") ?? "organization";
+  const context = new URLSearchParams({ return: back, ...(project ? { project: project.id } : {}) });
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (command.busy || (source && !sourceBot) || (requestedProject !== null && !project)) return;
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get("name") ?? "").trim();
+    const slug = String(form.get("slug") || generatedSlug);
+    const lead = String(form.get("lead") ?? "").trim();
+    if (!name) {
+      command.setError("请填写 Bot 的显示名称。");
+      return;
     }
+    const record = source
+      ? await command.command<LocalBot>("bots/" + source + "/duplicate", {
+          slug, display_name: name, change_reason: "从成员复制",
+          ...(project && { initial_project_id: project.id }),
+        })
+      : await command.command<LocalBot>("bots", {
+          slug,
+          profile: {
+            role_card: {
+              identity: { display_name: name },
+              active_card_id: "default",
+              cards: [{ id: "default", name: "默认角色卡", tags: [], lead, sections: [] }],
+            },
+          },
+          ...(project && { initial_project_id: project.id }),
+          change_reason: "创建 Bot 草稿",
+        });
+    if (!record) return;
+    if (project) saveLocal("pao-project-setup:" + project.id, { botId: record.id });
+    context.set("section", "setup");
+    location.hash = href("bots/" + record.id + "/studio?" + context);
   }
+
   return (
     <div className="studio-wizard">
-      <a className="button" href={href(back)}>
-        <ArrowLeft size={17} />
-        返回工作区
-      </a>
+      <a className="button" href={href(back)}><ArrowLeft size={17} />返回工作区</a>
       <div className="studio-wizard-card">
-        <div className="studio-kicker">BOT STUDIO</div>
         <h1>{source ? "复制 Bot" : "新建 Bot"}</h1>
-        {source && <p>复制来源：{sourceBot?.display_name ?? "正在读取"}</p>}
-        {!source && step === 0 && !!sources?.length && (
+        {source && sourceBot && <p>复制来源为 {sourceBot.display_name}</p>}
+        {source && !sourceBot && <State kind={registry.loading ? "loading" : "error"}
+          title={registry.loading ? "正在读取原 Bot" : "无法读取原 Bot"} retry={registry.refresh} />}
+        {!source && !!sources?.length && (
           <details className="wizard-options">
             <summary>从已有 Bot 复制</summary>
             {sources.map((bot) => (
-              <a
-                className="button"
-                key={bot.id}
-                href={href(
-                  "bots/new/studio?" +
-                    new URLSearchParams({ from: bot.id, return: back }),
-                )}
-              >
+              <a className="button" key={bot.id}
+                href={href("bots/new/studio?" + new URLSearchParams([...context, ["from", bot.id]]))}>
                 {bot.display_name}
               </a>
             ))}
           </details>
         )}
-        <div className="wizard-steps" aria-label="创建步骤">
-          {(source ? ["基本信息", "核对"] : ["基本信息", "角色卡", "核对"]).map(
-            (part, i) => (
-              <span key={part} aria-current={step === i ? "step" : undefined}>
-                {part}
-              </span>
-            ),
-          )}
-        </div>
-        <form
-          className="stack-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setStep(step + 1);
-          }}
-        >
-          {step === 0 ? (
-            <>
-              <label>
-                显示名称
-                <input
-                  required
-                  maxLength={40}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
-              <label>
-                稳定标识
-                <input
-                  required
-                  pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-                  maxLength={64}
-                  placeholder="例如 release-notes"
-                  value={slug}
-                  onChange={(e) => setSlug(e.target.value)}
-                />
-              </label>
-            </>
-          ) : step === 1 && !source ? (
-            <label>
-              开场
-              <textarea
-                rows={4}
-                maxLength={12000}
-                placeholder="写一句开场介绍，保存草稿后可添加小节"
-                value={lead}
-                onChange={(e) => setLead(e.target.value)}
-              />
-            </label>
-          ) : (
-            <>
-              <h2>{name}</h2>
-              <p>{slug}</p>
-              <p>发布 Profile 后会创建组织会话。配置运行绑定即可发送。</p>
-            </>
-          )}
-          {problem && (
-            <p role="alert" className="field-error">
-              {problem}
-            </p>
-          )}
+        <form className="stack-form" onSubmit={(event) => void create(event)}>
+          <label>显示名称<input name="name" required maxLength={40} autoComplete="off" /></label>
+          {!source && <label>开场与职责<textarea name="lead" rows={4} maxLength={12000}
+            placeholder="例如整理项目材料，回答时附上来源" /></label>}
+          <label>关联项目
+            <select value={project?.id ?? (scope.kind === "invalid" ? " " : "")}
+              onChange={(event) => setProject(event.target.value || null)}
+              disabled={scope.kind === "loading" || scope.kind === "error"}>
+              {scope.kind === "invalid" && <option value=" " disabled>请选择有效项目</option>}
+              <option value="">先准备组织聊天</option>
+              {projects.data?.map(({ id, title }) => <option value={id} key={id}>{title}</option>)}
+            </select>
+          </label>
+          {project && !source && <p className="muted">将 {project.title} 加入角色草稿的项目范围。发布后可单独授予成员访问。</p>}
+          {requestedProject !== null && !project && <ProjectScopeNotice scope={scope} retry={projects.refresh} />}
+          <details className="wizard-options">
+            <summary>高级选项</summary>
+            <label>稳定标识<input name="slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+              maxLength={64} placeholder="自动生成" /></label>
+          </details>
+          {command.error && <p role="alert" className="field-error">{command.error}</p>}
           <div className="actions">
-            {step > 0 && (
-              <button
-                type="button"
-                className="button"
-                onClick={() => setStep(step - 1)}
-              >
-                上一步
-              </button>
-            )}
-            {step < (source ? 1 : 2) ? (
-              <button className="button primary">下一步</button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="button"
-                  disabled={busy}
-                  onClick={() => void create(false)}
-                >
-                  保存草稿
-                </button>
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={busy}
-                  onClick={() => void create(true)}
-                >
-                  继续配置发布
-                </button>
-              </>
-            )}
+            <button className="button primary" disabled={command.busy || (!!source && !sourceBot) || (requestedProject !== null && !project)}>
+              {command.busy ? "正在保存…" : "保存草稿"}
+            </button>
           </div>
         </form>
       </div>

@@ -47,122 +47,68 @@ test("空白组织从创建项目到 Agent Worker 交付", async ({ page, reques
   ).toBeVisible();
   const project = (await get<{ id: string }[]>(request, "projects"))[0];
   expect(project.id).toMatch(/^[0-9a-f-]{36}$/);
-  await page.goto("/#/bots/new/studio?return=projects");
+  const projectUrl = page.url();
+  await page.getByRole("link", { name: "创建成员", exact: true }).click();
   await page.getByLabel("显示名称").fill("A5 科普资料成员");
-  await page.getByLabel("稳定标识").fill("science-curator");
-  await page.getByRole("button", { name: "下一步" }).click();
-  await page.getByLabel("开场").fill("整理科普材料，写明来源与要核实的信息。");
-  await page.getByRole("button", { name: "下一步" }).click();
-  await page.getByRole("button", { name: "保存草稿" }).click();
+  await expect(page.getByLabel("关联项目")).toHaveValue(project.id);
+  await page.getByLabel("开场与职责").fill("整理科普材料，写明来源与要核实的信息。");
+  await page.getByRole("button", { name: "保存草稿", exact: true }).click();
   await expect(page).toHaveURL(/#\/bots\/[0-9a-f-]+\/studio\?/);
   const bot = page.url().match(/#\/bots\/([0-9a-f-]+)\/studio/)![1];
-  const studio = "/#/bots/" + bot + "/studio";
-  await page.goto(studio + "?section=permissions");
-  await page.getByRole("checkbox", { name: projectTitle }).check();
-  await page.getByRole("button", { name: "发布", exact: true }).click();
+  const setupUrl = page.url();
+  await page.getByRole("link", { name: "返回项目", exact: true }).click();
+  await expect(page).toHaveURL(projectUrl);
+  await page.getByRole("link", { name: "继续设置 A5 科普资料成员" }).click();
+  await expect(page).toHaveURL(/section=setup/);
+  await page.reload();
+  await expect(page.getByText("角色草稿已保存", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "发布角色", exact: true }).click();
   const publish = page.getByRole("dialog", { name: "发布 Bot Profile" });
-  await publish.getByLabel("变更理由").fill("发布角色与项目范围上限");
+  await expect(publish.getByLabel("变更理由")).toHaveValue("首次发布角色与行为规范");
   await publish.getByRole("button", { name: "确认发布" }).click();
-  await expect(page).toHaveURL(/#\/chat\//);
+  await expect(page.getByText("已发布 v1", { exact: true })).toBeVisible();
   expect(await get(request, "projects?bot_id=" + bot)).toEqual([]);
-
-  await page.goto("/#/projects");
-  await page.getByRole("combobox", { name: "选择成员" }).selectOption(bot);
-  await page.getByLabel("授权理由").fill("允许整理项目资料");
-  await page.getByRole("button", { name: "授予项目访问" }).click();
+  await page.getByRole("button", { name: "授予项目访问", exact: true }).click();
   await expect(page.getByText("可访问", { exact: true })).toBeVisible();
+  expect(await get(request, "projects?bot_id=" + bot)).toMatchObject([{ id: project.id }]);
   await capture(page, "a5-project-acl");
+  await expect(page.getByRole("button", { name: "开始项目聊天" })).toBeDisabled();
 
-  await page.goto(studio + "?section=workspace");
-  await expect(page.getByRole("heading", { name: "Bot 工作区" })).toBeVisible();
-  const state = await get<{ binding: { status: string } }>(
-    request,
-    `bots/${bot}/workspace`,
-  );
-  if (state.binding.status === "provisioning") {
-    await page.getByRole("button", { name: "创建工作区" }).click();
-  }
-  await expect
-    .poll(
-      async () =>
-        (
-          await get<{ binding: { status: string } }>(
-            request,
-            `bots/${bot}/workspace`,
-          )
-        ).binding.status,
-    )
-    .toBe("ready");
-
-  await page.goto("/#/chat");
-  await page.getByRole("button", { name: "新建 Bot 或会话" }).click();
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
-  await page
-    .getByRole("combobox", { name: "会话范围" })
-    .selectOption(project.id);
-  await page.getByLabel("会话名称").fill("科普项目对话");
-  await page.getByRole("button", { name: "创建会话" }).click();
-  await expect(page).toHaveURL(/#\/chat\//);
-  const chatUrl = page.url();
-  await page
-    .getByRole("textbox", { name: "消息", exact: true })
-    .fill("这条消息用于核对空白组织的项目聊天。");
-  await page.getByRole("button", { name: "发送消息", exact: true }).click();
-  await expect(
-    page.getByRole("log", { name: "会话消息" }).getByText(/请为此成员配置/),
-  ).toBeVisible();
-
-  await page.goto("/#/runtime");
-  await expect(
-    page.getByText("暂无运行连接", { exact: true }),
-  ).toBeVisible();
+  await page.getByRole("button", { name: "配置 Agent", exact: true }).click();
+  await page.getByRole("link", { name: "管理本机连接" }).click();
+  await expect(page.getByText("暂无运行连接", { exact: true })).toBeVisible();
   await page.getByText("登记其他本机 Agent", { exact: true }).click();
-  await page
-    .getByRole("combobox", { name: "Agent 类型" })
-    .selectOption("pao.turn_based");
+  await page.getByRole("combobox", { name: "Agent 类型" }).selectOption("pao.turn_based");
   await page.getByLabel("实例标识").fill("a5-controlled");
   await page.getByLabel("显示名称").fill("A5 受控逐轮实例");
   await page.getByRole("button", { name: "登记实例" }).click();
-  await expect(
-    page.getByRole("heading", { name: "A5 受控逐轮实例" }),
-  ).toBeVisible();
-  const instances = await get<{ id: string }[]>(
-    request,
-    "agent-runtime/instances",
-  );
-  expect(instances).toHaveLength(1);
-
-  await page.goto(studio + "?section=bindings");
+  await expect(page.getByRole("heading", { name: "A5 受控逐轮实例" })).toBeVisible();
+  await page.getByRole("link", { name: "返回 Bot 配置" }).click();
   await page.getByRole("button", { name: "新增运行绑定" }).click();
-  await page.getByLabel("绑定名称").fill("A5 科普项目绑定");
-  await page
-    .getByRole("combobox", { name: "运行实例", exact: true })
-    .selectOption(instances[0].id);
+  await expect(page.getByRole("checkbox", { name: projectTitle, exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "用作聊天默认", exact: true })).toBeChecked();
   await page.getByRole("checkbox", { name: "任务", exact: true }).check();
-  await page.getByRole("checkbox", { name: projectTitle, exact: true }).check();
-  await page.getByLabel("变更说明").fill("授权本机受控 Chat 和 Task");
   await page.getByRole("button", { name: "创建运行绑定", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "A5 科普项目绑定" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "A5 受控逐轮实例 · 聊天" })).toBeVisible();
+
   const bind = await get<{
     bindings: { id: string }[];
     preferences: Record<"chat" | "task", { default_binding_id: string | null }>;
   }>(request, `bots/${bot}/agent-runtime-bindings`);
-  for (const purpose of ["chat", "task"] as const) {
-    const label = purpose === "chat" ? "聊天" : "任务";
-    if (!bind.preferences[purpose].default_binding_id) {
-      await page.getByRole("combobox", { name: label + "默认绑定", exact: true })
-        .selectOption(bind.bindings[0].id);
-      await page.getByRole("button", { name: "保存" + label + "运行选择" }).click();
-    }
-    await expect.poll(async () =>
-      (await get<typeof bind>(request, `bots/${bot}/agent-runtime-bindings`))
-        .preferences[purpose].default_binding_id,
-    ).toBe(bind.bindings[0].id);
-  }
+  expect(bind.preferences.chat.default_binding_id).toBe(bind.bindings[0].id);
+  expect(bind.preferences.task.default_binding_id).toBeNull();
+  await page.getByRole("combobox", { name: "任务默认绑定", exact: true }).selectOption(bind.bindings[0].id);
+  await page.getByRole("button", { name: "保存任务运行选择" }).click();
+  await expect.poll(async () =>
+    (await get<typeof bind>(request, `bots/${bot}/agent-runtime-bindings`)).preferences.task.default_binding_id,
+  ).toBe(bind.bindings[0].id);
 
-  await page.goto(chatUrl);
+  await page.goto(setupUrl);
+  await expect(page.getByText("已就绪", { exact: true })).toBeVisible();
+  await capture(page, "a5-ready-project-chat");
+  await page.getByRole("button", { name: "开始项目聊天" }).click();
+  await expect(page).toHaveURL(/#\/chat\/[a-f0-9-]+$/);
+  const chat = page.url().split("/").at(-1)!;
   await page
     .getByRole("textbox", { name: "消息", exact: true })
     .fill("请开始科普项目的合成交付。");
@@ -194,6 +140,34 @@ test("空白组织从创建项目到 Agent Worker 交付", async ({ page, reques
   expect(result.runs[0].agent_invocation_id).toBeTruthy();
   await page.getByText("运行记录 · turn-based", { exact: true }).click();
   await capture(page, "a5-blank-task-artifact");
+  const pinnedPath = `conversations/${chat}/agent-session`;
+  const pinned = await get<{ profile_version_id: string }>(request, pinnedPath);
+  await page.goto(`/#/bots/${bot}/studio?section=behavior_norms`);
+  await page.getByRole("button", { name: "添加工作质量标准", exact: true }).click();
+  const standard = page.getByRole("textbox", { name: "工作质量标准", exact: true });
+  await standard.fill("每个结论附上来源。");
+  await page.getByRole("button", { name: "保存本分区" }).click();
+  await expect(page.getByText("已保存本分区", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(standard).toHaveValue("每个结论附上来源。");
+  await page.getByRole("button", { name: "发布", exact: true }).click();
+  await page.getByLabel("变更理由").fill("完善证据记录");
+  await page.getByRole("button", { name: "确认发布" }).click();
+  await expect(page.getByText("已发布 v2", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "权限与版本", exact: true }).click();
+  await page.getByRole("button", { name: "版本历史", exact: true }).click();
+  await page.getByRole("button", { name: "回滚到 v1", exact: true }).click();
+  await page.getByLabel("变更理由").fill("验证历史版本回读");
+  await page.getByRole("button", { name: "确认回滚" }).click();
+  await expect(page.getByText("已发布 v3", { exact: true })).toBeVisible();
+  await capture(page, "a5-rollback-versions");
+  const versions = await get<{ id: string; version_number: number; restored_from_id: string | null }[]>(
+    request, `bots/${bot}/profile/versions`,
+  );
+  expect(versions.map(({ version_number }) => version_number)).toEqual([3, 2, 1]);
+  expect(versions[0].restored_from_id).toBe(versions[2].id);
+  expect((await get<typeof pinned>(request, pinnedPath)).profile_version_id).toBe(pinned.profile_version_id);
+  expect(await get(request, "projects?bot_id=" + bot)).toMatchObject([{ id: project.id }]);
   expect(await get(request, "domain-extensions")).toEqual([]);
   expect(
     (await get<{ id: string }[]>(request, "capabilities")).map(({ id }) => id),
