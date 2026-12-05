@@ -40,7 +40,7 @@ async function skill(request: APIRequestContext, author: string) {
     request,
     "assets/versions",
     {
-      project_id: "sdk-sandbox",
+      project_id: "field-notes",
       author_bot_id: author,
       title: "Chrome 合成字段核对步骤",
       summary: "用于核对两个成员分别采用同一版本",
@@ -100,7 +100,7 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   test.skip(!live, "需要独立 PostgreSQL、API 和 Worker");
   test.setTimeout(90000);
   page.setDefaultTimeout(12000);
-  const sdk = (await bots(request)).find((item) => item.slug === "sdk-qa")!;
+  const sdk = (await bots(request)).find((item) => item.slug === "knowledge-member")!;
   const version = await skill(request, sdk.id);
   const slug = "browser-member-" + crypto.randomUUID();
   await page.goto("/#/bots/new/studio");
@@ -114,13 +114,13 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   const id = page.url().match(/#\/bots\/([0-9a-f-]+)\/studio/)![1];
   const studio = "/#/bots/" + id + "/studio";
   await page.goto(studio + "?section=permissions");
-  await page.getByRole("checkbox", { name: "SDK 沙盒" }).check();
+  await page.getByRole("checkbox", { name: "现场笔记" }).check();
   await page.getByRole("button", { name: "发布", exact: true }).click();
   const modal = page.getByRole("dialog", { name: "发布 Bot Profile" });
   await modal.getByLabel("变更理由").fill("发布普通数字成员");
   await modal.getByRole("button", { name: "确认发布" }).click();
   await expect(page).toHaveURL(/#\/chat\//);
-  const access = await request.put(prefix + "projects/sdk-sandbox/members/" + id, { headers: key(),
+  const access = await request.put(prefix + "projects/field-notes/members/" + id, { headers: key(),
     data: {enabled: true, expected_revision: 0, reason: "隔离验收项目授权"} });
   expect(access.ok(), await access.text()).toBeTruthy();
 
@@ -137,7 +137,7 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   await page.getByRole("button", { name: "确认采用" }).click();
   await expect(page.getByRole("button", { name: "撤销采用" })).toBeVisible();
   await capture(page, "a4-studio-authorizations");
-  const project = "sdk-sandbox";
+  const project = "field-notes";
   const chat = await post<{ id: string }>(request, "conversations", {
     bot_id: id,
     project_id: project,
@@ -181,48 +181,10 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   expect(adopt.find((item) => item.bot_id === id)?.ended_at).toBeTruthy();
 });
 
-test("Chrome 审批核验与文档事件交付", async ({ page, request }) => {
+test("Chrome 通过文档事件交付任务与证据", async ({ page, request }) => {
   test.skip(!live, "需要独立 PostgreSQL、API 和 Worker");
   test.setTimeout(90000);
   page.setDefaultTimeout(12000);
-  await page.goto("/#/knowledge?tab=reports&project=dolphin");
-  await expect(page.getByText(/合成应用/).first()).toBeVisible();
-  await capture(page, "a4-report-window");
-  await page.getByRole("textbox", { name: /问题/ }).fill("合成问题证据核对");
-  await page.getByRole("button", { name: "核对证据" }).click();
-  await expect(
-    page.getByText("合成问题证据核对", { exact: true }),
-  ).toBeVisible();
-  await page.getByText("提出开发沙盒变更", { exact: true }).click();
-  await page.getByLabel("变更摘要").fill("A4 合成沙盒审批");
-  await page.getByLabel("变更理由与收益").fill("验证独立审批与执行票据");
-  await page.getByLabel("目标标签值").fill("正在核对");
-  await page.getByLabel("验证计划").fill("只读复核");
-  await page.getByLabel("回滚计划").fill("恢复旧标签");
-  const local = (minutes: number) => {
-    const now = new Date(Date.now() + minutes * 60000);
-    return new Date(now.getTime() - now.getTimezoneOffset() * 60000)
-      .toISOString()
-      .slice(0, 16);
-  };
-  await page.getByLabel("最早执行时间").fill(local(-8));
-  await page.getByLabel("批准有效至").fill(local(30));
-  await page.getByRole("button", { name: "提交审批" }).click();
-  await expect(
-    page.getByRole("heading", { name: "A4 合成沙盒审批" }),
-  ).toBeVisible();
-  const reportUrl = page.url();
-  await page.goto("/#/approvals");
-  await page.getByLabel("决策理由").fill("核准本地合成沙盒");
-  await page.getByRole("button", { name: "批准", exact: true }).click();
-  await expect(page.getByText("已批准", { exact: true })).toBeVisible();
-  await capture(page, "a4-organization-approval");
-  await page.goto(reportUrl);
-  await page.getByRole("button", { name: "执行沙盒变更" }).click();
-  await expect(
-    page.getByRole("button", { name: "回滚沙盒标签" }),
-  ).toBeVisible();
-
   const assistant = (await bots(request)).find(
     (item) => item.slug === "personal-assistant",
   )!;

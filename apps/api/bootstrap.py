@@ -4,7 +4,7 @@ from pathlib import Path
 
 from . import capabilities, db, runtime_registry
 
-BASELINE = 111
+BASELINE = 112
 SCHEMA = Path(__file__).with_name("schema") / "001_baseline.sql"
 
 

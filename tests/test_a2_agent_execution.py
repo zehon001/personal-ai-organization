@@ -60,7 +60,7 @@ def stage(client, monkeypatch):
         UUID(bot["id"]),
         UUID(bot["current_profile_version_id"]),
         "chat",
-        "dolphin",
+        "atlas",
         conversation_id=UUID(chat["id"]),
     )
     with db.command() as conn:
@@ -147,7 +147,7 @@ def test_controlled_instance_is_opt_in_and_registered_once(client, monkeypatch):
         UUID(bot["id"]),
         UUID(bot["current_profile_version_id"]),
         "task",
-        "dolphin",
+        "atlas",
         explicit_binding_id=UUID(binding["id"]),
     )
     with pytest.raises(AdapterError) as blocked:
@@ -344,7 +344,7 @@ def test_dsh_uses_registered_adapter_with_pinned_native_scope(
         UUID(bot["id"]),
         UUID(bot["current_profile_version_id"]),
         "chat",
-        "dolphin",
+        "atlas",
         conversation_id=UUID(chat["id"]),
         explicit_binding_id=UUID(binding["id"]),
     )
@@ -446,7 +446,7 @@ def test_permission_revoked_after_enqueue_stops_claim_and_replay(stage, monkeypa
     original = enqueue(service, stage)
     with db.command() as conn:
         conn.execute(
-            "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='dolphin'",
+            "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='atlas'",
             (db.OWNER,),
         )
     probe = Mock(side_effect=AssertionError("拒绝授权后不得接触运行实例"))
@@ -472,7 +472,7 @@ def test_revocation_before_settlement_preserves_unknown_without_delivering_resul
         mark(invocation, sink)
         with db.command() as conn:
             conn.execute(
-                "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='dolphin'",
+                "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='atlas'",
                 (db.OWNER,),
             )
         return RuntimeResult(
@@ -705,7 +705,7 @@ def test_chat_and_task_share_ledger_with_no_native_resources(
     req = command(
         client,
         "requests",
-        {"project_id": "dolphin", "title": "逐轮任务", "objective": "产生可审查结果"},
+        {"project_id": "atlas", "title": "逐轮任务", "objective": "产生可审查结果"},
     )
     assert req.status_code == 201, req.text
     task = command(
@@ -768,7 +768,7 @@ def test_task_explicit_binding_gate_and_delivery_recovery(client, stage, monkeyp
     req = save(
         client,
         "requests",
-        {"project_id": "dolphin", "title": "核验任务", "objective": "整理合成材料"},
+        {"project_id": "atlas", "title": "核验任务", "objective": "整理合成材料"},
     )
     task_input = {
         "request_id": req["id"],
@@ -794,7 +794,7 @@ def test_task_explicit_binding_gate_and_delivery_recovery(client, stage, monkeyp
         "resource_type": "request",
         "resource_id": req["id"],
         "bot_id": bot["id"],
-        "project_id": "dolphin",
+        "project_id": "atlas",
         "risk": "R0",
         "parameters": parameters,
         "summary": "本地合成审批",
@@ -1279,7 +1279,7 @@ def test_runtime_events_recheck_recipient_acl_for_thread_and_conversation(
     from tests.test_phase1_chat import send
 
     request, _, turn, _ = stage
-    recipient = bots(client)["dolphin-investigator"]
+    recipient = bots(client)["evidence-reviewer"]
     binding = save(
         client, base(recipient), payload(turn["runtime_instance_id"], "逐轮分支")
     )
@@ -1319,7 +1319,7 @@ def test_runtime_events_recheck_recipient_acl_for_thread_and_conversation(
     )
     with db.command() as conn:
         conn.execute(
-            "DELETE FROM bot_memberships WHERE bot_id=%s AND project_id='dolphin'",
+            "DELETE FROM bot_memberships WHERE bot_id=%s AND project_id='atlas'",
             (recipient["id"],),
         )
     assert not agent_events()
@@ -1355,7 +1355,7 @@ def test_104_imports_unknown_receipt_without_a_second_dispatch(
         ).fetchone()
         chat = conn.execute(
             """INSERT INTO conversations(bot_id,owner_id,title,project_id,profile_version_id)
-               VALUES (%s,%s,'历史核验','dolphin',%s) RETURNING id""",
+               VALUES (%s,%s,'历史核验','atlas',%s) RETURNING id""",
             (bot["id"], db.OWNER, bot["current_profile_version_id"]),
         ).fetchone()
         model = {"provider": "fixture", "model": "original", "reasoning": None}
@@ -1371,7 +1371,7 @@ def test_104_imports_unknown_receipt_without_a_second_dispatch(
                  runtime_adapter,runtime_session_ref,native_workspace_id,workspace_binding_id,working_directory,
                  profile_version_id,runtime_binding_version_id,model_profile_id,permission_snapshot,context_snapshot,
                  runtime_config,status)
-               VALUES (%s,%s,%s,'dolphin','chat','main',%s,'dsh-desktop',%s,%s,%s,'/original/workspace',
+               VALUES (%s,%s,%s,'atlas','chat','main',%s,'dsh-desktop',%s,%s,%s,'/original/workspace',
                  %s,%s,'original',%s,'{}',%s,'ready')""",
             (
                 session_id,

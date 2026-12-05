@@ -1539,12 +1539,12 @@ function Registry({
         <div className="module-split">
           <Panel>
             <h2>资产与版本</h2>
-            <div className="report-list">
+            <div className="asset-version-list">
               {result.value.map((row) => (
                 <button
                   key={row.version_id}
                   className={
-                    "report-row " +
+                    "asset-version-row " +
                     (row.version_id === v.version_id ? "selected" : "")
                   }
                   onClick={() => setId(row.version_id)}

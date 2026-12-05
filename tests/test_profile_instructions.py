@@ -103,7 +103,7 @@ def chat(client, bot):
     result = command(
         client,
         "conversations",
-        {"bot_id": bot["id"], "project_id": "dolphin", "title": "AGENTS 合成验收"},
+        {"bot_id": bot["id"], "project_id": "atlas", "title": "AGENTS 合成验收"},
     )
     assert result.is_success, result.text
     return result.json()
@@ -175,12 +175,12 @@ def test_markdown_versions_and_runtime_boundaries(client):
     dynamic = chat_prompt.native_session_prompt(
         split,
         "本轮消息",
-        project="dolphin",
+        project="atlas",
         include_project=True,
         authorized_refs={"knowledge_refs": ["authorized-version"]},
         quoted=[{"role": "user", "content": "显式引用：证据"}],
     )
-    assert "dolphin" in dynamic[0]["content"] and "显式引用：证据" in str(dynamic)
+    assert "atlas" in dynamic[0]["content"] and "显式引用：证据" in str(dynamic)
     assert "旧职责" not in str(dynamic)
     assert "authorized-version" in str(dynamic)
 
@@ -233,7 +233,7 @@ def test_published_file_and_session_snapshots(client, desktop_dsh, monkeypatch):
         client,
         "requests",
         {
-            "project_id": "dolphin",
+            "project_id": "atlas",
             "title": "指令隔离验收",
             "objective": "核对独立目录",
         },

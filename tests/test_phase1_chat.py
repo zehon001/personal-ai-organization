@@ -18,7 +18,7 @@ def registry(client):
     return {b["slug"]: b for b in client.get("/api/v1/bots").json()}
 
 
-def conversation(client, bot_id, project="dolphin"):
+def conversation(client, bot_id, project="atlas"):
     r = command(
         client,
         "conversations",
@@ -259,7 +259,7 @@ def test_old_v2_context_keeps_selected_sections_in_order():
     assert "## 角色卡" in text and "## 行为规范" in text
     assert '"tone"' not in text and '"responsibilities"' not in text
     assert "不能调用工具" not in text
-    local = chat_prompt.system_message(profile, "dolphin")["content"]
+    local = chat_prompt.system_message(profile, "atlas")["content"]
     assert "不能调用工具" in local
 
 
@@ -334,7 +334,7 @@ def upload(client, chat, raw=None, mime="image/png"):
 
 
 def test_image_real_bytes_scope_normalization_and_limit(client, monkeypatch):
-    bot = registry(client)["dolphin-reporter"]
+    bot = registry(client)["document-editor"]
     chat, other = (conversation(client, bot["id"]) for _ in range(2))
     assert upload(client, chat, b"not an image").status_code == 422
     assert upload(client, chat, image_bytes(), "image/jpeg").status_code == 422
@@ -363,7 +363,7 @@ def test_image_real_bytes_scope_normalization_and_limit(client, monkeypatch):
     assert upload(client, other).status_code == 422
     with db.transaction() as c:
         c.execute(
-            "UPDATE owner_projects SET valid_until=now() WHERE project_id='dolphin'"
+            "UPDATE owner_projects SET valid_until=now() WHERE project_id='atlas'"
         )
     assert client.get(path).status_code == 403
 
@@ -371,7 +371,7 @@ def test_image_real_bytes_scope_normalization_and_limit(client, monkeypatch):
 def test_mentions_are_directed_and_acl_audited(client):
     bots = registry(client)
     primary, target, second = (
-        bots[k] for k in ("personal-assistant", "dolphin-reporter", "sdk-qa")
+        bots[k] for k in ("personal-assistant", "document-editor", "knowledge-member")
     )
     chat = conversation(client, primary["id"])
     pick = "/api/v1/bots/mention-picker"
@@ -411,7 +411,7 @@ def test_mentions_are_directed_and_acl_audited(client):
     assert send(client, chat, content_json=text).status_code == 403
     with db.transaction() as c:
         c.execute(
-            "UPDATE bot_memberships SET valid_until=now() WHERE bot_id=%s AND project_id='dolphin'",
+            "UPDATE bot_memberships SET valid_until=now() WHERE bot_id=%s AND project_id='atlas'",
             (second["id"],),
         )
     assert send(client, chat, content_json=[text[0], text[2]]).status_code == 403
@@ -620,7 +620,7 @@ def test_concurrent_thread_creation_and_scope_checks(client):
             "UPDATE conversations SET owner_id=%s WHERE id=%s", (db.OWNER, chat["id"])
         )
         conn.execute(
-            "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='dolphin'",
+            "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='atlas'",
             (db.OWNER,),
         )
     assert client.get(thread_path).status_code == 403
@@ -667,7 +667,7 @@ def test_thread_survives_unavailable_runtime_and_retries(client, desktop_dsh):
 def test_mentioned_bot_keeps_independent_main_and_thread_profile_pins(client):
     bots = registry(client)
     chat = conversation(client, bots["personal-assistant"]["id"])
-    reporter = bots["dolphin-reporter"]
+    reporter = bots["document-editor"]
     root = send(client, chat, text="提及范围验证").json()
     topic = command(client, f"messages/{root['id']}/threads", {}).json()
     profile_path = f"bots/{reporter['id']}/profile"
@@ -730,7 +730,7 @@ def test_independent_partial_failure_and_same_message_retry(client, desktop_dsh)
     profile_path = f"bots/{helper['id']}/profile"
     draft = client.get("/api/v1/" + profile_path + "/draft").json()
     document = draft["profile"]
-    document["permissions"]["project_allowlist"] = ["dolphin"]
+    document["permissions"]["project_allowlist"] = ["atlas"]
     r = command(
         client,
         profile_path + "/draft",
@@ -749,7 +749,7 @@ def test_independent_partial_failure_and_same_message_retry(client, desktop_dsh)
     )
     assert published.status_code == 200, published.text
     bots = registry(client)
-    reporter = bots["dolphin-reporter"]
+    reporter = bots["document-editor"]
     chat = conversation(client, reporter["id"])
     desktop_dsh["available"] = False
     r = send(
@@ -787,8 +787,8 @@ def test_independent_partial_failure_and_same_message_retry(client, desktop_dsh)
 
 
 def test_only_dsh_chats_are_created_and_archived_history_is_readable(client):
-    bot = registry(client)["dolphin-reporter"]
-    body = {"bot_id": bot["id"], "project_id": "dolphin", "title": "DSH 历史"}
+    bot = registry(client)["document-editor"]
+    body = {"bot_id": bot["id"], "project_id": "atlas", "title": "DSH 历史"}
     assert (
         command(client, "conversations", {**body, "runtime": "local"}).status_code
         == 422

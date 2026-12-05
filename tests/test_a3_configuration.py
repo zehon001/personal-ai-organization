@@ -202,7 +202,7 @@ def test_preview_freezes_two_versions_and_preserves_formal_history(controlled):
         client,
         "POST",
         profile_path + "/test",
-        {**body, "project_id": "dolphin"},
+        {**body, "project_id": "atlas"},
         status=403,
     )
     queued = call(
@@ -276,8 +276,8 @@ def test_preview_checks_revocation_before_adapter_probe(controlled, monkeypatch)
     client, instance = controlled
     bot = draft(client)
     profile_path = f"bots/{bot['id']}/profile"
-    publish_profile(client, profile_path, "隔离", projects=["dolphin"])
-    binding = create_binding(client, bot, instance, projects=["dolphin"])
+    publish_profile(client, profile_path, "隔离", projects=["atlas"])
+    binding = create_binding(client, bot, instance, projects=["atlas"])
     current = call(client, "GET", profile_path + "/draft")
     body = {
         "expected_revision": current["revision"],
@@ -289,20 +289,20 @@ def test_preview_checks_revocation_before_adapter_probe(controlled, monkeypatch)
         client,
         "POST",
         profile_path + "/test",
-        {**body, "project_id": "sdk-sandbox"},
+        {**body, "project_id": "field-notes"},
         status=403,
     )
     trial = call(
         client,
         "POST",
         profile_path + "/test",
-        {**body, "project_id": "dolphin"},
+        {**body, "project_id": "atlas"},
         status=202,
     )
     with db.command() as conn:
         conn.execute(
             """UPDATE bot_memberships SET valid_until=greatest(now(),valid_from+interval '1 microsecond')
-               WHERE bot_id=%s AND project_id='dolphin'""",
+               WHERE bot_id=%s AND project_id='atlas'""",
             (bot["id"],),
         )
 

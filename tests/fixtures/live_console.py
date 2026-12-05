@@ -99,18 +99,6 @@ def run(port):
                         check=True,
                     )
 
-                if os.environ.get("PAO_E2E_A4") == "1":
-                    subprocess.run(
-                        [
-                            sys.executable,
-                            "-m",
-                            "tests.fixtures.a4_console_data",
-                            str(root),
-                        ],
-                        env=env,
-                        check=True,
-                    )
-
                 def start(role):
                     children[role] = subprocess.Popen(
                         [

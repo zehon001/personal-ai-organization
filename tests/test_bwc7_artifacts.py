@@ -26,7 +26,7 @@ def test_promotion_origin_version_integrity_and_access(
         c = command(
             client,
             "conversations",
-            {"project_id": "dolphin", "bot_id": bot, "title": "产物测试"},
+            {"project_id": "atlas", "bot_id": bot, "title": "产物测试"},
         ).json()
         assert (
             command(
@@ -89,8 +89,8 @@ def test_promotion_origin_version_integrity_and_access(
     ).json()
     assert second["version"] == 2 and second["supersedes_artifact_id"] == first["id"]
     url = "/api/v1/" + base + "/artifacts/" + first["id"] + "/download"
-    assert client.get(url, params={"project_id": "sdk-sandbox"}).status_code == 404
-    assert client.get(url, params={"project_id": "dolphin"}).content == "原文".encode()
+    assert client.get(url, params={"project_id": "field-notes"}).status_code == 404
+    assert client.get(url, params={"project_id": "atlas"}).content == "原文".encode()
     assert (
         command(client, base + "/artifacts/" + first["id"] + "/share", scope).json()[
             "visibility"
@@ -104,4 +104,4 @@ def test_promotion_origin_version_integrity_and_access(
     saved = root / "artifacts" / first["id"] / "content"
     saved.chmod(0o600)
     saved.write_bytes(b"altered")
-    assert client.get(url, params={"project_id": "dolphin"}).status_code == 409
+    assert client.get(url, params={"project_id": "atlas"}).status_code == 409

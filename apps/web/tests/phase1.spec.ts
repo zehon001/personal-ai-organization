@@ -211,7 +211,7 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   await saveSection();
   await expect(page.getByText("已保存本分区")).toBeVisible();
   await section("知识与技能");
-  await page.getByLabel("知识范围引用").fill("project:dolphin");
+  await page.getByLabel("知识范围引用").fill("project:atlas");
   await saveSection();
   await expect(page.getByText("已保存本分区")).toBeVisible();
   await page.locator(".studio-title").scrollIntoViewIfNeeded();
@@ -225,7 +225,7 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   await page.locator(".studio-title").scrollIntoViewIfNeeded();
   await page.screenshot({ path: reports + "studio-tools.png" });
   await section("权限");
-  await page.getByRole("checkbox", { name: "Dolphin", exact: true }).check();
+  await page.getByRole("checkbox", { name: "北岸手册", exact: true }).check();
   await page
     .getByRole("checkbox", { name: "读取项目元数据", exact: true })
     .check();
@@ -400,8 +400,8 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   await page
     .getByRole("combobox", { name: "成员", exact: true })
-    .selectOption({ label: "Dolphin 错误报表 Bot" });
-  await page.getByLabel("会话范围").selectOption("dolphin");
+    .selectOption({ label: "文档整理 Bot" });
+  await page.getByLabel("会话范围").selectOption("atlas");
   await page.getByLabel("会话名称").fill("Phase 1 聊天与图片 " + nonce);
   await expect(page.getByLabel("会话运行时")).toHaveValue(
     "DSHAgent · 跟随 DSH 默认",
@@ -433,7 +433,7 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await expect(
     main
       .locator(".message.bot")
-      .getByText("Dolphin 错误报表 Bot", { exact: true }),
+      .getByText("文档整理 Bot", { exact: true }),
   ).toBeVisible();
 
   const png = await sampleImage(page);
@@ -476,10 +476,10 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await box.fill("@");
   const picker = page.getByRole("listbox", { name: "可提及的 Bot" });
   await expect(
-    picker.getByRole("option", { name: /Dolphin 问题排查 Bot/ }),
+    picker.getByRole("option", { name: /证据审核 Bot/ }),
   ).toBeVisible();
   await page.screenshot({ path: reports + "chat-mention-picker.png" });
-  await box.fill("@dolphin-investigator");
+  await box.fill("@evidence-reviewer");
   await box.press("ArrowDown");
   await box.press("Enter");
   await box.fill("这是仅发给排查 Bot 的定向回复验收。");
@@ -487,16 +487,16 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await expect(
     main
       .locator(".message.bot")
-      .getByText("Dolphin 问题排查 Bot", { exact: true }),
+      .getByText("证据审核 Bot", { exact: true }),
   ).toHaveCount(1);
   await expect(
     main
       .locator(".message.bot")
-      .getByText("Dolphin 错误报表 Bot", { exact: true }),
+      .getByText("文档整理 Bot", { exact: true }),
   ).toHaveCount(2);
 
   const chip = main.locator(".message .mention-chip");
-  await expect(chip).toHaveText("@Dolphin 问题排查 Bot");
+  await expect(chip).toHaveText("@证据审核 Bot");
   expect((await chip.boundingBox())?.width).toBeGreaterThan(80);
   const root = main.locator(".message.owner").first();
   const rootId = (await root.getAttribute("id"))!.replace(/^message-/, "");
@@ -734,7 +734,7 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   expect(reopened.url()).toBe(threadUrl);
   await messageAction(mobileOwner, "引用回复");
   await mobileBox.fill("@");
-  await mobile.getByRole("option", { name: /Dolphin 问题排查 Bot/ }).click();
+  await mobile.getByRole("option", { name: /证据审核 Bot/ }).click();
   const mobileText = "请用一句话说明下一步该核对哪些指标。";
   await mobileBox.fill(mobileText);
   const goBack = mobile.getByRole("link", { name: "返回主会话", exact: true });
@@ -752,7 +752,7 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
     "Thread 文字与两张图片",
   );
   await expect(
-    mobile.getByRole("button", { name: /移除提及 Dolphin 问题排查 Bot/ }),
+    mobile.getByRole("button", { name: /移除提及 证据审核 Bot/ }),
   ).toBeVisible();
   await mobile.getByLabel("选择 Thread 图片", { exact: true }).setInputFiles({
     name: "mobile-trend.png",
@@ -778,7 +778,7 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await expect(mobileOwner).toHaveClass(/message-highlight/);
   await expect(mobileReplies.locator(".message.bot")).toHaveCount(2);
   await expect(mobileReplies.locator(".message.bot").last()).toContainText(
-    "Dolphin 问题排查 Bot",
+    "证据审核 Bot",
   );
   await expect(
     mobileReplies

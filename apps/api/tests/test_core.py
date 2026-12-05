@@ -10,7 +10,7 @@ from psycopg import sql
 from apps.api import db, worker, workspace_domain
 from apps.api.main import app
 from tests.fixtures.desktop_dsh import stub_desktop_dsh
-from tests.fixtures.organization import legacy_graph
+from tests.fixtures.organization import seed_organization
 
 
 @pytest.fixture
@@ -26,7 +26,7 @@ def api(monkeypatch, tmp_path):
     monkeypatch.setenv("PAO_WORKSPACE_ROOT", str((tmp_path / "managed").resolve()))
     monkeypatch.setenv("PGOPTIONS", "-c search_path=" + schema)
     try:
-        legacy_graph()
+        seed_organization()
         with TestClient(
             app, base_url="http://localhost", client=("127.0.0.1", 4000)
         ) as client:
@@ -38,7 +38,7 @@ def api(monkeypatch, tmp_path):
             )
 
 
-def seeded_chat(api, slug="sdk-qa", project_id="dolphin"):
+def seeded_chat(api, slug="knowledge-member", project_id="atlas"):
     bots = api.get("/api/v1/bots").json()
     bot = next(b for b in bots if b["slug"] == slug)
     res = post(
@@ -99,7 +99,7 @@ def test_chat_worker_recovery_snapshot_and_history(api):
     detail = api.get("/api/v1/tasks/" + task["id"]).json()
     assert detail["status"] == "completed"
     assert detail["runs"][0]["profile_version_id"] == version["id"]
-    assert detail["runs"][0]["input_snapshot"]["scope"]["project_id"] == "dolphin"
+    assert detail["runs"][0]["input_snapshot"]["scope"]["project_id"] == "atlas"
     assert len(detail["artifacts"]) == 1
     with db.transaction() as c:
         evidence = c.execute(
@@ -123,7 +123,7 @@ def test_chat_worker_recovery_snapshot_and_history(api):
 
 
 def test_qa_unknown_is_only_a_message_and_scope_is_enforced(api):
-    chat = seeded_chat(api, project_id="sdk-sandbox")
+    chat = seeded_chat(api, project_id="field-notes")
     key = uuid4().hex
     for _ in range(2):
         assert (
@@ -140,13 +140,13 @@ def test_qa_unknown_is_only_a_message_and_scope_is_enforced(api):
     assert "未知" in messages[-1]["content"]["text"]
     assert api.get("/api/v1/tasks").json() == []
     bot = next(
-        b for b in api.get("/api/v1/bots").json() if b["slug"] == "dolphin-investigator"
+        b for b in api.get("/api/v1/bots").json() if b["slug"] == "evidence-reviewer"
     )
     assert (
         post(
             api,
             "/conversations",
-            {"bot_id": bot["id"], "project_id": "sdk-sandbox", "title": "无授权"},
+            {"bot_id": bot["id"], "project_id": "field-notes", "title": "无授权"},
         ).status_code
         == 403
     )
@@ -222,7 +222,7 @@ def test_atomic_events_and_concurrent_message_replay(api):
     assert len({r["id"] for r in rows}) == 1
     assert len(api.get("/api/v1" + path).json()) == 2
     with pytest.raises(RuntimeError), db.transaction() as c:
-        db.emit(c, "test.must_rollback", "bot", chat["bot_id"], project="dolphin")
+        db.emit(c, "test.must_rollback", "bot", chat["bot_id"], project="atlas")
         raise RuntimeError
     assert all(
         e["event_type"] != "test.must_rollback"
@@ -238,7 +238,7 @@ def test_approval_input_resume_rechecks_grant_and_parameters(api, monkeypatch):
     from tests.test_a2_agent_execution import controlled_instance
 
     monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
-    project = "dolphin"
+    project = "atlas"
     chat = seeded_chat(api, slug="personal-assistant", project_id=project)
     bot = {"id": chat["bot_id"]}
     instance = controlled_instance(api)
@@ -509,7 +509,7 @@ def test_profile_rollback_draft_isolation_and_atomic_decomposition(api):
         {
             "title": "合成目标",
             "objective": "检查拆解原子性",
-            "project_id": "sdk-sandbox",
+            "project_id": "field-notes",
         },
     ).json()
     steps = "/requests/" + req["id"] + "/decompose"
@@ -522,7 +522,7 @@ def test_profile_rollback_draft_isolation_and_atomic_decomposition(api):
     other = next(
         bot
         for bot in api.get("/api/v1/bots").json()
-        if bot["slug"] == "dolphin-investigator"
+        if bot["slug"] == "evidence-reviewer"
     )
     assert (
         post(

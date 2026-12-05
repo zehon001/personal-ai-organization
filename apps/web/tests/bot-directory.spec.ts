@@ -10,7 +10,7 @@ async function directory(page: Page) {
     },
     {
       id: "reporter",
-      slug: "dolphin-reporter",
+      slug: "document-editor",
       display_name: "报表成员",
       lifecycle: "active",
     },
@@ -36,13 +36,13 @@ async function directory(page: Page) {
       return route.fulfill({ json: bot });
     }
     if (path === "projects")
-      return route.fulfill({ json: [{ id: "dolphin", title: "Dolphin" }] });
+      return route.fulfill({ json: [{ id: "atlas", title: "北岸手册" }] });
     if (path === "sharing/membership-options")
       return route.fulfill({
         json: current.map((bot) => ({
           bot_id: bot.id,
-          project_id: "dolphin",
-          project_name: "Dolphin",
+          project_id: "atlas",
+          project_name: "北岸手册",
           display_name: bot.display_name,
         })),
       });
@@ -125,7 +125,7 @@ test("自动化目标和成员预算不再列出已归档成员", async ({ page 
   await expect(member.locator("option")).toHaveText(["保留助手", "报表成员"]);
   await archive("assistant");
   await expect(member.locator("option")).toHaveText(["报表成员"]);
-  await expect(member).toHaveValue("dolphin");
+  await expect(member).toHaveValue("atlas");
   await page.getByRole("button", { name: "创建规则", exact: true }).click();
   const target = page.getByRole("combobox", { name: "目标", exact: true });
   await expect(target.locator("option")).toHaveText(["报表成员 · 统计快照"]);
@@ -155,7 +155,7 @@ test("真实本地 API：归档已选 Bot 后，记忆、知识与成长入口�
     slug: string;
     display_name: string;
   }[];
-  const bot = bots.find((bot) => bot.slug === "sdk-qa")!;
+  const bot = bots.find((bot) => bot.slug === "knowledge-member")!;
   await page.goto("/#/memory");
   const member = page.getByRole("combobox", { name: "成员", exact: true });
   await expect(member.locator("option")).toHaveCount(4);

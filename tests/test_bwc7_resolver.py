@@ -19,8 +19,8 @@ def test_authoritative_root_and_epoch_isolation(client):
             == view["binding"]["absolute_path"]
         )
         chat = uuid4()
-        _, a = work.execution_directory(conn, bot, "dolphin", "chat", chat, uuid4())
-        _, b = work.execution_directory(conn, bot, "dolphin", "chat", chat, uuid4())
+        _, a = work.execution_directory(conn, bot, "atlas", "chat", chat, uuid4())
+        _, b = work.execution_directory(conn, bot, "atlas", "chat", chat, uuid4())
         assert a != b and Path(a).parent == Path(b).parent
         assert (Path(a) / "input").is_dir() and (Path(b) / "output").is_dir()
     command(client, f"bots/{bot}/workspace/reset", {})
@@ -56,7 +56,7 @@ def test_missing_native_directory_requires_explicit_reset(
     chat = command(
         client,
         "conversations",
-        {"project_id": "dolphin", "bot_id": bot, "title": "目录归属"},
+        {"project_id": "atlas", "bot_id": bot, "title": "目录归属"},
     ).json()
 
     def reply(config, key, prompt, active):

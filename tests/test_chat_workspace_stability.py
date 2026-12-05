@@ -27,7 +27,7 @@ def test_migrated_active_tree_can_evolve_but_sealed_source_and_receipts_cannot(c
     assert command(client, base + "/migrations/" + plan["id"] + "/apply", {}).is_success
     binding = client.get("/api/v1/" + base).json()["binding"]
     root = Path(binding["absolute_path"])
-    scope = {"project_id": "dolphin", "generation": binding["generation"]}
+    scope = {"project_id": "atlas", "generation": binding["generation"]}
     body = {**scope, "path": "shared/inbox/new.txt", "text": "v1"}
     key = uuid4().hex
     stage = command(client, base + "/files", body, key).json()
@@ -213,7 +213,7 @@ def test_paused_native_work_finishes_only_when_pinned_policy_allows(
     chat = post(
         client,
         "conversations",
-        {"bot_id": bot["id"], "project_id": "dolphin", "title": "暂停验证"},
+        {"bot_id": bot["id"], "project_id": "atlas", "title": "暂停验证"},
     )
     path = "conversations/" + chat["id"]
     post(client, path + "/messages", {"text": "运行中暂停"})
@@ -244,7 +244,7 @@ def test_paused_native_work_finishes_only_when_pinned_policy_allows(
             )
             with conn.transaction(force_rollback=True):
                 conn.execute(
-                    "UPDATE bot_memberships SET valid_until=now() WHERE bot_id=%s AND project_id='dolphin'",
+                    "UPDATE bot_memberships SET valid_until=now() WHERE bot_id=%s AND project_id='atlas'",
                     (bot["id"],),
                 )
                 with pytest.raises(AdapterError) as denied:
@@ -287,7 +287,7 @@ def test_history_and_workspace_references_are_regranted_and_scope_checked(
     chat = post(
         client,
         "conversations",
-        {"bot_id": bot["id"], "project_id": "dolphin", "title": "附件复用"},
+        {"bot_id": bot["id"], "project_id": "atlas", "title": "附件复用"},
     )
     path = "conversations/" + chat["id"]
     first = post(
@@ -348,7 +348,7 @@ def test_history_and_workspace_references_are_regranted_and_scope_checked(
     other = post(
         client,
         "conversations",
-        {"bot_id": bot["id"], "project_id": "dolphin", "title": "拒绝跨会话"},
+        {"bot_id": bot["id"], "project_id": "atlas", "title": "拒绝跨会话"},
     )
     assert (
         command(
@@ -369,7 +369,7 @@ def test_history_and_workspace_references_are_regranted_and_scope_checked(
     )
     base = f"bots/{bot['id']}/workspace"
     binding = client.get("/api/v1/" + base).json()["binding"]
-    scope = {"project_id": "dolphin", "generation": binding["generation"]}
+    scope = {"project_id": "atlas", "generation": binding["generation"]}
     stage = post(
         client,
         base + "/files",
@@ -567,7 +567,7 @@ def test_sandbox_chat_fairness_and_bot_limits_share_the_existing_budget(
     from tests.test_bwc8_recovery import post
 
     bots = {member["slug"]: member for member in get(client, "bots")}
-    first, second = (bots["personal-assistant"], bots["dolphin-investigator"])
+    first, second = (bots["personal-assistant"], bots["evidence-reviewer"])
     instance = next(
         row
         for row in get(client, "agent-runtime/instances")

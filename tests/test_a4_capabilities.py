@@ -11,10 +11,9 @@ import psycopg
 import pytest
 
 from apps.api import capabilities, chat_worker, db, gates, worker
-from apps.extensions import assets, automation, pilot
+from apps.extensions import assets, automation, project_qa
 from tests.test_a3_configuration import call, draft, publish_profile
 from tests.test_assets import skill_body
-from tests.test_pilot_changes import example
 
 
 def post(client, path, body, *, status=201, key=None):
@@ -80,9 +79,9 @@ def invoke(
 
 
 def test_shared_asset_tool_and_profile_are_independent(client, monkeypatch):
-    member, profile = new_member(client, "文本分析成员", "sdk-sandbox")
-    existing = bot(client, "sdk-qa")
-    project = "sdk-sandbox"
+    member, profile = new_member(client, "文本分析成员", "field-notes")
+    existing = bot(client, "knowledge-member")
+    project = "field-notes"
     ability = "project.qa.lookup"
     new_grant = grant(client, member["id"], project, ability)
     existing_grant = next(
@@ -93,7 +92,7 @@ def test_shared_asset_tool_and_profile_are_independent(client, monkeypatch):
     assert new_grant["id"] != existing_grant["id"]
     assert profile["profile"]["role_card"]["identity"]["display_name"] == "文本分析成员"
     extension_ids = [x["id"] for x in call(client, "GET", "domain-extensions")]
-    assert extension_ids == ["dolphin-data"]
+    assert extension_ids == []
     memory = post(
         client,
         "memory/candidates",
@@ -169,10 +168,10 @@ def test_shared_asset_tool_and_profile_are_independent(client, monkeypatch):
         base + "/tools",
         {"tool_id": "knowledge.lookup", "reason": "指定可调用工具"},
     )
-    lookup = Mock(wraps=pilot.lookup)
-    monkeypatch.setattr(pilot, "lookup", lookup)
+    lookup = Mock(wraps=project_qa.lookup_record)
+    monkeypatch.setattr(project_qa, "lookup_record", lookup)
     key = str(uuid4())
-    question = {"question": "  ＳＤＫ  版本如何确定？  "}
+    question = {"question": "  ＡＰＩ  版本如何确定？  "}
     first = invoke(
         client,
         ability,
@@ -213,7 +212,7 @@ def test_shared_asset_tool_and_profile_are_independent(client, monkeypatch):
     invoke(
         client,
         ability,
-        "dolphin",
+        "atlas",
         question,
         binding=new_grant["id"],
         tool=tool["id"],
@@ -249,7 +248,7 @@ def test_shared_asset_tool_and_profile_are_independent(client, monkeypatch):
         client,
         ability,
         project,
-        {"question": "sdk 版本如何确定？"},
+        {"question": "api 版本如何确定？"},
         binding=existing_grant["id"],
     )
     assert received["result"]["data"]["gap_id"] == first["result"]["data"]["gap_id"]
@@ -268,94 +267,65 @@ def test_shared_asset_tool_and_profile_are_independent(client, monkeypatch):
             )
 
 
-def test_explicit_chat_and_report_disable_before_retrieval(
-    client, tmp_path, monkeypatch
+def test_explicit_chat_rechecks_binding_and_keeps_historical_evidence(
+    client, monkeypatch
 ):
-    archive = tmp_path / "fixture.json"
-    archive.write_text(json.dumps(example()))
-    with db.command() as conn:
-        assert pilot.import_report(conn, archive, "archive", project_id="dolphin")
-        assert not pilot.import_report(conn, archive, "archive", project_id="dolphin")
-    reporter = bot(client, "dolphin-reporter")
-    member, _ = new_member(client, "共享报表的成员", "dolphin")
-    ability = "dolphin.reports.latest"
-    grant_id = grant(client, member["id"], "dolphin", ability)["id"]
-    retrieval = Mock(wraps=pilot.filtered_reports)
-    monkeypatch.setattr(pilot, "filtered_reports", retrieval)
-    conversation = post(
+    project = "atlas"
+    member, _ = new_member(client, "项目记录成员", project)
+    other = bot(client, "document-editor")
+    ability = "project.qa.lookup"
+    grant_id = grant(client, member["id"], project, ability)["id"]
+    retrieval = Mock(wraps=project_qa.lookup_record)
+    monkeypatch.setattr(project_qa, "lookup_record", retrieval)
+    values = {"question": "有效范围？"}
+    answer = invoke(
         client,
-        "conversations",
-        {"bot_id": member["id"], "title": "共享报表", "project_id": "dolphin"},
-    )
-    msg_path = f"conversations/{conversation['id']}/messages"
+        "project.qa.confirm",
+        project,
+        {
+            **values,
+            "answer": "北岸手册",
+            "source_ref": "合成来源",
+            "valid_until": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+        },
+    )["result"]["data"]
+    for bot_id, expected in ((member["id"], "handled"), (other["id"], "blocked")):
+        conversation = post(
+            client,
+            "conversations",
+            {"bot_id": bot_id, "title": "问答", "project_id": project},
+        )
+        msg_path = f"conversations/{conversation['id']}/messages"
+        post(
+            client,
+            msg_path,
+            {"capability": {"binding_id": grant_id, "input": values}},
+        )
+        reply = call(client, "GET", msg_path)[-1]
+        assert reply["content"]["capability_status"] == expected
+        if expected == "handled":
+            assert reply["invocation"]["agent_invocation_id"] is None
+            receipt_path = f"capability-invocations/{reply['invocation']['capability_invocation_id']}"
+            receipt = call(client, "GET", receipt_path)
+    assert receipt["bot_id"] == member["id"]
+    assert receipt["result"]["data"]["answer"] == "北岸手册"
+    assert receipt["evidence"][0]["source_ref"] == answer["id"]
     post(
         client,
-        msg_path,
-        {"capability": {"binding_id": grant_id, "input": {"platform": "android"}}},
+        f"bots/{member['id']}/capability-bindings/{grant_id}/revoke",
+        {"reason": "结束问答授权"},
+        status=200,
     )
-    reply = call(client, "GET", msg_path)[-1]
-    receipt = call(
-        client,
-        "GET",
-        f"capability-invocations/{reply['invocation']['capability_invocation_id']}",
-    )
-    assert (
-        reply["invocation"]["agent_invocation_id"] is None
-        and receipt["bot_id"] == member["id"]
-    )
-    assert receipt["result"]["data"]["reports"][0]["event_total"] == 1000
-    assert (
-        receipt["evidence"][0]["sha256"]
-        == receipt["result"]["data"]["reports"][0]["source_digest"]
-    )
-    wrong_conv = post(
-        client,
-        "conversations",
-        {"bot_id": reporter["id"], "title": "成员隔离", "project_id": "dolphin"},
-    )
-    post(
-        client,
-        f"conversations/{wrong_conv['id']}/messages",
-        {"capability": {"binding_id": grant_id}},
-    )
-    assert (
-        call(client, "GET", f"conversations/{wrong_conv['id']}/messages")[-1][
-            "content"
-        ]["capability_status"]
-        == "blocked"
-    )
-    call(
-        client,
-        "PUT",
-        "domain-extensions/dolphin-data/enabled",
-        {"enabled": False, "expected_revision": 1},
-    )
-    invoke(client, ability, "dolphin", {}, binding=grant_id, status=403)
+    invoke(client, ability, project, values, binding=grant_id, status=403)
     assert retrieval.call_count == 1
-    assert (
-        call(client, "GET", f"capability-invocations/{receipt['id']}")["evidence"]
-        == receipt["evidence"]
-    )
-    assert not any(
-        row["extension"] == "dolphin-data"
-        for row in call(client, "GET", "capabilities")
-    )
-    for key, spec in tuple(capabilities.CATALOG.items()):
-        if spec.extension == "dolphin-data":
-            monkeypatch.delitem(capabilities.CATALOG, key)
-    monkeypatch.delitem(capabilities.EXTENSIONS, "dolphin-data")
-    assert call(client, "GET", "domain-extensions") == []
-    assert (
-        invoke(client, "project.progress", "dolphin", {})["result"]["status"]
-        == "handled"
-    )
+    assert call(client, "GET", receipt_path)["evidence"] == receipt["evidence"]
 
 
 def test_event_task_pins_document_and_rechecks_scope_at_worker(client, monkeypatch):
-    member, _ = new_member(client, "文档成员", "dolphin", "documents")
+    member, _ = new_member(client, "文档成员", "atlas", "documents")
     ability = "document.excerpt"
     doc_grant = grant(client, member["id"], "documents", ability)
-    wrong = grant(client, member["id"], "dolphin", ability)
+    wrong = grant(client, member["id"], "atlas", ability)
     rule = post(
         client,
         "automations",
@@ -380,7 +350,7 @@ def test_event_task_pins_document_and_rechecks_scope_at_worker(client, monkeypat
         },
     )
     foreign = invoke(
-        client, ability, "dolphin", {"source_id": doc["id"]}, binding=wrong["id"]
+        client, ability, "atlas", {"source_id": doc["id"]}, binding=wrong["id"]
     )
     assert foreign["status"] == "failed" and foreign["evidence"] == []
     with db.command() as conn:
@@ -441,10 +411,10 @@ def test_event_task_pins_document_and_rechecks_scope_at_worker(client, monkeypat
 
 
 def test_evaluation_uses_the_registered_authorization_and_does_not_create_gaps(client):
-    member, _ = new_member(client, "独立评估成员", "sdk-sandbox")
-    binding = grant(client, member["id"], "sdk-sandbox", "project.qa.lookup")
+    member, _ = new_member(client, "独立评估成员", "field-notes")
+    binding = grant(client, member["id"], "field-notes", "project.qa.lookup")
     scope = {
-        "project_id": "sdk-sandbox",
+        "project_id": "field-notes",
         "bot_id": member["id"],
         "suite": "独立样本",
         "binding_id": binding["id"],
@@ -480,14 +450,14 @@ def test_evaluation_uses_the_registered_authorization_and_does_not_create_gaps(c
     post(client, "evaluation/runs", scope, status=403)
 
 
-def test_hybrid_member_routes_sdk_prose_to_agent_and_explicit_questions_to_qa(
+def test_hybrid_member_routes_ordinary_prose_to_agent_and_explicit_questions_to_qa(
     client, monkeypatch
 ):
     from tests.test_a1_runtime_bindings import base, choices, get
     from tests.test_a2_agent_execution import controlled_instance
     from tests.test_a3_configuration import create_binding
 
-    project = "sdk-sandbox"
+    project = "field-notes"
     member = draft(client, "石榴记录员")
     publish_profile(
         client,
@@ -503,15 +473,15 @@ def test_hybrid_member_routes_sdk_prose_to_agent_and_explicit_questions_to_qa(
     revision = get(client, base(member))["preferences"]["revision"]
     assert choices(client, member, runtime["id"], revision=revision).is_success
     binding = grant(client, member["id"], project, "project.qa.lookup")
-    lookup = Mock(wraps=pilot.lookup)
-    monkeypatch.setattr(pilot, "lookup", lookup)
+    lookup = Mock(wraps=project_qa.lookup_record)
+    monkeypatch.setattr(project_qa, "lookup_record", lookup)
     conversation = post(
         client,
         "conversations",
         {"bot_id": member["id"], "project_id": project, "title": "普通成员对话"},
     )
     path = f"conversations/{conversation['id']}"
-    text = "帮我写一页 SDK 升级计划"
+    text = "帮我写一页手册升级计划"
     post(client, path + "/messages", {"text": text})
     claim = chat_worker.claim()
     assert claim is not None
@@ -681,7 +651,7 @@ def test_task_approval_seals_document_and_execution_window(client, monkeypatch):
     ticket = post(client, "approvals", submitted)
     target = submitted["parameters"]["capability"]
     for changed in (
-        {"project_id": "dolphin", "bot_id": None},
+        {"project_id": "atlas", "bot_id": None},
         {"bot_id": None},
         {"action": "task.inspect"},
         {"risk": "R1"},
@@ -800,88 +770,3 @@ def test_task_approval_seals_document_and_execution_window(client, monkeypatch):
     assert blocked["status"] == "blocked" and len(blocked["runs"]) == 1
     assert blocked["artifacts"] == []
     attempt.assert_called_once()
-
-
-def test_historical_change_release_and_run_identity(isolated_database):
-    from psycopg.types.json import Jsonb
-
-    from scripts.migrations.initialize_before_empty import migrate
-
-    migrate(target_version=108)
-    change_id, release_id = uuid4(), uuid4()
-    change_digest, release_digest = "a" * 64, "b" * 64
-    with db.command() as conn:
-        report = conn.execute(
-            """INSERT INTO pilot_reports(project_id,appname,app_label,platform,begin_time,end_time,
-                event_total,error_total,distribution,source_digest,source_mode,collected_at)
-               VALUES('dolphin','fixture','合成记录','ios',now()-interval '1 hour',now(),100,0,'{}',%s,'archive',now())
-               RETURNING id""",
-            ("c" * 64,),
-        ).fetchone()["id"]
-        finding = conn.execute(
-            "INSERT INTO pilot_findings(report_id,project_id,issue,finding) VALUES(%s,'dolphin','合成历史','{}') RETURNING id",
-            (report,),
-        ).fetchone()["id"]
-        conn.execute(
-            """INSERT INTO change_proposals(id,finding_id,project_id,action,target,parameters,digest,summary,reason,
-                 validation_plan,rollback_plan,risk,status,execute_after,expires_at)
-               VALUES(%s,%s,'dolphin','sandbox.set_label',%s,'{"label":"已核对"}',%s,'合成原票据','验收历史',
-                 '测试校验','恢复','R2','executed',now()-interval '1 hour',now()+interval '1 hour')""",
-            (change_id, finding, finding, change_digest),
-        )
-        old_decision = conn.execute(
-            """INSERT INTO change_actions(proposal_id,project_id,actor,decision,reason,digest)
-               VALUES(%s,'dolphin',%s,'approve','批准历史标签',%s) RETURNING id""",
-            (change_id, db.OWNER, change_digest),
-        ).fetchone()["id"]
-        conn.execute(
-            "INSERT INTO change_results(proposal_id,verified_value,verified_at) VALUES(%s,'已核对',now())",
-            (change_id,),
-        )
-        conn.execute(
-            """INSERT INTO sandbox_releases(id,proposal_id,project_id,digest,reason,status,expires_at,recorded_at,
-               decided_by,decision_reason) VALUES(%s,%s,'dolphin',%s,'发布审核','recorded',now()+interval '1 hour',now(),%s,'核对完毕')""",
-            (release_id, change_id, release_digest, db.OWNER),
-        )
-        manifest = {"proposal_id": str(change_id), "verified_label": "已核对"}
-        conn.execute(
-            "INSERT INTO sandbox_release_manifests(release_id,manifest) VALUES(%s,%s)",
-            (release_id, Jsonb(manifest)),
-        )
-    migrate()
-    migrate()
-    with db.command() as conn:
-        change = conn.execute(
-            "SELECT * FROM approvals WHERE id=%s", (change_id,)
-        ).fetchone()
-        release = conn.execute(
-            "SELECT * FROM approvals WHERE id=%s", (release_id,)
-        ).fetchone()
-        assert change["status"] == "executed" and change["digest"] == change_digest
-        assert release["status"] == "executed" and release["digest"] == release_digest
-        assert change["resource_id"] == str(finding) and release["resource_id"] == str(
-            change_id
-        )
-        assert (
-            release["resource_version"] == change_digest
-            and release["parameters"] == manifest
-        )
-        assert (
-            conn.execute(
-                "SELECT * FROM change_actions WHERE id=%s", (old_decision,)
-            ).fetchone()["decision"]
-            == "approve"
-        )
-        assert (
-            conn.execute(
-                "SELECT * FROM approval_decisions WHERE id=%s", (old_decision,)
-            ).fetchone()["approval_id"]
-            == change_id
-        )
-        assert (
-            conn.execute(
-                "SELECT * FROM sandbox_release_manifests WHERE release_id=%s",
-                (release_id,),
-            ).fetchone()["manifest"]
-            == manifest
-        )

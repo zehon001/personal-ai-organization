@@ -26,7 +26,7 @@ def test_private_bindings_repair_and_boundaries(client):
         private.write_text("synthetic")
         private.chmod(0o600)
         for kind in ("chat", "task", "task"):
-            _, path = work.execution_directory(c, bot, "dolphin", kind, uuid4())
+            _, path = work.execution_directory(c, bot, "atlas", kind, uuid4())
             roots.append(Path(path))
         assert len(set(roots)) == 7
         with pytest.raises(HTTPException):

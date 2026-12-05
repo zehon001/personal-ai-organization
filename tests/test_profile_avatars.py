@@ -3,10 +3,10 @@ import io
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
-from psycopg.types.json import Jsonb
 
-from apps.api import db, main, profile_avatars
-from tests.fixtures.organization import legacy_graph
+from apps.api import bot_studio, db, main, profile_avatars
+from apps.api.profile_schema import profile_for
+from tests.fixtures.organization import seed_organization
 from tests.test_bot_profiles import command
 
 pytestmark = pytest.mark.usefixtures("desktop_dsh")
@@ -25,7 +25,7 @@ def test_avatar_upload_binding_and_profile_version(client, monkeypatch, tmp_path
     monkeypatch.setattr(profile_avatars, "ROOT", root)
     bots = {bot["slug"]: bot for bot in client.get("/api/v1/bots").json()}
     bot_id = bots["personal-assistant"]["id"]
-    other_id = bots["dolphin-reporter"]["id"]
+    other_id = bots["document-editor"]["id"]
     base = f"bots/{bot_id}/profile"
     avatar_url = f"/api/v1/{base}/avatar"
     draft_url = f"/api/v1/{base}/draft"
@@ -111,27 +111,14 @@ def test_opaque_legacy_avatar_survives_modern_profile_save(
 ):
     monkeypatch.setattr(profile_avatars, "ROOT", tmp_path / "profile-assets")
 
-    def embed_legacy_avatar(conn):
+    seed_organization()
+    with db.command() as conn:
         bot = conn.execute(
             "SELECT * FROM bots WHERE slug='personal-assistant'"
         ).fetchone()
-        legacy = conn.execute(
-            "SELECT * FROM bot_profile_versions WHERE id=%s",
-            (bot["current_profile_version_id"],),
-        ).fetchone()
-        raw = legacy["profile"]
-        raw["identity"]["avatar"] = "old-opaque-avatar"
-        imported = conn.execute(
-            """INSERT INTO bot_profile_versions(bot_id,version_number,profile,change_reason,created_by)
-                                VALUES (%s,2,%s,'历史头像',%s) RETURNING id""",
-            (bot["id"], Jsonb(raw), db.OWNER),
-        ).fetchone()
-        conn.execute(
-            "UPDATE bots SET current_profile_version_id=%s WHERE id=%s",
-            (imported["id"], bot["id"]),
-        )
-
-    legacy_graph(customize_revision_99=embed_legacy_avatar)
+        imported = profile_for(bot_studio.current(conn, bot))
+        imported.role_card.identity.avatar_asset_id = "old-opaque-avatar"
+        bot_studio.append_version(conn, bot, imported, "合成历史头像")
     with TestClient(
         main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
     ) as client:

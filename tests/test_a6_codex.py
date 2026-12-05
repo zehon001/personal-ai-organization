@@ -249,7 +249,7 @@ def codex_session(client):
         UUID(bot["id"]),
         UUID(profile["id"]),
         "chat",
-        "dolphin",
+        "atlas",
         conversation_id=UUID(chat["id"]),
         pao_session_id=UUID(selected["id"]),
     )

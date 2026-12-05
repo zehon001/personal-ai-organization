@@ -160,8 +160,8 @@ def test_seed_profile_projection_preserves_source_and_scope(client):
         assert projected.memory_policy.read_scope_refs == ["private_bot"]
         assert projected.organization_permissions.project_allowlist == [
             "documents",
-            "dolphin",
-            "sdk-sandbox",
+            "atlas",
+            "field-notes",
         ]
         assert projected.organization_context.response_mode == "hybrid"
         assert (
@@ -357,7 +357,7 @@ def test_profile_active_card_metadata_and_stable_slug(client, desktop_dsh):
 def test_old_split_profile_read_save_and_publish_preserves_history(
     revision_99_database, desktop_dsh, request
 ):
-    ident = uuid5(db.OWNER, "sdk-qa")
+    ident = uuid5(db.OWNER, "knowledge-member")
     path = f"bots/{ident}/profile"
     api = "/api/v1/" + path
     with db.transaction() as c:
@@ -368,7 +368,7 @@ def test_old_split_profile_read_save_and_publish_preserves_history(
         original = v1["profile"]
         original["expertise"] = {
             "domain_ids": ["sdk-definitions"],
-            "project_ids": ["sdk-sandbox"],
+            "project_ids": ["field-notes"],
         }
         split = {
             "schema_version": 2,
@@ -735,7 +735,7 @@ def test_draft_publish_rollback_and_diff(client):
         method="PUT",
     )
     assert rejected.status_code == 422
-    doc["organization_permissions"]["project_allowlist"] = ["dolphin"]
+    doc["organization_permissions"]["project_allowlist"] = ["atlas"]
     doc["organization_context"]["include_images"] = True
     saved = command(
         client, base + "/draft", {"expected_revision": 1, "profile": doc}, method="PUT"
@@ -798,7 +798,7 @@ def test_draft_publish_rollback_and_diff(client):
     )
     assert client.get(api + "bots/" + bot["id"]).json()["lifecycle"] == "active"
     assert client.get(api + "projects", params={"bot_id": bot["id"]}).json() == [
-        {"id": "dolphin", "title": "Dolphin"}
+        {"id": "atlas", "title": "北岸手册"}
     ]
     r = client.get(api + base + "/draft").json()
     doc["role_card"]["cards"][0]["lead"] = "清晰表达"
@@ -892,7 +892,7 @@ def test_dsh_cutover_rebases_current_config_and_keeps_chat_history(
         bot_studio.put_draft(c, bot_id, version["id"], 3, old)
         chat = c.execute(
             """INSERT INTO conversations(bot_id,owner_id,project_id,title,profile_version_id)
-               VALUES (%s,%s,'dolphin','旧会话',%s) RETURNING id""",
+               VALUES (%s,%s,'atlas','旧会话',%s) RETURNING id""",
             (bot_id, db.OWNER, version["id"]),
         ).fetchone()
         c.execute(
@@ -939,20 +939,20 @@ def test_preview_of_service_member_leaves_no_business_records(monkeypatch, reque
 
     monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
     client = request.getfixturevalue("client")
-    ident = str(uuid5(db.OWNER, "sdk-qa"))
+    ident = str(uuid5(db.OWNER, "knowledge-member"))
     instance = next(
         item
         for item in client.get("/api/v1/agent-runtime/instances").json()
         if item["adapter_id"] == "turn-based"
     )
-    binding = create_binding(client, {"id": ident}, instance, projects=["dolphin"])
+    binding = create_binding(client, {"id": ident}, instance, projects=["atlas"])
     response = command(
         client,
         f"bots/{ident}/profile/test",
         {
             "expected_revision": 0,
             "text": "隔离沙盒的合成 SDK 问题",
-            "project_id": "dolphin",
+            "project_id": "atlas",
             "binding_id": binding["id"],
             "binding_version_id": binding["version"]["id"],
         },

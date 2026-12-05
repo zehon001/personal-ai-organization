@@ -165,7 +165,7 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
         "memory/candidates",
         {
             "bot_id": bot["id"],
-            "project_id": "dolphin",
+            "project_id": "atlas",
             "statement": "用于附件预算验证的固定记忆",
             "source_ref": "owner:attachment-budget-check",
         },
@@ -216,7 +216,7 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
             chat_prompt.native_session_prompt(
                 profile,
                 text,
-                project="dolphin",
+                project="atlas",
                 include_project=True,
                 attachments=[TEXT],
             )
@@ -228,7 +228,7 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
         chat_prompt.native_session_prompt(
             profile,
             candidate,
-            project="dolphin",
+            project="atlas",
             include_project=True,
             attachments=[TEXT],
             authorized_refs=refs,
@@ -243,7 +243,7 @@ def test_pinned_reference_budget_checked_before_message_commit(client):
 def test_attachment_conversation_bot_and_project_isolation(client):
     bots = registry(client)
     chat = conversation(client, bots["personal-assistant"]["id"])
-    other = conversation(client, bots["dolphin-investigator"]["id"])
+    other = conversation(client, bots["evidence-reviewer"]["id"])
     result = send(client, chat, text="私有资料", attachments=[TEXT])
     assert result.status_code == 201, result.text
     message_id = result.json()["id"]
@@ -266,7 +266,7 @@ def test_attachment_conversation_bot_and_project_isolation(client):
         ).status_code
         == 422
     )
-    fixed = conversation(client, bots["sdk-qa"]["id"])
+    fixed = conversation(client, bots["knowledge-member"]["id"])
     assert send(client, fixed, text="读取资料", attachments=[TEXT]).status_code == 422
     assert counts(fixed["id"]) == {"messages": 0, "attachments": 0}
     with db.transaction() as conn:

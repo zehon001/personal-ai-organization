@@ -14,7 +14,7 @@ test("查看任务、知识证据，浏览器返回恢复导航", async ({ page 
   await page.goBack();
   await page.getByRole("link", { name: "知识进化", exact: true }).click();
   await page
-    .getByRole("link", { name: /贯穿.*过滤条件|核对报表过滤条件/ })
+    .getByRole("link", { name: /核对交接文档版本/ })
     .first()
     .click();
   await page.getByText("观察证据", { exact: true }).click();
@@ -76,12 +76,12 @@ test("十一项导航及五种通用状态均可呈现；搜索和筛选可恢�
   await page.goto("/#/overview");
   await expect(page.locator("nav a")).toHaveCount(11);
   await page.getByRole("button", { name: "搜索工作区", exact: true }).click();
-  await page.getByRole("textbox", { name: "搜索词" }).fill("口径");
+  await page.getByRole("textbox", { name: "搜索词" }).fill("交接文档范围");
   await page
     .getByRole("dialog")
-    .getByRole("link", { name: /核对组件错误报表口径/ })
+    .getByRole("link", { name: /核对交接文档范围/ })
     .click();
-  await expect(page.locator("h1")).toHaveText("核对组件错误报表口径");
+  await expect(page.locator("h1")).toHaveText("核对交接文档范围");
   for (const [state, text] of Object.entries({
     empty: "暂无记录",
     loading: "加载中",
@@ -134,8 +134,8 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
   await page.getByRole("button", { name: "新建会话" }).click();
   await page
     .getByRole("combobox", { name: "成员", exact: true })
-    .selectOption({ label: "Dolphin 错误报表 Bot" });
-  await page.getByLabel("会话范围").selectOption("dolphin");
+    .selectOption({ label: "文档整理 Bot" });
+  await page.getByLabel("会话范围").selectOption("atlas");
   await page.getByLabel("会话名称").fill(title);
   await expect(page.getByLabel("会话运行时")).toHaveValue(
     "DSHAgent · 跟随 DSH 默认",
@@ -187,7 +187,7 @@ test("本地总览按真实提案总数显示待审，阻塞任务独立定位",
     bots: [
       {
         id: "b",
-        slug: "dolphin-investigator",
+        slug: "evidence-reviewer",
         display_name: "排查成员",
         lifecycle: "active",
       },
@@ -197,7 +197,7 @@ test("本地总览按真实提案总数显示待审，阻塞任务独立定位",
         id: "t",
         title: "等待补充证据",
         assignee_bot_id: "b",
-        project_id: "dolphin",
+        project_id: "atlas",
         status: "waiting_for_input",
         updated_at: "2026-11-28T12:00:00Z",
       },
@@ -279,7 +279,7 @@ test("同序号生成事件替换占位，重连与停止保留单条回复", as
     else if (path.endsWith("/bots")) body = [bot];
     else if (path.endsWith("/conversations"))
       body = [
-        { id: "c", bot_id: "bot", title: "生成验收", project_id: "dolphin" },
+        { id: "c", bot_id: "bot", title: "生成验收", project_id: "atlas" },
       ];
     else if (path.endsWith("/messages"))
       body = [

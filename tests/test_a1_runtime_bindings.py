@@ -36,7 +36,7 @@ def payload(instance, name, **settings):
         "display_name": name,
         "purposes": ["chat", "task"],
         "allow_organization": True,
-        "project_ids": ["dolphin"],
+        "project_ids": ["atlas"],
         "change_reason": "A1.2 定向验收",
         "native_configuration": {"adapter_config_version": 1},
     }
@@ -64,7 +64,7 @@ def request(bot, **values):
         bot_id=UUID(bot["id"]),
         profile_version_id=UUID(bot["current_profile_version_id"]),
         purpose="task",
-        project_id="dolphin",
+        project_id="atlas",
         **values,
     )
 
@@ -73,7 +73,7 @@ def request(bot, **values):
 def member(client):
     bots = registry(client)
     (instance,) = get(client, "agent-runtime/instances")
-    members = (bots["personal-assistant"], bots["dolphin-investigator"])
+    members = (bots["personal-assistant"], bots["evidence-reviewer"])
     # Exercise creation of a preference row independently from 105's imported defaults.
     with db.command() as conn:
         conn.execute(
@@ -255,7 +255,7 @@ def test_owner_and_bot_guards_run_before_replaying_receipts(client, member):
 
     with db.transaction() as conn:
         conn.execute(
-            "UPDATE bot_memberships SET valid_until=now() WHERE bot_id=%s AND project_id='dolphin'",
+            "UPDATE bot_memberships SET valid_until=now() WHERE bot_id=%s AND project_id='atlas'",
             (bot["id"],),
         )
     assert (
@@ -302,7 +302,7 @@ def test_two_bots_share_real_instance_with_separate_profile_workspace_and_scope(
         assert first.profile_version_id != second.profile_version_id
         assert first.binding_version_id == UUID(primary["version"]["id"])
         assert second.binding_version_id == UUID(secondary["version"]["id"])
-        assert (first.scope, first.project_id) == ("project", "dolphin")
+        assert (first.scope, first.project_id) == ("project", "atlas")
         assert (second.scope, second.project_id) == ("organization", None)
         assert first.permission_snapshot["permission"] == "read-only"
         with pytest.raises(preflight.Rejected) as denied:
@@ -370,7 +370,7 @@ def test_permission_denials_never_enter_fallback(client, pair, monkeypatch):
     assert wrong_purpose.value.code == "permission_denied"
     with db.transaction() as conn:
         conn.execute(
-            "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='dolphin'",
+            "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='atlas'",
             (db.OWNER,),
         )
     with pytest.raises(preflight.Rejected) as revoked:

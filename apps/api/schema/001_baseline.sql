@@ -95,7 +95,7 @@ BEGIN
  RETURN NEW;
 END $$;
 
-CREATE FUNCTION qa_question_key(value text) RETURNS text
+CREATE FUNCTION project_question_key(value text) RETURNS text
     LANGUAGE sql IMMUTABLE STRICT
     AS $$
     SELECT lower(btrim(regexp_replace(normalize(value,NFKC),'[[:space:]]+',' ','g')))
@@ -968,7 +968,7 @@ CREATE TABLE project_answers (
     question text NOT NULL,
     answer text NOT NULL,
     platform text DEFAULT ''::text NOT NULL,
-    sdk_version text DEFAULT ''::text NOT NULL,
+    target_version text DEFAULT ''::text NOT NULL,
     source_ref text NOT NULL,
     confirmed_by uuid NOT NULL,
     confirmed_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -983,7 +983,7 @@ CREATE TABLE project_questions_gaps (
     project_id text NOT NULL,
     question text NOT NULL,
     platform text DEFAULT ''::text NOT NULL,
-    sdk_version text DEFAULT ''::text NOT NULL,
+    target_version text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
@@ -1620,7 +1620,7 @@ ALTER TABLE ONLY project_questions_gaps
     ADD CONSTRAINT project_questions_gaps_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY project_questions_gaps
-    ADD CONSTRAINT project_questions_gaps_project_id_question_platform_sdk_version_key UNIQUE (project_id, question, platform, sdk_version);
+    ADD CONSTRAINT project_questions_gaps_project_id_question_platform_target_version_key UNIQUE (project_id, question, platform, target_version);
 
 ALTER TABLE ONLY plugin_sources
     ADD CONSTRAINT plugin_sources_pkey PRIMARY KEY (id);
@@ -1776,11 +1776,11 @@ CREATE UNIQUE INDEX profile_preview_version ON bot_profile_versions USING btree 
 
 CREATE UNIQUE INDEX profile_published_version ON bot_profile_versions USING btree (bot_id, version_number) WHERE (NOT is_preview);
 
-CREATE INDEX qa_answer_lookup ON project_answers USING btree (project_id, qa_question_key(question), platform, sdk_version);
+CREATE INDEX project_answer_lookup ON project_answers USING btree (project_id, project_question_key(question), platform, target_version);
 
-CREATE INDEX qa_gap_lookup ON project_questions_gaps USING btree (project_id, qa_question_key(question), platform, sdk_version);
+CREATE INDEX project_gap_lookup ON project_questions_gaps USING btree (project_id, project_question_key(question), platform, target_version);
 
-CREATE UNIQUE INDEX qa_record_version ON project_answers USING btree (project_id, question, platform, sdk_version, revision);
+CREATE UNIQUE INDEX project_answer_revision ON project_answers USING btree (project_id, question, platform, target_version, revision);
 
 CREATE UNIQUE INDEX runtime_instances_owner_id ON runtime_instances USING btree (owner_id, id);
 
@@ -1876,7 +1876,7 @@ CREATE TRIGGER immutable_workspace_plan BEFORE UPDATE OF binding_id, base_genera
 
 CREATE TRIGGER profile_immutable BEFORE DELETE OR UPDATE ON bot_profile_versions FOR EACH ROW EXECUTE FUNCTION pao_immutable();
 
-CREATE TRIGGER qa_record_immutable BEFORE DELETE OR UPDATE ON project_answers FOR EACH ROW EXECUTE FUNCTION pao_immutable();
+CREATE TRIGGER project_answer_immutable BEFORE DELETE OR UPDATE ON project_answers FOR EACH ROW EXECUTE FUNCTION pao_immutable();
 
 CREATE TRIGGER reading_immutable BEFORE DELETE OR UPDATE ON reading_documents FOR EACH ROW EXECUTE FUNCTION pao_immutable();
 

@@ -14,7 +14,7 @@ from psycopg import sql
 from apps.api import db, workspace_domain
 from apps.api.main import app
 from apps.extensions import assets
-from tests.fixtures.organization import legacy_graph
+from tests.fixtures.organization import seed_organization
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def api(monkeypatch, tmp_path):
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
     monkeypatch.setenv("PGOPTIONS", "-c search_path=" + schema)
     try:
-        legacy_graph()
+        seed_organization()
         with TestClient(
             app, base_url="http://localhost", client=("127.0.0.1", 1234)
         ) as client:
@@ -58,18 +58,18 @@ def test_private_recall_correction_and_sensitive_guard(api):
     a, b = [
         r["id"]
         for r in get(api, "/bots")
-        if r["slug"] in ("sdk-qa", "dolphin-reporter")
+        if r["slug"] in ("knowledge-member", "document-editor")
     ]
     data = {
         "bot_id": a,
-        "project_id": "dolphin",
+        "project_id": "atlas",
         "statement": "表格使用周一窗口",
         "source_ref": "owner:review",
     }
     record = post(api, "/memory/candidates", data)
     action = {"reason": "核对来源"}
     post(api, f"/memories/{record['id']}/promote", action, 200)
-    search = {"bot_id": a, "project_id": "dolphin", "query": "周一"}
+    search = {"bot_id": a, "project_id": "atlas", "query": "周一"}
     assert len(post(api, "/memory/retrieve", search, 200)) == 1
     assert post(api, "/memory/retrieve", dict(search, bot_id=b), 200) == []
     corrected = post(
@@ -134,7 +134,7 @@ def create(api, bot, content, **extra):
         api,
         "/assets/versions",
         dict(
-            project_id="dolphin",
+            project_id="atlas",
             author_bot_id=bot,
             title="示例记录窗口核对方法",
             summary="先核对窗口",
@@ -165,23 +165,23 @@ def test_evidence_before_publish_and_card_contract(api):
         "observed_at": observed.isoformat(),
         "summary": "人工核对两个窗口",
     }
-    other = post(api, "/assets/evidence", dict(evidence, project_id="sdk-sandbox"))
+    other = post(api, "/assets/evidence", dict(evidence, project_id="field-notes"))
     expired = post(
         api,
         "/assets/evidence",
         dict(
             evidence,
-            project_id="dolphin",
+            project_id="atlas",
             valid_until=(observed + timedelta(days=1)).isoformat(),
         ),
     )
     for bad in (other, expired):
         review(api, v, "validate", 422, evidence_ids=[bad["id"]])
-    ok = post(api, "/assets/evidence", dict(evidence, project_id="dolphin"))
+    ok = post(api, "/assets/evidence", dict(evidence, project_id="atlas"))
     review(api, v, "validate", evidence_ids=[ok["id"]])
     for act in ("propose", "approve", "publish"):
         v = review(api, v, act)
-    card = get(api, "/knowledge/experience-cards?project_id=dolphin")[0]
+    card = get(api, "/knowledge/experience-cards?project_id=atlas")[0]
     schema = json.loads(
         (
             Path(__file__).resolve().parents[1]
@@ -189,7 +189,7 @@ def test_evidence_before_publish_and_card_contract(api):
         ).read_text()
     )
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(card)
-    assert card["evidence_refs"] == [ok["id"]] and card["scope_id"] == "dolphin"
+    assert card["evidence_refs"] == [ok["id"]] and card["scope_id"] == "atlas"
     with (
         db.transaction() as c,
         pytest.raises(psycopg.errors.RaiseException, match="immutable history"),
@@ -232,7 +232,7 @@ def test_skill_release_use_feedback_and_rollback(api):
         )
         return next(
             r
-            for r in get(api, "/assets/adoptions?project_id=dolphin")
+            for r in get(api, "/assets/adoptions?project_id=atlas")
             if r["ended_at"] is None
         )
 
@@ -241,13 +241,11 @@ def test_skill_release_use_feedback_and_rollback(api):
         create(api, bot, skill_body(), asset_id=one["asset_id"], expected_version=1)
     )
     with db.transaction() as c:
-        assert assets.pins(c, bot, "dolphin")["skill_version_ids"] == [
-            one["version_id"]
-        ]
+        assert assets.pins(c, bot, "atlas")["skill_version_ids"] == [one["version_id"]]
     req = post(
         api,
         "/requests",
-        {"title": "字段投影", "objective": "确认输出", "project_id": "dolphin"},
+        {"title": "字段投影", "objective": "确认输出", "project_id": "atlas"},
     )
     task = post(
         api,
@@ -283,7 +281,7 @@ def test_skill_release_use_feedback_and_rollback(api):
     )
     back = adopt(one, new["id"])
     assert back["replaces_id"] == new["id"] and back["version_id"] == one["version_id"]
-    assert len(get(api, "/assets/adoptions?project_id=dolphin")) == 3
+    assert len(get(api, "/assets/adoptions?project_id=atlas")) == 3
 
 
 def test_assets_browser(api, tmp_path):
@@ -352,7 +350,7 @@ def test_assets_browser(api, tmp_path):
                 api,
                 "/assets/evidence",
                 {
-                    "project_id": "dolphin",
+                    "project_id": "atlas",
                     "kind": "case",
                     "source_ref": "fixture:独立验收样表",
                     "summary": "重新核对后，两份示例统计的时间窗边界一致。",
@@ -379,14 +377,14 @@ def test_assets_browser(api, tmp_path):
             ).to_be_visible()
             page.evaluate("window.scrollTo(0,0)")
             page.screenshot(path=dest / "M4-knowledge.png", full_page=True)
-            proofs, _ = two_project_artifacts(api, tmp_path)
+            proofs, _ = two_project_artifacts(api)
             pa = next(
                 b["id"] for b in get(api, "/bots") if b["slug"] == "personal-assistant"
             )
             page.get_by_text("跨项目共享与采用", exact=True).click()
             page.get_by_text("管理共享范围", exact=True).click()
             page.get_by_label("范围名称").fill("验收资料团队")
-            page.locator(f'input[value="dolphin/{bot}"]').check()
+            page.locator(f'input[value="atlas/{bot}"]').check()
             page.locator(f'input[value="documents/{pa}"]').check()
             page.get_by_role("button", name="创建共享范围").click()
             expect(
@@ -402,14 +400,14 @@ def test_assets_browser(api, tmp_path):
                 "脱敏结论／用途": "核对源记录与目标文档的时间范围。",
                 "脱敏步骤或正文（每行一条）": "核对采集窗口\n保存验证结果",
                 "共享方法的适用条件": "已确认相同的窗口口径",
-                "源项目运行产物原文引用": "根因未知",
+                "源项目运行产物原文引用": "目标项目样例",
                 "消费项目运行产物原文引用": "只读样例",
-                "源项目复核结论（仅 Owner 可见）": "报表摘要可以追溯到独立任务。",
+                "源项目复核结论（仅 Owner 可见）": "文档摘录可以追溯到独立任务。",
                 "消费项目复核结论（仅 Owner 可见）": "文档摘录保留了源记录。",
                 "共享理由": "让共同团队成员复用核对方法。",
             }.items():
                 page.get_by_label(field, exact=True).fill(value)
-            page.get_by_label("源项目独立运行").select_option(proofs["dolphin"]["id"])
+            page.get_by_label("源项目独立运行").select_option(proofs["atlas"]["id"])
             page.get_by_label("消费项目独立运行").select_option(
                 proofs["documents"]["id"]
             )
@@ -445,7 +443,7 @@ def test_assets_browser(api, tmp_path):
 
 
 def test_published_knowledge_filter_and_version_regression(api):
-    bot = next(b["id"] for b in get(api, "/bots") if b["slug"] == "sdk-qa")
+    bot = next(b["id"] for b in get(api, "/bots") if b["slug"] == "knowledge-member")
     item = create(
         api,
         bot,
@@ -458,13 +456,13 @@ def test_published_knowledge_filter_and_version_regression(api):
             "limitations": ["其他项目另行验证"],
         },
     )
-    query = {"project_id": "dolphin", "bot_id": bot, "query": "自然日"}
+    query = {"project_id": "atlas", "bot_id": bot, "query": "自然日"}
     assert post(api, "/knowledge/retrieve", query, 200) == []
     ev = post(
         api,
         "/assets/evidence",
         {
-            "project_id": "dolphin",
+            "project_id": "atlas",
             "kind": "authoritative_source",
             "summary": "Owner 已核对样例记录",
             "source_ref": "fixture:项目决定",
@@ -479,16 +477,16 @@ def test_published_knowledge_filter_and_version_regression(api):
         == item["version_id"]
     )
     assert (
-        post(api, "/knowledge/retrieve", dict(query, project_id="sdk-sandbox"), 200)
+        post(api, "/knowledge/retrieve", dict(query, project_id="field-notes"), 200)
         == []
     )
     isolated_bot = next(
-        b["id"] for b in get(api, "/bots") if b["slug"] == "dolphin-investigator"
+        b["id"] for b in get(api, "/bots") if b["slug"] == "evidence-reviewer"
     )
     post(
         api,
         "/knowledge/retrieve",
-        dict(query, bot_id=isolated_bot, project_id="sdk-sandbox"),
+        dict(query, bot_id=isolated_bot, project_id="field-notes"),
         403,
     )
 
@@ -507,46 +505,58 @@ def test_published_knowledge_filter_and_version_regression(api):
     assert history["reviews"][-1]["detail"]["baseline_version_id"] == one["version_id"]
 
 
-def two_project_artifacts(api, tmp_path):
+def two_project_artifacts(api):
     from apps.api import worker
-    from apps.extensions.pilot import import_report
-    from tests.test_pilot_changes import example
 
-    doc = post(
-        api,
-        "/automation/documents",
-        {"title": "验收源文档", "body": "只读样例，含未审批的内部资料。第二句。"},
-    )
-    raw = tmp_path / "aggregate.json"
-    raw.write_text(json.dumps(example()))
-    with db.transaction() as c:
-        assert import_report(c, raw, "archive")
-    proofs = {}
-    for project, kind, options in [
-        ("documents", "document_excerpt", {"document_id": doc["id"]}),
-        ("dolphin", "report_snapshot", {}),
-    ]:
+    bots = {bot["slug"]: bot["id"] for bot in get(api, "/bots")}
+    proofs, docs = {}, {}
+    for project, slug, content in (
+        ("documents", "personal-assistant", "只读样例，含未审批的内部资料。第二句。"),
+        ("atlas", "document-editor", "目标项目样例，引用已固定的交接版本。第二句。"),
+    ):
+        doc = post(
+            api,
+            "/documents",
+            {"project_id": project, "title": "验收源文档", "body": content},
+        )
+        bot = bots[slug]
+        grant = next(
+            item
+            for item in get(api, f"/bots/{bot}/capability-bindings")
+            if item["project_id"] == project
+            and item["capability_id"] == "document.excerpt"
+        )
         rule = post(
             api,
             "/automations",
-            dict(title="共享验证样例", target=kind, trigger_type="manual", **options),
+            {
+                "title": "共享验证样例",
+                "project_id": project,
+                "bot_id": bot,
+                "trigger_type": "manual",
+                "capability": {
+                    "binding_id": grant["id"],
+                    "input": {"source_id": doc["id"]},
+                },
+            },
         )
         post(api, f"/automations/{rule['id']}/enabled", {"enabled": True}, 200)
         run = post(api, f"/automations/{rule['id']}/run", {})
         assert worker.claim_one() and worker.finish_one()
         proof = get(api, f"/sharing/validation-artifacts?project_id={project}")[0]
         assert proof["task_id"] == run["task_id"]
-        proofs[project] = proof
-    return proofs, doc
+        proofs[project], docs[project] = proof, doc
+    return proofs, docs["documents"]
 
 
-def test_cross_project_share_requires_two_runs_and_current_membership(api, tmp_path):
+def test_cross_project_share_requires_two_runs_and_current_membership(api):
     members = {b["slug"]: b["id"] for b in get(api, "/bots")}
     pa, reporter, outsider = (
-        members[s] for s in ("personal-assistant", "dolphin-reporter", "sdk-qa")
+        members[s]
+        for s in ("personal-assistant", "document-editor", "knowledge-member")
     )
-    source, target = "documents", "dolphin"
-    proofs, doc = two_project_artifacts(api, tmp_path)
+    source, target = "documents", "atlas"
+    proofs, doc = two_project_artifacts(api)
     content = card_body()
     content["source_refs"] = ["private-only-source"]
     v = post(
@@ -604,9 +614,9 @@ def test_cross_project_share_requires_two_runs_and_current_membership(api, tmp_p
         "source_artifact_id": proofs[source]["id"],
         "target_artifact_id": proofs[target]["id"],
         "source_excerpt": "只读样例",
-        "target_excerpt": "根因未知",
+        "target_excerpt": "目标项目样例",
         "source_result": "文档摘录遵循原始记录的边界。",
-        "target_result": "错误报表保留了样例窗口。",
+        "target_result": "摘录保留了交接资料的引用。",
         "reason": "共享可复用方法",
     }
     path = f"/assets/versions/{v['version_id']}/sharing"

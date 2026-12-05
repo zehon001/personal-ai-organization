@@ -20,7 +20,7 @@ def ready(client, slug="personal-assistant"):
     row = command(client, path + "/provision", {}).json()
     return (
         path,
-        {"project_id": "dolphin", "generation": row["generation"]},
+        {"project_id": "atlas", "generation": row["generation"]},
         Path(row["absolute_path"]),
     )
 
@@ -53,7 +53,7 @@ def test_owner_commit_inspect_replace_trash_restore(client):
     assert not (root / ".pao" / "versions" / collision["id"]).exists()
     read = lambda: client.get(
         "/api/v1/" + base + "/files/content",
-        params={"project_id": "dolphin", "path": name},
+        params={"project_id": "atlas", "path": name},
     )
     original = read().json()
     assert (
@@ -215,20 +215,20 @@ def test_short_lived_server_capability(client, desktop_dsh):
     first = command(
         client,
         "conversations",
-        {"project_id": "dolphin", "bot_id": bot, "title": "隔离检查"},
+        {"project_id": "atlas", "bot_id": bot, "title": "隔离检查"},
     ).json()
     second = command(
         client,
         "conversations",
-        {"project_id": "dolphin", "bot_id": bot, "title": "另一会话"},
+        {"project_id": "atlas", "bot_id": bot, "title": "另一会话"},
     ).json()
     with db.transaction() as c:
         a = ledger.current(c, first["id"], bot)
         b = ledger.current(c, second["id"], bot)
         i = ledger.new_invocation(c, a, "synthetic")
         assert ledger.acquire(c, i)
-        sa = gateway.authorize(c, bot, "dolphin", a["id"], body["generation"])
-        sb = gateway.authorize(c, bot, "dolphin", b["id"])
+        sa = gateway.authorize(c, bot, "atlas", a["id"], body["generation"])
+        sb = gateway.authorize(c, bot, "atlas", b["id"])
         token = gateway.issue_capability(c, sa, i["id"])
         assert (
             gateway.capability(c, token, i["id"], "read_text", "input/x.txt").sid
@@ -240,10 +240,10 @@ def test_short_lived_server_capability(client, desktop_dsh):
         with pytest.raises(HTTPException):
             gateway.commit(c, sb, operation["id"])
         other = c.execute(
-            "SELECT id FROM bots WHERE slug='dolphin-reporter'"
+            "SELECT id FROM bots WHERE slug='document-editor'"
         ).fetchone()["id"]
         with pytest.raises(HTTPException):
-            gateway.authorize(c, other, "dolphin", a["id"])
+            gateway.authorize(c, other, "atlas", a["id"])
         assert gateway.revoke_capability(c, sb, i["id"]) == 0
         assert gateway.revoke_capability(c, sa, i["id"]) == 1
         with pytest.raises(HTTPException):
@@ -255,7 +255,7 @@ def test_binary_quarantine_directory_stat_and_cancel(client):
     url = "/api/v1/" + base
     assert client.get(
         url + "/files/stat",
-        params={"project_id": "dolphin", "path": "shared/reference"},
+        params={"project_id": "atlas", "path": "shared/reference"},
     ).json()["directory"]
     payload = b"\xff\x00\x01synthetic"
     receipt = client.post(
@@ -270,7 +270,7 @@ def test_binary_quarantine_directory_stat_and_cancel(client):
     assert (
         client.get(
             url + "/download",
-            params={"project_id": "dolphin", "path": "quarantine/fixture.bin"},
+            params={"project_id": "atlas", "path": "quarantine/fixture.bin"},
         ).content
         == payload
     )
@@ -311,7 +311,7 @@ def test_chat_thread_bot_and_task_stages_cannot_cross(client, desktop_dsh, monke
         return save(
             client,
             "conversations",
-            {"project_id": "dolphin", "bot_id": bot_id, "title": "会话隔离"},
+            {"project_id": "atlas", "bot_id": bot_id, "title": "会话隔离"},
         )
 
     def turn(conversation, **payload):
@@ -329,13 +329,13 @@ def test_chat_thread_bot_and_task_stages_cannot_cross(client, desktop_dsh, monke
     root = turn(chat)
     topic = save(client, f"messages/{root['id']}/threads", {})
     turn(chat, thread_id=topic["id"])
-    other_bot = registry(client)["dolphin-investigator"]["id"]
+    other_bot = registry(client)["evidence-reviewer"]["id"]
     other_chat = create_chat(other_bot)
     turn(other_chat)
     req = command(
         client,
         "requests",
-        {"project_id": "dolphin", "title": "任务隔离", "objective": "验证"},
+        {"project_id": "atlas", "title": "任务隔离", "objective": "验证"},
     ).json()
     task = command(
         client,
@@ -411,13 +411,13 @@ def test_capability_checks_generation_expiry_and_lifecycle(client, desktop_dsh):
     chat = command(
         client,
         "conversations",
-        {"project_id": "dolphin", "bot_id": bot, "title": "授权时效"},
+        {"project_id": "atlas", "bot_id": bot, "title": "授权时效"},
     ).json()
     with db.transaction() as c:
         a = ledger.current(c, chat["id"], bot)
         i = ledger.new_invocation(c, a, "synthetic")
         assert ledger.acquire(c, i)
-        scope = gateway.authorize(c, bot, "dolphin", a["id"])
+        scope = gateway.authorize(c, bot, "atlas", a["id"])
         token = gateway.issue_capability(c, scope, i["id"])
         for change in [
             "UPDATE workspace_file_capabilities SET expires_at=now()",

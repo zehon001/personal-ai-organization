@@ -15,33 +15,33 @@ const first: Record<string, DemoEntry[]> = {
   pa: [
     {
       role: "owner",
-      text: "帮我看看 Dolphin 组件错误有什么异常，先分析。",
+      text: "请复核交接材料，列出还缺的文件。",
       time: "09:15",
     },
     {
       role: "bot",
-      text: "已将请求分给错误报表和问题排查两位成员。报表会核对统计口径，排查会收集能够支持判断的证据。",
+      text: "已分派文档整理和证据审核，核对交接清单与已提供材料。",
       time: "09:16",
     },
   ],
   di: [
     {
       role: "bot",
-      text: "目前正在核对异常样本。在证据完整前，根因会保留为假设。",
+      text: "正在复核交付物及材料版本，缺少的附件会记入清单。",
       time: "10:08",
     },
   ],
   dr: [
     {
       role: "bot",
-      text: "组件错误分布日报已整理。报告保留了统计窗口和样本量。",
+      text: "项目交接摘要已整理，并附上原文档版本。",
       time: "09:05",
     },
   ],
   qa: [
     {
       role: "bot",
-      text: "请提供 SDK 项目和版本，我会在对应范围查询已确认记录。",
+      text: "请提供 项目和适用版本，我会在对应范围查询已确认记录。",
       time: "09:48",
     },
   ],
@@ -130,7 +130,7 @@ export default function DemoChatHistory({ detail }: { detail: string }) {
                 {id === "pa" && i === 1 && (
                   <a className="inline-card" href={href("tasks/t1")}>
                     <ListChecks size={18} />
-                    <span>关联任务 · 核查异常样本的证据链</span>
+                    <span>关联任务 · 复核交付材料的证据</span>
                     <ChevronRight size={15} />
                   </a>
                 )}

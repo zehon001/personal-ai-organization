@@ -15,9 +15,10 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from apps.api import chat_worker, db, main
+from apps.api.bootstrap import BASELINE
 from apps.api.agent_adapter import desktop
 from scripts.import_history import sha256
-from tests.fixtures.organization import legacy_graph
+from tests.fixtures.organization import seed_organization
 from tests.test_a1_runtime_bindings import get, save
 from tests.test_bwc7_files import ready
 from tests.test_profile_avatars import image_bytes
@@ -72,7 +73,7 @@ def test_portable_restore_preserves_artifact_generations_and_all_referenced_avat
         monkeypatch.setenv("PAO_DATABASE_URL", source)
         monkeypatch.setenv("PAO_WORKSPACE_ROOT", str(source_workspace))
         monkeypatch.setenv("PAO_AVATAR_ROOT", str(source_assets))
-        legacy_graph()
+        seed_organization()
         with TestClient(
             main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
         ) as api:
@@ -131,7 +132,7 @@ def test_portable_restore_preserves_artifact_generations_and_all_referenced_avat
                     "conversations",
                     {
                         "bot_id": bot,
-                        "project_id": "dolphin",
+                        "project_id": "atlas",
                         "title": "产物恢复验收",
                     },
                 )
@@ -208,7 +209,7 @@ def test_portable_restore_preserves_artifact_generations_and_all_referenced_avat
             "--workspace-root",
             restored_workspace,
         )
-        assert receipt["source_revision"] == 111
+        assert receipt["source_revision"] == BASELINE
         assert receipt["workspace_artifacts_verified"] == 2
         assert receipt["profile_avatars_verified"] == 3
 
@@ -227,7 +228,7 @@ def test_portable_restore_preserves_artifact_generations_and_all_referenced_avat
             ).exists()
             for artifact, content in (first, second):
                 path = f"/api/v1/{base}/artifacts/{artifact['id']}"
-                args = {"project_id": "dolphin"}
+                args = {"project_id": "atlas"}
                 preview = api.get(path + "/preview", params=args)
                 assert preview.status_code == 200, preview.text
                 downloaded = api.get(path + "/download", params=args)

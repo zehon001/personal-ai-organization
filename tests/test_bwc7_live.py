@@ -22,7 +22,7 @@ def test_installed_session_file_provider_gate(tmp_path):
         for permission in ("workspace-write", "danger-full-access"):
             with pytest.raises(dsh.DSHErr, match="只读"):
                 dsh.ensure_session(
-                    "dolphin",
+                    "atlas",
                     ident,
                     "BWC-7 权限核验",
                     None,
@@ -30,7 +30,7 @@ def test_installed_session_file_provider_gate(tmp_path):
                     permission=permission,
                 )
         workspace = dsh.ensure_session(
-            "dolphin", ident, "BWC-7 权限核验", None, directory=str(directory)
+            "atlas", ident, "BWC-7 权限核验", None, directory=str(directory)
         )
         request = {"sessionId": ident, "workspaceId": workspace}
         projection = dsh.call("session/projections", request)["values"]

@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from apps.api import db, main, worker
+from scripts.retired_dolphin import TABLES
 from tests.test_a3_configuration import call, draft
 
 PACK = "demo-packs/personal-organization-demo"
@@ -60,29 +61,26 @@ def org_counts(conn):
 def test_blank_boot_without_bot_project_runtime_or_extension(blank):
     with db.transaction() as c:
         assert org_counts(c) == dict.fromkeys(org_counts(c), 0) | {"owners": 1}
-        assert (
-            c.execute("SELECT to_regclass('pilot_reports') AS table_name").fetchone()[
-                "table_name"
-            ]
-            is None
-        )
+        tables = c.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname=current_schema()"
+        ).fetchall()
+        assert TABLES.isdisjoint(row["tablename"] for row in tables)
         assert (
             c.execute(
                 "SELECT to_regclass('chat_runtime_profiles') AS table_name"
             ).fetchone()["table_name"]
             is None
         )
-        assert (
-            c.execute("SELECT count(*) AS n FROM capability_versions").fetchone()["n"]
-            >= 8
-        )
+        assert not c.execute(
+            "SELECT 1 FROM capability_versions WHERE capability_id LIKE 'dolphin.%'"
+        ).fetchone()
     assert call(blank, "GET", "agent-runtime/instances") == []
     assert any(
         row["id"] == "pao.turn_based"
         for row in call(blank, "GET", "agent-runtime/types")
     )
-    assert all(not row["enabled"] for row in call(blank, "GET", "domain-extensions"))
-    call(blank, "GET", "extensions/dolphin-data/reports?project_id=unknown", status=403)
+    assert call(blank, "GET", "domain-extensions") == []
+    call(blank, "GET", "extensions/dolphin-data/reports?project_id=unknown", status=404)
 
 
 def test_project_acl_intersects_the_published_profile_and_blocks_unconfigured_work(
@@ -274,20 +272,10 @@ def test_pack_replay_upgrade_and_lifecycle_leave_owner_resources_unchanged(blank
         "PUT",
         "domain-extensions/dolphin-data/enabled",
         {"enabled": True, "expected_revision": 0},
-    )
-    call(
-        blank,
-        "PUT",
-        "domain-extensions/dolphin-data/enabled",
-        {"enabled": False, "expected_revision": 1},
+        status=404,
     )
     with db.transaction() as conn:
-        assert (
-            conn.execute(
-                "SELECT count(*) AS n FROM domain_extension_schemas"
-            ).fetchone()["n"]
-            == 1
-        )
+        assert org_counts(conn)["domain_extension_schemas"] == 0
         assert (
             conn.execute("SELECT count(*) AS n FROM demo_pack_events").fetchone()["n"]
             == 6

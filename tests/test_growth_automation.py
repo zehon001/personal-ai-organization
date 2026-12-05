@@ -117,16 +117,16 @@ def test_event_schedule_restart_stop_and_revoke(api):
 
 
 def test_owner_goldens_fail_and_do_not_create_gaps(api):
-    bot = str(uuid5(db.OWNER, "sdk-qa"))
+    bot = str(uuid5(db.OWNER, "knowledge-member"))
     binding = next(
         item
         for item in ok(api.get(f"/api/v1/bots/{bot}/capability-bindings"))
         if item["capability_id"] == "project.qa.lookup"
-        and item["project_id"] == "sdk-sandbox"
+        and item["project_id"] == "field-notes"
     )
     args = {
         "bot_id": bot,
-        "project_id": "sdk-sandbox",
+        "project_id": "field-notes",
         "suite": "sdk_qa",
         "binding_id": binding["id"],
     }
@@ -161,12 +161,12 @@ def test_owner_goldens_fail_and_do_not_create_gaps(api):
         )
     result = ok(api.get("/api/v1/evaluation/runs/" + first["id"]))
     assert result == first
-    assert len(ok(api.get("/api/v1/growth/reflections?project_id=sdk-sandbox"))) == 2
+    assert len(ok(api.get("/api/v1/growth/reflections?project_id=field-notes"))) == 2
     assert (
         post(
             api,
             "/evaluation/runs",
-            {**args, "bot_id": str(uuid5(db.OWNER, "dolphin-investigator"))},
+            {**args, "bot_id": str(uuid5(db.OWNER, "evidence-reviewer"))},
         ).status_code
         == 403
     )
@@ -176,9 +176,9 @@ def test_skill_regression_uses_independent_oracle(api):
     from tests.test_assets import skill_body
 
     # Independent holdout case is not copied from the manifest tests.
-    bot = str(uuid5(db.OWNER, "sdk-qa"))
+    bot = str(uuid5(db.OWNER, "knowledge-member"))
     version_body = {
-        "project_id": "dolphin",
+        "project_id": "atlas",
         "author_bot_id": bot,
         "title": "独立评估的字段投影",
         "summary": "校验输出值",
@@ -191,7 +191,7 @@ def test_skill_regression_uses_independent_oracle(api):
     value = {"string": "holdout", "number": 37, "integer": 37, "boolean": True}[
         field_type
     ]
-    args = {"bot_id": bot, "project_id": "dolphin", "suite": "skill_regression"}
+    args = {"bot_id": bot, "project_id": "atlas", "suite": "skill_regression"}
     ok(
         post(
             api,

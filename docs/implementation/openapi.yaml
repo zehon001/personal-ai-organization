@@ -592,8 +592,7 @@ paths:
                 anyOf:
                 - $ref: '#/components/schemas/StageReceipt'
                 - type: 'null'
-                title: Response Operation Receipt Api V1 Bots  Bot Id  Workspace File
-                  Operations  Operation Id  Get
+                title: Response Operation Receipt Api V1 Bots  Bot Id  Workspace File Operations  Operation Id  Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -1136,8 +1135,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/apps__api__workspace_models__Artifact'
-                title: Response List Artifacts Api V1 Bots  Bot Id  Workspace Artifacts
-                  Get
+                title: Response List Artifacts Api V1 Bots  Bot Id  Workspace Artifacts Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -1191,8 +1189,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/HistoricalArtifact'
-                title: Response Historical Artifacts Api V1 Bots  Bot Id  Workspace
-                  Artifacts History Get
+                title: Response Historical Artifacts Api V1 Bots  Bot Id  Workspace Artifacts History Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -1503,6 +1500,266 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/projects:
+    post:
+      tags:
+      - 项目授权
+      summary: New Project
+      operationId: new_project_api_v1_projects_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Create'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      summary: Projects
+      operationId: projects_api_v1_projects_get
+      parameters:
+      - name: bot_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Bot Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProjectView'
+                title: Response Projects Api V1 Projects Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/projects/{project_id}/members:
+    get:
+      tags:
+      - 项目授权
+      summary: Members
+      operationId: members_api_v1_projects__project_id__members_get
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+          title: Project Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Membership'
+                title: Response Members Api V1 Projects  Project Id  Members Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/projects/{project_id}/members/{bot_id}:
+    put:
+      tags:
+      - 项目授权
+      summary: Member
+      operationId: member_api_v1_projects__project_id__members__bot_id__put
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+          title: Project Id
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberChange'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Membership'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/messages/{message_id}/stop:
+    post:
+      tags:
+      - Chat Worker
+      summary: Stop
+      operationId: stop_api_v1_messages__message_id__stop_post
+      parameters:
+      - name: message_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Message Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StopResult'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/agent-runtime/providers:
     get:
       tags:
@@ -1583,9 +1840,9 @@ paths:
           content:
             application/json:
               schema:
+                type: array
                 items:
                   $ref: '#/components/schemas/RuntimeInstance'
-                type: array
                 title: Response Instances Api V1 Agent Runtime Instances Get
         '403':
           description: 本机或项目访问限制
@@ -1605,6 +1862,57 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DomainError'
+    post:
+      tags:
+      - 运行目录
+      summary: Register Instance
+      operationId: register_instance_api_v1_agent_runtime_instances_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterInstance'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuntimeInstance'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/agent-runtime/instances/{instance_id}:
     get:
       tags:
@@ -1740,6 +2048,65 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/agent-runtime/instances/{instance_id}/enabled:
+    put:
+      tags:
+      - 运行目录
+      summary: Set Instance State
+      operationId: set_instance_state_api_v1_agent_runtime_instances__instance_id__enabled_put
+      parameters:
+      - name: instance_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Instance Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InstanceState'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuntimeInstance'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/agent-runtime/adapters/dsh-desktop/plugins/sources:
     get:
       tags:
@@ -1755,8 +2122,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/Source'
                 type: array
-                title: Response Plugin Sources Api V1 Agent Runtime Adapters Dsh Desktop
-                  Plugins Sources Get
+                title: Response Plugin Sources Api V1 Agent Runtime Adapters Dsh Desktop Plugins Sources Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -1922,8 +2288,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/Bundle'
                 type: array
-                title: Response Plugin Bundles Api V1 Agent Runtime Adapters Dsh Desktop
-                  Plugins Bundles Get
+                title: Response Plugin Bundles Api V1 Agent Runtime Adapters Dsh Desktop Plugins Bundles Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -2106,7 +2471,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/BindingView'
+                $ref: '#/components/schemas/apps__api__agent_runtime_bindings__BindingView'
         '403':
           description: 本机或项目访问限制
           content:
@@ -2161,8 +2526,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/BindingVersion'
-                title: Response List Versions Api V1 Bots  Bot Id  Agent Runtime Bindings  Binding
-                  Id  Versions Get
+                title: Response List Versions Api V1 Bots  Bot Id  Agent Runtime Bindings  Binding Id  Versions
+                  Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -2227,7 +2592,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/BindingView'
+                $ref: '#/components/schemas/apps__api__agent_runtime_bindings__BindingView'
         '403':
           description: 本机或项目访问限制
           content:
@@ -2300,7 +2665,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/BindingView'
+                $ref: '#/components/schemas/apps__api__agent_runtime_bindings__BindingView'
         '403':
           description: 本机或项目访问限制
           content:
@@ -2384,6 +2749,815 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/domain-extensions:
+    get:
+      tags:
+      - 组织能力
+      summary: Extensions
+      operationId: extensions_api_v1_domain_extensions_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  additionalProperties: true
+                  type: object
+                type: array
+                title: Response Extensions Api V1 Domain Extensions Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/domain-extensions/{extension_id}/enabled:
+    put:
+      tags:
+      - 组织能力
+      summary: Toggle
+      operationId: toggle_api_v1_domain_extensions__extension_id__enabled_put
+      parameters:
+      - name: extension_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Extension Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExtensionState'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Toggle Api V1 Domain Extensions  Extension Id  Enabled Put
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/capabilities:
+    get:
+      tags:
+      - 组织能力
+      summary: Directory
+      operationId: directory_api_v1_capabilities_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/apps__api__capabilities__VersionView'
+                type: array
+                title: Response Directory Api V1 Capabilities Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/bots/{bot_id}/capability-bindings:
+    get:
+      tags:
+      - 组织能力
+      summary: Grants
+      operationId: grants_api_v1_bots__bot_id__capability_bindings_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/apps__api__capabilities__BindingView'
+                title: Response Grants Api V1 Bots  Bot Id  Capability Bindings Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - 组织能力
+      summary: Grant Capability
+      operationId: grant_capability_api_v1_bots__bot_id__capability_bindings_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Grant'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apps__api__capabilities__BindingView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/capability-bindings/{binding_id}/revoke:
+    post:
+      tags:
+      - 组织能力
+      summary: Revoke
+      operationId: revoke_api_v1_bots__bot_id__capability_bindings__binding_id__revoke_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: binding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Binding Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Action'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apps__api__capabilities__BindingView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/capability-bindings/{binding_id}/tools:
+    post:
+      tags:
+      - 组织能力
+      summary: Grant Tool
+      operationId: grant_tool_api_v1_bots__bot_id__capability_bindings__binding_id__tools_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: binding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Binding Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ToolGrant'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/capability-bindings/{binding_id}/tools/{grant_id}/revoke:
+    post:
+      tags:
+      - 组织能力
+      summary: Revoke Tool
+      operationId: revoke_tool_api_v1_bots__bot_id__capability_bindings__binding_id__tools__grant_id__revoke_post
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: binding_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Binding Id
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Grant Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Action'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/capability-invocations:
+    post:
+      tags:
+      - 组织能力
+      summary: Invoke
+      operationId: invoke_api_v1_capability_invocations_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Invoke'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apps__api__capabilities__InvocationView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/capability-invocations/{invocation_id}:
+    get:
+      tags:
+      - 组织能力
+      summary: Invocation
+      operationId: invocation_api_v1_capability_invocations__invocation_id__get
+      parameters:
+      - name: invocation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Invocation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/apps__api__capabilities__InvocationView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/approvals:
+    get:
+      tags:
+      - 组织审批
+      summary: Listing
+      operationId: listing_api_v1_approvals_get
+      parameters:
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Project Id
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+                title: Response Listing Api V1 Approvals Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - 组织审批
+      summary: Request
+      operationId: request_api_v1_approvals_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Ticket'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Request Api V1 Approvals Post
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/approvals/summary:
+    get:
+      tags:
+      - 组织审批
+      summary: Summary
+      operationId: summary_api_v1_approvals_summary_get
+      parameters:
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Project Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: integer
+                title: Response Summary Api V1 Approvals Summary Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/approvals/{approval_id}:
+    get:
+      tags:
+      - 组织审批
+      summary: Detail
+      operationId: detail_api_v1_approvals__approval_id__get
+      parameters:
+      - name: approval_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Approval Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Detail Api V1 Approvals  Approval Id  Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/approvals/{approval_id}/decision:
+    post:
+      tags:
+      - 组织审批
+      summary: Decide
+      operationId: decide_api_v1_approvals__approval_id__decision_post
+      parameters:
+      - name: approval_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Approval Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Decision'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Decide Api V1 Approvals  Approval Id  Decision Post
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/health:
     get:
       summary: Health
@@ -2413,54 +3587,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DomainError'
-  /api/v1/projects:
-    get:
-      summary: Projects
-      operationId: projects_api_v1_projects_get
-      parameters:
-      - name: bot_id
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Bot Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/ProjectView'
-                title: Response Projects Api V1 Projects Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/projects/{project_id}/workspace-artifacts:
     get:
       summary: Project Workspace Artifacts
@@ -2481,8 +3607,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/apps__api__workspace_models__Artifact'
-                title: Response Project Workspace Artifacts Api V1 Projects  Project
-                  Id  Workspace Artifacts Get
+                title: Response Project Workspace Artifacts Api V1 Projects  Project Id  Workspace Artifacts Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -2519,6 +3644,16 @@ paths:
           type: boolean
           default: false
           title: Include Archived
+      - name: project_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+          title: Project Id
       responses:
         '200':
           description: Successful Response
@@ -2812,8 +3947,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/ActivityView'
                 type: array
-                title: Response Agent Activity Api V1 Organization Agent Activity
-                  Get
+                title: Response Agent Activity Api V1 Organization Agent Activity Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -2853,8 +3987,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/LinkedTask'
-                title: Response Linked Tasks Api V1 Conversations  Chat Id  Linked
-                  Tasks Get
+                title: Response Linked Tasks Api V1 Conversations  Chat Id  Linked Tasks Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -3013,8 +4146,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/EventView'
-                title: Response Agent Session Events Api V1 Agent Sessions  Session
-                  Id  Events Get
+                title: Response Agent Session Events Api V1 Agent Sessions  Session Id  Events Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -3900,8 +5032,7 @@ paths:
                       type: object
                       additionalProperties: true
                   - type: 'null'
-                title: Response Migration Manifest Api V1 Bots  Bot Id  Workspace
-                  Migrations  Ident  Manifest Get
+                title: Response Migration Manifest Api V1 Bots  Bot Id  Workspace Migrations  Ident  Manifest Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -4166,8 +5297,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/apps__api__bot_studio__VersionView'
-                title: Response Published Versions Api V1 Bots  Bot Id  Profile Versions
-                  Get
+                title: Response Published Versions Api V1 Bots  Bot Id  Profile Versions Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -4894,8 +6024,7 @@ paths:
                 anyOf:
                 - $ref: '#/components/schemas/SessionView'
                 - type: 'null'
-                title: Response Conversation Agent Session Api V1 Conversations  Chat
-                  Id  Agent Session Get
+                title: Response Conversation Agent Session Api V1 Conversations  Chat Id  Agent Session Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -5263,8 +6392,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/AttachmentInput'
-                title: Response Check Attachment References Api V1 Conversations  Chat
-                  Id  Attachment References Check Post
+                title: Response Check Attachment References Api V1 Conversations  Chat Id  Attachment References
+                  Check Post
         '403':
           description: 本机或项目访问限制
           content:
@@ -5562,8 +6691,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ContextBoundary'
-                title: Response Context Boundaries Api V1 Conversations  Chat Id  Context
-                  Boundaries Get
+                title: Response Context Boundaries Api V1 Conversations  Chat Id  Context Boundaries Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -7018,8 +8146,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Attachment'
-                title: Response Attachments Api V1 Messages  Message Id  Attachments
-                  Get
+                title: Response Attachments Api V1 Messages  Message Id  Attachments Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -7063,1089 +8190,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AttachmentContent'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/pilot/reports:
-    get:
-      tags:
-      - Dolphin 与 SDK QA
-      summary: Reports
-      operationId: reports_api_v1_pilot_reports_get
-      parameters:
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
-      - name: platform
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - enum:
-            - ios
-            - android
-            type: string
-          - type: 'null'
-          title: Platform
-      - name: appname
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Appname
-      - name: begin
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-            format: date-time
-          - type: 'null'
-          title: Begin
-      - name: end
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-            format: date-time
-          - type: 'null'
-          title: End
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Report'
-                title: Response Reports Api V1 Pilot Reports Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/pilot/confirmed-records:
-    post:
-      tags:
-      - Dolphin 与 SDK QA
-      summary: Confirm Answer
-      operationId: confirm_answer_api_v1_pilot_confirmed_records_post
-      parameters:
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 160
-          title: Idempotency-Key
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Answer'
-      responses:
-        '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RecordID'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/pilot/qa:
-    post:
-      tags:
-      - Dolphin 与 SDK QA
-      summary: Qa
-      operationId: qa_api_v1_pilot_qa_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Question'
-        required: true
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                anyOf:
-                - $ref: '#/components/schemas/Clarification'
-                - $ref: '#/components/schemas/ConfirmedAnswer'
-                - $ref: '#/components/schemas/KnowledgeGap'
-                title: Response Qa Api V1 Pilot Qa Post
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/pilot/investigations:
-    post:
-      tags:
-      - Dolphin 与 SDK QA
-      summary: Investigate
-      operationId: investigate_api_v1_pilot_investigations_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Investigation'
-        required: true
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Finding'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/pilot/investigations/{finding_id}/log-evidence:
-    get:
-      tags:
-      - 调查日志证据
-      summary: List Evidence
-      operationId: list_evidence_api_v1_pilot_investigations__finding_id__log_evidence_get
-      parameters:
-      - name: finding_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Finding Id
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/LogEvidence'
-                title: Response List Evidence Api V1 Pilot Investigations  Finding
-                  Id  Log Evidence Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-    post:
-      tags:
-      - 调查日志证据
-      summary: Log Evidence
-      operationId: log_evidence_api_v1_pilot_investigations__finding_id__log_evidence_post
-      parameters:
-      - name: finding_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Finding Id
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LogInput'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LogEvidence'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/changes/{pid}/release-tickets:
-    get:
-      tags:
-      - 沙盒发布演练
-      summary: Tickets
-      operationId: tickets_api_v1_changes__pid__release_tickets_get
-      parameters:
-      - name: pid
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Pid
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Release'
-                title: Response Tickets Api V1 Changes  Pid  Release Tickets Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-    post:
-      tags:
-      - 沙盒发布演练
-      summary: Request
-      operationId: request_api_v1_changes__pid__release_tickets_post
-      parameters:
-      - name: pid
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Pid
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 160
-          title: Idempotency-Key
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Rehearsal'
-      responses:
-        '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Release'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/release-tickets/{rid}/review:
-    post:
-      tags:
-      - 沙盒发布演练
-      summary: Review
-      operationId: review_api_v1_release_tickets__rid__review_post
-      parameters:
-      - name: rid
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Rid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/apps__extensions__release__Review'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Release'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/release-tickets/{rid}/record:
-    post:
-      tags:
-      - 沙盒发布演练
-      summary: Record
-      operationId: record_api_v1_release_tickets__rid__record_post
-      parameters:
-      - name: rid
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Rid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Ticket'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Release'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/runtime/local-text:
-    get:
-      tags:
-      - 本机模型
-      summary: Status
-      operationId: status_api_v1_runtime_local_text_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RuntimeInfo'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-  /api/v1/messages/{message_id}/stop:
-    post:
-      tags:
-      - 本机模型
-      summary: Stop
-      operationId: stop_api_v1_messages__message_id__stop_post
-      parameters:
-      - name: message_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Message Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StopResult'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/changes:
-    post:
-      tags:
-      - 变更治理
-      summary: Propose
-      operationId: propose_api_v1_changes_post
-      parameters:
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 160
-          title: Idempotency-Key
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Proposal'
-      responses:
-        '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProposalRecord'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/approvals:
-    get:
-      tags:
-      - 变更治理
-      summary: Approvals
-      operationId: approvals_api_v1_approvals_get
-      parameters:
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
-      - name: status
-        in: query
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Status
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/ProposalRecord'
-                title: Response Approvals Api V1 Approvals Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/approvals/summary:
-    get:
-      tags:
-      - 变更治理
-      summary: Summary
-      operationId: summary_api_v1_approvals_summary_get
-      parameters:
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApprovalSummary'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/approvals/{pid}/decision:
-    post:
-      tags:
-      - 变更治理
-      summary: Decide
-      operationId: decide_api_v1_approvals__pid__decision_post
-      parameters:
-      - name: pid
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Pid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Decision'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ChangeDecision'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/changes/{pid}/execute:
-    post:
-      tags:
-      - 变更治理
-      summary: Execute
-      operationId: execute_api_v1_changes__pid__execute_post
-      parameters:
-      - name: pid
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Pid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Ticket'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ChangeReceipt'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/changes/{pid}/rollback:
-    post:
-      tags:
-      - 变更治理
-      summary: Rollback
-      operationId: rollback_api_v1_changes__pid__rollback_post
-      parameters:
-      - name: pid
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Pid
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Ticket'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ChangeReceipt'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/pilot/investigations/{finding_id}:
-    get:
-      tags:
-      - 变更治理
-      summary: Investigation Record
-      operationId: investigation_record_api_v1_pilot_investigations__finding_id__get
-      parameters:
-      - name: finding_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Finding Id
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Finding'
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/pilot/investigations/{finding_id}/decisions:
-    get:
-      tags:
-      - 变更治理
-      summary: Decision History
-      operationId: decision_history_api_v1_pilot_investigations__finding_id__decisions_get
-      parameters:
-      - name: finding_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Finding Id
-      - name: project_id
-        in: query
-        required: true
-        schema:
-          type: string
-          title: Project Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/DecisionRecord'
-                title: Response Decision History Api V1 Pilot Investigations  Finding
-                  Id  Decisions Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-    post:
-      tags:
-      - 变更治理
-      summary: Finding Decision
-      operationId: finding_decision_api_v1_pilot_investigations__finding_id__decisions_post
-      parameters:
-      - name: finding_id
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-          title: Finding Id
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 160
-          title: Idempotency-Key
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/FindingDecision'
-      responses:
-        '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DecisionRecord'
         '403':
           description: 本机或项目访问限制
           content:
@@ -8479,7 +8523,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EvidenceView'
+                $ref: '#/components/schemas/apps__extensions__assets__EvidenceView'
         '403':
           description: 本机或项目访问限制
           content:
@@ -8526,7 +8570,7 @@ paths:
               schema:
                 type: array
                 items:
-                  $ref: '#/components/schemas/EvidenceView'
+                  $ref: '#/components/schemas/apps__extensions__assets__EvidenceView'
                 title: Response List Asset Evidence Api V1 Assets Evidence Get
         '403':
           description: 本机或项目访问限制
@@ -8973,6 +9017,65 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/assets/adoptions/{adoption_id}/revoke:
+    post:
+      tags:
+      - Knowledge and memory
+      summary: Revoke Adoption
+      operationId: revoke_adoption_api_v1_assets_adoptions__adoption_id__revoke_post
+      parameters:
+      - name: adoption_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Adoption Id
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Action'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdoptionView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/assets/adoptions/{adoption_id}/use:
     post:
       tags:
@@ -9160,8 +9263,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ExperienceCard'
-                title: Response Experience Cards Api V1 Knowledge Experience Cards
-                  Get
+                title: Response Experience Cards Api V1 Knowledge Experience Cards Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -9354,8 +9456,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ArtifactOption'
-                title: Response Validation Artifacts Api V1 Sharing Validation Artifacts
-                  Get
+                title: Response Validation Artifacts Api V1 Sharing Validation Artifacts Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -9515,7 +9616,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/apps__extensions__sharing__Review'
+              $ref: '#/components/schemas/Review'
       responses:
         '200':
           description: Successful Response
@@ -9562,8 +9663,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/MemberOption'
                 type: array
-                title: Response Membership Options Api V1 Sharing Membership Options
-                  Get
+                title: Response Membership Options Api V1 Sharing Membership Options Get
         '403':
           description: 本机或项目访问限制
           content:
@@ -9852,91 +9952,6 @@ paths:
                 items:
                   $ref: '#/components/schemas/Reflection'
                 title: Response Reflections Api V1 Growth Reflections Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /api/v1/automation/documents:
-    get:
-      tags:
-      - 自动化
-      summary: Documents
-      operationId: documents_api_v1_automation_documents_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/DocumentView'
-                title: Response Documents Api V1 Automation Documents Get
-        '403':
-          description: 本机或项目访问限制
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '404':
-          description: 资源不存在
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-        '409':
-          description: 命令重放、修订或状态冲突
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DomainError'
-    post:
-      tags:
-      - 自动化
-      summary: Save Document
-      operationId: save_document_api_v1_automation_documents_post
-      parameters:
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 160
-          title: Idempotency-Key
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Document'
-      responses:
-        '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DocumentView'
         '403':
           description: 本机或项目访问限制
           content:
@@ -10388,6 +10403,311 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/documents:
+    get:
+      tags:
+      - 文档
+      summary: Documents
+      operationId: documents_api_v1_documents_get
+      parameters:
+      - name: project_id
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+          title: Project Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DocumentView'
+                title: Response Documents Api V1 Documents Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - 文档
+      summary: Save Document
+      operationId: save_document_api_v1_documents_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Document'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/demo-packs:
+    get:
+      tags:
+      - 演示包
+      summary: Listing
+      operationId: listing_api_v1_demo_packs_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  additionalProperties: true
+                  type: object
+                type: array
+                title: Response Listing Api V1 Demo Packs Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+  /api/v1/demo-packs/{pack_id}/preview:
+    post:
+      tags:
+      - 演示包
+      summary: Plan
+      operationId: plan_api_v1_demo_packs__pack_id__preview_post
+      parameters:
+      - name: pack_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Pack Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Selection'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Plan Api V1 Demo Packs  Pack Id  Preview Post
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/demo-packs/{pack_id}/items:
+    get:
+      tags:
+      - 演示包
+      summary: Items
+      operationId: items_api_v1_demo_packs__pack_id__items_get
+      parameters:
+      - name: pack_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Pack Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+                title: Response Items Api V1 Demo Packs  Pack Id  Items Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/demo-packs/{pack_id}/{operation}:
+    post:
+      tags:
+      - 演示包
+      summary: Lifecycle
+      operationId: lifecycle_api_v1_demo_packs__pack_id___operation__post
+      parameters:
+      - name: pack_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Pack Id
+      - name: operation
+        in: path
+        required: true
+        schema:
+          enum:
+          - install
+          - upgrade
+          - disable
+          - resume
+          - uninstall
+          type: string
+          title: Operation
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 160
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Command'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Installation'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
     Action:
@@ -10690,58 +11010,6 @@ components:
       - id
       - title
       title: AllowedProject
-    Answer:
-      properties:
-        project_id:
-          type: string
-          title: Project Id
-        question:
-          type: string
-          maxLength: 600
-          minLength: 1
-          title: Question
-        platform:
-          anyOf:
-          - type: string
-            enum:
-            - ios
-            - android
-          - type: 'null'
-          title: Platform
-        sdk_version:
-          type: string
-          maxLength: 64
-          title: Sdk Version
-          default: ''
-        answer:
-          type: string
-          maxLength: 2000
-          minLength: 1
-          title: Answer
-        source_ref:
-          type: string
-          maxLength: 250
-          minLength: 1
-          title: Source Ref
-        valid_until:
-          type: string
-          format: date-time
-          title: Valid Until
-        supersedes_id:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Supersedes Id
-      additionalProperties: false
-      type: object
-      required:
-      - project_id
-      - question
-      - answer
-      - source_ref
-      - valid_until
-      title: Answer
     ApprovalRule:
       properties:
         action:
@@ -10758,16 +11026,6 @@ components:
       required:
       - action
       title: ApprovalRule
-    ApprovalSummary:
-      properties:
-        pending:
-          type: integer
-          title: Pending
-      additionalProperties: false
-      type: object
-      required:
-      - pending
-      title: ApprovalSummary
     ArtifactOption:
       properties:
         id:
@@ -10817,6 +11075,12 @@ components:
             format: uuid
           - type: 'null'
           title: Binding Id
+        capability_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Capability Binding Id
       additionalProperties: false
       type: object
       required:
@@ -11000,12 +11264,6 @@ components:
           - schedule
           - event
           title: Trigger Type
-        target:
-          type: string
-          enum:
-          - document_excerpt
-          - report_snapshot
-          title: Target
         enabled:
           type: boolean
           title: Enabled
@@ -11016,12 +11274,19 @@ components:
           type: string
           format: uuid
           title: Bot Id
-        document_id:
+        capability_binding_id:
           anyOf:
           - type: string
             format: uuid
           - type: 'null'
-          title: Document Id
+          title: Capability Binding Id
+        capability_action:
+          type: string
+          title: Capability Action
+        capability_input:
+          additionalProperties: true
+          type: object
+          title: Capability Input
         event_type:
           anyOf:
           - type: string
@@ -11052,11 +11317,12 @@ components:
       - id
       - title
       - trigger_type
-      - target
       - enabled
       - project_id
       - bot_id
-      - document_id
+      - capability_binding_id
+      - capability_action
+      - capability_input
       - event_type
       - next_run_at
       - interval_minutes
@@ -11216,7 +11482,7 @@ components:
       properties:
         bindings:
           items:
-            $ref: '#/components/schemas/BindingView'
+            $ref: '#/components/schemas/apps__api__agent_runtime_bindings__BindingView'
           type: array
           title: Bindings
         preferences:
@@ -11345,34 +11611,6 @@ components:
       - created_by
       - created_at
       title: BindingVersion
-    BindingView:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        bot_id:
-          type: string
-          format: uuid
-          title: Bot Id
-        runtime_instance_id:
-          type: string
-          format: uuid
-          title: Runtime Instance Id
-        enabled:
-          type: boolean
-          title: Enabled
-        version:
-          $ref: '#/components/schemas/BindingVersion'
-      additionalProperties: false
-      type: object
-      required:
-      - id
-      - bot_id
-      - runtime_instance_id
-      - enabled
-      - version
-      title: BindingView
     Body_add_image_api_v1_attachments_images_post:
       properties:
         conversation_id:
@@ -11579,6 +11817,27 @@ components:
       - name
       - action
       title: BundleAction
+    CapabilitySelection:
+      properties:
+        binding_id:
+          type: string
+          format: uuid
+          title: Binding Id
+        action:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Action
+          default: execute
+        input:
+          additionalProperties: true
+          type: object
+          title: Input
+      additionalProperties: false
+      type: object
+      required:
+      - binding_id
+      title: CapabilitySelection
     CardRecord:
       properties:
         kind:
@@ -11620,6 +11879,12 @@ components:
             format: uuid
           - type: 'null'
           title: Asset Id
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
         project_id:
           type: string
           maxLength: 100
@@ -11631,10 +11896,8 @@ components:
           title: Bot Id
         suite:
           type: string
-          enum:
-          - sdk_qa
-          - document_excerpt
-          - skill_regression
+          maxLength: 200
+          minLength: 1
           title: Suite
         name:
           type: string
@@ -11695,6 +11958,12 @@ components:
         evidence_match:
           type: boolean
           title: Evidence Match
+        capability_invocation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Capability Invocation Id
         duration_ms:
           type: integer
           title: Duration Ms
@@ -11711,16 +11980,8 @@ components:
       title: CaseResult
     CaseView:
       properties:
-        asset_id:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Asset Id
         project_id:
           type: string
-          maxLength: 100
-          minLength: 1
           title: Project Id
         bot_id:
           type: string
@@ -11728,33 +11989,37 @@ components:
           title: Bot Id
         suite:
           type: string
-          enum:
-          - sdk_qa
-          - document_excerpt
-          - skill_regression
           title: Suite
         name:
           type: string
-          maxLength: 200
-          minLength: 1
           title: Name
         input:
-          additionalProperties:
-            $ref: '#/components/schemas/JsonValue'
+          additionalProperties: true
           type: object
-          maxProperties: 40
           title: Input
         expected:
-          additionalProperties:
-            $ref: '#/components/schemas/JsonValue'
+          additionalProperties: true
           type: object
-          maxProperties: 40
           title: Expected
         source_ref:
           type: string
-          maxLength: 200
-          minLength: 1
           title: Source Ref
+        asset_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Asset Id
+        capability_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Capability Id
+        capability_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Capability Version
         id:
           type: string
           format: uuid
@@ -11772,6 +12037,9 @@ components:
       - input
       - expected
       - source_ref
+      - asset_id
+      - capability_id
+      - capability_version
       - id
       - created_at
       title: CaseView
@@ -11812,50 +12080,6 @@ components:
       - name
       - application
       title: Change
-    ChangeDecision:
-      properties:
-        status:
-          type: string
-          enum:
-          - approved
-          - rejected
-          - deferred
-          - needs_input
-          title: Status
-      type: object
-      required:
-      - status
-      title: ChangeDecision
-    ChangeReceipt:
-      properties:
-        status:
-          type: string
-          enum:
-          - executed
-          - rolled_back
-          title: Status
-        replay:
-          type: boolean
-          title: Replay
-          default: false
-      type: object
-      required:
-      - status
-      title: ChangeReceipt
-    Clarification:
-      properties:
-        status:
-          type: string
-          const: needs_input
-          title: Status
-        answer:
-          type: string
-          title: Answer
-      type: object
-      required:
-      - status
-      - answer
-      title: Clarification
     CleanupResult:
       properties:
         eligible_files:
@@ -11869,6 +12093,29 @@ components:
       - eligible_files
       - deleted_files
       title: CleanupResult
+    Command:
+      properties:
+        version:
+          anyOf:
+          - type: integer
+            exclusiveMinimum: 0.0
+          - type: 'null'
+          title: Version
+        expected_revision:
+          type: integer
+          minimum: 0.0
+          title: Expected Revision
+        reason:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - expected_revision
+      - reason
+      title: Command
     Config:
       properties:
         title:
@@ -11876,12 +12123,17 @@ components:
           maxLength: 200
           minLength: 1
           title: Title
-        target:
+        project_id:
           type: string
-          enum:
-          - document_excerpt
-          - report_snapshot
-          title: Target
+          maxLength: 100
+          minLength: 1
+          title: Project Id
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        capability:
+          $ref: '#/components/schemas/CapabilitySelection'
         trigger_type:
           type: string
           enum:
@@ -11889,12 +12141,6 @@ components:
           - schedule
           - event
           title: Trigger Type
-        document_id:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Document Id
         interval_minutes:
           anyOf:
           - type: integer
@@ -11911,9 +12157,8 @@ components:
         event_type:
           anyOf:
           - type: string
-            enum:
-            - document.saved
-            - dolphin.report.imported
+            maxLength: 200
+            minLength: 1
           - type: 'null'
           title: Event Type
         max_runs:
@@ -11938,7 +12183,9 @@ components:
       type: object
       required:
       - title
-      - target
+      - project_id
+      - bot_id
+      - capability
       - trigger_type
       title: Config
     ConfigurationSuggestion:
@@ -11954,44 +12201,6 @@ components:
       - draft_revision
       - native_configuration
       title: ConfigurationSuggestion
-    ConfirmedAnswer:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        status:
-          type: string
-          const: confirmed
-          title: Status
-        answer:
-          type: string
-          title: Answer
-        certainty:
-          type: string
-          const: owner_confirmed
-          title: Certainty
-        source_ref:
-          type: string
-          title: Source Ref
-        confirmed_at:
-          type: string
-          format: date-time
-          title: Confirmed At
-        valid_until:
-          type: string
-          format: date-time
-          title: Valid Until
-      type: object
-      required:
-      - id
-      - status
-      - answer
-      - certainty
-      - source_ref
-      - confirmed_at
-      - valid_until
-      title: ConfirmedAnswer
     ContextBoundary:
       properties:
         id:
@@ -12165,6 +12374,18 @@ components:
       - display_name
       - change_reason
       title: CopyBot
+    Create:
+      properties:
+        title:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Title
+      additionalProperties: false
+      type: object
+      required:
+      - title
+      title: Create
     CreateBinding:
       properties:
         display_name:
@@ -12257,7 +12478,7 @@ components:
           title: Decision
         reason:
           type: string
-          maxLength: 500
+          maxLength: 12000
           minLength: 1
           title: Reason
         digest:
@@ -12271,52 +12492,6 @@ components:
       - reason
       - digest
       title: Decision
-    DecisionRecord:
-      properties:
-        project_id:
-          type: string
-          title: Project Id
-        decision:
-          type: string
-          enum:
-          - no_change
-          - monitor
-          - need_more_evidence
-          - propose_change
-          - unknown
-          title: Decision
-        reason:
-          type: string
-          maxLength: 500
-          minLength: 1
-          title: Reason
-        id:
-          type: string
-          format: uuid
-          title: Id
-        finding_id:
-          type: string
-          format: uuid
-          title: Finding Id
-        decider:
-          type: string
-          format: uuid
-          title: Decider
-        created_at:
-          type: string
-          format: date-time
-          title: Created At
-      additionalProperties: false
-      type: object
-      required:
-      - project_id
-      - decision
-      - reason
-      - id
-      - finding_id
-      - decider
-      - created_at
-      title: DecisionRecord
     Decompose:
       properties:
         tasks:
@@ -12425,6 +12600,11 @@ components:
       title: DirectoryChoice
     Document:
       properties:
+        project_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Project Id
         title:
           type: string
           maxLength: 200
@@ -12438,6 +12618,7 @@ components:
       additionalProperties: false
       type: object
       required:
+      - project_id
       - title
       - body
       title: Document
@@ -12447,6 +12628,9 @@ components:
           type: string
           format: uuid
           title: Id
+        project_id:
+          type: string
+          title: Project Id
         title:
           type: string
           title: Title
@@ -12460,6 +12644,7 @@ components:
       type: object
       required:
       - id
+      - project_id
       - title
       - checksum
       - created_at
@@ -12536,10 +12721,8 @@ components:
           title: Bot Id
         suite:
           type: string
-          enum:
-          - sdk_qa
-          - document_excerpt
-          - skill_regression
+          maxLength: 200
+          minLength: 1
           title: Suite
         skill_version_id:
           anyOf:
@@ -12547,6 +12730,12 @@ components:
             format: uuid
           - type: 'null'
           title: Skill Version Id
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
       additionalProperties: false
       type: object
       required:
@@ -12569,10 +12758,8 @@ components:
           title: Bot Id
         suite:
           type: string
-          enum:
-          - sdk_qa
-          - document_excerpt
-          - skill_regression
+          maxLength: 200
+          minLength: 1
           title: Suite
         profile_version_id:
           type: string
@@ -12631,10 +12818,8 @@ components:
           title: Bot Id
         suite:
           type: string
-          enum:
-          - sdk_qa
-          - document_excerpt
-          - skill_regression
+          maxLength: 200
+          minLength: 1
           title: Suite
         profile_version_id:
           type: string
@@ -12756,6 +12941,30 @@ components:
       - summary
       - created_at
       title: EventView
+    Evidence:
+      properties:
+        kind:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Kind
+        source_ref:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Source Ref
+        sha256:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-f]{64}$
+          - type: 'null'
+          title: Sha256
+      additionalProperties: false
+      type: object
+      required:
+      - kind
+      - source_ref
+      title: Evidence
     EvidenceInput:
       properties:
         project_id:
@@ -12816,58 +13025,6 @@ components:
       - reason
       - evidence_ref
       title: EvidenceNote
-    EvidenceView:
-      properties:
-        project_id:
-          type: string
-          maxLength: 100
-          minLength: 1
-          title: Project Id
-        kind:
-          type: string
-          enum:
-          - case
-          - authoritative_source
-          title: Kind
-        source_ref:
-          type: string
-          maxLength: 12000
-          minLength: 1
-          title: Source Ref
-        summary:
-          type: string
-          maxLength: 12000
-          minLength: 1
-          title: Summary
-        observed_at:
-          type: string
-          format: date-time
-          title: Observed At
-        valid_until:
-          anyOf:
-          - type: string
-            format: date-time
-          - type: 'null'
-          title: Valid Until
-        id:
-          type: string
-          format: uuid
-          title: Id
-        confirmed_by:
-          type: string
-          format: uuid
-          title: Confirmed By
-      additionalProperties: false
-      type: object
-      required:
-      - project_id
-      - kind
-      - source_ref
-      - summary
-      - observed_at
-      - id
-      - confirmed_by
-      title: EvidenceView
     Experience:
       properties:
         kind:
@@ -13092,6 +13249,21 @@ components:
       - domain_ids
       - project_ids
       title: Expertise
+    ExtensionState:
+      properties:
+        enabled:
+          type: boolean
+          title: Enabled
+        expected_revision:
+          type: integer
+          minimum: 0.0
+          title: Expected Revision
+      additionalProperties: false
+      type: object
+      required:
+      - enabled
+      - expected_revision
+      title: ExtensionState
     FeedbackInput:
       properties:
         outcome:
@@ -13204,115 +13376,25 @@ components:
       - mime
       - sha256
       title: FileStat
-    Finding:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        issue:
-          type: string
-          title: Issue
-        scope:
-          $ref: '#/components/schemas/ReportScope'
-        symptoms:
-          type: string
-          title: Symptoms
-        evidence_refs:
-          items:
-            type: string
-          type: array
-          title: Evidence Refs
-        steps:
-          items:
-            type: string
-          type: array
-          title: Steps
-        certainty:
-          type: string
-          const: unknown
-          title: Certainty
-        root_cause:
-          type: 'null'
-          title: Root Cause
-        ruled_out:
-          items:
-            type: string
-          type: array
-          title: Ruled Out
-        unknowns:
-          items:
-            type: string
-          type: array
-          title: Unknowns
-        recommendation:
-          type: string
-          title: Recommendation
-        repair_needed:
-          type: string
-          const: unknown
-          title: Repair Needed
-        decision:
-          type: string
-          const: need_more_evidence
-          title: Decision
-      type: object
-      required:
-      - id
-      - issue
-      - scope
-      - symptoms
-      - evidence_refs
-      - steps
-      - certainty
-      - root_cause
-      - ruled_out
-      - unknowns
-      - recommendation
-      - repair_needed
-      - decision
-      title: Finding
-    FindingDecision:
-      properties:
-        project_id:
-          type: string
-          title: Project Id
-        decision:
-          type: string
-          enum:
-          - no_change
-          - monitor
-          - need_more_evidence
-          - propose_change
-          - unknown
-          title: Decision
-        reason:
-          type: string
-          maxLength: 500
-          minLength: 1
-          title: Reason
-      additionalProperties: false
-      type: object
-      required:
-      - project_id
-      - decision
-      - reason
-      title: FindingDecision
     FromQuote:
       properties:
         execution_mode:
           type: string
           enum:
-          - demo_receipt
           - agent_runtime
+          - capability
           title: Execution Mode
-          default: demo_receipt
+          default: agent_runtime
         binding_id:
           anyOf:
           - type: string
             format: uuid
           - type: 'null'
           title: Binding Id
+        capability:
+          anyOf:
+          - $ref: '#/components/schemas/CapabilitySelection'
+          - type: 'null'
         title:
           anyOf:
           - type: string
@@ -13330,6 +13412,47 @@ components:
       additionalProperties: false
       type: object
       title: FromQuote
+    Grant:
+      properties:
+        capability_id:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Capability Id
+        version:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Version
+        project_id:
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
+          title: Project Id
+        actions:
+          items:
+            type: string
+            maxLength: 200
+            minLength: 1
+          type: array
+          maxItems: 20
+          minItems: 1
+          title: Actions
+        reason:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - capability_id
+      - version
+      - project_id
+      - actions
+      - reason
+      title: Grant
     Group:
       properties:
         name:
@@ -13599,6 +13722,45 @@ components:
       - name
       - version
       title: Install
+    Installation:
+      properties:
+        pack_id:
+          type: string
+          title: Pack Id
+        version:
+          type: integer
+          title: Version
+        revision:
+          type: integer
+          title: Revision
+        state:
+          type: string
+          enum:
+          - active
+          - disabled
+          - uninstalled
+          title: State
+        manifest_digest:
+          type: string
+          title: Manifest Digest
+        installed_at:
+          type: string
+          format: date-time
+          title: Installed At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      type: object
+      required:
+      - pack_id
+      - version
+      - revision
+      - state
+      - manifest_digest
+      - installed_at
+      - updated_at
+      title: Installation
     InstanceConfiguration:
       properties:
         configuration_schema:
@@ -13620,27 +13782,81 @@ components:
       - choices
       - high_permission_modes
       title: InstanceConfiguration
-    Investigation:
+    InstanceState:
       properties:
-        project_id:
+        enabled:
+          type: boolean
+          title: Enabled
+        expected_revision:
+          type: integer
+          minimum: 1.0
+          title: Expected Revision
+        reason:
           type: string
-          title: Project Id
-        report_id:
-          type: string
-          format: uuid
-          title: Report Id
-        issue:
-          type: string
-          maxLength: 600
+          maxLength: 200
           minLength: 1
-          title: Issue
+          title: Reason
       additionalProperties: false
       type: object
       required:
+      - enabled
+      - expected_revision
+      - reason
+      title: InstanceState
+    Invoke:
+      properties:
+        capability_id:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Capability Id
+        version:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Version
+        project_id:
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
+          title: Project Id
+        input:
+          additionalProperties: true
+          type: object
+          title: Input
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
+        tool_grant_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Tool Grant Id
+        approval_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Approval Id
+        action:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Action
+          default: execute
+      additionalProperties: false
+      type: object
+      required:
+      - capability_id
+      - version
       - project_id
-      - report_id
-      - issue
-      title: Investigation
+      - input
+      title: Invoke
     Issue:
       properties:
         path:
@@ -13711,25 +13927,6 @@ components:
       - limitations
       - source_refs
       title: Knowledge
-    KnowledgeGap:
-      properties:
-        status:
-          type: string
-          const: unknown
-          title: Status
-        answer:
-          type: string
-          title: Answer
-        gap_id:
-          type: string
-          format: uuid
-          title: Gap Id
-      type: object
-      required:
-      - status
-      - answer
-      - gap_id
-      title: KnowledgeGap
     KnowledgePolicy:
       properties:
         knowledge_scope_refs:
@@ -13771,15 +13968,6 @@ components:
       additionalProperties: false
       type: object
       title: KnowledgePolicy
-    LabelChange:
-      properties:
-        label:
-          type: string
-          title: Label
-      type: object
-      required:
-      - label
-      title: LabelChange
     Lifecycle:
       properties:
         lifecycle:
@@ -13834,73 +14022,6 @@ components:
       - source_message_id
       - artifact_names
       title: LinkedTask
-    LogEvidence:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        finding_id:
-          type: string
-          format: uuid
-          title: Finding Id
-        skill_version:
-          type: string
-          title: Skill Version
-        input_digest:
-          type: string
-          title: Input Digest
-        timeline:
-          items:
-            $ref: '#/components/schemas/Node'
-          type: array
-          title: Timeline
-        ignored_lines:
-          type: integer
-          title: Ignored Lines
-        created_at:
-          type: string
-          format: date-time
-          title: Created At
-      type: object
-      required:
-      - id
-      - finding_id
-      - skill_version
-      - input_digest
-      - timeline
-      - ignored_lines
-      - created_at
-      title: LogEvidence
-    LogInput:
-      properties:
-        project_id:
-          type: string
-          title: Project Id
-        appname:
-          type: string
-          maxLength: 100
-          minLength: 1
-          title: Appname
-        platform:
-          type: string
-          enum:
-          - ios
-          - android
-          title: Platform
-        excerpt:
-          type: string
-          maxLength: 64000
-          minLength: 1
-          title: Excerpt
-      additionalProperties: false
-      type: object
-      required:
-      - project_id
-      - appname
-      - platform
-      - excerpt
-      title: LogInput
     Member:
       properties:
         bot_id:
@@ -13918,6 +14039,33 @@ components:
       - bot_id
       - project_id
       title: Member
+    MemberChange:
+      properties:
+        enabled:
+          type: boolean
+          title: Enabled
+        expected_revision:
+          type: integer
+          minimum: 0.0
+          title: Expected Revision
+        valid_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid Until
+        reason:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - enabled
+      - expected_revision
+      - reason
+      title: MemberChange
     MemberOption:
       properties:
         bot_id:
@@ -13943,6 +14091,46 @@ components:
       - project_name
       - display_name
       title: MemberOption
+    Membership:
+      properties:
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        project_id:
+          type: string
+          title: Project Id
+        revision:
+          type: integer
+          title: Revision
+        valid_from:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid From
+        valid_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid Until
+        enabled:
+          type: boolean
+          title: Enabled
+        effective:
+          type: boolean
+          title: Effective
+      type: object
+      required:
+      - bot_id
+      - project_id
+      - revision
+      - valid_from
+      - valid_until
+      - enabled
+      - effective
+      title: Membership
     MembershipEdit:
       properties:
         expected_revision:
@@ -14428,6 +14616,10 @@ components:
           - type: boolean
           - type: 'null'
           title: Allow Unread Images
+        capability:
+          anyOf:
+          - $ref: '#/components/schemas/CapabilitySelection'
+          - type: 'null'
       additionalProperties: false
       type: object
       title: MessageCreate
@@ -14539,23 +14731,6 @@ components:
       additionalProperties: false
       type: object
       title: NativeConfiguration
-    Node:
-      properties:
-        time:
-          type: string
-          title: Time
-        line:
-          type: integer
-          title: Line
-        observation:
-          type: string
-          title: Observation
-      type: object
-      required:
-      - time
-      - line
-      - observation
-      title: Node
     Notifications:
       properties:
         in_app_enabled:
@@ -15000,145 +15175,6 @@ components:
       - stage_id
       - expected_sha256
       title: Promote
-    Proposal:
-      properties:
-        finding_id:
-          type: string
-          format: uuid
-          title: Finding Id
-        project_id:
-          type: string
-          title: Project Id
-        summary:
-          type: string
-          maxLength: 400
-          minLength: 1
-          title: Summary
-        reason:
-          type: string
-          maxLength: 500
-          minLength: 1
-          title: Reason
-        validation_plan:
-          type: string
-          maxLength: 500
-          minLength: 1
-          title: Validation Plan
-        rollback_plan:
-          type: string
-          maxLength: 500
-          minLength: 1
-          title: Rollback Plan
-        sandbox_label:
-          type: string
-          maxLength: 80
-          minLength: 1
-          title: Sandbox Label
-        execute_after:
-          type: string
-          format: date-time
-          title: Execute After
-        expires_at:
-          type: string
-          format: date-time
-          title: Expires At
-      additionalProperties: false
-      type: object
-      required:
-      - finding_id
-      - project_id
-      - summary
-      - reason
-      - validation_plan
-      - rollback_plan
-      - sandbox_label
-      - execute_after
-      - expires_at
-      title: Proposal
-    ProposalRecord:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        finding_id:
-          type: string
-          format: uuid
-          title: Finding Id
-        project_id:
-          type: string
-          title: Project Id
-        summary:
-          type: string
-          title: Summary
-        reason:
-          type: string
-          title: Reason
-        validation_plan:
-          type: string
-          title: Validation Plan
-        rollback_plan:
-          type: string
-          title: Rollback Plan
-        risk:
-          type: string
-          const: R2
-          title: Risk
-        action:
-          type: string
-          const: sandbox.set_label
-          title: Action
-        target:
-          type: string
-          format: uuid
-          title: Target
-        parameters:
-          $ref: '#/components/schemas/LabelChange'
-        digest:
-          type: string
-          title: Digest
-        expires_at:
-          type: string
-          format: date-time
-          title: Expires At
-        execute_after:
-          type: string
-          format: date-time
-          title: Execute After
-        status:
-          type: string
-          enum:
-          - pending
-          - deferred
-          - needs_input
-          - approved
-          - rejected
-          - executed
-          - rolled_back
-          title: Status
-        created_at:
-          type: string
-          format: date-time
-          title: Created At
-      type: object
-      required:
-      - id
-      - finding_id
-      - project_id
-      - summary
-      - reason
-      - validation_plan
-      - rollback_plan
-      - risk
-      - action
-      - target
-      - parameters
-      - digest
-      - expires_at
-      - execute_after
-      - status
-      - created_at
-      title: ProposalRecord
     PublicContent:
       properties:
         title:
@@ -15201,10 +15237,6 @@ components:
           maxLength: 12000
           minLength: 1
           title: Change Reason
-        confirm_project_grants:
-          type: boolean
-          title: Confirm Project Grants
-          default: false
       additionalProperties: false
       type: object
       required:
@@ -15266,36 +15298,6 @@ components:
       - native_configuration
       - expected_revision
       title: PublishVersion
-    Question:
-      properties:
-        project_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Project Id
-        question:
-          type: string
-          maxLength: 600
-          minLength: 1
-          title: Question
-        platform:
-          anyOf:
-          - type: string
-            enum:
-            - ios
-            - android
-          - type: 'null'
-          title: Platform
-        sdk_version:
-          type: string
-          maxLength: 64
-          title: Sdk Version
-          default: ''
-      additionalProperties: false
-      type: object
-      required:
-      - question
-      title: Question
     QuietHours:
       properties:
         start:
@@ -15411,16 +15413,6 @@ components:
       - reason
       - outcome
       title: Reconcile
-    RecordID:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-      type: object
-      required:
-      - id
-      title: RecordID
     RecordSchema:
       properties:
         type:
@@ -15465,8 +15457,10 @@ components:
           type: string
           title: Project Id
         bot_id:
-          type: string
-          format: uuid
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
           title: Bot Id
         task_id:
           anyOf:
@@ -15515,90 +15509,33 @@ components:
       - evidence_refs
       - created_at
       title: Reflection
-    Rehearsal:
+    RegisterInstance:
       properties:
-        reason:
+        agent_type_id:
           type: string
-          maxLength: 500
+          maxLength: 200
           minLength: 1
-          title: Reason
-        expires_at:
+          title: Agent Type Id
+        instance_key:
           type: string
-          format: date-time
-          title: Expires At
+          pattern: ^[a-z][a-z0-9-]{1,63}$
+          title: Instance Key
+        display_name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Display Name
+        enabled:
+          type: boolean
+          title: Enabled
+          default: true
       additionalProperties: false
       type: object
       required:
-      - reason
-      - expires_at
-      title: Rehearsal
-    Release:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        proposal_id:
-          type: string
-          format: uuid
-          title: Proposal Id
-        project_id:
-          type: string
-          title: Project Id
-        digest:
-          type: string
-          title: Digest
-        reason:
-          type: string
-          title: Reason
-        status:
-          type: string
-          enum:
-          - pending
-          - approved
-          - rejected
-          - recorded
-          title: Status
-        expires_at:
-          type: string
-          format: date-time
-          title: Expires At
-        created_at:
-          type: string
-          format: date-time
-          title: Created At
-        decided_by:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Decided By
-        decision_reason:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Decision Reason
-        recorded_at:
-          anyOf:
-          - type: string
-            format: date-time
-          - type: 'null'
-          title: Recorded At
-      additionalProperties: false
-      type: object
-      required:
-      - id
-      - proposal_id
-      - project_id
-      - digest
-      - reason
-      - status
-      - expires_at
-      - created_at
-      - decided_by
-      - decision_reason
-      - recorded_at
-      title: Release
+      - agent_type_id
+      - instance_key
+      - display_name
+      title: RegisterInstance
     Removal:
       properties:
         status:
@@ -15609,108 +15546,6 @@ components:
       required:
       - status
       title: Removal
-    Report:
-      properties:
-        id:
-          type: string
-          format: uuid
-          title: Id
-        project_id:
-          type: string
-          title: Project Id
-        appname:
-          type: string
-          title: Appname
-        app_label:
-          type: string
-          title: App Label
-        platform:
-          type: string
-          enum:
-          - android
-          - ios
-          title: Platform
-        begin_time:
-          type: string
-          format: date-time
-          title: Begin Time
-        end_time:
-          type: string
-          format: date-time
-          title: End Time
-        event_total:
-          type: integer
-          title: Event Total
-        error_total:
-          type: integer
-          title: Error Total
-        distribution:
-          additionalProperties:
-            type: integer
-          type: object
-          title: Distribution
-        source_digest:
-          type: string
-          title: Source Digest
-        source_mode:
-          type: string
-          enum:
-          - archive
-          - live
-          title: Source Mode
-        collected_at:
-          type: string
-          format: date-time
-          title: Collected At
-        imported_at:
-          type: string
-          format: date-time
-          title: Imported At
-      type: object
-      required:
-      - id
-      - project_id
-      - appname
-      - app_label
-      - platform
-      - begin_time
-      - end_time
-      - event_total
-      - error_total
-      - distribution
-      - source_digest
-      - source_mode
-      - collected_at
-      - imported_at
-      title: Report
-    ReportScope:
-      properties:
-        project:
-          type: string
-          title: Project
-        platform:
-          type: string
-          enum:
-          - android
-          - ios
-          title: Platform
-        appname:
-          type: string
-          title: Appname
-        begin_time:
-          type: string
-          title: Begin Time
-        end_time:
-          type: string
-          title: End Time
-      type: object
-      required:
-      - project
-      - platform
-      - appname
-      - begin_time
-      - end_time
-      title: ReportScope
     RequestCreate:
       properties:
         title:
@@ -15837,6 +15672,59 @@ components:
       - approval_digest
       - answered_at
       title: RequirementView
+    Result:
+      properties:
+        status:
+          type: string
+          enum:
+          - handled
+          - needs_input
+          - not_applicable
+          - blocked
+          - failed
+          title: Status
+        text:
+          type: string
+          title: Text
+          default: ''
+        data:
+          additionalProperties: true
+          type: object
+          title: Data
+        evidence:
+          items:
+            $ref: '#/components/schemas/Evidence'
+          type: array
+          title: Evidence
+        artifact:
+          anyOf:
+          - $ref: '#/components/schemas/apps__api__capabilities__Artifact'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - status
+      title: Result
+    Review:
+      properties:
+        reason:
+          type: string
+          maxLength: 12000
+          minLength: 1
+          title: Reason
+        decision:
+          type: string
+          enum:
+          - approve
+          - reject
+          - revoke
+          title: Decision
+      additionalProperties: false
+      type: object
+      required:
+      - reason
+      - decision
+      title: Review
     ReviewInput:
       properties:
         reason:
@@ -16029,6 +15917,12 @@ components:
             format: uuid
           - type: 'null'
           title: Agent Invocation Id
+        capability_invocation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Capability Invocation Id
         agent_invocation_status:
           anyOf:
           - type: string
@@ -16242,27 +16136,6 @@ components:
       - enabled
       - status
       title: RuntimeHealth
-    RuntimeInfo:
-      properties:
-        model:
-          type: string
-          title: Model
-        available:
-          type: boolean
-          title: Available
-        max_output_tokens:
-          type: integer
-          title: Max Output Tokens
-        tool_access:
-          type: boolean
-          title: Tool Access
-      type: object
-      required:
-      - model
-      - available
-      - max_output_tokens
-      - tool_access
-      title: RuntimeInfo
     RuntimeInstance:
       properties:
         id:
@@ -16281,6 +16154,10 @@ components:
         display_name:
           type: string
           title: Display Name
+        revision:
+          type: integer
+          title: Revision
+          default: 1
         enabled:
           type: boolean
           title: Enabled
@@ -16398,6 +16275,17 @@ components:
       - project_id
       - generation
       title: ScopeInput
+    Selection:
+      properties:
+        version:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Version
+      additionalProperties: false
+      type: object
+      required:
+      - version
+      title: Selection
     SessionReset:
       properties:
         session_id:
@@ -17083,16 +16971,20 @@ components:
         execution_mode:
           type: string
           enum:
-          - demo_receipt
           - agent_runtime
+          - capability
           title: Execution Mode
-          default: demo_receipt
+          default: agent_runtime
         binding_id:
           anyOf:
           - type: string
             format: uuid
           - type: 'null'
           title: Binding Id
+        capability:
+          anyOf:
+          - $ref: '#/components/schemas/CapabilitySelection'
+          - type: 'null'
         input_question:
           anyOf:
           - type: string
@@ -17153,11 +17045,10 @@ components:
         execution_mode:
           type: string
           enum:
-          - demo_receipt
-          - local_readonly
           - agent_runtime
+          - capability
+          - historical
           title: Execution Mode
-          default: demo_receipt
         id:
           type: string
           format: uuid
@@ -17168,6 +17059,17 @@ components:
             format: uuid
           - type: 'null'
           title: Binding Id
+        capability_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Capability Binding Id
+        capability_action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Capability Action
         request_id:
           type: string
           format: uuid
@@ -17253,6 +17155,7 @@ components:
           title: Dependency Ids
       type: object
       required:
+      - execution_mode
       - id
       - request_id
       - assignee_bot_id
@@ -17277,11 +17180,10 @@ components:
         execution_mode:
           type: string
           enum:
-          - demo_receipt
-          - local_readonly
           - agent_runtime
+          - capability
+          - historical
           title: Execution Mode
-          default: demo_receipt
         id:
           type: string
           format: uuid
@@ -17292,6 +17194,17 @@ components:
             format: uuid
           - type: 'null'
           title: Binding Id
+        capability_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Capability Binding Id
+        capability_action:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Capability Action
         request_id:
           type: string
           format: uuid
@@ -17357,6 +17270,7 @@ components:
           title: Updated At
       type: object
       required:
+      - execution_mode
       - id
       - request_id
       - assignee_bot_id
@@ -17674,14 +17588,83 @@ components:
       title: ThreadView
     Ticket:
       properties:
-        digest:
+        project_id:
+          anyOf:
+          - type: string
+            maxLength: 100
+            minLength: 1
+          - type: 'null'
+          title: Project Id
+        bot_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Bot Id
+        action:
           type: string
-          pattern: ^[0-9a-f]{64}$
-          title: Digest
+          maxLength: 200
+          minLength: 1
+          title: Action
+        resource_type:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Resource Type
+        resource_id:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Resource Id
+        resource_version:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Resource Version
+        parameters:
+          additionalProperties: true
+          type: object
+          title: Parameters
+        summary:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Summary
+        reason:
+          type: string
+          maxLength: 12000
+          minLength: 1
+          title: Reason
+        risk:
+          type: string
+          enum:
+          - R0
+          - R1
+          - R2
+          - R3
+          title: Risk
+        execute_after:
+          type: string
+          format: date-time
+          title: Execute After
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
       additionalProperties: false
       type: object
       required:
-      - digest
+      - project_id
+      - action
+      - resource_type
+      - resource_id
+      - summary
+      - reason
+      - risk
+      - execute_after
+      - expires_at
       title: Ticket
     Tool:
       properties:
@@ -17727,6 +17710,24 @@ components:
       required:
       - tool_id
       title: Tool
+    ToolGrant:
+      properties:
+        tool_id:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Tool Id
+        reason:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - tool_id
+      - reason
+      title: ToolGrant
     ToolParameters:
       properties:
         include_title:
@@ -17736,6 +17737,41 @@ components:
       additionalProperties: false
       type: object
       title: ToolParameters
+    ToolView:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        binding_id:
+          type: string
+          format: uuid
+          title: Binding Id
+        tool_id:
+          type: string
+          title: Tool Id
+        granted_at:
+          type: string
+          format: date-time
+          title: Granted At
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Revoked At
+        reason:
+          type: string
+          title: Reason
+      type: object
+      required:
+      - id
+      - binding_id
+      - tool_id
+      - granted_at
+      - revoked_at
+      - reason
+      title: ToolView
     TrashEntry:
       properties:
         id:
@@ -17876,7 +17912,7 @@ components:
           title: Reviews
         evidence:
           items:
-            $ref: '#/components/schemas/EvidenceView'
+            $ref: '#/components/schemas/apps__extensions__assets__EvidenceView'
           type: array
           title: Evidence
         adoptions:
@@ -18094,6 +18130,34 @@ components:
       - path
       - text
       title: WriteInput
+    apps__api__agent_runtime_bindings__BindingView:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        runtime_instance_id:
+          type: string
+          format: uuid
+          title: Runtime Instance Id
+        enabled:
+          type: boolean
+          title: Enabled
+        version:
+          $ref: '#/components/schemas/BindingVersion'
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - bot_id
+      - runtime_instance_id
+      - enabled
+      - version
+      title: BindingView
     apps__api__bot_studio__VersionView:
       properties:
         id:
@@ -18153,6 +18217,361 @@ components:
       - change_reason
       - created_by
       - created_at
+      title: VersionView
+    apps__api__capabilities__Artifact:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Name
+        mime_type:
+          type: string
+          const: text/markdown
+          title: Mime Type
+          default: text/markdown
+        content:
+          type: string
+          maxLength: 24000
+          minLength: 1
+          title: Content
+        source:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Source
+        source_id:
+          type: string
+          format: uuid
+          title: Source Id
+        source_digest:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Source Digest
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - content
+      - source
+      - source_id
+      - source_digest
+      title: Artifact
+    apps__api__capabilities__BindingView:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
+        project_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Project Id
+        capability_id:
+          type: string
+          title: Capability Id
+        version:
+          type: integer
+          title: Version
+        actions:
+          items:
+            type: string
+          type: array
+          title: Actions
+        granted_at:
+          type: string
+          format: date-time
+          title: Granted At
+        grant_reason:
+          type: string
+          title: Grant Reason
+        revoked_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Revoked At
+        revoke_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Revoke Reason
+        tool_grants:
+          items:
+            $ref: '#/components/schemas/ToolView'
+          type: array
+          title: Tool Grants
+      type: object
+      required:
+      - id
+      - bot_id
+      - project_id
+      - capability_id
+      - version
+      - actions
+      - granted_at
+      - grant_reason
+      - revoked_at
+      - revoke_reason
+      title: BindingView
+    apps__api__capabilities__EvidenceView:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        kind:
+          type: string
+          title: Kind
+        source_ref:
+          type: string
+          title: Source Ref
+        sha256:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sha256
+      type: object
+      required:
+      - id
+      - kind
+      - source_ref
+      - sha256
+      title: EvidenceView
+    apps__api__capabilities__InvocationView:
+      properties:
+        id:
+          type: string
+          format: uuid
+          title: Id
+        bot_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Bot Id
+        project_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Project Id
+        actor:
+          type: string
+          enum:
+          - owner
+          - chat
+          - task
+          - tool
+          - automation
+          - evaluation
+          title: Actor
+        action:
+          type: string
+          title: Action
+        capability_id:
+          type: string
+          title: Capability Id
+        version:
+          type: integer
+          title: Version
+        binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Binding Id
+        tool_grant_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Tool Grant Id
+        conversation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Conversation Id
+        user_message_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: User Message Id
+        task_run_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Task Run Id
+        approval_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Approval Id
+        parent_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Parent Id
+        attempt:
+          type: integer
+          title: Attempt
+        input_digest:
+          type: string
+          title: Input Digest
+        status:
+          type: string
+          title: Status
+        result:
+          anyOf:
+          - $ref: '#/components/schemas/Result'
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        ended_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Ended At
+        evidence:
+          items:
+            $ref: '#/components/schemas/apps__api__capabilities__EvidenceView'
+          type: array
+          title: Evidence
+      type: object
+      required:
+      - id
+      - bot_id
+      - project_id
+      - actor
+      - action
+      - capability_id
+      - version
+      - binding_id
+      - tool_grant_id
+      - conversation_id
+      - user_message_id
+      - task_run_id
+      - approval_id
+      - parent_id
+      - attempt
+      - input_digest
+      - status
+      - result
+      - created_at
+      - ended_at
+      - evidence
+      title: InvocationView
+    apps__api__capabilities__VersionView:
+      properties:
+        id:
+          type: string
+          title: Id
+        title:
+          type: string
+          title: Title
+        version:
+          type: integer
+          title: Version
+        extension:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Extension
+        actions:
+          items:
+            type: string
+          type: array
+          title: Actions
+        purposes:
+          items:
+            type: string
+            enum:
+            - owner
+            - chat
+            - task
+            - tool
+            - automation
+            - evaluation
+          type: array
+          title: Purposes
+        risk:
+          type: string
+          title: Risk
+        requires_project:
+          type: boolean
+          title: Requires Project
+        owner_action:
+          type: boolean
+          title: Owner Action
+        tool_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Tool Id
+        ui_key:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Ui Key
+        default_text_field:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Default Text Field
+        source_events:
+          items:
+            type: string
+          type: array
+          title: Source Events
+        event_input:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Event Input
+        evidence_kinds:
+          items:
+            type: string
+          type: array
+          title: Evidence Kinds
+        input_schema:
+          additionalProperties: true
+          type: object
+          title: Input Schema
+        output_schema:
+          additionalProperties: true
+          type: object
+          title: Output Schema
+      type: object
+      required:
+      - id
+      - title
+      - version
+      - extension
+      - actions
+      - purposes
+      - risk
+      - requires_project
+      - owner_action
+      - tool_id
+      - ui_key
+      - default_text_field
+      - source_events
+      - event_input
+      - evidence_kinds
+      - input_schema
+      - output_schema
       title: VersionView
     apps__api__execution_ledger__InvocationView:
       properties:
@@ -18260,6 +18679,12 @@ components:
             format: uuid
           - type: 'null'
           title: Agent Invocation Id
+        capability_invocation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Capability Invocation Id
         outcome_certainty:
           anyOf:
           - type: string
@@ -18503,6 +18928,58 @@ components:
       - modified_at
       - mime
       title: Entry
+    apps__extensions__assets__EvidenceView:
+      properties:
+        project_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Project Id
+        kind:
+          type: string
+          enum:
+          - case
+          - authoritative_source
+          title: Kind
+        source_ref:
+          type: string
+          maxLength: 12000
+          minLength: 1
+          title: Source Ref
+        summary:
+          type: string
+          maxLength: 12000
+          minLength: 1
+          title: Summary
+        observed_at:
+          type: string
+          format: date-time
+          title: Observed At
+        valid_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Valid Until
+        id:
+          type: string
+          format: uuid
+          title: Id
+        confirmed_by:
+          type: string
+          format: uuid
+          title: Confirmed By
+      additionalProperties: false
+      type: object
+      required:
+      - project_id
+      - kind
+      - source_ref
+      - summary
+      - observed_at
+      - id
+      - confirmed_by
+      title: EvidenceView
     apps__extensions__assets__VersionView:
       properties:
         asset_id:
@@ -18563,47 +19040,3 @@ components:
       - stage
       - created_at
       title: VersionView
-    apps__extensions__release__Review:
-      properties:
-        digest:
-          type: string
-          pattern: ^[0-9a-f]{64}$
-          title: Digest
-        decision:
-          type: string
-          enum:
-          - approved
-          - rejected
-          title: Decision
-        reason:
-          type: string
-          maxLength: 500
-          minLength: 1
-          title: Reason
-      additionalProperties: false
-      type: object
-      required:
-      - digest
-      - decision
-      - reason
-      title: Review
-    apps__extensions__sharing__Review:
-      properties:
-        reason:
-          type: string
-          maxLength: 12000
-          minLength: 1
-          title: Reason
-        decision:
-          type: string
-          enum:
-          - approve
-          - reject
-          - revoke
-          title: Decision
-      additionalProperties: false
-      type: object
-      required:
-      - reason
-      - decision
-      title: Review

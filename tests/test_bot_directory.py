@@ -8,7 +8,7 @@ from apps.api import db
 
 
 @pytest.mark.parametrize(
-    "slug", ["dolphin-reporter", "dolphin-investigator", "personal-assistant", "sdk-qa"]
+    "slug", ["document-editor", "evidence-reviewer", "personal-assistant", "knowledge-member"]
 )
 def test_archive_updates_all_member_sources_and_preserves_identity(client, slug):
     base = "/api/v1/"

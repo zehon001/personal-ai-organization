@@ -715,7 +715,7 @@ class ExtensionState(m.Input):
 
 
 @router.get("/domain-extensions")
-def extensions(conn: Conn):
+def extensions(conn: Conn) -> list[dict]:
     states = {
         row["extension_id"]: row
         for row in conn.execute(
@@ -735,7 +735,9 @@ def extensions(conn: Conn):
 
 
 @router.put("/domain-extensions/{extension_id}/enabled")
-def toggle(extension_id: str, body: ExtensionState, conn: Conn, key: RequiredKey):
+def toggle(
+    extension_id: str, body: ExtensionState, conn: Conn, key: RequiredKey
+) -> dict:
     if extension_id not in EXTENSIONS:
         raise HTTPException(404, "未登记的扩展")
 

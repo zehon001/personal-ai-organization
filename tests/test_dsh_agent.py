@@ -39,11 +39,11 @@ def test_native_chat_checks_acl_before_allocating_and_replays(
     )
     ensure.assert_not_called()
     key = str(uuid4())
-    created = command(client, "conversations", {**body, "project_id": "dolphin"}, key)
+    created = command(client, "conversations", {**body, "project_id": "atlas"}, key)
     assert created.status_code == 201, created.text
     chat = created.json()
     assert (
-        command(client, "conversations", {**body, "project_id": "dolphin"}, key).json()
+        command(client, "conversations", {**body, "project_id": "atlas"}, key).json()
         == chat
     )
     ensure.assert_not_called()
@@ -76,7 +76,7 @@ def test_native_chat_checks_acl_before_allocating_and_replays(
     assert reply["delivery_status"] == "completed"
 
     other = command(
-        client, "conversations", {**body, "project_id": "sdk-sandbox"}
+        client, "conversations", {**body, "project_id": "field-notes"}
     ).json()
     second = generated(other)
     assert second["native_workspace_id"] != first["native_workspace_id"]
@@ -178,13 +178,13 @@ def test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox(
     member = draft(client, "DSH 模型独立验收")
     path = f"bots/{member['id']}/profile"
     published = publish_profile(
-        client, path, "选择绑定外的角色配置", projects=["dolphin"]
+        client, path, "选择绑定外的角色配置", projects=["atlas"]
     )
     binding = create_binding(
         client,
         member,
         instance,
-        projects=["dolphin"],
+        projects=["atlas"],
         permissions={
             "adapter_config_version": 1,
             "provider": specific.provider,
@@ -227,7 +227,7 @@ def test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox(
     chat = command(
         client,
         "conversations",
-        {"title": "DSH Profile", "bot_id": member["id"], "project_id": "dolphin"},
+        {"title": "DSH Profile", "bot_id": member["id"], "project_id": "atlas"},
     )
     assert chat.status_code == 201, chat.text
     assert send(client, chat.json(), text="请写一句问候").status_code == 201
@@ -493,7 +493,7 @@ def test_native_session_can_be_archived_after_reply_with_selected_permission(
         "workspace_id": None,
         "workspace_path": "/private/scratch",
         "title": "验收",
-        "project_id": "dolphin",
+        "project_id": "atlas",
         "selection": {"model": "model", "provider": "provider", "reasoning": "high"},
         "follow_default_reasoning": False,
         "permission": "read-only",

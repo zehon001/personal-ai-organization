@@ -11,7 +11,7 @@ from apps.api import db, main, workspace_domain
 from scripts.migrations.initialize_before_empty import migrate as migrate_database
 from tests.fixtures.desktop_dsh import stub_desktop_dsh
 from tests.fixtures.desktop_workspaces import temporary_registrations
-from tests.fixtures.organization import legacy_graph
+from tests.fixtures.organization import seed_organization
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def isolated_database(monkeypatch, tmp_path):
     monkeypatch.setattr(
         workspace_domain, "LEGACY_STUDIO_ROOT", (tmp_path / "workspaces").resolve()
     )
-    schema = "pao_pilot_" + uuid4().hex
+    schema = "pao_test_" + uuid4().hex
     with psycopg.connect(db.dsn(), autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
     monkeypatch.setenv("PAO_WORKSPACE_ROOT", str((tmp_path / "managed").resolve()))
@@ -50,7 +50,7 @@ def client(isolated_database, tmp_path, request):
     with (
         temporary_registrations(tmp_path) if live else nullcontext(),
     ):
-        legacy_graph()
+        seed_organization()
         with TestClient(
             main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
         ) as test_client:

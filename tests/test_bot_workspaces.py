@@ -73,7 +73,7 @@ def test_queued_turn_protects_workspace_and_retired_sandbox_preferences_are_reje
     chat = command(
         client,
         "conversations",
-        {"bot_id": bot["id"], "project_id": "dolphin", "title": "PAO 标题"},
+        {"bot_id": bot["id"], "project_id": "atlas", "title": "PAO 标题"},
     ).json()
     assert chat["title"] == "PAO 标题"
     for word in ("彩虹", "海浪"):

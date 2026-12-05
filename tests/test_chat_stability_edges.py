@@ -323,7 +323,7 @@ def test_original_file_receipt_is_readable_after_migration_without_replay(
         == 403
     )
     assert (
-        client.get(lookup, params={**scope, "project_id": "sdk-sandbox"}).status_code
+        client.get(lookup, params={**scope, "project_id": "field-notes"}).status_code
         == 403
     )
     assert (

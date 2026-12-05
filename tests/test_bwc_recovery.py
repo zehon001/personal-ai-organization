@@ -56,7 +56,7 @@ def test_task_worker_loss_and_no_duplicate_delivery(client, desktop_dsh, monkeyp
         req = submit(
             client,
             "requests",
-            {"project_id": "dolphin", "title": "核验", "objective": "验证"},
+            {"project_id": "atlas", "title": "核验", "objective": "验证"},
         ).json()
         task = submit(
             client,
@@ -137,7 +137,7 @@ def test_chat_worker_loss_and_offline_provision(client, desktop_dsh, monkeypatch
     chat = submit(
         client,
         "conversations",
-        {"bot_id": bot["id"], "project_id": "dolphin", "title": "恢复"},
+        {"bot_id": bot["id"], "project_id": "atlas", "title": "恢复"},
     ).json()
     path = f"conversations/{chat['id']}"
     assert chat["agent_state"] is None
@@ -173,7 +173,7 @@ def test_thread_runtime_unavailable_and_unknown_preserve_branch(
     chat = submit(
         client,
         "conversations",
-        {"bot_id": bot["id"], "project_id": "dolphin", "title": "运行恢复"},
+        {"bot_id": bot["id"], "project_id": "atlas", "title": "运行恢复"},
     ).json()
     main_path = f"conversations/{chat['id']}"
     with db.command() as conn:
@@ -265,7 +265,7 @@ def test_legacy_chat_requires_explicit_reset_and_keeps_demo_message(
         chat = conn.execute(
             """INSERT INTO conversations(bot_id,owner_id,project_id,title,profile_version_id,
                  dsh_session_id,dsh_workspace_id,dsh_selection)
-               VALUES (%s,%s,'dolphin','历史对话',%s,'legacy-native','legacy-workspace','{}') RETURNING *""",
+               VALUES (%s,%s,'atlas','历史对话',%s,'legacy-native','legacy-workspace','{}') RETURNING *""",
             (bot["id"], db.OWNER, bot["current_profile_version_id"]),
         ).fetchone()
         message = chat_delivery.insert_message(
@@ -346,7 +346,7 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
             "SELECT version FROM pao_migrations WHERE version>=99 ORDER BY version"
         ).fetchall()
         assert [row["version"] for row in versions] == [99]
-        bot = c.execute("SELECT * FROM bots WHERE slug='dolphin-reporter'").fetchone()
+        bot = c.execute("SELECT * FROM bots WHERE slug='document-editor'").fetchone()
         old = c.execute(
             "SELECT id FROM bot_profile_versions WHERE bot_id=%s AND version_number=1",
             (bot["id"],),
@@ -357,7 +357,7 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
         )
         chat = c.execute(
             """INSERT INTO conversations(bot_id,owner_id,title,project_id,profile_version_id,
-               dsh_workspace_id,dsh_session_id,dsh_selection) VALUES(%s,%s,'旧报表对话','dolphin',%s,
+               dsh_workspace_id,dsh_session_id,dsh_selection) VALUES(%s,%s,'旧报表对话','atlas',%s,
                'test-workspace',%s,'{}') RETURNING *""",
             (bot["id"], db.OWNER, old, "session-pao-" + str(uuid4())),
         ).fetchone()
@@ -366,7 +366,7 @@ def test_reporter_migrates_open_native_chat_and_routes_each_message(
         )
         protected = c.execute(
             """INSERT INTO conversations(bot_id,owner_id,title,project_id,profile_version_id)
-               VALUES(%s,%s,'早期演示','dolphin',%s) RETURNING id""",
+               VALUES(%s,%s,'早期演示','atlas',%s) RETURNING id""",
             (bot["id"], db.OWNER, old),
         ).fetchone()["id"]
         from scripts.migrations.service_chat import upgrade_reporter_chat

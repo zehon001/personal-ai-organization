@@ -193,9 +193,16 @@ test("空白组织从创建项目到 Agent Worker 交付", async ({ page, reques
   expect(result.runs[0].agent_invocation_id).toBeTruthy();
   await page.getByText("运行记录 · turn-based", { exact: true }).click();
   await capture(page, "a5-blank-task-artifact");
+  expect(await get(request, "domain-extensions")).toEqual([]);
   expect(
-    await get<{ enabled: boolean }[]>(request, "domain-extensions"),
-  ).toEqual([expect.objectContaining({ enabled: false })]);
+    (await get<{ id: string }[]>(request, "capabilities")).map(({ id }) => id),
+  ).toEqual([
+    "project.qa.lookup",
+    "project.qa.confirm",
+    "document.excerpt",
+    "document.text_excerpt",
+    "project.progress",
+  ]);
 });
 
 test("独立组织安装、重放、升级、停用、恢复及卸载演示包", async ({
@@ -229,9 +236,7 @@ test("独立组织安装、重放、升级、停用、恢复及卸载演示包",
   const members = await get<{ id: string; slug: string }[]>(request, "bots");
   expect(members).toHaveLength(4);
   expect(await get(request, "agent-runtime/instances")).toEqual([]);
-  expect(
-    await get<{ enabled: boolean }[]>(request, "domain-extensions"),
-  ).toEqual([expect.objectContaining({ enabled: false })]);
+  expect(await get(request, "domain-extensions")).toEqual([]);
   const bot = members.find((item) => item.slug === "demo-dolphin-reporter")!;
   const before = await get<{ resource_id: string; item_key: string }[]>(
     request,
@@ -279,10 +284,7 @@ test("独立组织安装、重放、升级、停用、恢复及卸载演示包",
   expect(await get(request, `demo-packs/${slug}/items`)).toEqual(after);
 
   await page.goto("/#/knowledge?tab=integrations");
-  await page.getByRole("button", { name: "启用", exact: true }).click();
-  await expect(page.getByText("已启用", { exact: true })).toBeVisible();
-  expect(
-    await get<{ enabled: boolean }[]>(request, "domain-extensions"),
-  ).toEqual([expect.objectContaining({ enabled: true })]);
-  await capture(page, "a5-pack-explicit-extension");
+  await expect(page.getByText("暂无可选集成")).toBeVisible();
+  await expect(page.getByRole("button", { name: "报表与调查" })).toHaveCount(0);
+  await capture(page, "a5-pack-integrations");
 });

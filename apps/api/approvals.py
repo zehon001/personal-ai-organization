@@ -191,7 +191,9 @@ def require_execution(conn, ident, **scope):
 
 
 @router.get("")
-def listing(conn: Conn, project_id: m.Project | None = None, status: str | None = None):
+def listing(
+    conn: Conn, project_id: m.Project | None = None, status: str | None = None
+) -> list[dict]:
     if project_id is not None:
         db.authorize_project(conn, project_id)
     rows = conn.execute(
@@ -205,7 +207,7 @@ def listing(conn: Conn, project_id: m.Project | None = None, status: str | None 
 
 
 @router.get("/summary")
-def summary(conn: Conn, project_id: m.Project | None = None):
+def summary(conn: Conn, project_id: m.Project | None = None) -> dict[str, int]:
     if project_id:
         db.authorize_project(conn, project_id)
     return conn.execute(
@@ -218,14 +220,14 @@ def summary(conn: Conn, project_id: m.Project | None = None):
 
 
 @router.post("", status_code=201)
-def request(body: Ticket, conn: Conn, key: RequiredKey):
+def request(body: Ticket, conn: Conn, key: RequiredKey) -> dict:
     if body.project_id:
         db.authorize_project(conn, body.project_id, body.bot_id)
     return view(db.once(conn, key, "approval.create", body, lambda: create(conn, body)))
 
 
 @router.get("/{approval_id}")
-def detail(approval_id: UUID, conn: Conn):
+def detail(approval_id: UUID, conn: Conn) -> dict:
     row = get(conn, approval_id)
     return {
         **view(row),
@@ -239,7 +241,7 @@ def detail(approval_id: UUID, conn: Conn):
     }
 
 
-@router.post("/{approval_id}/decision")
+@router.post("/{approval_id}/decision", response_model=dict)
 def decide(approval_id: UUID, body: Decision, conn: Conn, key: RequiredKey):
     row = get(conn, approval_id, lock=True)
 

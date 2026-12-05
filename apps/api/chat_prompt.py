@@ -94,7 +94,7 @@ def context_lines(profile, project, project_context, include_project, authorized
     if project is None:
         if include_project or show_project:
             yield "## 当前范围"
-            yield "组织会话。查询报表、排查和 SDK 项目记录须进入有授权的项目会话。"
+            yield "组织会话。查询项目记录须进入有授权的项目会话。"
         return
     if include_project or show_project:
         yield "## 当前项目"

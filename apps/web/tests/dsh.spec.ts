@@ -61,7 +61,7 @@ test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, req
     await page
       .getByRole("combobox", { name: "成员", exact: true })
       .selectOption({ label: "Personal Assistant" });
-    await page.getByLabel("会话范围").selectOption("dolphin");
+    await page.getByLabel("会话范围").selectOption("atlas");
     await page.getByLabel("会话名称").fill("DSH 本机会话验收");
     const created = page.waitForResponse(
       (response) =>
@@ -328,7 +328,7 @@ test("Bot Studio 选择的 DSH 模型应用到沙盒和新会话", async ({
     .getByRole("group", { name: "配置分类" })
     .getByRole("button", { name: "管理" })
     .click();
-  await page.getByRole("checkbox", { name: "Dolphin", exact: true }).check();
+  await page.getByRole("checkbox", { name: "北岸手册", exact: true }).check();
   await page.getByRole("button", { name: "发布", exact: true }).click();
   await page.getByLabel("变更理由").fill("使用桌面 DSH 目录中的模型");
   await page.getByRole("checkbox", { name: /确认项目授权变更/ }).check();
@@ -337,7 +337,7 @@ test("Bot Studio 选择的 DSH 模型应用到沙盒和新会话", async ({
   await expect(page.locator(".chat-top")).toContainText("组织全局");
 
   await page.goto("/#/chat?bot=" + botId);
-  await page.getByLabel("会话范围").selectOption("dolphin");
+  await page.getByLabel("会话范围").selectOption("atlas");
   await page.getByLabel("会话名称").fill("从 Studio 直接使用 DSH 模型");
   const creation = page.waitForResponse(
     (response) =>

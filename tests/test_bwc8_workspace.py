@@ -21,7 +21,7 @@ def test_organization_workspace_isolated_from_projects(client):
 
     for query, expected in (
         ({"scope": "organization"}, "组织范围"),
-        ({"project_id": "dolphin"}, "项目范围"),
+        ({"project_id": "atlas"}, "项目范围"),
     ):
         response = client.get(
             url + "/files/content", params={**query, "path": filename}
@@ -29,7 +29,7 @@ def test_organization_workspace_isolated_from_projects(client):
         assert response.is_success and response.json()["text"] == expected
     assert (
         client.get(
-            url + "/files", params={"scope": "organization", "project_id": "dolphin"}
+            url + "/files", params={"scope": "organization", "project_id": "atlas"}
         ).status_code
         == 422
     )
@@ -80,7 +80,7 @@ def test_organization_session_files_and_artifact_are_bot_private(client, desktop
         == "组织产物"
     )
     assert (
-        client.get(path + "/preview", params={"project_id": "dolphin"}).status_code
+        client.get(path + "/preview", params={"project_id": "atlas"}).status_code
         == 404
     )
     assert (

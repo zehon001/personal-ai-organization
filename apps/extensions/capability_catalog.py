@@ -1,8 +1,5 @@
 """Assembly for reusable organization services and optional data integrations."""
 
-import re
-from datetime import datetime
-from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
@@ -13,23 +10,11 @@ from apps.api import capabilities as cap
 from apps.api import models as m
 from apps.api.runtime import digest
 
-from . import documents, pilot, responses
+from . import documents, project_qa
 
 
 class Empty(m.Input):
     pass
-
-
-class ReportQuery(m.Input):
-    platform: pilot.Platform | None = None
-    appname: m.Short | None = None
-    begin: datetime | None = None
-    end: datetime | None = None
-    limit: int = Field(default=20, ge=1, le=200)
-
-
-class ReportResult(BaseModel):
-    reports: list[responses.Report]
 
 
 class Source(m.Input):
@@ -46,35 +31,6 @@ class Excerpt(cap.Artifact):
     source: str = "local_record"
 
 
-class Investigation(m.Input):
-    report_id: UUID
-    issue: str = Field(min_length=1, max_length=600)
-
-
-class Question(m.Input):
-    question: str = Field(min_length=1, max_length=600)
-    platform: pilot.Platform | None = None
-    sdk_version: str = Field(default="", max_length=64)
-
-
-class Answer(Question):
-    answer: str = Field(min_length=1, max_length=2000)
-    source_ref: str = Field(min_length=1, max_length=250)
-    valid_until: datetime
-    supersedes_id: UUID | None = None
-
-
-class QuestionResult(BaseModel):
-    status: str
-    answer: str
-    id: UUID | None = None
-    gap_id: UUID | None = None
-    source_ref: str | None = None
-    certainty: str | None = None
-    confirmed_at: datetime | None = None
-    valid_until: datetime | None = None
-
-
 class ProgressResult(BaseModel):
     tasks: list[dict[str, str]]
 
@@ -85,128 +41,6 @@ class TextInput(m.Input):
 
 class TextExcerpt(BaseModel):
     excerpt: str
-
-
-def report_list(conn, context, body):
-    rows = pilot.filtered_reports(
-        conn,
-        context.project_id,
-        body.platform,
-        body.appname,
-        body.begin,
-        body.end,
-        body.limit,
-    )
-    lines = [
-        f"{row['appname']} · {row['platform']} · {row['begin_time']} 至 {row['end_time']}。"
-        f"共 {row['event_total']} 次事件，{row['error_total']} 次错误。来源 {row['id']}。根因未知。"
-        for row in rows
-    ]
-    return cap.Result(
-        status="handled",
-        text="\n".join(lines) or "当前项目暂无符合条件的报表。",
-        data={"reports": rows},
-        evidence=[
-            cap.Evidence(
-                kind="report", source_ref=str(row["id"]), sha256=row["source_digest"]
-            )
-            for row in rows
-        ],
-    )
-
-
-def scoped_report(conn, project, source_id):
-    row = conn.execute(
-        """SELECT * FROM pilot_reports WHERE project_id=%s AND (%s::uuid IS NULL OR id=%s)
-           ORDER BY end_time DESC,imported_at DESC LIMIT 1""",
-        (project, source_id, source_id),
-    ).fetchone()
-    if row is None:
-        raise HTTPException(404, "当前项目暂无该报表")
-    return row
-
-
-def pin_report(conn, project, body):
-    row = scoped_report(conn, project, body.source_id)
-    if body.source_digest and body.source_digest != row["source_digest"]:
-        raise HTTPException(409, "报表来源版本已变化")
-    return Source(source_id=row["id"], source_digest=row["source_digest"])
-
-
-def report_snapshot(conn, context, body):
-    row = scoped_report(conn, context.project_id, body.source_id)
-    if body.source_digest and body.source_digest != row["source_digest"]:
-        raise ValueError("报表来源校验和变化")
-    text = f"# {row['appname']} / {row['platform']}\n\n窗口 {row['begin_time']} 至 {row['end_time']}。事件 {row['event_total']} 次，错误 {row['error_total']} 次。根因未知。"
-    excerpt = Excerpt(
-        content=text + f"\n\n来源：{row['id']}",
-        source_id=row["id"],
-        source_digest=row["source_digest"],
-    )
-    return cap.Result(
-        status="handled",
-        text=text,
-        data=excerpt.model_dump(mode="json"),
-        artifact=excerpt,
-        evidence=[
-            cap.Evidence(
-                kind="report", source_ref=str(row["id"]), sha256=row["source_digest"]
-            )
-        ],
-    )
-
-
-def investigation(conn, context, body):
-    row = pilot.finding_from_report(
-        conn, pilot.Investigation(project_id=context.project_id, **body.model_dump())
-    )
-    return cap.Result(
-        status="handled",
-        text=f"{row['symptoms']} 根因未知。{row['recommendation']}。调查编号 {row['id']}。",
-        data=responses.Finding.model_validate(row).model_dump(mode="json"),
-        evidence=[
-            cap.Evidence(kind="report", source_ref=str(body.report_id)),
-            cap.Evidence(kind="finding", source_ref=str(row["id"])),
-        ],
-    )
-
-
-def lookup(conn, context, body):
-    row = pilot.lookup(
-        conn,
-        pilot.Question(project_id=context.project_id, **body.model_dump()),
-        record_gap=context.actor != "evaluation",
-    )
-    evidence = []
-    suffix = ""
-    if row.get("id"):
-        evidence.append(
-            cap.Evidence(kind="confirmed_answer", source_ref=str(row["id"]))
-        )
-        suffix = f" 来源：{row['source_ref']}。"
-    if row.get("gap_id"):
-        evidence.append(
-            cap.Evidence(kind="knowledge_gap", source_ref=str(row["gap_id"]))
-        )
-        suffix = f" 缺口编号：{row['gap_id']}。"
-    return cap.Result(
-        status="handled",
-        text=row["answer"] + suffix,
-        data=QuestionResult.model_validate(row).model_dump(mode="json"),
-        evidence=evidence,
-    )
-
-
-def confirm_answer(conn, context, body):
-    row = pilot.write_answer(
-        conn, pilot.Answer(project_id=context.project_id, **body.model_dump())
-    )
-    return cap.Result(
-        status="handled",
-        text="已保存项目确认记录。",
-        data=row,
-        evidence=[cap.Evidence(kind="confirmed_answer", source_ref=str(row["id"]))],
-    )
 
 
 def scoped_document(conn, project, source_id):
@@ -271,81 +105,20 @@ def progress(conn, context, body):
     )
 
 
-def match_investigation(text):
-    match = re.match(r"^(?:排查|调查)[ :：]+([0-9a-fA-F-]{36})\s+(.+)$", text.strip())
-    return {"report_id": match[1], "issue": match[2]} if match else None
-
-
-def match_question(text):
-    match = re.match(r"^(?:qa|客服)[ :：]+(.+)$", text.strip(), re.IGNORECASE)
-    return {"question": match[1]} if match else None
-
-
-def install_dolphin_schema(conn):
-    conn.execute((Path(__file__).with_name("schema") / "dolphin-data.sql").read_text())
-
-
 def assemble():
-    cap.EXTENSIONS[pilot.EXTENSION] = cap.Extension(
-        "Dolphin 数据接入", 1, install_dolphin_schema
-    )
     for spec in (
-        cap.Capability(
-            "dolphin.reports.latest",
-            "查询报表",
-            1,
-            ReportQuery,
-            ReportResult,
-            report_list,
-            extension=pilot.EXTENSION,
-            ui_key="reports",
-            tool_id="reports.read",
-            evidence_kinds=("report",),
-            owner_action=True,
-            match=lambda text: {} if text.strip() in ("最近报表", "最新报表") else None,
-        ),
-        cap.Capability(
-            "dolphin.reports.snapshot",
-            "报表摘录",
-            1,
-            Source,
-            Excerpt,
-            report_snapshot,
-            extension=pilot.EXTENSION,
-            tool_id="reports.snapshot",
-            evidence_kinds=("report",),
-            owner_action=True,
-            purposes=("owner", "chat", "task", "tool", "automation", "evaluation"),
-            source_events=("dolphin.report.imported",),
-            event_input="source_id",
-            pin=pin_report,
-        ),
-        cap.Capability(
-            "dolphin.investigations.from_report",
-            "按报表调查",
-            1,
-            Investigation,
-            responses.Finding,
-            investigation,
-            extension=pilot.EXTENSION,
-            ui_key="investigation",
-            tool_id="reports.investigate",
-            evidence_kinds=("report", "finding"),
-            owner_action=True,
-            match=match_investigation,
-        ),
         cap.Capability(
             "project.qa.lookup",
             "项目问答",
             1,
-            Question,
-            QuestionResult,
-            lookup,
+            project_qa.Question,
+            project_qa.QuestionResult,
+            project_qa.lookup,
             ui_key="questions",
             tool_id="knowledge.lookup",
             evidence_kinds=("confirmed_answer", "knowledge_gap"),
             owner_action=True,
-            match=match_question,
+            match=project_qa.match_question,
             default_text_field="question",
             purposes=("owner", "chat", "task", "tool", "evaluation"),
         ),
@@ -353,9 +126,9 @@ def assemble():
             "project.qa.confirm",
             "确认项目问答",
             1,
-            Answer,
-            responses.RecordID,
-            confirm_answer,
+            project_qa.Answer,
+            project_qa.RecordID,
+            project_qa.confirm_answer,
             purposes=("owner",),
             evidence_kinds=("confirmed_answer",),
             owner_action=True,

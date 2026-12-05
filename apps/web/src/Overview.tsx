@@ -100,7 +100,7 @@ export default function Overview() {
     {
       name: "待我决策",
       value: 1,
-      hint: "1 项修复建议待评估",
+      hint: "1 项文档摘录待审批",
       to: "approvals/p1",
       icon: ClipboardCheck,
       color: "amber",
@@ -142,16 +142,16 @@ export default function Overview() {
               <Tag tone="amber">待决策</Tag>
               <ArrowUpRight size={16} />
             </div>
-            <h3>评估 Dolphin 修复建议</h3>
-            <p>调查已交付，等待决定是否修复及安排窗口。</p>
+            <h3>审批项目文档摘录</h3>
+            <p>请确认引用版本和执行窗口。</p>
           </a>
           <a href={href("tasks/t3")}>
             <div>
               <Tag tone="violet">等待输入</Tag>
               <ArrowUpRight size={16} />
             </div>
-            <h3>补充 SDK 版本</h3>
-            <p>客服需要项目版本才能继续查询记录。</p>
+            <h3>补充适用版本</h3>
+            <p>项目问答需要适用版本才能继续查询记录。</p>
           </a>
         </Panel>
       </div>
@@ -178,8 +178,8 @@ export default function Overview() {
               <FileText size={20} />
             </span>
             <div className="grow">
-              <strong>组件错误分布日报</strong>
-              <small>错误报表 Bot · 09:05</small>
+              <strong>项目交接摘要</strong>
+              <small>文档整理 Bot · 09:05</small>
             </div>
             <ArrowUpRight size={16} />
           </a>

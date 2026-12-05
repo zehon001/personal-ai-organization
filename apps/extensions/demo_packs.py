@@ -217,7 +217,7 @@ def materialize(conn, pack_id, item, links, reason):
 
 
 @router.get("")
-def listing(conn: Conn):
+def listing(conn: Conn) -> list[dict]:
     return [
         {
             "id": spec.id,
@@ -230,7 +230,7 @@ def listing(conn: Conn):
 
 
 @router.post("/{pack_id}/preview")
-def plan(pack_id: str, body: Selection, conn: Conn):
+def plan(pack_id: str, body: Selection, conn: Conn) -> dict:
     spec = manifest_for(pack_id)
     return {
         "pack_id": pack_id,
@@ -241,7 +241,7 @@ def plan(pack_id: str, body: Selection, conn: Conn):
 
 
 @router.get("/{pack_id}/items")
-def items(pack_id: str, conn: Conn):
+def items(pack_id: str, conn: Conn) -> list[dict]:
     manifest_for(pack_id)
     return conn.execute(
         "SELECT * FROM demo_pack_items WHERE owner_id=%s AND pack_id=%s ORDER BY item_key",

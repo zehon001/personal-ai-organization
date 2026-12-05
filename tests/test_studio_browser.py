@@ -9,7 +9,7 @@ import pytest
 from apps.api import bot_workspaces, dsh_agent
 from tests.test_bot_profiles import command
 from tests.test_phase1_chat import registry
-from tests.test_pilot_browser import local_site
+from tests.fixtures.browser import local_site
 
 
 @pytest.mark.skipif(
@@ -92,7 +92,7 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
     assert status.connected and status.effective_selection
     chosen = next(model for model in reversed(status.models) if "low" in model.efforts)
 
-    bot = registry(client)["dolphin-reporter"]
+    bot = registry(client)["document-editor"]
     bot_id = bot["id"]
     base = f"bots/{bot_id}"
     chosen_parent = tmp_path / "workspace-parent"
@@ -216,7 +216,7 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
             "conversations",
             {
                 "bot_id": bot_id,
-                "project_id": "dolphin",
+                "project_id": "atlas",
                 "title": "验证模型与工作区绑定",
             },
         )

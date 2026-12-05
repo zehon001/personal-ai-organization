@@ -26,7 +26,7 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   await page
     .getByRole("combobox", { name: "成员", exact: true })
     .selectOption(bot.id);
-  await page.getByLabel("会话范围").selectOption("dolphin");
+  await page.getByLabel("会话范围").selectOption("atlas");
   await page.getByLabel("会话名称").fill("读书笔记 · 独立会话验收");
   await page.getByRole("button", { name: "创建会话", exact: true }).click();
   const draft = page.getByRole("textbox", { name: "消息", exact: true });
@@ -113,93 +113,6 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   ).toBeVisible();
   await page.screenshot({ path: reports + "/organization-activity.png" });
 });
-test("报表 Bot 的「你是谁」得到真实 DSH 回复，报表命令查询项目数据", async ({
-  page,
-  request,
-}, info) => {
-  test.skip(!process.env.PAO_E2E_BWC, "需要隔离数据库与桌面原生 DSH");
-  test.setTimeout(90000);
-  mkdirSync(reports, { recursive: true });
-  await page.goto("/#/chat");
-  await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
-  await page.getByRole("button", { name: "新建会话", exact: true }).click();
-  await page
-    .getByRole("combobox", { name: "成员" })
-    .selectOption({ label: "Dolphin 错误报表 Bot" });
-  await page.getByLabel("会话范围").selectOption("dolphin");
-  await page.getByLabel("会话名称").fill("报表成员 · 身份与报表查询");
-  const creation = page.waitForResponse(
-    (r) =>
-      r.url().endsWith("/api/v1/conversations") &&
-      r.request().method() === "POST" &&
-      r.status() === 201,
-  );
-  await page.getByRole("button", { name: "创建会话", exact: true }).click();
-  const chat = await (await creation).json();
-  const draft = page.getByRole("textbox", { name: "消息", exact: true });
-  const send = page.getByRole("button", { name: "发送消息", exact: true });
-  const log = page.getByRole("log", { name: "会话消息" });
-  await draft.fill("你是谁");
-  await send.click();
-  await expect(log.getByText("已完成", { exact: true })).toBeVisible({
-    timeout: 45000,
-  });
-  await expect(log.getByText("DSH Agent", { exact: true })).toBeVisible();
-  await expect(
-    page.locator(".chat-bot-heading").getByText("DSH Agent"),
-  ).toHaveCount(0);
-  const path = "/api/v1/conversations/" + chat.id;
-  const turns = await (await request.get(path + "/messages")).json();
-  const reply = turns.at(-1);
-  expect(reply.content.runtime).toBe("dsh");
-  expect(reply.content.text).toMatch(/Dolphin|报表/i);
-  expect(reply.content.text).not.toContain("可查已导入的最新窗口");
-  const session = await (await request.get(path + "/agent-session")).json();
-  const events = await (
-    await request.get("/api/v1/agent-sessions/" + session.id + "/events")
-  ).json();
-  expect(session.runtime_session_ref).toBe(chat.dsh_session_id);
-  expect(events).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ event_type: "turn.started" }),
-      expect.objectContaining({
-        event_type: "execution_completed",
-        summary: expect.objectContaining({ output_tokens: expect.any(Number) }),
-      }),
-    ]),
-  );
-  const usage = events.find(
-    (e: { event_type: string }) => e.event_type === "execution_completed",
-  ).summary.output_tokens;
-  expect(usage).toBeGreaterThan(0);
-  await info.attach("dsh-reporter.json", {
-    body: JSON.stringify({
-      prompt: "你是谁",
-      runtime: reply.content.runtime,
-      model: session.model_profile_id,
-      session: session.runtime_session_ref,
-      events: events.map((e: { event_type: string; created_at: string }) => ({
-        type: e.event_type,
-        at: e.created_at,
-      })),
-      answer: reply.content.text,
-      output_tokens: usage,
-    }),
-    contentType: "application/json",
-  });
-  await draft.fill("最近报表");
-  await send.click();
-  await expect(
-    log.getByText("Deterministic Service", { exact: true }),
-  ).toBeVisible();
-  await page.reload();
-  await expect(log.getByText("DSH Agent", { exact: true })).toBeVisible();
-  await expect(
-    log.getByText("Deterministic Service", { exact: true }),
-  ).toBeVisible();
-  await page.screenshot({ path: reports + "/reporter-dsh.png" });
-});
-
 test("桌面 Runtime 离线时仍保存主会话和 Thread", async ({ page }) => {
   const url = process.env.PAO_E2E_OFFLINE_RUNTIME_URL;
   test.skip(!url, "需要指向缺失专用 socket 的隔离 API");

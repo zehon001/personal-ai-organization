@@ -24,7 +24,7 @@ def test_model_jobs_access_and_replay(client, desktop_dsh):
             {"bot_id": bot["id"], "project_id": project, "title": "范围验证"},
         ).json()["id"]
 
-    private = chat("dolphin")
+    private = chat("atlas")
     project = chat("documents")
     post(f"conversations/{private}/messages", {"text": "PRIVATE_DOLPHIN_ONLY"})
     private_result, _ = runtime.claim()

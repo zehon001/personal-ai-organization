@@ -141,7 +141,7 @@ def test_project_authorization_and_organization_data_boundary(client, desktop_ds
     reporter = next(
         bot
         for bot in client.get(API + "bots").json()
-        if bot["slug"] == "dolphin-reporter"
+        if bot["slug"] == "document-editor"
     )
     body = {"bot_id": reporter["id"], "title": "报表验收"}
     assert (
@@ -152,20 +152,20 @@ def test_project_authorization_and_organization_data_boundary(client, desktop_ds
         command(
             client,
             "conversations",
-            {**body, "scope": "organization", "project_id": "dolphin"},
+            {**body, "scope": "organization", "project_id": "atlas"},
         ).status_code
         == 422
     )
     assert (
         command(
-            client, "conversations", {**body, "project_id": "sdk-sandbox"}
+            client, "conversations", {**body, "project_id": "field-notes"}
         ).status_code
         == 403
     )
     global_chat = command(
         client, "conversations", {**body, "scope": "organization"}
     ).json()
-    project_body = {**body, "project_id": "dolphin"}
+    project_body = {**body, "project_id": "atlas"}
     project_chat = command(
         client, "conversations", project_body, key="bwc8-project-receipt"
     ).json()
@@ -185,7 +185,7 @@ def test_project_authorization_and_organization_data_boundary(client, desktop_ds
         path = f"conversations/{chat['id']}/messages"
         return command(client, path, {"text": "最近报表", **payload})
 
-    assert report(global_chat, project_id="dolphin").status_code == 422
+    assert report(global_chat, project_id="atlas").status_code == 422
     sent = report(global_chat)
     assert sent.status_code == 201, sent.text
     assert report(project_chat).status_code == 201
@@ -205,7 +205,7 @@ def test_project_authorization_and_organization_data_boundary(client, desktop_ds
         client.get(API + f"conversations/{global_chat['id']}/linked-tasks").json() == []
     )
 
-    qa = next(bot for bot in client.get(API + "bots").json() if bot["slug"] == "sdk-qa")
+    qa = next(bot for bot in client.get(API + "bots").json() if bot["slug"] == "knowledge-member")
     qa_chat = command(
         client, "conversations", {"bot_id": qa["id"], "title": "QA 验收"}
     ).json()
@@ -215,22 +215,22 @@ def test_project_authorization_and_organization_data_boundary(client, desktop_ds
 
     with db.transaction() as conn:
         conn.execute(
-            "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='dolphin'",
+            "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id='atlas'",
             (db.OWNER,),
         )
     assert (
-        command(client, "conversations", {**body, "project_id": "dolphin"}).status_code
+        command(client, "conversations", {**body, "project_id": "atlas"}).status_code
         == 403
     )
     with db.transaction() as conn:
         conn.execute(
-            "UPDATE owner_projects SET valid_until=NULL WHERE owner_id=%s AND project_id='dolphin'",
+            "UPDATE owner_projects SET valid_until=NULL WHERE owner_id=%s AND project_id='atlas'",
             (db.OWNER,),
         )
 
     with db.transaction() as conn:
         conn.execute(
-            "UPDATE bot_memberships SET valid_until=now() WHERE bot_id=%s AND project_id='dolphin'",
+            "UPDATE bot_memberships SET valid_until=now() WHERE bot_id=%s AND project_id='atlas'",
             (reporter["id"],),
         )
     assert (

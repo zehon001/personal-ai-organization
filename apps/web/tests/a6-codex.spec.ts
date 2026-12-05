@@ -113,7 +113,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
   );
   const memory = await command<{ id: string }>(request, "memory/candidates", {
     bot_id: bot.id,
-    project_id: "dolphin",
+    project_id: "atlas",
     statement: "A6 合成验收的格式为短句。",
     source_ref: "fixture:A6",
   });
@@ -124,7 +124,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
     request,
     "assets/versions",
     {
-      project_id: "dolphin",
+      project_id: "atlas",
       author_bot_id: bot.id,
       title: "A6 项目合成验收工作约定",
       summary: "合成项目记录",
@@ -139,7 +139,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
     },
   );
   const proof = await command<{ id: string }>(request, "assets/evidence", {
-    project_id: "dolphin",
+    project_id: "atlas",
     kind: "authoritative_source",
     summary: "核对合成记录",
     source_ref: "fixture:A6",
@@ -157,13 +157,13 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
     );
   }
   const knowledgeQuery = {
-    project_id: "dolphin",
+    project_id: "atlas",
     bot_id: bot.id,
     query: "合成记录",
   };
   const beforeMemory = await get<{ id: string }[]>(
     request,
-    botPath + "/memories?project_id=dolphin",
+    botPath + "/memories?project_id=atlas",
   );
   expect(beforeMemory.some((entry) => entry.id === memory.id)).toBe(true);
   const beforeKnowledge = await command<{ version_id: string }[]>(
@@ -216,7 +216,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
   );
   await page
     .getByRole("checkbox", {
-      name: projects.find((item) => item.id === "dolphin")!.title,
+      name: projects.find((item) => item.id === "atlas")!.title,
       exact: true,
     })
     .check();
@@ -256,7 +256,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
   await makeDefault(dshBinding);
   const chat = await command<Conv>(request, "conversations", {
     bot_id: bot.id,
-    project_id: "dolphin",
+    project_id: "atlas",
     title: "A6 两种 Agent 合成验收",
   });
   const chatPath = "conversations/" + chat.id;
@@ -407,7 +407,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
     >(
       request,
       botPath +
-        "/workspace/artifacts?project_id=dolphin&session_id=" +
+        "/workspace/artifacts?project_id=atlas&session_id=" +
         taskSession.id,
     );
     const workspaceArtifact = workspaceItems.find(
@@ -440,7 +440,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
       botPath +
         "/workspace/artifacts/" +
         workspaceArtifact.id +
-        "/preview?project_id=dolphin",
+        "/preview?project_id=atlas",
     );
     expect(preview).toEqual({
       text: artifact.content,
@@ -497,7 +497,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
       botPath +
         "/workspace/artifacts/" +
         entry.id +
-        "/preview?project_id=dolphin",
+        "/preview?project_id=atlas",
     );
     expect(proof.text).toContain(marker);
     expect(proof.sha256).toBe(
@@ -599,7 +599,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
   expect(
     (await get<Task>(request, "tasks/" + dshTask.id)).artifacts![0].checksum,
   ).toBe(dshTask.sha256);
-  expect(await get(request, botPath + "/memories?project_id=dolphin")).toEqual(
+  expect(await get(request, botPath + "/memories?project_id=atlas")).toEqual(
     beforeMemory,
   );
   expect(await command(request, "knowledge/retrieve", knowledgeQuery)).toEqual(

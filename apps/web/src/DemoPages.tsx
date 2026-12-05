@@ -67,7 +67,7 @@ export function DemoTasks({
               </summary>
               <p>
                 {task.id === "t4"
-                  ? "DEMO 日报摘要：样本按类型分类，统计口径限于示例项目与时间窗口。"
+                  ? "DEMO 交接摘要包含已完成事项、负责人和文档版本。"
                   : "待任务完成后关联正式产物。当前证据来自演示快照。"}
               </p>
             </details>
@@ -139,7 +139,7 @@ export function DemoTasks({
         <label>
           项目
           <select value={project} onChange={(e) => setProject(e.target.value)}>
-            {["全部项目", "Dolphin", "SDK 沙盒"].map((p) => (
+            {["全部项目", "文档交接", "项目手册"].map((p) => (
               <option key={p}>{p}</option>
             ))}
           </select>
@@ -343,21 +343,21 @@ export function DemoOther({ page }: { page: string }) {
         <Panel className="article">
           <div className="article-meta">
             <GitPullRequest size={18} />
-            变更提案 <Tag tone="amber">待决策</Tag>
+            任务申请 <Tag tone="amber">待决策</Tag>
           </div>
-          <h2>评估 Dolphin 修复建议</h2>
+          <h2>审批项目文档摘录</h2>
           <p>
-            调查记录已交付，请判断是否值得进入修复评估。执行窗口与发布另行确认。
+            请核对授权项目和固定的文档版本，再确认执行窗口。
           </p>
           <dl>
             <Info label="申请者 / 资源">
-              Personal Assistant · Dolphin 示例项目
+              Personal Assistant · 文档交接
             </Info>
-            <Info label="请求动作">评估修复建议，待定执行时间</Info>
-            <Info label="风险与影响">R2 · 项目级决策，当前无写入</Info>
-            <Info label="证据">DEMO-EV-02 · 演示调查摘要</Info>
-            <Info label="回滚与有效期">
-              执行前需补充回滚方案 · 示例申请窗口 24 小时
+            <Info label="请求动作">从固定版本生成文档摘录</Info>
+            <Info label="风险与影响">R0 · 读取已授权文档</Info>
+            <Info label="证据">DEMO-EV-02 · 交付申请与版本清单</Info>
+            <Info label="有效期">
+              示例申请窗口 24 小时
             </Info>
           </dl>
           <div className="notice">

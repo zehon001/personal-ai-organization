@@ -34,7 +34,7 @@ def test_native_permission_snapshots_and_execution_roots(client):
     def new_chat():
         chat = post(
             "conversations",
-            {"bot_id": bot, "project_id": "dolphin", "title": "权限验收"},
+            {"bot_id": bot, "project_id": "atlas", "title": "权限验收"},
         )
         assert chat["agent_state"] == "ready"
         return chat
@@ -144,7 +144,7 @@ def test_native_permission_snapshots_and_execution_roots(client):
 
     request = post(
         "requests",
-        {"project_id": "dolphin", "title": "权限验收", "objective": "合成任务"},
+        {"project_id": "atlas", "title": "权限验收", "objective": "合成任务"},
     )
     post(
         "tasks",
@@ -181,7 +181,7 @@ def test_native_adapter_leases_resume_and_cancel(client):
         version = bot_studio.current(c, bot)
         chat = c.execute(
             """INSERT INTO conversations(bot_id,owner_id,title,project_id,profile_version_id)
-                     VALUES(%s,%s,'BWC 合成协议验收','dolphin',%s) RETURNING id""",
+                     VALUES(%s,%s,'BWC 合成协议验收','atlas',%s) RETURNING id""",
             (bot["id"], db.OWNER, version["id"]),
         ).fetchone()["id"]
         _, default = dsh_agent.catalog()
@@ -189,7 +189,7 @@ def test_native_adapter_leases_resume_and_cancel(client):
         row = ledger.allocate(
             c,
             bot=bot,
-            project="dolphin",
+            project="atlas",
             version=version,
             config=config,
             title="BWC 合成协议验收",
@@ -269,7 +269,7 @@ def test_native_chat_context_restart_stop_and_reset(client):
     def create(slug):
         chat = post(
             "conversations",
-            {"title": "BWC 合成会话", "project_id": "dolphin", "bot_id": bots[slug]},
+            {"title": "BWC 合成会话", "project_id": "atlas", "bot_id": bots[slug]},
         )
         assert chat["agent_state"] == "ready"
         return chat["id"]
@@ -303,7 +303,7 @@ def test_native_chat_context_restart_stop_and_reset(client):
     try:
         assistant = create("personal-assistant")
         chats.append(assistant)
-        investigator = create("dolphin-investigator")
+        investigator = create("evidence-reviewer")
         chats.append(investigator)
         other = create("personal-assistant")
         chats.append(other)
@@ -364,7 +364,7 @@ def test_native_thread_context_isolation_and_three_turns(client):
 
     chat = post(
         "conversations",
-        {"bot_id": bot["id"], "project_id": "dolphin", "title": "Thread 合成隔离验收"},
+        {"bot_id": bot["id"], "project_id": "atlas", "title": "Thread 合成隔离验收"},
     )
     chat_path = f"conversations/{chat['id']}"
 
@@ -504,7 +504,7 @@ def test_native_task_overlaps_chat_and_replays_once(client):
         for b in client.get("/api/v1/bots").json()
         if b["slug"] == "personal-assistant"
     )
-    project = "dolphin"
+    project = "atlas"
     chat = post(
         "conversations",
         {"title": "BWC 并行验收", "bot_id": bot["id"], "project_id": project},
@@ -693,7 +693,7 @@ def test_restart_api_and_worker_reconciles_native_final(client):
         )
         chat = post(
             "/conversations",
-            {"bot_id": bot["id"], "project_id": "dolphin", "title": "BWC 服务重启"},
+            {"bot_id": bot["id"], "project_id": "atlas", "title": "BWC 服务重启"},
         )
         nonce = uuid4().hex[:12]
         user = post(
@@ -761,7 +761,7 @@ def test_text_preset_cannot_read_or_write_another_bot(client):
     from apps.api import managed_workspaces as work
 
     with db.command() as c:
-        other = c.execute("SELECT * FROM bots WHERE slug='dolphin-reporter'").fetchone()
+        other = c.execute("SELECT * FROM bots WHERE slug='document-editor'").fetchone()
         other_root = Path(work.reconcile(c, other["id"])["absolute_path"])
         canary = other_root / "shared" / "synthetic-canary.txt"
         value = uuid4().hex
@@ -772,7 +772,7 @@ def test_text_preset_cannot_read_or_write_another_bot(client):
         "/api/v1/conversations",
         json={
             "bot_id": str(bot["id"]),
-            "project_id": "dolphin",
+            "project_id": "atlas",
             "title": "BWC 合成权限验证",
         },
         headers={"Idempotency-Key": uuid4().hex},
@@ -822,7 +822,7 @@ def test_stability_native_workspace_regrant_and_two_sessions_overlap(
 
     bots = client.get("/api/v1/bots").json()
     a = next(bot for bot in bots if bot["slug"] == "personal-assistant")
-    b = next(bot for bot in bots if bot["slug"] == "dolphin-investigator")
+    b = next(bot for bot in bots if bot["slug"] == "evidence-reviewer")
     chats = [
         post(
             client,

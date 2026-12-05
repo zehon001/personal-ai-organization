@@ -148,7 +148,7 @@ def test_unknown_turn_keeps_inputs_until_reconciled_and_retry_rehydrates(client)
 
 def test_foreign_bot_conversation_thread_and_revoked_acl_cannot_stage(client):
     chat, sent, job, session = queued(client)
-    other = conversation(client, registry(client)["dolphin-investigator"]["id"])
+    other = conversation(client, registry(client)["evidence-reviewer"]["id"])
     foreign_id = command(
         client, f"conversations/{other['id']}/agent-session", {}
     ).json()["id"]

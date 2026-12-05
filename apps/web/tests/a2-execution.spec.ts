@@ -55,7 +55,7 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
   mkdirSync(reports, { recursive: true });
   const bots = await json<LocalBot[]>(await request.get(v1 + "bots"));
   const bot = bots.find((item) => item.slug === "personal-assistant")!;
-  const secondary = bots.find((item) => item.slug === "dolphin-investigator")!;
+  const secondary = bots.find((item) => item.slug === "evidence-reviewer")!;
   const instances = await json<{ id: string; agent_type_id: string }[]>(
     await request.get(v1 + "agent-runtime/instances"),
   );
@@ -77,7 +77,7 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
           display_name: displayName,
           purposes: ["chat", "task"],
           allow_organization: true,
-          project_ids: ["dolphin"],
+          project_ids: ["atlas"],
           change_reason: "A2 合成流程",
         },
       }),
@@ -128,7 +128,7 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
   await page
     .getByRole("combobox", { name: "成员", exact: true })
     .selectOption(bot.id);
-  await page.getByLabel("会话范围").selectOption("dolphin");
+  await page.getByLabel("会话范围").selectOption("atlas");
   await page.getByLabel("会话名称").fill("A2 合成会话");
   const created = page.waitForResponse(
     (response) =>
@@ -363,7 +363,7 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
     const backupChat = await json<Conv>(
       await request.post(v1 + "conversations", {
         headers: { "Idempotency-Key": crypto.randomUUID() },
-        data: { bot_id: bot.id, title: "A2 备用选路", project_id: "dolphin" },
+        data: { bot_id: bot.id, title: "A2 备用选路", project_id: "atlas" },
       }),
     );
     const backupPath = v1 + "conversations/" + backupChat.id;
@@ -411,7 +411,7 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
         display_name: "A2 受控逐轮",
         purposes: ["chat", "task"],
         allow_organization: false,
-        project_ids: ["dolphin"],
+        project_ids: ["atlas"],
         change_reason: "A2 Task 合成验收",
       },
     }),
@@ -434,7 +434,7 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
   const chat = await json<Conv>(
     await request.post(v1 + "conversations", {
       headers: { "Idempotency-Key": crypto.randomUUID() },
-      data: { bot_id: bot.id, title: "A2 任务引用", project_id: "dolphin" },
+      data: { bot_id: bot.id, title: "A2 任务引用", project_id: "atlas" },
     }),
   );
   await json(

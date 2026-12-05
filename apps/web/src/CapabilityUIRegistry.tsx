@@ -5,7 +5,6 @@ import {
   capabilityInput,
   useCommand,
 } from "./Capabilities";
-import { ReportReader } from "./DolphinPanels";
 import {
   useData,
   type CapabilityInvocation,
@@ -144,7 +143,6 @@ export const capabilityUI: Record<
   string,
   { title: string; Panel: ComponentType<PanelProps> }
 > = {
-  reports: { title: "报表与调查", Panel: ReportReader },
   questions: { title: "项目问答", Panel: Actions },
   documents: { title: "文档", Panel: Documents },
 };

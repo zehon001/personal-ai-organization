@@ -231,7 +231,7 @@ def test_current_attachments_reach_native_file_rpc_without_history_or_other_scop
 
     for target in (
         conversation(client, bot["id"]),
-        conversation(client, bots["dolphin-investigator"]["id"]),
+        conversation(client, bots["evidence-reviewer"]["id"]),
     ):
         result = send(client, target, text="请说明本轮的资料")
         assert result.status_code == 201, result.text
