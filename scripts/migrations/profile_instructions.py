@@ -3,8 +3,6 @@
 import re
 from pathlib import Path
 
-from apps.api import db
-
 from .profile_before_a3 import profile_for
 
 TEMPLATE = re.compile(r"\{\{\s*(bot_name|project_id|language)\s*\}\}")
@@ -143,7 +141,10 @@ def migrate(conn):
     if conn.execute("SELECT 1 FROM pao_migrations WHERE version=101").fetchone():
         return
     conn.execute(
-        (Path(db.__file__).parent / "101_profile_instructions.sql").read_text()
+        (
+            (Path(__file__).with_name("a4_sql") / "api")
+            / "101_profile_instructions.sql"
+        ).read_text()
     )
     for version in conn.execute("SELECT id, profile FROM effective_profile_versions"):
         profile = profile_for(version)

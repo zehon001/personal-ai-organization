@@ -528,7 +528,6 @@ function StudioEditor({
   const [reason, setReason] = useState("");
   const [testText, setTestText] = useState("");
   const [testProject, setTestProject] = useState("");
-  const [confirmGrants, setConfirmGrants] = useState(false);
   const [testBinding, setTestBinding] = useState<PreviewSelection>();
   const [polishBinding, setPolishBinding] = useState<PreviewSelection>();
   const [bindingDirty, setBindingDirty] = useState(false);
@@ -608,10 +607,6 @@ function StudioEditor({
     left && right
       ? base + "/diff?" + new URLSearchParams({ from: left, to: right })
       : "",
-  );
-  const scopeChanged = !equals(
-    asValues((restore?.profile ?? value).organization_permissions).project_allowlist,
-    asValues(current?.profile.organization_permissions).project_allowlist ?? [],
   );
   const activeRun = runs.data?.[0];
   const scope = asList(asValues(value.organization_permissions).project_allowlist);
@@ -785,7 +780,6 @@ function StudioEditor({
     setModal(kind);
     setRestore(version);
     setReason("");
-    setConfirmGrants(false);
     setError("");
     dialog.current?.showModal();
   }
@@ -811,7 +805,6 @@ function StudioEditor({
         const request = {
           expected_revision: r.revision,
           change_reason: reason,
-          confirm_project_grants: confirmGrants,
         };
         const route = restore ? "/rollback/" + restore.id : "/publish";
         const result = await api<Version>(
@@ -1690,14 +1683,7 @@ function StudioEditor({
                   onChange={(e) => setReason(e.target.value)}
                 />
               </label>
-              <label className="studio-check">
-                <input
-                  type="checkbox"
-                  checked={confirmGrants}
-                  onChange={(e) => setConfirmGrants(e.target.checked)}
-                />
-                确认项目授权变更{scopeChanged ? "（范围已修改）" : ""}
-              </label>
+              <p>项目访问由项目成员授权独立管理。</p>
             </>
           )}
           {error && (
@@ -1717,7 +1703,6 @@ function StudioEditor({
               className="button primary"
               disabled={
                 busy ||
-                (scopeChanged && modal !== "test" && !confirmGrants) ||
                 (modal === "test" && !testBinding)
               }
             >

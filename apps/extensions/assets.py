@@ -3,7 +3,6 @@
 import json
 import re
 from datetime import UTC, datetime
-from pathlib import Path
 from time import monotonic
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -38,19 +37,6 @@ SECRET = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:password|passwd|token|api[_-]?key|密钥|密码)\s*[:=]\s*\S+|\b(?:sk-[A-Za-z0-9_-]{18,}|gh[pousr]_[A-Za-z0-9]{18,})",
     re.IGNORECASE,
 )
-
-
-def migrate(conn):
-    conn.execute("SELECT pg_advisory_xact_lock(71303)")
-    if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=4").fetchone():
-        conn.execute(Path(__file__).with_name("assets.sql").read_text())
-        conn.execute("INSERT INTO pao_migrations(version) VALUES(4)")
-    if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=41").fetchone():
-        conn.execute("ALTER TABLE org_assets DROP CONSTRAINT org_assets_kind_check")
-        conn.execute(
-            "ALTER TABLE org_assets ADD CHECK(kind IN ('experience','knowledge','skill'))"
-        )
-        conn.execute("INSERT INTO pao_migrations(version) VALUES(41)")
 
 
 def inspect_content(*values):

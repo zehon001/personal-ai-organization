@@ -1,4 +1,4 @@
-"""Read-only discovery for registered local Agent Runtime instances."""
+"""Static Agent type discovery and explicit Owner registration of local runtime instances."""
 
 import os
 from collections.abc import Callable
@@ -7,13 +7,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from time import monotonic
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StringConstraints
 
-from . import db, dsh_agent
-from .dependencies import Conn
+from . import db
+from . import models as m
+from .dependencies import Conn, RequiredKey
 from .dsh_runtime_adapter import dsh_runtime
 from .runtime_contract import AdapterError, AgentRuntimeAdapter, RuntimeHealth
 from .turn_based_adapter import turn_based
@@ -39,6 +41,7 @@ class RuntimeInstance(BaseModel):
     adapter_id: str
     instance_key: str
     display_name: str
+    revision: int = 1
     enabled: bool
     health: RuntimeHealth
     declared_capabilities: dict[str, bool]
@@ -112,21 +115,6 @@ def register_adapters(conn):
                VALUES (%s, %s, %s) ON CONFLICT DO NOTHING""",
             (kind.id, kind.adapter_id, ADAPTERS[kind.adapter_id].connection_ref),
         )
-    if turn_based_enabled():
-        conn.execute(
-            """INSERT INTO runtime_instances(owner_id, agent_type_id, adapter_id, instance_key,
-                                             display_name, enabled, connection_ref)
-               VALUES (%s, %s, %s, %s, %s, true, %s)
-               ON CONFLICT (owner_id, instance_key) DO NOTHING""",
-            (
-                db.OWNER,
-                TURN_TYPE,
-                turn_based.adapter_id,
-                TURN_INSTANCE_KEY,
-                TYPES[TURN_TYPE].display_name,
-                ADAPTERS[turn_based.adapter_id].connection_ref,
-            ),
-        )
 
 
 def turn_based_enabled():
@@ -136,24 +124,6 @@ def turn_based_enabled():
 def instance_enabled(row):
     return row["enabled"] and (
         row["agent_type_id"] != TURN_TYPE or turn_based_enabled()
-    )
-
-
-def register_legacy(conn):
-    conn.execute(
-        """INSERT INTO runtime_instances(owner_id, agent_type_id, adapter_id, instance_key,
-                                        display_name, enabled, connection_ref)
-           SELECT %s, %s, %s, 'dsh-desktop', '本机 DSH Desktop', enabled, %s
-           FROM chat_runtime_profiles WHERE id=%s AND adapter_id=%s
-           ON CONFLICT (owner_id, instance_key) DO NOTHING""",
-        (
-            db.OWNER,
-            DSH_TYPE,
-            DSH_ADAPTER,
-            ADAPTERS[DSH_ADAPTER].connection_ref,
-            dsh_agent.RUNTIME,
-            dsh_agent.ADAPTER,
-        ),
     )
 
 
@@ -328,3 +298,91 @@ def configuration(instance_id: UUID):
         )
     except AdapterError as error:
         raise HTTPException(409, error.error.message) from error
+
+
+class RegisterInstance(m.Input):
+    agent_type_id: m.Short
+    instance_key: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,63}$")]
+    display_name: m.Short
+    enabled: bool = True
+
+
+class InstanceState(m.Input):
+    enabled: bool
+    expected_revision: int = Field(ge=1)
+    reason: m.Short
+
+
+def create_instance(conn, body):
+    kind = next((item for item in agent_types() if item.id == body.agent_type_id), None)
+    if not kind:
+        raise HTTPException(422, "未登记或不可配置的 Agent 类型")
+    register_adapters(conn)
+    adapter = ADAPTERS[kind.adapter_id]
+    row = conn.execute(
+        """INSERT INTO runtime_instances(owner_id,agent_type_id,adapter_id,instance_key,display_name,enabled,connection_ref)
+           VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(owner_id,instance_key) DO NOTHING RETURNING *""",
+        (
+            db.OWNER,
+            kind.id,
+            kind.adapter_id,
+            body.instance_key,
+            body.display_name,
+            body.enabled,
+            adapter.connection_ref,
+        ),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(409, "此运行实例标识已存在")
+    db.emit(
+        conn,
+        "runtime.instance.registered",
+        "runtime_instance",
+        row["id"],
+        payload={"agent_type_id": kind.id, "enabled": row["enabled"]},
+    )
+    return instance_view(row)
+
+
+@router.post("/instances", status_code=201, response_model=RuntimeInstance)
+def register_instance(body: RegisterInstance, conn: Conn, key: RequiredKey):
+    return db.once(
+        conn,
+        key,
+        "runtime.instance.register",
+        body,
+        lambda: create_instance(conn, body),
+    )
+
+
+@router.put("/instances/{instance_id}/enabled", response_model=RuntimeInstance)
+def set_instance_state(
+    instance_id: UUID, body: InstanceState, conn: Conn, key: RequiredKey
+):
+    instance = get_instance(conn, instance_id)
+
+    def save():
+        if instance["revision"] != body.expected_revision:
+            raise HTTPException(409, "运行实例状态已变化")
+        if body.enabled and not instance_enabled({**instance, "enabled": True}):
+            raise HTTPException(403, "当前环境未授权此运行类型")
+        updated = conn.execute(
+            """UPDATE runtime_instances SET enabled=%s,revision=revision+1
+               WHERE id=%s RETURNING *""",
+            (body.enabled, instance_id),
+        ).fetchone()
+        observations.pop(instance_id, None)
+        db.emit(
+            conn,
+            "runtime.instance.state_changed",
+            "runtime_instance",
+            instance_id,
+            payload={
+                "enabled": body.enabled,
+                "revision": updated["revision"],
+                "reason": body.reason,
+            },
+        )
+        return instance_view(updated)
+
+    return db.once(conn, key, f"runtime.instance.state/{instance_id}", body, save)

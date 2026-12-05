@@ -2,7 +2,6 @@
 
 import json
 from datetime import datetime
-from pathlib import Path
 from time import monotonic
 from typing import Annotated, Any
 from uuid import UUID, uuid4
@@ -19,15 +18,6 @@ from .assets import apply_skill, inspect_content, version_row
 
 router = APIRouter(tags=["成长评估"])
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=160)]
-
-
-def migrate(c):
-    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=6").fetchone():
-        c.execute(Path(__file__).with_name("growth.sql").read_text())
-        c.execute("INSERT INTO pao_migrations(version) VALUES(6)")
-    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=61").fetchone():
-        c.execute(Path(__file__).with_name("growth_followup.sql").read_text())
-        c.execute("INSERT INTO pao_migrations(version) VALUES(61)")
 
 
 class Case(m.Input):

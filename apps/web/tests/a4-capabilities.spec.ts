@@ -118,9 +118,11 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   await page.getByRole("button", { name: "发布", exact: true }).click();
   const modal = page.getByRole("dialog", { name: "发布 Bot Profile" });
   await modal.getByLabel("变更理由").fill("发布普通数字成员");
-  await modal.getByRole("checkbox", { name: /确认项目授权变更/ }).check();
   await modal.getByRole("button", { name: "确认发布" }).click();
   await expect(page).toHaveURL(/#\/chat\//);
+  const access = await request.put(prefix + "projects/sdk-sandbox/members/" + id, { headers: key(),
+    data: {enabled: true, expected_revision: 0, reason: "隔离验收项目授权"} });
+  expect(access.ok(), await access.text()).toBeTruthy();
 
   await page.goto(studio + "?section=capabilities");
   await page.getByLabel("能力版本").selectOption("project.qa.lookup:1");

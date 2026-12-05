@@ -88,6 +88,7 @@ class LogEvidence(BaseModel):
 
 def scoped_finding(conn, fid, project):
     db.authorize_project(conn, project)
+    capabilities.require_schema(conn, EXTENSION)
     row = conn.execute(
         """SELECT r.* FROM pilot_findings f JOIN pilot_reports r ON r.id=f.report_id AND r.project_id=f.project_id
       WHERE f.id=%s AND f.project_id=%s""",

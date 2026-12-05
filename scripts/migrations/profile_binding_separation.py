@@ -17,7 +17,7 @@ from .profile_before_a3 import BotProfile as PreviousProfile
 from .profile_cards import from_v2
 from .profile_instructions import v2_markdown
 
-ROOT = Path(db.__file__).parent
+ROOT = Path(__file__).with_name("a4_sql") / "api"
 PERMISSION_LIMIT = {
     "read-only": "none",
     "workspace-write": "workspace_write",

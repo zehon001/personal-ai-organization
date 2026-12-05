@@ -39,27 +39,34 @@ def documents(project_id: m.Project, conn: Conn):
     ).fetchall()
 
 
+def create_document(conn, project, title, body, *, ident=None):
+    db.authorize_project(conn, project)
+    doc = conn.execute(
+        """INSERT INTO reading_documents(id,project_id,owner_id,title,body,checksum)
+           VALUES(coalesce(%s,gen_random_uuid()),%s,%s,%s,%s,%s) RETURNING *""",
+        (ident, project, db.OWNER, title, body, digest(body)),
+    ).fetchone()
+    db.emit(
+        conn,
+        "document.saved",
+        "document",
+        doc["id"],
+        project=project,
+        payload={"checksum": doc["checksum"]},
+    )
+    return doc
+
+
 @router.post("/documents", status_code=201, response_model=DocumentView)
 def save_document(body: Document, conn: Conn, key: RequiredKey):
     db.authorize_project(conn, body.project_id)
-
-    def save():
-        doc = conn.execute(
-            """INSERT INTO reading_documents(project_id,owner_id,title,body,checksum)
-               VALUES(%s,%s,%s,%s,%s) RETURNING *""",
-            (body.project_id, db.OWNER, body.title, body.body, digest(body.body)),
-        ).fetchone()
-        db.emit(
-            conn,
-            "document.saved",
-            "document",
-            doc["id"],
-            project=body.project_id,
-            payload={"checksum": doc["checksum"]},
-        )
-        return doc
-
-    return db.once(conn, key, "document.save", body, save)
+    return db.once(
+        conn,
+        key,
+        "document.save",
+        body,
+        lambda: create_document(conn, body.project_id, body.title, body.body),
+    )
 
 
 def excerpt(text):

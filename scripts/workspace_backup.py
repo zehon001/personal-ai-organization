@@ -49,6 +49,59 @@ def locations(conn, row):
     return paths
 
 
+def readable_file(parent, name):
+    original = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if (
+        original.st_uid != os.getuid()
+        or not stat.S_ISREG(original.st_mode)
+        or original.st_nlink != 1
+        or original.st_size > fs.MAX_FILE
+    ):
+        raise ValueError("备份源文件的所有者、类型或大小异常")
+    with os.fdopen(os.open(name, fs.READ, dir_fd=parent), "rb") as stream:
+        current = os.fstat(stream.fileno())
+        if (current.st_dev, current.st_ino) != (original.st_dev, original.st_ino):
+            raise ValueError("备份源文件的身份已变化")
+        data = stream.read(fs.MAX_FILE + 1)
+        after = os.fstat(stream.fileno())
+        if len(data) != original.st_size or after.st_ctime_ns != original.st_ctime_ns:
+            raise ValueError("备份期间文件已变化")
+        return data, original
+
+
+def archive_entries(root, quota):
+    count = consumed = 0
+
+    def visit(fd, location):
+        nonlocal count, consumed
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid():
+            raise ValueError("备份源目录的所有者异常")
+        yield location, info, None
+        for name in sorted(os.listdir(fd)):
+            child = location + "/" + name if location else name
+            fs.parts(child)
+            fs.exact_name(fd, name)
+            count += 1
+            if count > fs.MAX_ENTRIES:
+                raise ValueError("工作区备份超出目录限制")
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                at = os.open(name, fs.DIR, dir_fd=fd)
+                try:
+                    yield from visit(at, child)
+                finally:
+                    os.close(at)
+            else:
+                data, info = readable_file(fd, name)
+                consumed += len(data)
+                if consumed > quota:
+                    raise ValueError("工作区备份超出已登记配额")
+                yield child, info, data
+
+    return visit(root, "")
+
+
 def write_archive(conn, destination):
     manifest = {}
     with (
@@ -61,38 +114,41 @@ def write_archive(conn, destination):
         for row in roots:
             for path, prefix in locations(cur, row).items():
                 with fs.absolute_directory(path) as fd:
-                    tree = fs.scan(fd, row["quota_bytes"])
-                    tree = {
-                        "": {
-                            "type": "directory",
-                            "mode": stat.S_IMODE(os.fstat(fd).st_mode),
-                            "mtime_ns": os.fstat(fd).st_mtime_ns,
-                            "bytes": 0,
-                            "sha256": None,
-                        },
-                        **tree,
-                    }
-                    for logical, entry in tree.items():
+                    for logical, original, data in archive_entries(
+                        fd, row["quota_bytes"]
+                    ):
                         name = prefix + ("/" + logical if logical else "")
+                        if name in manifest:
+                            raise ValueError("工作区归档定位重叠")
+                        mode = stat.S_IMODE(original.st_mode)
+                        restored_mode = mode & 0o700
+                        digest = (
+                            hashlib.sha256(data).hexdigest()
+                            if data is not None
+                            else None
+                        )
                         info = tarfile.TarInfo(name)
-                        info.mode, info.size = entry["mode"], entry["bytes"]
-                        info.mtime = entry["mtime_ns"] // 1_000_000_000
-                        info.pax_headers["PAO.mtime_ns"] = str(entry["mtime_ns"])
-                        content = None
-                        if entry["type"] == "directory":
+                        info.mode, info.size = (
+                            mode,
+                            len(data) if data is not None else 0,
+                        )
+                        info.mtime = original.st_mtime_ns // 1_000_000_000
+                        info.pax_headers["PAO.mtime_ns"] = str(original.st_mtime_ns)
+                        if data is None:
                             info.type = tarfile.DIRTYPE
-                        else:
-                            bits = fs.parts(logical)
-                            with fs.directory(fd, bits[:-1]) as at:
-                                data, _ = fs.regular(at, bits[-1])
-                            if hashlib.sha256(data).hexdigest() != entry["sha256"]:
-                                raise ValueError("备份期间源文件已变化")
-                            content = io.BytesIO(data)
-                        archive.addfile(info, content)
+                        archive.addfile(
+                            info, io.BytesIO(data) if data is not None else None
+                        )
                         manifest[name] = {
-                            k: entry[k]
-                            for k in ("type", "mode", "bytes", "sha256", "mtime_ns")
+                            "type": "directory" if data is None else "file",
+                            "mode": mode,
+                            "restore_mode": restored_mode,
+                            "bytes": info.size,
+                            "sha256": digest,
+                            "mtime_ns": original.st_mtime_ns,
                         }
+                        if not logical:
+                            manifest[name]["source_path"] = str(path)
     destination.chmod(0o600)
     return manifest
 
@@ -116,9 +172,10 @@ def verify_restore(archive_path, target, manifest):
             ):
                 raise ValueError("归档路径、重复条目或清单异常")
             spec = manifest[name]
+            mode = spec["restore_mode"]
             if (
                 entry.mode != spec["mode"]
-                or entry.mode & 0o7077
+                or mode != entry.mode & 0o700
                 or entry.size != spec["bytes"]
                 or entry.pax_headers.get("PAO.mtime_ns") != str(spec["mtime_ns"])
             ):
@@ -126,7 +183,7 @@ def verify_restore(archive_path, target, manifest):
             if entry.isdir() and spec["type"] == "directory":
                 with fs.directory(root, bits, create=True):
                     pass
-                directories.append((name, bits, entry.mode, spec["mtime_ns"]))
+                directories.append((name, bits, mode, spec["mtime_ns"]))
                 digest = None
             elif entry.isreg() and spec["type"] == "file" and entry.size <= fs.MAX_FILE:
                 with (
@@ -134,7 +191,7 @@ def verify_restore(archive_path, target, manifest):
                     fs.directory(root, bits[:-1], create=True) as parent,
                 ):
                     data = source.read(fs.MAX_FILE + 1)
-                    fs.publish(parent, bits[-1], data, mode=entry.mode)
+                    fs.publish(parent, bits[-1], data, mode=mode)
                     os.utime(
                         bits[-1],
                         dir_fd=parent,
@@ -144,7 +201,7 @@ def verify_restore(archive_path, target, manifest):
                     saved, info = fs.regular(parent, bits[-1])
                     if (
                         info.st_mtime_ns != spec["mtime_ns"]
-                        or stat.S_IMODE(info.st_mode) != spec["mode"]
+                        or stat.S_IMODE(info.st_mode) != mode
                     ):
                         raise ValueError("恢复文件的元数据不符")
                     digest = hashlib.sha256(saved).hexdigest()
@@ -156,9 +213,8 @@ def verify_restore(archive_path, target, manifest):
                 os.fchmod(at, mode)
                 os.utime(at, ns=(mtime, mtime))
                 info = os.fstat(at)
-                restored[name].update(
-                    mode=stat.S_IMODE(info.st_mode), mtime_ns=info.st_mtime_ns
-                )
+                if stat.S_IMODE(info.st_mode) != mode or info.st_mtime_ns != mtime:
+                    raise ValueError("恢复目录的元数据不符")
     if manifest != restored:
         raise ValueError("恢复后的目录清单或内容指纹不一致")
     return len(restored)

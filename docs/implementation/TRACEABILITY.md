@@ -47,6 +47,8 @@ A3 的双版本配置、预览、权限与历史归档已完成实机和隔离�
 
 A4 的共享采用、可信执行、通用审批和业务证据链已通过隔离 API／Worker 与真实 Chrome 验收。开发备份在 110 校验，源库和 Workspace 保留。 [A4 验收与设计修正](../../reports/agent-agnostic/A4-acceptance.md)
 
+A5 已通过空白组织和 Demo Pack 的独立 Chrome 验收，并核对三种历史快照的组织、证据、文件、原调用和 Outbox 指纹。 [A5 分项结果](../../reports/agent-agnostic/A5-acceptance.md)
+
 |阶段和验收项|V2 需求|完成所需证据|
 |---|---|---|
 |[A3 · 双版本配置](A3_A6_FINAL_ROADMAP.md#a3-分离-profile-与-agent-binding)|REQ-02/03/04/14|以 API、DB 和 Chrome 验证两套配置各自发布、差异、回滚、撤权与并发。有更新的发布版时，换绑沿用固定 Profile，重置可采用新版。无 Agent 可发布 Profile，厂商配置请求被 Profile Schema 拒绝。|

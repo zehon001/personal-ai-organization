@@ -245,7 +245,11 @@ def migrate(conn):
     if conn.execute("SELECT 1 FROM pao_migrations WHERE version=100").fetchone():
         return
     conn.execute("SELECT pg_advisory_xact_lock(71305)")
-    conn.execute((Path(db.__file__).parent / "100_profile_cards.sql").read_text())
+    conn.execute(
+        (
+            (Path(__file__).with_name("a4_sql") / "api") / "100_profile_cards.sql"
+        ).read_text()
+    )
     conn.execute(
         "LOCK TABLE bot_profile_versions, profile_drafts, profile_sandbox_tests, command_receipts IN SHARE ROW EXCLUSIVE MODE"
     )

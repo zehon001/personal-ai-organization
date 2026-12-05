@@ -1,7 +1,6 @@
 """Bounded R0 automation. Templates only read project-scoped records in this database."""
 
 from datetime import datetime
-from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -15,15 +14,6 @@ from apps.api import models as m
 router = APIRouter(tags=["自动化"])
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=160)]
 Trigger = Literal["manual", "schedule", "event"]
-
-
-def migrate(conn):
-    if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=7").fetchone():
-        conn.execute(Path(__file__).with_name("automation.sql").read_text())
-        conn.execute("INSERT INTO pao_migrations(version) VALUES(7)")
-    if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=71").fetchone():
-        conn.execute(Path(__file__).with_name("automation_limits.sql").read_text())
-        conn.execute("INSERT INTO pao_migrations(version) VALUES(71)")
 
 
 class Config(m.Input):

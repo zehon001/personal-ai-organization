@@ -1,6 +1,6 @@
 # 实施状态
 
-**A4 · 通用成员能力与审批验收完成。** 普通成员共享 Skill、Tool 和 Capability，并各自在项目中授权、撤权和留存证据。迁移 109、110 在历史副本通过，真实 Chrome 和独立 Worker 完成任务及证据回读。开发源库仍为 101。下一阶段实施空白基线、Demo Pack 与离线导入。 [A4 阶段报告](../../reports/agent-agnostic/A4-acceptance.md) · [A3 双版本报告](../../reports/agent-agnostic/A3-acceptance.md)
+**A5 · 空白组织、演示包和离线导入验收完成。** 基线 111、独立 Project ACL、本机实例登记、演示包生命周期均完成。101、107、110 快照通过 98 张表和 300 个 Workspace 条目指纹核对。原开发源库与 Workspace 保留。下一阶段进入 Codex 本机 App Server 协议实测。 [A5 阶段报告](../../reports/agent-agnostic/A5-acceptance.md) · [A4 成员与能力报告](../../reports/agent-agnostic/A4-acceptance.md)
 
 **A2.6 · 联合验收完成。** 13 项均通过。真实 DSH 和受控逐轮经同一 Chat、Task、执行服务和 Worker 验证。118 项后端定向用例、237 个契约子检查、4 项真实 DSH 专项及 5 项 Chrome 实操通过。开发数据隔离副本升至 107，原开发主库读回 101，历史待核验调用保留原身份。在 A2 验收出口停留，分支待 Owner 合并决策。 [联合验收与证据](../../reports/agent-agnostic/A2.6-acceptance.md)
 

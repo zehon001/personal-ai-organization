@@ -41,6 +41,8 @@ A2.0 基线已审查。A2.1～A2.6 完成统一执行服务、会话治理、正
 
 ### A5 空白安装、可选 Demo Pack 与通用 UI
 
+基线 111 已通过两次空白启动。三套独立环境经真实 Chrome、Worker 或离线恢复分别验收。 [A5 阶段报告](../../reports/agent-agnostic/A5-acceptance.md)
+
 - 重整单一开发迁移基线，默认只初始化 Owner 和组织基础。扩展启用、Runtime Instance 登记、Demo Pack 安装均由 Owner 显式操作。存量开发库按可核验的备份离线导入，保留组织资产与历史事实。 [基线与导入](DECISIONS.md#adr-a5-01--空白基线离线导入和-demo-pack)
 - 补齐项目创建和 ACL 管理，以实际数据驱动 Studio、Chat、Task、Workspace、总览和审批。分别验收空库、显式安装 Pack 和存量导入，回读真实标识、授权、证据和原请求。 [A5 最终规格](A3_A6_FINAL_ROADMAP.md#a5-空白安装与-demo-pack) · [空白数据库验收](#空白数据库验收)
 

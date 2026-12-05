@@ -18,16 +18,20 @@
 
 浏览器打开 http://127.0.0.1:5173。API 文档在 http://127.0.0.1:8875/docs。脚本启动开发库、API、任务 Worker、Web 和独立的桌面 DSH 对话 Worker。Ctrl-C 结束该次启动的应用进程。数据库单独使用 `scripts/db.sh stop` 关闭。只绑定本机，PostgreSQL socket 位于权限为 0700 的 .local 目录。
 
-以下准备命令适用于独立开发实例。新 checkout 使用 Python 3.12+ 和 Node 22.12+。macOS 可通过 Homebrew 安装 postgresql@17，其他环境可指定 PAO_PG_BIN 为 PostgreSQL 17 的 bin 目录。已有专用 PostgreSQL dev 库可设 PAO_DATABASE_URL 跳过本地集群初始化。A4 的数据库切换通过一次性离线脚本完成。API 和 Worker 只启动已准备的 A4 数据库。开发数据和 Workspace 的恢复验证见 [A4 验收](reports/agent-agnostic/A4-acceptance.md)。
+以下准备命令适用于独立开发实例。新 checkout 使用 Python 3.12+ 和 Node 22.12+。macOS 可通过 Homebrew 安装 postgresql@17，其他环境可指定 PAO_PG_BIN 为 PostgreSQL 17 的 bin 目录。已有专用 PostgreSQL dev 库可设 PAO_DATABASE_URL 跳过本地集群初始化。空白数据库直接启动。API 和 Worker 仅准备组织基础。旧开发库需要将一致快照显式离线导入独立目标库。开发数据和 Workspace 的恢复验证见 [A5 验收](reports/agent-agnostic/A5-acceptance.md)。
 
 ```sh
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.lock
 npm --prefix apps/web ci
-./scripts/db.sh start
-PAO_DATABASE_URL="$(./scripts/db.sh url)" .venv/bin/python -m scripts.migrations.initialize_before_empty
 ./scripts/dev.sh
 ```
+
+## 空白组织与历史数据
+
+在「项目」创建项目及授予成员，在 Studio 的「组织权限」发布 Profile 的项目范围上限。运行目录提供实例登记和启停，Bot 的运行绑定独立发布。设置中的演示包可以预览、安装和升级，其资源来源可通过安装记录回查。
+
+旧库与 Workspace 用 `scripts.backup` 生成受权归档。将 `PAO_DATABASE_URL` 指向新的本机数据库，使用 `.venv/bin/python -m scripts.import_history --help` 查看离线导入所需的备份、文件清单及 SHA-256 参数。导入提交前复核约束和指纹。启动导入后的组织时，使用目标连接及对应的 `PAO_WORKSPACE_ROOT`。旧库连接与 Workspace 根的实际切换单独进行。 [数据保留与切换标准](docs/implementation/A3_A6_FINAL_ROADMAP.md#a5-空白安装与-demo-pack)
 
 ## Bot Studio 与聊天
 

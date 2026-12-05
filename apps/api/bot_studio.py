@@ -260,7 +260,6 @@ class SaveDraft(DraftRevision):
 
 class Publish(DraftRevision):
     change_reason: m.Text
-    confirm_project_grants: bool = False
 
 
 class Issue(m.Input):
@@ -342,24 +341,6 @@ def save_draft(conn, bot, expected, value):
     return put_draft(
         conn, bot["id"], saved["base_published_version_id"], expected + 1, value
     )
-
-
-def project_changes(conn, bot, value):
-    current_projects = {
-        row["project_id"]
-        for row in conn.execute(
-            "SELECT project_id FROM current_bot_memberships WHERE bot_id=%s",
-            (bot["id"],),
-        )
-    }
-    published = current(conn, bot)
-    previous = (
-        set(profile_for(published).organization_permissions.project_allowlist)
-        if published
-        else set()
-    )
-    selected = set(value.organization_permissions.project_allowlist)
-    return selected - current_projects, (previous - selected) & current_projects
 
 
 def validate(conn, bot, value, revision):
@@ -580,21 +561,6 @@ def confirm_publication(conn, bot, body, restore_id=None):
     validation = validate(conn, bot, value, body.expected_revision)
     if validation["errors"]:
         raise HTTPException(422, validation["errors"])
-    add, remove = project_changes(conn, bot, value)
-    if (add or remove) and not body.confirm_project_grants:
-        raise HTTPException(409, "发布涉及项目授权变更，需要明确确认")
-    for project in sorted(add):
-        db.authorize_project(conn, project)
-        conn.execute(
-            """INSERT INTO bot_memberships(bot_id,project_id,valid_from) VALUES(%s,%s,now())
-               ON CONFLICT(bot_id,project_id) DO UPDATE SET valid_from=now(),valid_until=NULL""",
-            (bot["id"], project),
-        )
-    for project in sorted(remove):
-        conn.execute(
-            "UPDATE bot_memberships SET valid_until=GREATEST(now(),valid_from+interval '1 microsecond') WHERE bot_id=%s AND project_id=%s",
-            (bot["id"], project),
-        )
     version = append_version(
         conn,
         bot,

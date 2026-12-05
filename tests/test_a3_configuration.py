@@ -71,6 +71,23 @@ def publish_profile(client, path, notes, *, projects=None):
     initial["profile"]["behavior_norms"]["lead"] = notes
     if projects is not None:
         initial["profile"]["organization_permissions"]["project_allowlist"] = projects
+        bot_id = path.split("/")[1]
+        for project in projects:
+            memberships = call(client, "GET", f"projects/{project}/members")
+            current = next(
+                (row for row in memberships if row["bot_id"] == bot_id), None
+            )
+            if not current or not current["enabled"]:
+                call(
+                    client,
+                    "PUT",
+                    f"projects/{project}/members/{bot_id}",
+                    {
+                        "enabled": True,
+                        "expected_revision": current["revision"] if current else 0,
+                        "reason": "隔离验收授权",
+                    },
+                )
     saved = call(
         client,
         "PUT",
@@ -87,7 +104,6 @@ def publish_profile(client, path, notes, *, projects=None):
         {
             "expected_revision": saved["revision"],
             "change_reason": "合成验收",
-            "confirm_project_grants": projects is not None,
         },
     )
 

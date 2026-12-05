@@ -135,6 +135,8 @@ def locked(c, pid, *, require_enabled=True):
     ticket = approvals.get(c, pid, lock=True)
     if require_enabled:
         capabilities.require_enabled(c, EXTENSION)
+    else:
+        capabilities.require_schema(c, EXTENSION)
     proposal = c.execute(
         "SELECT finding_id,validation_plan,rollback_plan FROM change_proposals WHERE id=%s",
         (pid,),
@@ -154,6 +156,7 @@ def locked(c, pid, *, require_enabled=True):
 def history(project_id: str, finding_id: UUID):
     with transaction() as c:
         authorize_project(c, project_id)
+        capabilities.require_schema(c, EXTENSION)
         return c.execute(
             """SELECT a.*,c.finding_id,c.validation_plan,c.rollback_plan,a.resource_id AS target
                FROM approvals a JOIN change_proposals c USING(id)
@@ -282,6 +285,7 @@ class DecisionRecord(FindingDecision):
 
 def get_finding(c, finding_id, project, lock=False):
     authorize_project(c, project)
+    capabilities.require_schema(c, EXTENSION)
     row = c.execute(
         "SELECT id,finding FROM pilot_findings WHERE id=%s AND project_id=%s"
         + (" FOR UPDATE" if lock else ""),

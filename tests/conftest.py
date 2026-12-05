@@ -11,6 +11,7 @@ from apps.api import db, main, workspace_domain
 from scripts.migrations.initialize_before_empty import migrate as migrate_database
 from tests.fixtures.desktop_dsh import stub_desktop_dsh
 from tests.fixtures.desktop_workspaces import temporary_registrations
+from tests.fixtures.organization import legacy_graph
 
 
 @pytest.fixture
@@ -49,7 +50,7 @@ def client(isolated_database, tmp_path, request):
     with (
         temporary_registrations(tmp_path) if live else nullcontext(),
     ):
-        migrate_database()
+        legacy_graph()
         with TestClient(
             main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
         ) as test_client:

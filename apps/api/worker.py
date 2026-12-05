@@ -11,7 +11,14 @@ from pydantic import ValidationError
 
 from apps.extensions import automation, growth
 
-from . import agent_worker, capabilities, core, gates, task_agent
+from . import (
+    agent_runtime_bindings,
+    agent_worker,
+    capabilities,
+    core,
+    gates,
+    task_agent,
+)
 from . import runtime_binding_preflight as preflight
 from .db import authorize_project, command, transaction
 from .runtime import deliver_output, snapshot
@@ -76,6 +83,11 @@ def claim_one():
                     explicit_binding_id=task["binding_id"],
                 )
                 preflight.authorize(conn, request)
+                preferences = agent_runtime_bindings.preferences(conn, bot["id"])
+                if not (task["binding_id"] or preferences.default_binding_id):
+                    raise AdapterError(
+                        "configuration_error", "成员尚未配置 Agent 任务运行绑定"
+                    )
                 if task["binding_id"]:
                     preflight.authorized_binding(conn, request, task["binding_id"])
             except AdapterError as error:

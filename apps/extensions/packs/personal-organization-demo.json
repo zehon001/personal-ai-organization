@@ -1,0 +1,16 @@
+{
+  "id": "personal-organization-demo",
+  "title": "个人 AI 组织演示",
+  "versions": [1, 2],
+  "items": [
+    {"key": "project-operations", "kind": "project", "title": "演示项目 · 应用运营", "since": 1},
+    {"key": "project-support", "kind": "project", "title": "演示项目 · SDK 支持", "since": 1},
+    {"key": "project-reading", "kind": "project", "title": "演示项目 · 文档", "since": 1},
+    {"key": "assistant", "kind": "bot", "slug": "demo-personal-assistant", "title": "总助手（演示）", "instructions": "协助组织梳理目标、进度与交付。", "projects": ["project-operations", "project-support", "project-reading"], "since": 1},
+    {"key": "reporter", "kind": "bot", "slug": "demo-dolphin-reporter", "title": "Dolphin 报表成员（演示）", "instructions": "按已授权的报表来源核对应用、平台和时间窗。", "projects": ["project-operations"], "since": 1},
+    {"key": "investigator", "kind": "bot", "slug": "demo-dolphin-investigator", "title": "Dolphin 调查成员（演示）", "instructions": "整理症状和证据，对未验证的原因标明未知。", "projects": ["project-operations"], "since": 1},
+    {"key": "qa", "kind": "bot", "slug": "demo-sdk-qa", "title": "SDK 客服成员（演示）", "instructions": "复核项目的确认记录与版本，登记尚缺的知识。", "projects": ["project-support"], "since": 1},
+    {"key": "intro-notes", "kind": "document", "title": "合成项目手记", "project": "project-reading", "text": "这是 PAO 演示用的合成文档。项目可以记录结论及来源。成员分别获得项目访问。", "since": 1},
+    {"key": "handover-notes", "kind": "document", "title": "合成交接记录", "project": "project-reading", "text": "这是演示第二版添加的合成素材。先复核已完成的目标，再核对下一步负责人。", "since": 2}
+  ]
+}

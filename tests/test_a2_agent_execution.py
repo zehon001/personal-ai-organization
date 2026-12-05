@@ -28,10 +28,23 @@ from tests.test_phase1_chat import conversation
 from tests.test_phase1_chat import registry as bots
 
 
+def controlled_instance(client, key=None):
+    return save(
+        client,
+        "agent-runtime/instances",
+        {
+            "agent_type_id": registry.TURN_TYPE,
+            "instance_key": registry.TURN_INSTANCE_KEY,
+            "display_name": "受控逐轮验收实例",
+        },
+        key=key,
+    )
+
+
 @pytest.fixture
 def stage(client, monkeypatch):
     monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
-    migrate_database()
+    controlled_instance(client)
     bot = bots(client)["personal-assistant"]
     instances = {
         row["agent_type_id"]: row["id"]
@@ -100,8 +113,15 @@ def test_controlled_instance_is_opt_in_and_registered_once(client, monkeypatch):
         row["id"] for row in get(client, "agent-runtime/types")
     }
     monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
-    migrate_database()
-    migrate_database()
+    main.initialize()
+    main.initialize()
+    assert not any(
+        row["agent_type_id"] == registry.TURN_TYPE
+        for row in get(client, "agent-runtime/instances")
+    )
+    assert controlled_instance(client, key="register-turn-once") == controlled_instance(
+        client, key="register-turn-once"
+    )
     (instance,) = [
         row
         for row in get(client, "agent-runtime/instances")

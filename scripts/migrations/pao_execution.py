@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 
 from apps.api import db
 
-ROOT = Path(db.__file__).parent
+ROOT = Path(__file__).with_name("a4_sql") / "api"
 
 
 def retain_dsh_versions(conn):

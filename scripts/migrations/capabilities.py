@@ -26,7 +26,7 @@ OLD_SERVICE_ROLES = {
 
 
 def migrate(conn):
-    path = Path(__file__).resolve().parents[2] / "apps/api/109_capabilities.sql"
+    path = Path(__file__).with_name("a4_sql") / "api/109_capabilities.sql"
     conn.execute(path.read_text())
     capabilities.seed_versions(conn)
     rows = conn.execute(
@@ -85,7 +85,7 @@ def migrate(conn):
 
 
 def migrate_tasks(conn):
-    path = Path(__file__).resolve().parents[2] / "apps/api/110_capability_tasks.sql"
+    path = Path(__file__).with_name("a4_sql") / "api/110_capability_tasks.sql"
     conn.execute(path.read_text())
     conn.execute(
         """INSERT INTO historical_task_modes SELECT id,execution_mode,status FROM tasks

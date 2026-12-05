@@ -1,16 +1,17 @@
 """One-time preparation of historical development databases through A4."""
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Literal
 from uuid import uuid5
 
 from psycopg.types.json import Jsonb
 
-from apps.api import capabilities, db, runtime_registry
-from apps.extensions import router as extensions
+from apps.api import capabilities, db, dsh_agent, runtime_registry
 
 OWNER = db.OWNER
-SCHEMA = Path(__file__).resolve().parents[2] / "apps/api"
+SCHEMA = Path(__file__).with_name("a4_sql") / "api"
+EXTENSION_SCHEMA = Path(__file__).with_name("a4_sql") / "extensions"
 
 
 SEED = [
@@ -98,6 +99,113 @@ def seed_core(conn):
     conn.execute("INSERT INTO pao_migrations(version) VALUES(1)")
 
 
+def register_legacy(conn):
+    conn.execute(
+        """INSERT INTO runtime_instances(owner_id, agent_type_id, adapter_id, instance_key,
+                                        display_name, enabled, connection_ref)
+           SELECT %s, %s, %s, 'dsh-desktop', '本机 DSH Desktop', enabled, %s
+           FROM chat_runtime_profiles WHERE id=%s AND adapter_id=%s
+           ON CONFLICT (owner_id, instance_key) DO NOTHING""",
+        (
+            db.OWNER,
+            runtime_registry.DSH_TYPE,
+            runtime_registry.DSH_ADAPTER,
+            runtime_registry.ADAPTERS[runtime_registry.DSH_ADAPTER].connection_ref,
+            dsh_agent.RUNTIME,
+            dsh_agent.ADAPTER,
+        ),
+    )
+
+
+def register_controlled_fixture(conn):
+    if runtime_registry.turn_based_enabled():
+        conn.execute(
+            """INSERT INTO runtime_instances(owner_id, agent_type_id, adapter_id, instance_key,
+                                             display_name, enabled, connection_ref)
+               VALUES (%s, %s, %s, %s, %s, true, %s)
+               ON CONFLICT (owner_id, instance_key) DO NOTHING""",
+            (
+                db.OWNER,
+                runtime_registry.TURN_TYPE,
+                runtime_registry.turn_based.adapter_id,
+                runtime_registry.TURN_INSTANCE_KEY,
+                runtime_registry.TYPES[runtime_registry.TURN_TYPE].display_name,
+                runtime_registry.ADAPTERS[
+                    runtime_registry.turn_based.adapter_id
+                ].connection_ref,
+            ),
+        )
+
+
+def migrate_assets(conn):
+    conn.execute("SELECT pg_advisory_xact_lock(71303)")
+    if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=4").fetchone():
+        conn.execute(EXTENSION_SCHEMA.joinpath("assets.sql").read_text())
+        conn.execute("INSERT INTO pao_migrations(version) VALUES(4)")
+    if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=41").fetchone():
+        conn.execute("ALTER TABLE org_assets DROP CONSTRAINT org_assets_kind_check")
+        conn.execute(
+            "ALTER TABLE org_assets ADD CHECK(kind IN ('experience','knowledge','skill'))"
+        )
+        conn.execute("INSERT INTO pao_migrations(version) VALUES(41)")
+
+
+def migrate_sharing(c):
+    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=42").fetchone():
+        c.execute(EXTENSION_SCHEMA.joinpath("sharing.sql").read_text())
+        c.execute("INSERT INTO pao_migrations(version) VALUES(42)")
+    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=43").fetchone():
+        c.execute(
+            "ALTER TABLE asset_share_requests ADD COLUMN source_excerpt text NOT NULL DEFAULT '', ADD COLUMN target_excerpt text NOT NULL DEFAULT ''"
+        )
+        c.execute("INSERT INTO pao_migrations(version) VALUES(43)")
+    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=44").fetchone():
+        c.execute(EXTENSION_SCHEMA.joinpath("asset_scope.sql").read_text())
+        c.execute("INSERT INTO pao_migrations(version) VALUES(44)")
+
+
+def migrate_automation(conn):
+    if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=7").fetchone():
+        conn.execute(EXTENSION_SCHEMA.joinpath("automation.sql").read_text())
+        conn.execute("INSERT INTO pao_migrations(version) VALUES(7)")
+    if not conn.execute("SELECT 1 FROM pao_migrations WHERE version=71").fetchone():
+        conn.execute(EXTENSION_SCHEMA.joinpath("automation_limits.sql").read_text())
+        conn.execute("INSERT INTO pao_migrations(version) VALUES(71)")
+
+
+def migrate_growth(c):
+    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=6").fetchone():
+        c.execute(EXTENSION_SCHEMA.joinpath("growth.sql").read_text())
+        c.execute("INSERT INTO pao_migrations(version) VALUES(6)")
+    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=61").fetchone():
+        c.execute(EXTENSION_SCHEMA.joinpath("growth_followup.sql").read_text())
+        c.execute("INSERT INTO pao_migrations(version) VALUES(61)")
+
+
+def migrate_router(conn):
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS extension_migrations (name text PRIMARY KEY, applied_at timestamptz DEFAULT now())"
+    )
+    for name in (
+        "pilot",
+        "governance",
+        "logs",
+        "qa_revisions",
+        "text_runtime",
+        "finding_decisions",
+        "release",
+    ):
+        if not conn.execute(
+            "SELECT 1 FROM extension_migrations WHERE name=%s", (name,)
+        ).fetchone():
+            conn.execute(EXTENSION_SCHEMA.joinpath(name + ".sql").read_text())
+            conn.execute("INSERT INTO extension_migrations(name) VALUES(%s)", (name,))
+    migrate_assets(conn)
+    migrate_sharing(conn)
+    migrate_automation(conn)
+    migrate_growth(conn)
+
+
 def migrate_gates(c):
     if not c.execute("SELECT 1 FROM pao_migrations WHERE version=3").fetchone():
         c.execute(SCHEMA.joinpath("003_task_constraints.sql").read_text())
@@ -115,13 +223,24 @@ def migrate_gates(c):
 
 
 def migrate(
-    *, target_version: Literal[99, 102, 103, 104, 105, 106, 107, 108] | None = None
+    *,
+    connection=None,
+    target_version: Literal[99, 102, 103, 104, 105, 106, 107, 108] | None = None,
 ):
     """Apply startup migrations, with checkpoints for isolated migration tests."""
     # Migrations may emit events before later revisions also acquire the command lock.
-    with db.command() as conn:
+    with nullcontext(connection) if connection is not None else db.command() as conn:
+        if (
+            conn.execute(
+                "SELECT to_regclass('pao_migrations') IS NOT NULL AS exists"
+            ).fetchone()["exists"]
+            and conn.execute(
+                "SELECT 1 FROM pao_migrations WHERE version=111"
+            ).fetchone()
+        ):
+            raise RuntimeError("当前基线已准备，无需历史迁移")
         migrate_core(conn)
-        extensions.migrate(conn)
+        migrate_router(conn)
         migrate_gates(conn)
         for version, name in (
             (73, "bot_profile"),
@@ -206,7 +325,7 @@ def migrate(
             "SELECT 1 FROM pao_migrations WHERE version=102"
         ).fetchone():
             conn.execute(SCHEMA.joinpath("102_runtime_registry.sql").read_text())
-            runtime_registry.register_legacy(conn)
+            register_legacy(conn)
             conn.execute("INSERT INTO pao_migrations(version) VALUES(102)")
         if target_version == 102:
             return
@@ -218,6 +337,7 @@ def migrate(
             )
             conn.execute("INSERT INTO pao_migrations(version) VALUES(103)")
         runtime_registry.register_adapters(conn)
+        register_controlled_fixture(conn)
         if target_version == 103:
             return
         if not conn.execute(

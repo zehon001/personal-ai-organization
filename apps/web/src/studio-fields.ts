@@ -183,9 +183,9 @@ export const sections = [
     id: "permissions",
     name: "组织权限",
     english: "Organization Permissions",
-    description: "授权变更在发布时生效。禁止规则优先。",
+    description: "设置 Profile 的项目权限上限。项目成员授权在项目中单独管理。",
     fields: [
-      f("project_allowlist", "项目授权", "multi"),
+      f("project_allowlist", "项目范围上限", "multi"),
       f("domain_allowlist", "领域范围", "lines"),
       f("action_allowlist", "允许的动作", "multi", [
         ["chat.respond", "聊天回复"],

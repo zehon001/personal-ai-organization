@@ -631,10 +631,13 @@ def response(conn, chat, user, target, *, attempt, previous):
             None,
         )
     return (
-        {"text": "模型连接当前不可用，可在恢复后重试。", "source": "system"},
-        {"runtime_unavailable": True},
+        {
+            "text": "消息已保存。请为此成员配置可用的 Agent 运行绑定。",
+            "source": "system",
+        },
+        {"configuration_required": True},
         "failed",
-        "模型连接不可用",
+        "缺少 Agent 运行绑定",
     )
 
 

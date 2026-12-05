@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 import { api, useData } from "./core-client";
+import { useCommand } from "./Capabilities";
 import { Action, Heading, Info, Panel, State, Tag } from "./ui";
 import "./runtime-registry.css";
 
@@ -17,6 +18,7 @@ type RuntimeInstance = {
   adapter_id: string;
   display_name: string;
   enabled: boolean;
+  revision: number;
   declared_capabilities: Record<string, boolean>;
   effective_capabilities: Record<string, boolean | null>;
   health: {
@@ -87,6 +89,7 @@ function InstanceCard({
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
   const [expiredAt, setExpiredAt] = useState<string>();
+  const state = useCommand(refresh);
   const { health } = instance;
   const expiry = health.expires_at;
   useEffect(() => {
@@ -147,19 +150,39 @@ function InstanceCard({
             ) : null}
           </div>
         </div>
-        <button
-          className="button"
-          type="button"
-          disabled={checking || !instance.enabled}
-          onClick={() => void checkHealth()}
-        >
-          <RefreshCw size={16} aria-hidden="true" />
-          {checking ? "检测中…" : "检测连接"}
-        </button>
+        <div className="module-actions">
+          <button
+            className="button"
+            type="button"
+            disabled={checking || !instance.enabled}
+            onClick={() => void checkHealth()}
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+            {checking ? "检测中…" : "检测连接"}
+          </button>
+          <button
+            type="button"
+            className="button"
+            disabled={state.busy}
+            onClick={() =>
+              void state.command(
+                `agent-runtime/instances/${instance.id}/enabled`,
+                {
+                  enabled: !instance.enabled,
+                  expected_revision: instance.revision,
+                  reason: "运行实例管理",
+                },
+                "PUT",
+              )
+            }
+          >
+            {instance.enabled ? "停用实例" : "启用实例"}
+          </button>
+        </div>
       </div>
-      {error && (
+      {(error || state.error) && (
         <p className="runtime-health-error" role="alert">
-          {error}
+          {error || state.error}
         </p>
       )}
       <dl className="runtime-instance-info">
@@ -230,6 +253,19 @@ export default function RuntimeRegistry() {
   const types = useData<AgentType[]>("agent-runtime/types");
   const instances = useData<RuntimeInstance[]>("agent-runtime/instances");
   const error = providers.error ?? types.error ?? instances.error;
+  const registration = useCommand(instances.refresh);
+
+  async function register(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const created = await registration.command("agent-runtime/instances", {
+      agent_type_id: values.get("type"),
+      instance_key: values.get("key"),
+      display_name: values.get("name"),
+    });
+    if (created) form.reset();
+  }
 
   function refresh() {
     providers.refresh();
@@ -244,6 +280,39 @@ export default function RuntimeRegistry() {
           返回插件
         </Action>
       </Heading>
+      {types.data && (
+        <Panel>
+          <h2>登记本机运行实例</h2>
+          <form
+            className="module-form"
+            onSubmit={(event) => void register(event)}
+          >
+            <label>
+              Agent 类型
+              <select name="type" required defaultValue="">
+                <option value="">请选择</option>
+                {types.data.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.display_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              实例标识
+              <input name="key" pattern="[a-z][a-z0-9\-]{1,63}" required />
+            </label>
+            <label>
+              显示名称
+              <input name="name" required maxLength={200} />
+            </label>
+            <button className="button primary" disabled={registration.busy}>
+              登记实例
+            </button>
+            {registration.error && <p role="alert">{registration.error}</p>}
+          </form>
+        </Panel>
+      )}
       {error ? (
         <Panel>
           <State kind="error" body={error.message} retry={refresh} />

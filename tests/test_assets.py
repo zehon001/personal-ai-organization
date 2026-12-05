@@ -14,7 +14,7 @@ from psycopg import sql
 from apps.api import db, workspace_domain
 from apps.api.main import app
 from apps.extensions import assets
-from scripts.migrations.initialize_before_empty import migrate as migrate_database
+from tests.fixtures.organization import legacy_graph
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def api(monkeypatch, tmp_path):
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
     monkeypatch.setenv("PGOPTIONS", "-c search_path=" + schema)
     try:
-        migrate_database()
+        legacy_graph()
         with TestClient(
             app, base_url="http://localhost", client=("127.0.0.1", 1234)
         ) as client:

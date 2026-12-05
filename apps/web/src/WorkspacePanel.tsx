@@ -402,6 +402,10 @@ export function WorkspacePanel({
         )}
         {tab === "概览" && (
           <div className="actions">
+            {binding?.status === "provisioning" && <button type="button" className="button primary" disabled={disabled}
+              onClick={() => void perform("build", async () => { await api(path + "/provision", {}); return "工作区已创建"; })}>
+              创建工作区
+            </button>}
             {["verify", "repair", "archive"].map((action, i) => (
               <button
                 className="button"

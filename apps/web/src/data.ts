@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   Database,
   Fingerprint,
+  FolderOpen,
   GitBranch,
   Headphones,
   LayoutDashboard,
@@ -31,6 +32,7 @@ export const nav: {
   { id: "chat", label: "聊天", icon: MessagesSquare, group: "工作台" },
   { id: "tasks", label: "需求与任务", icon: ListTodo, group: "工作台" },
   { id: "organization", label: "组织成员", icon: Boxes, group: "工作台" },
+  { id: "projects", label: "项目", icon: FolderOpen, group: "工作台" },
   { id: "knowledge", label: "知识进化", icon: BookOpen, group: "组织资产" },
   { id: "memory", label: "私有记忆", icon: Database, group: "组织资产" },
   {

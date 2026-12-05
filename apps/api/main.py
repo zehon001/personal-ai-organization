@@ -50,28 +50,17 @@ from . import (
 from . import bot_studio as studio
 from . import models as m
 from . import (
+    projects as project_routes,
+)
+from . import (
     workspace_migration as migration,
 )
 from . import workspace_models as workspace_view
 from .agent_execution import execution
+from .bootstrap import initialize
 from .dependencies import Conn, Key, RequiredKey
 from .runtime_contract import AdapterError
 from .workspace_routes import router as file_router
-
-
-def initialize():
-    with db.command() as conn:
-        if (
-            not conn.execute(
-                "SELECT to_regclass('pao_migrations') IS NOT NULL AS ready"
-            ).fetchone()["ready"]
-            or not conn.execute(
-                "SELECT 1 FROM pao_migrations WHERE version=110"
-            ).fetchone()
-        ):
-            raise RuntimeError("数据库须先通过一次性迁移脚本迁移至 A4")
-        runtime_registry.register_adapters(conn)
-        capabilities.seed_versions(conn)
 
 
 @asynccontextmanager
@@ -181,6 +170,7 @@ async def redact_studio_input(request: Request, error: RequestValidationError):
 
 
 router.include_router(file_router)
+router.include_router(project_routes.router)
 router.include_router(chat_worker.router)
 router.include_router(runtime_registry.router)
 router.include_router(dsh_management.router)

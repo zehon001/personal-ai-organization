@@ -28,6 +28,8 @@ A4 用迁移 109、110 切换执行入口。版本化 Skill 采用保持独立�
 
 旧库从受控快照导入最终结构，验证 ID、原文、版本、归属、ACL、证据、文件和事件。历史迁移原文和账本保留在源码及审计归档。已派发未知结果只沿原身份核验，禁止重放。应用启动删除旧种子链及旧库兼容分支。 [A5 现状与交付](A3_A6_FINAL_ROADMAP.md#a5-空白安装与-demo-pack)
 
+基线 111 独立于旧应用账本。Project ACL 与 Profile 的项目上限交集构成当前授权。Pack 版本升级按冻结条目键补齐资源，并保留 Owner 编辑。离线导入先比较数据和文件，再提交目标库。原 Session 的原生映射和派发身份保持固定，受迁移影响的活跃会话使用新代次。 [A5 交付与验收](../../reports/agent-agnostic/A5-acceptance.md)
+
 ### ADR-A6-01 · 第二个真实 Agent 的验收边界
 
 Codex 通过版本受控的本机 App Server 接入 A1 Registry、Binding 和 Adapter Contract，所有真实 Chat 与 Task 经 A2 执行服务、Session Registry、Invocation Ledger 和 Runtime Events。保持 Chat、Task、Session、Workspace 和 Artifact 的通用契约。Codex 与 DSH 在同一组织实测、在同一 Bot 显式换代，组织身份、Profile 和授权资产保留。原生能力逐项核实才能宣称可用。不确定的终态沿原 Invocation 核验。 [A6 验收边界](A3_A6_FINAL_ROADMAP.md#a6-接入真实-codex)

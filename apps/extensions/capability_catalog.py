@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
@@ -284,8 +285,14 @@ def match_question(text):
     )
 
 
+def install_dolphin_schema(conn):
+    conn.execute((Path(__file__).with_name("schema") / "dolphin-data.sql").read_text())
+
+
 def assemble():
-    cap.EXTENSIONS[pilot.EXTENSION] = "Dolphin 数据接入"
+    cap.EXTENSIONS[pilot.EXTENSION] = cap.Extension(
+        "Dolphin 数据接入", 1, install_dolphin_schema
+    )
     for spec in (
         cap.Capability(
             "dolphin.reports.latest",

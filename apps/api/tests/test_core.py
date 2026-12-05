@@ -9,8 +9,8 @@ from psycopg import sql
 
 from apps.api import db, worker, workspace_domain
 from apps.api.main import app
-from scripts.migrations.initialize_before_empty import migrate as migrate_database
 from tests.fixtures.desktop_dsh import stub_desktop_dsh
+from tests.fixtures.organization import legacy_graph
 
 
 @pytest.fixture
@@ -26,7 +26,7 @@ def api(monkeypatch, tmp_path):
     monkeypatch.setenv("PAO_WORKSPACE_ROOT", str((tmp_path / "managed").resolve()))
     monkeypatch.setenv("PGOPTIONS", "-c search_path=" + schema)
     try:
-        migrate_database()
+        legacy_graph()
         with TestClient(
             app, base_url="http://localhost", client=("127.0.0.1", 4000)
         ) as client:

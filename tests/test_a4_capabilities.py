@@ -255,7 +255,12 @@ def test_shared_asset_tool_and_profile_are_independent(client, monkeypatch):
     assert received["result"]["data"]["gap_id"] == first["result"]["data"]["gap_id"]
     assert received["bot_id"] == existing["id"] and lookup.call_count == 2
     with db.transaction() as conn:
-        assert conn.execute("SELECT count(*) AS n FROM pilot_gaps").fetchone()["n"] == 1
+        assert (
+            conn.execute("SELECT count(*) AS n FROM project_questions_gaps").fetchone()[
+                "n"
+            ]
+            == 1
+        )
         with pytest.raises(psycopg.errors.RaiseException, match="immutable history"):
             conn.execute(
                 "UPDATE capability_versions SET manifest='{}' WHERE capability_id=%s",
@@ -465,7 +470,7 @@ def test_evaluation_uses_the_registered_authorization_and_does_not_create_gaps(c
     )
     assert recorded["actor"] == "evaluation"
     with db.transaction() as conn:
-        assert not conn.execute("SELECT 1 FROM pilot_gaps").fetchone()
+        assert not conn.execute("SELECT 1 FROM project_questions_gaps").fetchone()
     post(
         client,
         f"bots/{member['id']}/capability-bindings/{binding['id']}/revoke",

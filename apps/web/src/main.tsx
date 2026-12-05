@@ -33,6 +33,8 @@ import "./workbench.css";
 const LocalChat = lazy(() => import("./LocalChat"));
 const BotStudio = lazy(() => import("./BotStudio"));
 const Plugins = lazy(() => import("./Plugins"));
+const ProjectsPage = lazy(() => import("./OrganizationSetup").then((module) => ({ default: module.ProjectsPage })));
+const DemoPacks = lazy(() => import("./OrganizationSetup").then((module) => ({ default: module.DemoPacks })));
 const RuntimeRegistry = lazy(() => import("./RuntimeRegistry"));
 const NewBot = lazy(() =>
   import("./BotStudio").then((module) => ({ default: module.NewBot })),
@@ -72,7 +74,7 @@ function App() {
     runtimeRegistry = page === "plugins" && detail === "runtime-registry",
     current = nav.find((n) => n.id === page);
   const menuItems = nav.filter(
-    (item) => mode === "local" || item.id !== "plugins",
+    (item) => mode === "local" || !["plugins", "projects"].includes(item.id),
   );
   useEffect(() => {
     const update = () => {
@@ -191,7 +193,7 @@ function App() {
       </>
     );
   else if (page === "settings")
-    content = <ModeSettings mode={mode} setMode={setMode} />;
+    content = <><ModeSettings mode={mode} setMode={setMode} />{mode === "local" && <DemoPacks />}</>;
   else if (mode === "local") {
     if (!online && page !== "chat")
       content = (
@@ -202,6 +204,7 @@ function App() {
       );
     else if (page === "overview") content = <LocalOverview />;
     else if (page === "organization") content = <LocalOrg detail={detail} />;
+    else if (page === "projects") content = <ProjectsPage />;
     else if (page === "chat")
       content = (
         <LocalChat

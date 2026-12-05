@@ -88,6 +88,7 @@ export function LocalOverview() {
   const ownerOf = (t: Task) =>
     reg.data?.find((b) => b.id === t.assignee_bot_id)?.display_name ??
     "未找到成员";
+  const projectTitle = (id: string) => projects.data?.find((item) => item.id === id)?.title ?? id;
   function row(t: Task) {
     return (
       <a className="list-row" key={t.id} href={href("tasks/" + t.id)}>
@@ -95,7 +96,7 @@ export function LocalOverview() {
         <div className="grow">
           <strong>{t.title}</strong>
           <small>
-            {ownerOf(t)} · {t.project_id}
+            {ownerOf(t)} · {projectTitle(t.project_id)}
           </small>
         </div>
         <Tag tone={holds.includes(t.status) ? "amber" : "jade"}>
@@ -137,6 +138,15 @@ export function LocalOverview() {
           打开聊天
         </Action>
       </Heading>
+      {members?.length === 0 && <Panel>
+        <Section title="开始设置组织" />
+        <div className="actions">
+          <Action primary to="projects">创建项目</Action>
+          <Action to="bots/new/studio?return=overview">新建 Bot</Action>
+          <Action to="plugins/runtime-registry">登记运行实例</Action>
+          <Action to="settings">查看可选演示包</Action>
+        </div>
+      </Panel>}
       <div className="metrics">
         {metrics.map((m) => (
           <a className="metric" href={href(m.to)} key={m.label}>
@@ -500,6 +510,8 @@ export function LocalTasks({
       (!query.get("risk") || t.risk_level === query.get("risk")),
   );
   const people = useData<LocalBot[]>("bots?include_archived=true");
+  const taskProjects = useData<{id: string; title: string}[]>("projects");
+  const taskProjectName = (id: string) => taskProjects.data?.find((item) => item.id === id)?.title ?? id;
   const goals = useData<
     {
       id: string;
@@ -541,7 +553,7 @@ export function LocalTasks({
             <>
               <div className="article-meta">
                 <Tag tone="jade">{statusName(t.status)}</Tag>
-                {t.project_id}
+                {taskProjectName(t.project_id)}
               </div>
               <h2>任务目标</h2>
               <p>{t.objective}</p>
@@ -713,7 +725,7 @@ export function LocalTasks({
                   <option value="">全部项目</option>
                   {[...new Set(jobs.data?.map((t) => t.project_id))].map(
                     (v) => (
-                      <option key={v}>{v}</option>
+                      <option key={v} value={v}>{taskProjectName(v)}</option>
                     ),
                   )}
                 </select>
@@ -744,7 +756,7 @@ export function LocalTasks({
                       <Tag>{statusName(r.status)}</Tag>
                     </summary>
                     <p>{r.objective}</p>
-                    <small>{r.project_id}</small>
+                    <small>{taskProjectName(r.project_id)}</small>
                     {jobs.data
                       ?.filter((t) => t.request_id === r.id)
                       .map((t) => (
@@ -773,7 +785,7 @@ export function LocalTasks({
                   <div className="grow">
                     <strong>{t.title}</strong>
                     <small>
-                      {ownerName(t.assignee_bot_id)} · {t.project_id} ·{" "}
+                      {ownerName(t.assignee_bot_id)} · {taskProjectName(t.project_id)} ·{" "}
                       {t.risk_level}
                     </small>
                   </div>

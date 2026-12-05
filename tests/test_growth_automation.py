@@ -153,7 +153,12 @@ def test_owner_goldens_fail_and_do_not_create_gaps(api):
     second = ok(post(api, scope + "/runs", args))
     assert second["signature"] == first["signature"]
     with db.transaction() as c:
-        assert c.execute("SELECT count(*) AS n FROM pilot_gaps").fetchone()["n"] == 0
+        assert (
+            c.execute("SELECT count(*) AS n FROM project_questions_gaps").fetchone()[
+                "n"
+            ]
+            == 0
+        )
     result = ok(api.get("/api/v1/evaluation/runs/" + first["id"]))
     assert result == first
     assert len(ok(api.get("/api/v1/growth/reflections?project_id=sdk-sandbox"))) == 2

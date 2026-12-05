@@ -185,8 +185,15 @@ class Capability:
         )
 
 
+@dataclass(frozen=True)
+class Extension:
+    title: str
+    schema_version: int
+    install: Callable
+
+
 CATALOG: dict[tuple[str, int], Capability] = {}
-EXTENSIONS: dict[str, str] = {}
+EXTENSIONS: dict[str, Extension] = {}
 
 
 def register(spec: Capability):
@@ -226,6 +233,31 @@ def enabled(conn, extension):
             (db.OWNER, extension),
         ).fetchone()
     )
+
+
+def installed_schema(conn, extension):
+    return conn.execute(
+        "SELECT version FROM domain_extension_schemas WHERE extension_id=%s",
+        (extension,),
+    ).fetchone()
+
+
+def install_schema(conn, extension):
+    spec = EXTENSIONS[extension]
+    installed = installed_schema(conn, extension)
+    if installed is None:
+        spec.install(conn)
+        conn.execute(
+            "INSERT INTO domain_extension_schemas(extension_id,version) VALUES(%s,%s)",
+            (extension, spec.schema_version),
+        )
+    elif installed["version"] != spec.schema_version:
+        raise HTTPException(409, "扩展的数据库结构版本须先通过离线迁移更新")
+
+
+def require_schema(conn, extension):
+    if installed_schema(conn, extension) is None:
+        raise HTTPException(404, "当前组织尚未安装此扩展资源")
 
 
 def require_enabled(conn, extension):
@@ -684,11 +716,11 @@ def extensions(conn: Conn):
     return [
         {
             "id": ext,
-            "title": title,
+            "title": spec.title,
             "enabled": states.get(ext, {}).get("enabled", False),
             "revision": states.get(ext, {}).get("revision", 0),
         }
-        for ext, title in EXTENSIONS.items()
+        for ext, spec in EXTENSIONS.items()
     ]
 
 
@@ -704,6 +736,8 @@ def toggle(extension_id: str, body: ExtensionState, conn: Conn, key: RequiredKey
         ).fetchone()
         if body.expected_revision != (prior["revision"] if prior else 0):
             raise HTTPException(409, "扩展状态已变化")
+        if body.enabled:
+            install_schema(conn, extension_id)
         row = conn.execute(
             """INSERT INTO domain_extension_states(owner_id,extension_id,enabled,revision)
                VALUES(%s,%s,%s,%s) ON CONFLICT(owner_id,extension_id) DO UPDATE

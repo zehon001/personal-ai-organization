@@ -2,7 +2,6 @@
 
 import hashlib
 from datetime import datetime
-from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -17,20 +16,6 @@ from . import assets
 
 router = APIRouter(tags=["跨项目共享"])
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=160)]
-
-
-def migrate(c):
-    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=42").fetchone():
-        c.execute(Path(__file__).with_name("sharing.sql").read_text())
-        c.execute("INSERT INTO pao_migrations(version) VALUES(42)")
-    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=43").fetchone():
-        c.execute(
-            "ALTER TABLE asset_share_requests ADD COLUMN source_excerpt text NOT NULL DEFAULT '', ADD COLUMN target_excerpt text NOT NULL DEFAULT ''"
-        )
-        c.execute("INSERT INTO pao_migrations(version) VALUES(43)")
-    if not c.execute("SELECT 1 FROM pao_migrations WHERE version=44").fetchone():
-        c.execute(Path(__file__).with_name("asset_scope.sql").read_text())
-        c.execute("INSERT INTO pao_migrations(version) VALUES(44)")
 
 
 class Member(Input):

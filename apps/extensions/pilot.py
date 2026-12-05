@@ -119,6 +119,7 @@ def reports(
 def saved_report(report_id: UUID, project_id: str):
     with transaction() as conn:
         authorize_project(conn, project_id)
+        capabilities.require_schema(conn, EXTENSION)
         row = conn.execute(
             "SELECT * FROM pilot_reports WHERE id=%s AND project_id=%s",
             (report_id, project_id),
@@ -182,7 +183,7 @@ def write_answer(conn, body):
         raise HTTPException(422, "请提供未来的带时区复核期限")
     scope = question_scope(conn, body)
     prior = conn.execute(
-        """SELECT id,valid_until,revision FROM pilot_answers
+        """SELECT id,valid_until,revision FROM project_answers
         WHERE project_id=%s AND qa_question_key(question)=%s AND platform=%s AND sdk_version=%s
         ORDER BY confirmed_at DESC,revision DESC LIMIT 1""",
         scope,
@@ -192,7 +193,7 @@ def write_answer(conn, body):
     if prior and prior["valid_until"] > datetime.now(UTC) and not body.supersedes_id:
         raise HTTPException(409, "请先查询当前确认记录，再提交修订")
     row = conn.execute(
-        """INSERT INTO pilot_answers(project_id,question,platform,sdk_version,answer,source_ref,confirmed_by,valid_until,revision,supersedes_id)
+        """INSERT INTO project_answers(project_id,question,platform,sdk_version,answer,source_ref,confirmed_by,valid_until,revision,supersedes_id)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
         (
             body.project_id,
@@ -230,9 +231,9 @@ def lookup(conn, body: Question, *, record_gap=True):
     inspect_content(body.question)
     args = question_scope(conn, body)
     hit = conn.execute(
-        """SELECT id,answer,source_ref,confirmed_at,valid_until FROM pilot_answers
+        """SELECT id,answer,source_ref,confirmed_at,valid_until FROM project_answers
         WHERE project_id=%s AND qa_question_key(question)=%s AND platform IN ('',%s) AND sdk_version IN ('',%s)
-        AND valid_until>now() AND NOT EXISTS (SELECT 1 FROM pilot_answers newer WHERE newer.supersedes_id=pilot_answers.id) ORDER BY (platform<>'')::int+(sdk_version<>'')::int DESC,confirmed_at DESC LIMIT 1""",
+        AND valid_until>now() AND NOT EXISTS (SELECT 1 FROM project_answers newer WHERE newer.supersedes_id=project_answers.id) ORDER BY (platform<>'')::int+(sdk_version<>'')::int DESC,confirmed_at DESC LIMIT 1""",
         args,
     ).fetchone()
     if hit:
@@ -240,13 +241,13 @@ def lookup(conn, body: Question, *, record_gap=True):
     if not record_gap:
         return {"status": "unknown", "answer": "该项目范围内暂无匹配的已确认记录。"}
     gap = conn.execute(
-        """SELECT id FROM pilot_gaps WHERE project_id=%s AND qa_question_key(question)=%s
+        """SELECT id FROM project_questions_gaps WHERE project_id=%s AND qa_question_key(question)=%s
            AND platform=%s AND sdk_version=%s ORDER BY id LIMIT 1""",
         args,
     ).fetchone()
     if gap is None:
         gap = conn.execute(
-            "INSERT INTO pilot_gaps(project_id,question,platform,sdk_version) VALUES(%s,%s,%s,%s) RETURNING id",
+            "INSERT INTO project_questions_gaps(project_id,question,platform,sdk_version) VALUES(%s,%s,%s,%s) RETURNING id",
             (body.project_id, body.question, body.platform or "", body.sdk_version),
         ).fetchone()
         emit(conn, "qa.gap.created", "gap", gap["id"], project=body.project_id)
