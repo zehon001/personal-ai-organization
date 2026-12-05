@@ -9,6 +9,7 @@
 export PAO_DATABASE_URL="$(./scripts/db.sh url)"
 .venv/bin/python -m pytest -q tests/contracts tests/test_project_qa.py tests/test_a5_organization.py
 .venv/bin/python -m pytest -q tests/test_a5_portable_restore.py tests/test_bwc7_backup.py
+.venv/bin/python -m pytest -q tests/test_dsh_connections.py tests/test_dsh_agent.py tests/test_a1_runtime_registry.py tests/test_a1_runtime_bindings.py
 ```
 
 [契约检查](../tests/contracts/) 读取 [OpenAPI](contracts/openapi.yaml) 和 [JSON Schema](contracts/schemas/)，核对实际路由、请求、响应与正反例。涉及 HTTP 契约的改动使用 `.venv/bin/python -m tests.contracts.export_openapi` 更新受版本控制的快照。Bot Profile 检查也读取 [合成样例](contracts/schemas/bot-profile.example.json)。
@@ -19,11 +20,14 @@ export PAO_DATABASE_URL="$(./scripts/db.sh url)"
 npm --prefix apps/web run lint
 npm --prefix apps/web run build
 npm --prefix apps/web test -- console.spec.ts
+npm --prefix apps/web test -- dsh-permission.spec.ts
 PAO_E2E_A5_MODE=blank PAO_E2E_SCREENSHOTS_DIR="$PWD/test-results/screenshots/blank" \
   npm --prefix apps/web test -- a5-bootstrap.spec.ts --grep '空白组织' --workers=1
 ```
 
 Chrome 端到端测试启动临时数据库、API 和独立 Worker，使用受控 Adapter 验证从组织设置到聊天、项目 ACL、R0 任务与 Artifact 的流程。若本机没有 Chrome，运行 `npm --prefix apps/web exec -- playwright install chromium` 安装 Playwright 浏览器。也可以用 `CHROME_BIN` 指向本机 Chrome。
+
+DSH 浏览器表单测试使用合成目录。后端连接测试启动两个受控 Unix socket，覆盖握手、Profile 分流、并发复用、Worker 续接和移除。实机验收使用已安装的正式桥接与临时 Bot，对照两轮回复、DSH 原生会话 ID 和原生模型、推理档位及权限投影。
 
 Playwright 运行记录保存在仓库根目录的 `test-results/playwright/`。各用例的主动截图默认使用 `test-results/screenshots/`，支持 `PAO_E2E_SCREENSHOTS_DIR` 指定本地目录。启动 `./scripts/dev.sh` 后，可用 `npm --prefix apps/web run screenshots` 生成静态 DEMO 桌面与窄屏截图。截图、运行记录、真实输入和恢复归档使用私有存储。
 

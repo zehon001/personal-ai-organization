@@ -193,7 +193,7 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
     mode === "turn" ? "turn-based" : "dsh-desktop",
   );
   if (mode === "desktop") {
-    expect(first.native_session_id).toMatch(/^session-pao-/);
+    expect(first.native_session_id?.endsWith(first.id)).toBe(true);
     expect(first.permission_snapshot.permission).toBe("read-only");
     expect(firstReply.content.text).toContain(marker);
   } else {
@@ -490,7 +490,7 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
   );
   expect(session.task_run_id).toBe(run?.id);
   if (mode === "desktop") {
-    expect(session.native_session_id).toMatch(/^session-pao-/);
+    expect(session.native_session_id?.endsWith(session.id)).toBe(true);
     expect(session.permission_snapshot.permission).toBe("read-only");
   } else {
     expect(session.native_session_id).toBeNull();

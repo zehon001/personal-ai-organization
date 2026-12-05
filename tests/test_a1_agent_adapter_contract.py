@@ -95,7 +95,6 @@ def test_independent_turns_through_registry_binding_and_contract(
 ):
     bot, instance_id, version_id = turn_instance
     absent = tmp_path / "unavailable.sock"
-    monkeypatch.setattr(dsh_agent, "SOCKET", absent)
     assert not absent.exists()
     forbidden = Mock(side_effect=AssertionError("逐轮实现不能接触 DSH"))
     for name in ("rpc", "status", "ensure_session", "native_turn", "workspace"):

@@ -175,7 +175,11 @@ def test_dsh_chat_persists_contract_model_label(client, desktop_dsh, monkeypatch
         config["observe"]("accepted")
         return "固定模型验收", 2
 
-    monkeypatch.setattr(dsh_runtime, "prepare", prepare)
+    monkeypatch.setattr(
+        type(dsh_runtime),
+        "prepare",
+        lambda _, *args, **kwargs: prepare(*args, **kwargs),
+    )
     monkeypatch.setattr(desktop, "invoke", invoke)
     chat = conversation(client, bots(client)["personal-assistant"]["id"])
     assert send(client, chat, text="回读模型标签").status_code == 201

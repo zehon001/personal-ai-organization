@@ -75,8 +75,6 @@ test("首发无项目 Bot 自动打开默认聊天，也能另建全局会话", 
       return route.fulfill({ status: 201, json: other });
     }
     if (path === "/api/v1/conversations") return route.fulfill({ json: conversations });
-    if (path === "/api/v1/plugins/dsh-agent")
-      return route.fulfill({ json: { enabled: true, connected: false, models: [], permissions: ["read-only"], message: "" } });
     if (path.endsWith("/agent-session")) return route.fulfill({ json: null });
     if (path.endsWith("/stream")) return route.fulfill({ contentType: "text/event-stream", body: ": connected\n\n" });
     return route.fulfill({ json: [] });

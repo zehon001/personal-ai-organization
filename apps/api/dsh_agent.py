@@ -6,20 +6,21 @@ import logging
 import os
 import stat
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Literal, get_args
-from uuid import uuid4, uuid5
+from uuid import uuid5
 
-import httpx
 from fastapi import HTTPException
 from pydantic import Field, computed_field
 
-from . import db, workspace_files
+from . import db, dsh_bridge, workspace_files
 from . import models as m
 
+DSHErr = dsh_bridge.DSHErr
 ROOT = Path(__file__).resolve().parents[2] / ".local"
-SOCKET = ROOT / "dsh-desktop.sock"
-PRESET = "pao-chat"
+BRIDGE = ContextVar[dsh_bridge.Bridge | None]("dsh_bridge", default=None)
 PermissionMode = Literal["read-only", "workspace-write", "danger-full-access"]
 PERMISSION_MODES = get_args(PermissionMode)
 PERMISSION = "read-only"
@@ -68,36 +69,25 @@ class Status(Settings):
     permissions: list[str] = Field(default_factory=lambda: [PERMISSION])
     default_permission: str | None = PERMISSION
     message: str | None = None
+    error_code: str | None = None
 
 
-class DSHErr(HTTPException):
-    def __init__(self, detail, *, code="", status=503, output_tokens=0):
-        self.code = code
-        self.output_tokens = output_tokens
-        super().__init__(status, detail)
+@contextmanager
+def use_bridge(bridge):
+    token = BRIDGE.set(bridge)
+    try:
+        yield
+    finally:
+        BRIDGE.reset(token)
+
+
+def bridge_connection():
+    return BRIDGE.get() or dsh_bridge.require()
 
 
 def rpc(method, args=None, *, timeout=8):
-    try:
-        with httpx.Client(
-            transport=httpx.HTTPTransport(uds=str(SOCKET)),
-            base_url="http://localhost",
-            timeout=timeout,
-            trust_env=False,
-        ) as client:
-            response = client.post(
-                "/api/" + method,
-                json={
-                    "type": "client-request",
-                    "method": method,
-                    "rpcId": str(uuid4()),
-                    "payload": {"args": args or {}},
-                },
-            )
-        response.raise_for_status()
-        result = response.json()["result"]
-    except (OSError, httpx.HTTPError, KeyError, ValueError, TypeError):
-        raise DSHErr("无法连接桌面 DSH，请确认桌面应用和 PAO 适配器已启动") from None
+    bridge = bridge_connection()
+    result = dsh_bridge.request(bridge.socket_path, method, args, timeout=timeout)
     if not result.get("ok"):
         code = str(result.get("error", {}).get("code", ""))
         detail = {
@@ -107,8 +97,9 @@ def rpc(method, args=None, *, timeout=8):
             "bridge/session-scope": "DSH 会话的项目工作区或权限预设不匹配",
             "bridge/workspace-scope": "DSH 工作区目录尚未登记",
             "bridge/private-directory": "DSH 工作区须为当前用户的私有目录",
-            "bridge/unsupported-operation": "请在桌面 DSH 管理插件",
+            "bridge/unsupported-operation": "当前 DSH 桥接版本不支持此操作",
         }.get(code, f"DSH 拒绝操作 {method}（{code or '未知状态'}）")
+        LOG.info("DSH RPC %s rejected (%s)", method, code)
         raise DSHErr(
             detail, code=code, status=403 if code == "bridge/session-scope" else 409
         )
@@ -127,6 +118,7 @@ def catalog():
                 provider=group["id"],
                 model=model["id"],
                 label=model.get("name") or model["id"],
+                reasoning=(model.get("reasoning") or {}).get("defaultEffort"),
                 efforts=[
                     item["id"]
                     for item in (model.get("reasoning") or {}).get("efforts", [])
@@ -149,7 +141,7 @@ def catalog():
             Selection(
                 provider=matched_default.provider,
                 model=matched_default.model,
-                reasoning=default.get("reasoningEffort"),
+                reasoning=default.get("reasoningEffort", matched_default.reasoning),
             )
             if matched_default
             else None
@@ -186,6 +178,7 @@ def status(_c):
             connected=False,
             models=[],
             message=error.detail,
+            error_code=error.code,
         )
 
 
@@ -202,7 +195,10 @@ def permission_catalog():
         raise DSHErr("DSH 返回的权限目录格式不受支持") from None
     if PERMISSION not in options:
         raise DSHErr("桌面 DSH 缺少只读权限预设")
-    return [mode for mode in PERMISSION_MODES if mode in options], PERMISSION
+    modes = [mode for mode in PERMISSION_MODES if mode in options]
+    return modes, native.get("defaultPreset") if native.get(
+        "defaultPreset"
+    ) in modes else None
 
 
 def private_directory(directory):
@@ -217,16 +213,15 @@ def private_directory(directory):
 
 
 def workspace(project, directory=None):
-    root = ROOT / "dsh-workspaces"
+    root = Path(bridge_connection().workspace_root)
     try:
-        root.mkdir(mode=0o700, exist_ok=True)
         private_directory(root)
         if directory is None:
             # Existing queued jobs can still refer to the earlier project layout.
             digest = uuid5(db.OWNER, f"dsh-project:{project}").hex[:12]
             prefix = (
                 project
-                if project.isascii() and project.replace("-", "").isalnum()
+                if project and project.isascii() and project.replace("-", "").isalnum()
                 else "project"
             )
             directory = root / f"{prefix}-{digest}"
@@ -234,6 +229,7 @@ def workspace(project, directory=None):
         else:
             directory = Path(directory)
             private_directory(directory)
+        if directory.parent != root:
             grants = root / ".targets"
             grants.mkdir(mode=0o700, exist_ok=True)
             private_directory(grants)
@@ -244,8 +240,11 @@ def workspace(project, directory=None):
                 if grant.readlink() != directory or grant.lstat().st_uid != os.getuid():
                     raise DSHErr("DSH 工作区登记与实际目录不匹配", status=409) from None
         private_directory(directory)
-    except OSError:
-        raise DSHErr("无法访问 DSH 工作区目录") from None
+    except OSError as error:
+        LOG.warning("Unable to register DSH workspace: %s", error, exc_info=True)
+        raise DSHErr(
+            "无法访问 DSH 工作区目录", code="bridge/workspace-scope"
+        ) from error
     path = str(directory)
     item = call("workspace/create", {"path": path})["workspace"]
     if item["path"] != path:
@@ -254,10 +253,28 @@ def workspace(project, directory=None):
 
 
 def native_registration(session_id, workspace_id, path):
-    # Desktop keeps archived IDs in its workspace registry even when projections still resolve.
-    root = Path(os.environ.get("DSH_HOME", Path.home() / ".dsh"))
+    bridge = bridge_connection()
+    if not session_id.startswith(bridge.session_prefix):
+        return None
+    profile = Path(bridge.profile_directory)
+    evidence = registry_entry(profile / "storages", session_id, workspace_id, path)
+    if evidence is not None:
+        return evidence
+    # Hosts can share their storage root across Profiles. A miss there proves nothing.
+    if profile.parent.name == "profiles":
+        return registry_entry(
+            profile.parent.parent / "storages",
+            session_id,
+            workspace_id,
+            path,
+            shared=True,
+        )
+    return None
+
+
+def registry_entry(storage, session_id, workspace_id, path, *, shared=False):
     try:
-        with workspace_files.absolute_directory(root / "storages") as at:
+        with workspace_files.absolute_directory(storage) as at:
             fd = os.open("workspace.json", workspace_files.READ, dir_fd=at)
             with os.fdopen(fd, "rb") as source:
                 workspace_files.check(os.fstat(source.fileno()), folder=False)
@@ -269,13 +286,18 @@ def native_registration(session_id, workspace_id, path):
         if not isinstance(archives, list):
             return None
         workspace = workspaces.get(workspace_id)
-        if workspace and workspace["path"] != path:
-            return "mismatch"
         if session_id in archives:
             return "archived"
-        if not any(session_id in entry["sessionIds"] for entry in workspaces.values()):
-            return "missing"
-        return "registered"
+        if workspace and session_id in workspace["sessionIds"]:
+            return "registered" if workspace["path"] == path else "mismatch"
+        if not shared:
+            return (
+                "mismatch"
+                if any(
+                    session_id in entry["sessionIds"] for entry in workspaces.values()
+                )
+                else "missing"
+            )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
@@ -301,28 +323,14 @@ def verify_scope(session_id, path, *, workspace_id=None, check_lifecycle=False):
                 raise DSHErr(
                     SESSION_UNAVAILABLE[evidence], code=evidence, status=409
                 ) from None
-            if evidence is None:
-                raise DSHErr("暂时无法核对 DSH 会话登记，请恢复连接后重试") from None
         raise
     values = (projection or {}).get("values", {})
     if (
         (projection or {}).get("kind") != "sequenced"
         or values.get("workingDirectory") != path
-        or values.get("agentPreset") != PRESET
+        or values.get("agentPreset") != bridge_connection().agent_preset
     ):
         raise DSHErr("DSH 会话已超出项目工作区", code="scope-changed", status=403)
-    if check_lifecycle:
-        evidence = native_registration(session_id, workspace_id, path)
-        if evidence == "archived":
-            raise DSHErr(SESSION_UNAVAILABLE["archived"], code="archived", status=409)
-        if evidence == "mismatch":
-            raise DSHErr(
-                "原 Agent 会话登记已变化，请重置上下文",
-                code="scope-changed",
-                status=409,
-            )
-        if evidence is None:
-            raise DSHErr("暂时无法核对 DSH 会话登记，请恢复连接后重试")
     return values.get("permissions", {}).get("currentValue")
 
 
@@ -363,6 +371,7 @@ def ensure_session(
     follow_default_reasoning=True,
 ):
     require_permission_mode(permission)
+    preset = bridge_connection().agent_preset
     item = (
         workspace(project, directory) if directory is not None else workspace(project)
     )
@@ -374,13 +383,13 @@ def ensure_session(
             {
                 "workspaceId": item["workspaceId"],
                 "sessionId": session_id,
-                "agentPreset": PRESET,
+                "agentPreset": preset,
                 "permission": permission,
             },
         )
         if (
             created.get("sessionId") != session_id
-            or created.get("agentPreset") != PRESET
+            or created.get("agentPreset") != preset
         ):
             raise DSHErr("DSH 没有建立预期的专用会话")
         call("session/rename", {"sessionId": session_id, "title": title})
@@ -636,7 +645,6 @@ def native_turn(config, request_id, prompt, active):
         config.get("timeout", TURN_TIMEOUT_SECONDS), TURN_TIMEOUT_SECONDS
     )
     answer = None
-    checked_lifecycle = 0.0
     try:
         while time.monotonic() < until:
             if not active():
@@ -681,15 +689,6 @@ def native_turn(config, request_id, prompt, active):
                 if directory:
                     text = text.replace(directory, "[Bot 工作区]")
                 return text.replace(str(ROOT), "[PAO 私有目录]"), tokens
-            if config.get("managed") and time.monotonic() - checked_lifecycle >= 2:
-                checked_lifecycle = time.monotonic()
-                if (
-                    native_registration(session_id, workspace_id, directory)
-                    == "archived"
-                ):
-                    raise DSHErr(
-                        SESSION_UNAVAILABLE["archived"], code="archived", status=409
-                    )
             time.sleep(0.4)
         raise DSHErr("DSH 等待回复超时", code="timeout")
     finally:

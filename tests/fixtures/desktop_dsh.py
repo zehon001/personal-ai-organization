@@ -1,6 +1,32 @@
 """A desktop catalog and session allocator for tests below the transport boundary."""
 
-from apps.api import dsh_agent
+from hashlib import sha256
+from uuid import uuid4
+
+from apps.api import dsh_agent, dsh_bridge
+
+
+def fixture_bridge(
+    tmp_path, name="desktop", *, prefix="session-pao-", preset="pao-chat"
+):
+    root = tmp_path.resolve() / name
+    root.mkdir(mode=0o700)
+    workspace_root = root / "workspaces"
+    workspace_root.mkdir(mode=0o700)
+    return dsh_bridge.Bridge(
+        plugin="dsh-agent-bridge",
+        pluginVersion="0.2.2",
+        protocolVersion=1,
+        instanceId=sha256(str(root).encode()).hexdigest()[:32],
+        connectionId=str(uuid4()),
+        profile=name,
+        profileDirectory=str(root),
+        transport="unix-http",
+        socketPath=str(root / "bridge.sock"),
+        workspaceRoot=str(workspace_root),
+        agentPreset=preset,
+        sessionPrefix=prefix,
+    )
 
 
 def stub_desktop_dsh(monkeypatch):

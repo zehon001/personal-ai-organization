@@ -80,6 +80,7 @@ def deliver_archive():
     with db.command() as conn:
         row = conn.execute(
             """SELECT s.* FROM agent_session_archives a JOIN agent_sessions s ON s.id=a.agent_session_id
+               JOIN runtime_instances i ON i.id=s.runtime_instance_id AND i.removed_at IS NULL
                WHERE s.closed_at IS NOT NULL AND a.acknowledged_at IS NULL AND a.next_attempt_at<=now()
                  AND s.selection IS NOT NULL AND s.native_session_id IS NOT NULL
                ORDER BY a.requested_at LIMIT 1 FOR UPDATE OF a SKIP LOCKED"""

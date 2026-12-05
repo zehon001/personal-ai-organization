@@ -1,8 +1,15 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowLeft, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { api, useData } from "./core-client";
 import { useCommand } from "./Capabilities";
 import { Action, Heading, Info, Panel, State, Tag } from "./ui";
+import {
+  DiscoveryHelp,
+  ProfilePicker,
+  dshProfilesPath,
+  dshType,
+  type DshDiscovery,
+} from "./DshConnection";
 import "./runtime-registry.css";
 
 type AgentProvider = { id: string; display_name: string };
@@ -18,6 +25,7 @@ type RuntimeInstance = {
   adapter_id: string;
   display_name: string;
   enabled: boolean;
+  dsh_profile_id: string | null;
   revision: number;
   declared_capabilities: Record<string, boolean>;
   effective_capabilities: Record<string, boolean | null>;
@@ -79,21 +87,128 @@ function Capability({ value }: { value?: boolean | null }) {
   );
 }
 
+type Dependencies = {
+  bots: { bot_id: string; bot_name: string; binding_id: string }[];
+  tasks: { id: string; title: string }[];
+  unsettled_sessions: number;
+  has_history: boolean;
+};
+
+function RemoveConnection({
+  id,
+  refresh,
+  cancel,
+}: {
+  id: string;
+  refresh: () => void;
+  cancel: () => void;
+}) {
+  const path = `agent-runtime/instances/${id}`;
+  const usage = useData<Dependencies>(`${path}/dependencies`);
+  const removal = useCommand(refresh);
+  return (
+    <section
+      id={`remove-${id}`}
+      className="connection-removal"
+      aria-label="移除连接"
+    >
+      {usage.error ? (
+        <State kind="error" body={usage.error.message} retry={usage.refresh} />
+      ) : !usage.data ? (
+        <p role="status">正在核对连接用途…</p>
+      ) : (
+        <>
+          {usage.data.bots.length > 0 && (
+            <>
+              <p>请先为以下 Bot 换绑或解绑。</p>
+              <ul>
+                {usage.data.bots.map((bot) => (
+                  <li key={bot.binding_id}>
+                    <Action
+                      to={`bots/${bot.bot_id}/studio?section=bindings&binding=${bot.binding_id}`}
+                    >
+                      {bot.bot_name} · 修改运行配置
+                    </Action>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {usage.data.tasks.length > 0 && (
+            <>
+              <p>请先处理以下任务。</p>
+              <ul>
+                {usage.data.tasks.map((task) => (
+                  <li key={task.id}>
+                    <Action to={`tasks/${task.id}`}>{task.title}</Action>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {usage.data.unsettled_sessions > 0 && (
+            <p>还有 {usage.data.unsettled_sessions} 个会话需要结束或核验。</p>
+          )}
+          {!usage.data.bots.length &&
+            !usage.data.tasks.length &&
+            !usage.data.unsettled_sessions && (
+              <>
+                <p>
+                  {usage.data.has_history
+                    ? "移除后保留原聊天与审计，日常列表和新绑定将隐藏此连接。"
+                    : "此连接没有引用，可以删除登记。"}
+                </p>
+                <p>
+                  移除仅处理 PAO 登记。DSH Desktop 保留其插件、工作区和会话。
+                </p>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={removal.busy}
+                  onClick={async () => {
+                    if (!(await removal.command(path, {}, "DELETE")))
+                      usage.refresh();
+                  }}
+                >
+                  确认移除连接
+                </button>
+              </>
+            )}
+        </>
+      )}
+      {removal.error && <p role="alert">{removal.error}</p>}
+      <button className="button" type="button" onClick={cancel}>
+        取消
+      </button>
+    </section>
+  );
+}
+
 function InstanceCard({
   instance,
   type,
   provider,
   refresh,
+  discovery,
+  refreshDiscovery,
 }: {
   instance: RuntimeInstance;
   type: AgentType | undefined;
   provider: AgentProvider | undefined;
   refresh: () => void;
+  discovery?: DshDiscovery;
+  refreshDiscovery: () => void;
 }) {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
   const [expiredAt, setExpiredAt] = useState<string>();
+  const [profileId, setProfileId] = useState("");
+  const [removing, setRemoving] = useState(false);
   const state = useCommand(refresh);
+  const dsh = instance.agent_type_id === dshType;
+  const profile = discovery?.profiles.find(
+    (item) => item.id === instance.dsh_profile_id,
+  );
   const { health } = instance;
   const expiry = health.expires_at;
   useEffect(() => {
@@ -164,90 +279,165 @@ function InstanceCard({
             <RefreshCw size={16} aria-hidden="true" />
             {checking ? "检测中…" : "检测连接"}
           </button>
+          {(!dsh || !instance.enabled) && (
+            <button
+              type="button"
+              className="button"
+              disabled={state.busy}
+              onClick={() =>
+                void state.command(
+                  `agent-runtime/instances/${instance.id}/enabled`,
+                  {
+                    enabled: !instance.enabled,
+                    expected_revision: instance.revision,
+                    reason: "运行实例管理",
+                  },
+                  "PUT",
+                )
+              }
+            >
+              {instance.enabled ? "停用连接" : "启用连接"}
+            </button>
+          )}
           <button
-            type="button"
             className="button"
-            disabled={state.busy}
-            onClick={() =>
-              void state.command(
-                `agent-runtime/instances/${instance.id}/enabled`,
-                {
-                  enabled: !instance.enabled,
-                  expected_revision: instance.revision,
-                  reason: "运行实例管理",
-                },
-                "PUT",
-              )
-            }
+            type="button"
+            aria-expanded={removing}
+            aria-controls={`remove-${instance.id}`}
+            onClick={() => setRemoving(!removing)}
           >
-            {instance.enabled ? "停用实例" : "启用实例"}
+            移除连接
           </button>
         </div>
       </div>
+      {removing && (
+        <RemoveConnection
+          id={instance.id}
+          refresh={refresh}
+          cancel={() => setRemoving(false)}
+        />
+      )}
       {(error || state.error) && (
         <p className="runtime-health-error" role="alert">
           {error || state.error}
         </p>
       )}
-      <dl className="runtime-instance-info">
-        <Info label="提供方">{provider?.display_name ?? "—"}</Info>
-        <Info label="Agent 类型">
-          {type?.display_name ?? instance.agent_type_id}
-        </Info>
-        <Info label="Adapter">{instance.adapter_id}</Info>
-        <Info label="最近观测">
-          {health.observed_at ? (
-            <time dateTime={health.observed_at}>
-              {observationTime.format(new Date(health.observed_at))}
-            </time>
-          ) : (
-            "—"
-          )}
-        </Info>
-        <Info label="可选原生权限模式">
-          {instance.declared_capabilities.permission_mode === false
-            ? "不支持"
-            : permissionModes
-              ? permissionModes.join("、") || "无可选模式"
-              : "未观测"}
-        </Info>
-      </dl>
-      <table className="runtime-capabilities" aria-label="实例能力">
-        <thead>
-          <tr>
-            <th scope="col">能力</th>
-            <th scope="col">声明</th>
-            <th scope="col">观测</th>
-            <th scope="col">实际可用</th>
-          </tr>
-        </thead>
-        <tbody>
-          {Object.entries(instance.declared_capabilities).map(
-            ([key, declared]) => (
-              <tr key={key}>
-                <th scope="row">{capabilityNames[key] ?? key}</th>
-                <td>
-                  <Capability value={declared} />
-                </td>
-                <td>
-                  <Capability
-                    value={expired ? null : health.observed_capabilities[key]}
-                  />
-                </td>
-                <td>
-                  <Capability
-                    value={
-                      expired && declared
-                        ? null
-                        : instance.effective_capabilities[key]
-                    }
-                  />
-                </td>
-              </tr>
-            ),
-          )}
-        </tbody>
-      </table>
+      {dsh &&
+        !instance.dsh_profile_id &&
+        discovery &&
+        (discovery.profiles.length ? (
+          <form
+            className="module-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (profileId)
+                void state
+                  .command("agent-runtime/dsh/connections", {
+                    profile_id: profileId,
+                    legacy_instance_id: instance.id,
+                  })
+                  .then((result) => {
+                    if (result) refreshDiscovery();
+                  });
+            }}
+          >
+            <ProfilePicker
+              profiles={discovery.profiles}
+              value={profileId}
+              onChange={setProfileId}
+              disabled={state.busy}
+            />
+            <button
+              type="submit"
+              className="button"
+              disabled={!profileId || state.busy}
+            >
+              关联旧连接
+            </button>
+          </form>
+        ) : (
+          <DiscoveryHelp discovery={discovery} retry={refreshDiscovery} />
+        ))}
+      {dsh &&
+        instance.dsh_profile_id &&
+        status === "unavailable" &&
+        !profile &&
+        discovery && (
+          <DiscoveryHelp
+            discovery={discovery}
+            profileId={instance.dsh_profile_id}
+            retry={() => {
+              refreshDiscovery();
+              void checkHealth();
+            }}
+          />
+        )}
+      {profile && (
+        <p className="muted">
+          {profile.name} · 桥接 {profile.plugin_version}
+        </p>
+      )}
+      <details>
+        <summary>连接详情</summary>
+        <dl className="runtime-instance-info">
+          <Info label="提供方">{provider?.display_name ?? "—"}</Info>
+          <Info label="Agent 类型">
+            {type?.display_name ?? instance.agent_type_id}
+          </Info>
+          <Info label="最近观测">
+            {health.observed_at ? (
+              <time dateTime={health.observed_at}>
+                {observationTime.format(new Date(health.observed_at))}
+              </time>
+            ) : (
+              "—"
+            )}
+          </Info>
+          <Info label="可选原生权限模式">
+            {instance.declared_capabilities.permission_mode === false
+              ? "不支持"
+              : permissionModes
+                ? permissionModes.join("、") || "无可选模式"
+                : "未观测"}
+          </Info>
+        </dl>
+        <table className="runtime-capabilities" aria-label="实例能力">
+          <thead>
+            <tr>
+              <th scope="col">能力</th>
+              <th scope="col">声明</th>
+              <th scope="col">观测</th>
+              <th scope="col">实际可用</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(instance.declared_capabilities).map(
+              ([key, declared]) => (
+                <tr key={key}>
+                  <th scope="row">{capabilityNames[key] ?? key}</th>
+                  <td>
+                    <Capability value={declared} />
+                  </td>
+                  <td>
+                    <Capability
+                      value={expired ? null : health.observed_capabilities[key]}
+                    />
+                  </td>
+                  <td>
+                    <Capability
+                      value={
+                        expired && declared
+                          ? null
+                          : instance.effective_capabilities[key]
+                      }
+                    />
+                  </td>
+                </tr>
+              ),
+            )}
+          </tbody>
+        </table>
+      </details>
     </Panel>
   );
 }
@@ -256,6 +446,11 @@ export default function RuntimeRegistry() {
   const providers = useData<AgentProvider[]>("agent-runtime/providers");
   const types = useData<AgentType[]>("agent-runtime/types");
   const instances = useData<RuntimeInstance[]>("agent-runtime/instances");
+  const discovery = useData<DshDiscovery>(
+    instances.data?.some((item) => item.agent_type_id === dshType)
+      ? dshProfilesPath
+      : "",
+  );
   const error = providers.error ?? types.error ?? instances.error;
   const registration = useCommand(instances.refresh);
 
@@ -279,55 +474,22 @@ export default function RuntimeRegistry() {
 
   return (
     <div className="runtime-registry">
-      <Heading title="运行目录">
-        <Action to="plugins" icon={ArrowLeft}>
-          返回插件
-        </Action>
-      </Heading>
-      {types.data && (
-        <Panel>
-          <h2>登记本机运行实例</h2>
-          <form
-            className="module-form"
-            onSubmit={(event) => void register(event)}
-          >
-            <label>
-              Agent 类型
-              <select name="type" required defaultValue="">
-                <option value="">请选择</option>
-                {types.data.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.display_name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              实例标识
-              <input name="key" pattern="[a-z][a-z0-9\-]{1,63}" required />
-            </label>
-            <label>
-              显示名称
-              <input name="name" required maxLength={200} />
-            </label>
-            <button className="button primary" disabled={registration.busy}>
-              登记实例
-            </button>
-            {registration.error && <p role="alert">{registration.error}</p>}
-          </form>
-        </Panel>
-      )}
+      <Heading
+        title="运行连接"
+        sub="检测或移除连接。在 Bot 的运行配置中选择 DSH Desktop。"
+      />
       {error ? (
         <Panel>
           <State kind="error" body={error.message} retry={refresh} />
         </Panel>
       ) : !providers.data || !types.data || !instances.data ? (
         <Panel>
-          <State kind="loading" title="正在读取运行目录" />
+          <State kind="loading" title="正在读取运行连接" />
         </Panel>
       ) : instances.data.length === 0 ? (
         <Panel>
-          <State kind="empty" title="尚未登记运行实例" />
+          <State kind="empty" title="暂无运行连接" />
+          <Action to="organization">前往组织成员</Action>
         </Panel>
       ) : (
         instances.data.map((instance) => {
@@ -343,9 +505,48 @@ export default function RuntimeRegistry() {
                 (entry) => entry.id === type?.provider_id,
               )}
               refresh={instances.refresh}
+              discovery={discovery.data}
+              refreshDiscovery={discovery.refresh}
             />
           );
         })
+      )}
+      {types.data?.some((item) => item.id !== dshType) && (
+        <Panel className="other-agent-registration">
+          <details>
+            <summary>登记其他本机 Agent</summary>
+            <form
+              className="module-form"
+              onSubmit={(event) => void register(event)}
+            >
+              <label>
+                Agent 类型
+                <select name="type" required defaultValue="">
+                  <option value="">请选择</option>
+                  {types.data
+                    .filter((item) => item.id !== dshType)
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.display_name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                实例标识
+                <input name="key" pattern="[a-z][a-z0-9\-]{1,63}" required />
+              </label>
+              <label>
+                显示名称
+                <input name="name" required maxLength={200} />
+              </label>
+              <button className="button primary" disabled={registration.busy}>
+                登记实例
+              </button>
+              {registration.error && <p role="alert">{registration.error}</p>}
+            </form>
+          </details>
+        </Panel>
       )}
     </div>
   );

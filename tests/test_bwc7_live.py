@@ -15,26 +15,17 @@ from tests.fixtures.desktop_workspaces import temporary_registrations
 )
 def test_installed_session_file_provider_gate(tmp_path):
     root = tmp_path.resolve()
-    ident = "session-pao-" + str(uuid4())
+    bridge = dsh.bridge_connection()
+    ident = bridge.session_prefix + str(uuid4())
     with temporary_registrations(root):
         directory = root / "empty"
         directory.mkdir(mode=0o700)
-        for permission in ("workspace-write", "danger-full-access"):
-            with pytest.raises(dsh.DSHErr, match="只读"):
-                dsh.ensure_session(
-                    "atlas",
-                    ident,
-                    "BWC-7 权限核验",
-                    None,
-                    directory=str(directory),
-                    permission=permission,
-                )
         workspace = dsh.ensure_session(
             "atlas", ident, "BWC-7 权限核验", None, directory=str(directory)
         )
         request = {"sessionId": ident, "workspaceId": workspace}
         projection = dsh.call("session/projections", request)["values"]
-        assert projection["agentPreset"] == "pao-chat"
+        assert projection["agentPreset"] == bridge.agent_preset
         assert projection["permissions"]["currentValue"] == "read-only"
         assert projection["workingDirectory"] == str(directory)
         for method in ("session/registerToolProvider", "session/revokeToolProvider"):

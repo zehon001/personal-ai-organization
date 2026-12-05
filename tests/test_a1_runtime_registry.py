@@ -1,9 +1,8 @@
-from dataclasses import replace
 from datetime import datetime
 from threading import Event
 from time import monotonic
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -261,12 +260,7 @@ def test_undeclared_capability_cannot_be_enabled_by_observation(client, monkeypa
     observation = registry.RuntimeHealth(
         enabled=True, status="ready", observed_capabilities={"file_tools": True}
     )
-    adapter = registry.ADAPTERS[registry.DSH_ADAPTER]
-    monkeypatch.setitem(
-        registry.ADAPTERS,
-        registry.DSH_ADAPTER,
-        replace(adapter, health=lambda: observation),
-    )
+    monkeypatch.setattr(registry.DshRuntimeAdapter, "health", lambda _: observation)
     path = instance_path(client)
 
     assert read(client, path + "/health")["observed_capabilities"]["file_tools"] is True
@@ -362,7 +356,7 @@ def test_probe_timeout_drops_late_result_and_does_not_queue_more_native_reads(
         probe.assert_called_once()
     finally:
         unblock.set()
-        slot = registry.ADAPTERS[registry.DSH_ADAPTER].probe_slot
+        slot = registry.dsh_probe_slots[UUID(path.split("/")[-1])]
         assert slot.acquire(timeout=2)
         slot.release()
     assert read(client, path)["health"] == health
@@ -385,5 +379,9 @@ def test_native_catalog_is_served_by_the_registered_instance(client, desktop_dsh
         contract["configuration_schema"]["properties"]["model"]["default"]
         == "dsh-default"
     )
-    for path in ("runtime/dsh/capabilities", "runtime/dsh/health", "plugins/dsh-agent"):
+    for path in (
+        "runtime/dsh/capabilities",
+        "runtime/dsh/health",
+        "agent-runtime/adapters/dsh-desktop/plugins/sources",
+    ):
         assert client.get("/api/v1/" + path).status_code == 404

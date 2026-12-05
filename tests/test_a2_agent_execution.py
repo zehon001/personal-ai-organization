@@ -324,7 +324,11 @@ def test_only_authorized_new_default_can_use_backup(client, stage, monkeypatch):
     unexpected = Mock(side_effect=AssertionError("离线默认实例不可派发"))
     from apps.api.dsh_runtime_adapter import dsh_runtime
 
-    monkeypatch.setattr(dsh_runtime, "invoke", unexpected)
+    monkeypatch.setattr(
+        type(dsh_runtime),
+        "invoke",
+        lambda _, *args, **kwargs: unexpected(*args, **kwargs),
+    )
     ident = enqueue(service, stage)
     assert service.execute(service.claim(ident, 1)).invocation_id == ident
     unexpected.assert_not_called()
@@ -942,7 +946,7 @@ def test_task_explicit_binding_gate_and_delivery_recovery(client, stage, monkeyp
 
 
 def test_native_reuse_across_worker_restart_and_profile_reset(
-    client, desktop_dsh, monkeypatch
+    client, desktop_dsh, monkeypatch, desktop_connection
 ):
     from apps.api import chat_worker as text_runtime
     from tests.test_bot_profiles import command
@@ -979,7 +983,13 @@ def test_native_reuse_across_worker_restart_and_profile_reset(
     script = """import sys
 from unittest.mock import Mock
 from apps.api.agent_adapter import desktop
-from apps.api import chat_worker as text_runtime
+from apps.api import chat_worker as text_runtime, dsh_bridge
+
+bridge = dsh_bridge.Bridge.model_validate_json(sys.argv[2])
+def require(profile):
+    assert profile == bridge.instance_id
+    return bridge
+dsh_bridge.require = require
 
 def resume(config):
     assert config['session_id'] == sys.argv[1]
@@ -1001,7 +1011,13 @@ text_runtime.generate(job)
 desktop.create_session.assert_not_called()
 """
     process = subprocess.run(
-        [sys.executable, "-c", script, first["native_session_id"]],
+        [
+            sys.executable,
+            "-c",
+            script,
+            first["native_session_id"],
+            desktop_connection.model_dump_json(by_alias=True),
+        ],
         capture_output=True,
         text=True,
         timeout=10,
@@ -1044,9 +1060,9 @@ desktop.create_session.assert_not_called()
 
     with monkeypatch.context() as patch:
         patch.setattr(
-            dsh_runtime,
+            type(dsh_runtime),
             "prepare_session",
-            lambda target, _: target.session.model_copy(
+            lambda self, target, profile: target.session.model_copy(
                 update={"native_session_id": None}
             ),
         )

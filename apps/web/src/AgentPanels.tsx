@@ -148,6 +148,7 @@ export function SessionsPanel({
               {s.model ?? s.runtime_adapter ?? "等待选路"}
             </Info>
             <SessionPermissions session={s} />
+            {s.reasoning && <Info label="固定推理强度">{s.reasoning}</Info>}
             <Info label="最近活动">{stamp(s.last_activity_at)}</Info>
             <Info label="Profile">
               <code>{s.profile_version_id}</code>
@@ -420,6 +421,7 @@ export function ChatAgentContext({
           <SessionPermissions session={s} />
           <Info label="运行来源">{s.runtime_adapter ?? "等待选路"}</Info>
           {s.model && <Info label="模型">{s.model}</Info>}
+          {s.reasoning && <Info label="推理强度">{s.reasoning}</Info>}
           <Info label={s.native_session_id ? "原生 ID" : "PAO 会话 ID"}>
             <code title={s.native_session_id ?? s.id}>
               {(s.native_session_id ?? s.id).slice(-12)}

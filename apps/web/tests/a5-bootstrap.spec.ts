@@ -112,10 +112,11 @@ test("空白组织从创建项目到 Agent Worker 交付", async ({ page, reques
     page.getByRole("log", { name: "会话消息" }).getByText(/请为此成员配置/),
   ).toBeVisible();
 
-  await page.goto("/#/plugins/runtime-registry");
+  await page.goto("/#/runtime");
   await expect(
-    page.getByText("尚未登记运行实例", { exact: true }),
+    page.getByText("暂无运行连接", { exact: true }),
   ).toBeVisible();
+  await page.getByText("登记其他本机 Agent", { exact: true }).click();
   await page
     .getByRole("combobox", { name: "Agent 类型" })
     .selectOption("pao.turn_based");

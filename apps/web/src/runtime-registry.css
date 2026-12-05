@@ -4,7 +4,8 @@
 .runtime-registry .button {
   min-height: 44px;
 }
-.runtime-instance + .runtime-instance {
+.runtime-instance + .runtime-instance,
+.other-agent-registration {
   margin-top: 14px;
 }
 .runtime-instance-header,
@@ -47,4 +48,14 @@
 }
 .runtime-capabilities th[scope="row"] {
   font-weight: 500;
+}
+
+.connection-removal {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.connection-removal .button {
+  margin-inline-end: 8px;
 }

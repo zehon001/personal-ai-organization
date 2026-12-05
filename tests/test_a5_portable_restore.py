@@ -61,7 +61,7 @@ def shell(module, *args, cwd=None):
 
 
 def test_portable_restore_preserves_artifact_generations_and_all_referenced_avatars(
-    monkeypatch, tmp_path, desktop_dsh
+    monkeypatch, tmp_path, desktop_dsh, desktop_connection
 ):
     def invoke(config, key, prompt, active):
         assert active()
@@ -78,7 +78,7 @@ def test_portable_restore_preserves_artifact_generations_and_all_referenced_avat
         monkeypatch.setenv("PAO_DATABASE_URL", source)
         monkeypatch.setenv("PAO_WORKSPACE_ROOT", str(source_workspace))
         monkeypatch.setenv("PAO_AVATAR_ROOT", str(source_assets))
-        seed_organization()
+        seed_organization(dsh_profile_id=desktop_connection.instance_id)
         with TestClient(
             main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
         ) as api:

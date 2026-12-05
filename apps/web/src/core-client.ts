@@ -93,6 +93,7 @@ export type AgentSession = {
   last_activity_at: string;
   profile_version_id: string;
   model: string | null;
+  reasoning?: string | null;
   runtime_adapter: string | null;
   generation: number;
   resume_supported: boolean;
@@ -118,50 +119,12 @@ export const workspaceScopeQuery = (project: string | null) =>
   project === null
     ? "scope=organization"
     : "project_id=" + encodeURIComponent(project);
-export type DshSelection = {
-  provider: string;
-  model: string;
-  reasoning: string | null;
-};
-export type DshSettings = {
-  enabled: boolean;
-  selection: DshSelection | null;
-  effective_selection: DshSelection | null;
-  connected: boolean;
-  permission: string;
-  permissions: string[];
-  default_permission: string | null;
-  models: (DshSelection & {
-    profile_id: string;
-    label: string;
-    efforts: string[];
-  })[];
-  message: string | null;
-};
-
-export const DSH_ADAPTER = "dsh";
-export const DSH_PROVIDER = "dsh-agent";
-export const DSH_DEFAULT_MODEL = "dsh-default";
-export const DSH_DEFAULT_PERMISSION = "read-only";
-export const DSH_DANGER_PERMISSION = "danger-full-access";
 export const dshPermissionNames: Record<string, string> = {
-  [DSH_DEFAULT_PERMISSION]: "只读",
+  "read-only": "只读",
   "workspace-write": "工作区可写",
-  [DSH_DANGER_PERMISSION]: "完全访问",
+  "danger-full-access": "完全访问",
 };
 
-export function dshReady(
-  settings: DshSettings | undefined,
-  modelRef = DSH_DEFAULT_MODEL,
-) {
-  return !!(
-    settings?.connected &&
-    settings.enabled &&
-    (modelRef === DSH_DEFAULT_MODEL
-      ? settings.effective_selection
-      : settings.models.some((model) => model.profile_id === modelRef))
-  );
-}
 export type Block =
   | { type: "text"; text: string }
   | { type: "image"; attachment_id: string; alt_text: string }

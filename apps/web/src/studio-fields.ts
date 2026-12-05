@@ -63,9 +63,9 @@ export const sections = [
   },
   {
     id: "bindings",
-    name: "运行绑定",
-    english: "Runtime Bindings",
-    description: "为成员管理运行实例、用途范围、默认和备用选择。",
+    name: "运行配置",
+    english: "Agent Configuration",
+    description: "为成员设置 Agent、模型和会话权限。",
     fields: [],
   },
   {

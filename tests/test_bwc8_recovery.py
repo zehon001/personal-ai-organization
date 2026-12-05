@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -153,12 +154,12 @@ def test_desktop_registry_needs_live_projection_to_classify_archive(
     tmp_path, monkeypatch
 ):
     state = {"offline": False, "present": True}
-    session_id, workspace_id = str(uuid4()), str(uuid4())
+    bridge = dsh_agent.bridge_connection()
+    session_id, workspace_id = bridge.session_prefix + str(uuid4()), str(uuid4())
     path = str(tmp_path)
-    registry = tmp_path / "storages"
+    registry = Path(bridge.profile_directory) / "storages"
     registry.mkdir(mode=0o700)
     registry_file = registry / "workspace.json"
-    monkeypatch.setenv("DSH_HOME", str(tmp_path))
 
     def save_registry(archived, ids):
         registry_file.write_text(
@@ -183,7 +184,7 @@ def test_desktop_registry_needs_live_projection_to_classify_archive(
             "kind": "sequenced",
             "values": {
                 "workingDirectory": path,
-                "agentPreset": dsh_agent.PRESET,
+                "agentPreset": bridge.agent_preset,
                 "permissions": {"currentValue": dsh_agent.PERMISSION},
             },
         }
@@ -198,6 +199,7 @@ def test_desktop_registry_needs_live_projection_to_classify_archive(
     save_registry([], [session_id])
     assert desktop.resume(config) == "ready"
     save_registry([session_id], [session_id])
+    state["present"] = False
     with pytest.raises(dsh_agent.DSHErr) as archived:
         desktop.resume(config)
     assert archived.value.code == "archived"
@@ -213,9 +215,7 @@ def test_desktop_registry_needs_live_projection_to_classify_archive(
 
     state["present"] = True
     registry_file.unlink()
-    with pytest.raises(dsh_agent.DSHErr) as unreadable:
-        desktop.resume(config)
-    assert unreadable.value.status_code == 503
+    assert desktop.resume(config) == "ready"
 
 
 def test_worker_recovers_completed_result_before_pao_save(

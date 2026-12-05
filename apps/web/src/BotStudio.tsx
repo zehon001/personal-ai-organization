@@ -1118,6 +1118,8 @@ function StudioEditor({
               <RuntimeBindingPanel
                 key={bot.id}
                 botId={bot.id}
+                conversationId={bot.default_conversation_id}
+                focusBinding={query.get("binding")}
                 readOnly={readOnly}
                 onDirtyChange={setBindingDirty}
               />

@@ -31,7 +31,9 @@ MEMBERS = (
 )
 
 
-def seed_organization(*, project_specs=PROJECTS, member_specs=MEMBERS):
+def seed_organization(
+    *, project_specs=PROJECTS, member_specs=MEMBERS, dsh_profile_id=None
+):
     initialize()
     with db.command() as conn:
         for project, title in project_specs:
@@ -44,6 +46,11 @@ def seed_organization(*, project_specs=PROJECTS, member_specs=MEMBERS):
                 display_name="本机 DSH Desktop",
             ),
         )
+        if dsh_profile_id:
+            conn.execute(
+                "UPDATE runtime_instances SET dsh_profile_id=%s WHERE id=%s",
+                (dsh_profile_id, instance.id),
+            )
         for slug, title, mode, scopes in member_specs:
             bot_id = uuid5(db.OWNER, slug)
             bot = conn.execute(

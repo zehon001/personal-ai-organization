@@ -7,10 +7,36 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import sql
 
-from apps.api import db, main, workspace_domain
-from tests.fixtures.desktop_dsh import stub_desktop_dsh
+from apps.api import db, dsh_bridge, main, workspace_domain
+from tests.fixtures.desktop_dsh import fixture_bridge, stub_desktop_dsh
 from tests.fixtures.desktop_workspaces import temporary_registrations
 from tests.fixtures.organization import seed_organization
+
+
+@pytest.fixture(autouse=True)
+def desktop_connection(monkeypatch, tmp_path, request):
+    live_flags = {
+        "test_bwc_live": "PAO_BWC_LIVE",
+        "test_studio_browser": "PAO_STUDIO_LIVE_DSH",
+        "test_a2_dsh_live": "PAO_A2_DESKTOP_LIVE",
+        "test_bwc7_live": "PAO_BWC7_LIVE",
+    }
+    if (
+        os.environ.get(live_flags.get(request.module.__name__.split(".")[-1], ""))
+        == "1"
+    ):
+        return dsh_bridge.require()
+    bridge = fixture_bridge(tmp_path)
+    require = dsh_bridge.require
+    monkeypatch.setattr(dsh_bridge, "discovery_root", lambda: tmp_path / "discovery")
+    monkeypatch.setattr(
+        dsh_bridge,
+        "require",
+        lambda profile_id=None: (
+            bridge if profile_id in (None, bridge.instance_id) else require(profile_id)
+        ),
+    )
+    return bridge
 
 
 @pytest.fixture
@@ -57,7 +83,7 @@ def isolated_database(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def client(isolated_database, tmp_path, request):
+def client(isolated_database, tmp_path, request, desktop_connection):
     live = (
         request.module.__name__.endswith("test_bwc_live")
         and os.environ.get("PAO_BWC_LIVE") == "1"
@@ -68,7 +94,7 @@ def client(isolated_database, tmp_path, request):
     with (
         temporary_registrations(tmp_path) if live else nullcontext(),
     ):
-        seed_organization()
+        seed_organization(dsh_profile_id=desktop_connection.instance_id)
         with TestClient(
             main.app, base_url="http://localhost", client=("127.0.0.1", 9100)
         ) as test_client:

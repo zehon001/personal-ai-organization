@@ -64,17 +64,17 @@ test("页面切换和数据模式切换共享深色主题", async ({ page }) => 
       await go(primary.getByRole("link", { name: entry, exact: true }));
       if (
         process.env.PAO_E2E_SCREENSHOTS_DIR &&
-        (entry === "组织总览" || entry === "插件")
+        (entry === "组织总览" || entry === "运行连接")
       ) {
-        if (entry === "插件")
+        if (entry === "运行连接")
           await expect(
-            page.getByRole("heading", { name: "DSHAgent" }),
+            page.getByRole("heading", { name: "运行连接" }),
           ).toBeVisible();
         await page.screenshot({
           path:
             process.env.PAO_E2E_SCREENSHOTS_DIR +
             "/" +
-            (entry === "组织总览" ? "overview-dark.png" : "plugins-dark.png"),
+            (entry === "组织总览" ? "overview-dark.png" : "runtime-dark.png"),
           animations: "disabled",
         });
       }

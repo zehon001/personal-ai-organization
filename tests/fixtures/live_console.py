@@ -14,7 +14,7 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from apps.api import db, dsh_agent, workspace_domain
+from apps.api import db, dsh_bridge, workspace_domain
 from tests.fixtures.desktop_workspaces import temporary_registrations
 
 
@@ -22,7 +22,7 @@ def serve(role, root, port):
     workspace_domain.LEGACY_STUDIO_ROOT = root / "studio"
     mode = os.environ.get("PAO_E2E_A2_MODE")
     if mode == "turn" or role == "offline":
-        dsh_agent.SOCKET = root / "unavailable.sock"
+        dsh_bridge.discovery_root = lambda: root / "unavailable-bridge"
     if role == "task":
         from apps.api.worker import main
 

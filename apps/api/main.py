@@ -39,7 +39,6 @@ from . import (
     chat_worker,
     core,
     db,
-    dsh_management,
     execution_ledger,
     gates,
     managed_workspaces,
@@ -66,6 +65,7 @@ from .workspace_routes import router as file_router
 @asynccontextmanager
 async def lifespan(app):
     await run_in_threadpool(initialize)
+    await run_in_threadpool(runtime_registry.recover_legacy_connections)
     yield
 
 
@@ -173,7 +173,6 @@ router.include_router(file_router)
 router.include_router(project_routes.router)
 router.include_router(chat_worker.router)
 router.include_router(runtime_registry.router)
-router.include_router(dsh_management.router)
 router.include_router(agent_runtime_bindings.router)
 router.include_router(capabilities.router)
 router.include_router(approvals.router)

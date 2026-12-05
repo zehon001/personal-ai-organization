@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, HttpError, useData } from "./core-client";
+import { api, dshPermissionNames, HttpError, useData } from "./core-client";
 import { Info, State, Tag } from "./ui";
+import { DshConnectionEditor, dshType, type ConnectionInstance } from "./DshConnection";
 import "./runtime-bindings.css";
 
 type Purpose = "chat" | "task";
@@ -30,13 +31,14 @@ type Preferences = {
   backup_binding_id: string | null;
   revision: number;
 };
-type Instance = { id: string; display_name: string; enabled: boolean };
+type Instance = ConnectionInstance;
 type Project = { id: string; title: string };
 type Directory = {
   editable: boolean;
   bindings: Binding[];
   preferences: Preferences;
   projects: Project[];
+  allowed_dsh_permissions?: string[];
   configuration_suggestion?: {
     draft_revision: number;
     native_configuration: Record<string, unknown>;
@@ -297,11 +299,6 @@ const nativeLabels: Record<NativeSetting, string> = {
   adapter_configuration: "Adapter 配置",
 };
 const nativeSettings = Object.keys(nativeLabels) as NativeSetting[];
-const permissions: Record<string, string> = {
-  "read-only": "只读",
-  "workspace-write": "工作区可写",
-  "danger-full-access": "完全访问",
-};
 type SettingsContract = {
   configuration_schema: { properties: Partial<Record<NativeSetting | "adapter_config_version", SettingSchema>> };
   choices: {
@@ -491,7 +488,7 @@ function VersionEditor({
             }
             const values = key === "model" ? contract.data?.choices.model :
               key === "thinking_level" ? selectedModel?.thinking_levels?.map((value) => ({ value, label: value })) :
-              key === "native_permission" ? (contract.data?.choices.native_permission ?? property.enum)?.map((value) => ({ value, label: permissions[value] ?? value })) :
+              key === "native_permission" ? (contract.data?.choices.native_permission ?? property.enum)?.map((value) => ({ value, label: dshPermissionNames[value] ?? value })) :
               property.enum?.map((value) => ({ value, label: value }));
             const current = String(native[key] ?? "");
             const change = (value: string) => {
@@ -767,12 +764,27 @@ function VersionHistory({
   );
 }
 
+function Unbind({ path, binding, refresh }: { path: string; binding: Binding; refresh: () => void }) {
+  const command = useCommand();
+  return <>
+    <button type="button" className="button" disabled={command.pending} onClick={async () => {
+      if (window.confirm(`解除「${binding.version.display_name}」？原聊天和 DSH 会话会保留。继续旧聊天时可重置 Agent 上下文。`) &&
+        await command.send(`${path}/${binding.id}`, {}, "DELETE")) refresh();
+    }}>解除绑定</button>
+    {command.error && <p role="alert">{command.error}</p>}
+  </>;
+}
+
 export function RuntimeBindingPanel({
   botId,
+  conversationId,
+  focusBinding,
   readOnly,
   onDirtyChange,
 }: {
   botId: string;
+  conversationId?: string | null;
+  focusBinding?: string | null;
   readOnly: boolean;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
@@ -780,8 +792,13 @@ export function RuntimeBindingPanel({
   const directory = useData<Directory>(base);
   const instances = useData<Instance[]>("agent-runtime/instances");
   const [editor, setEditor] = useState<Binding | null | undefined>(undefined);
+  const [agent, setAgent] = useState<string>();
   const data = directory.data;
   const editable = data?.editable === true && !readOnly;
+  const primary = data?.bindings.find((item) => item.id === data.preferences.default_binding_id && item.enabled);
+  const primaryInstance = instances.data?.find((item) => item.id === primary?.runtime_instance_id);
+  const configuredDsh = primaryInstance?.agent_type_id === dshType ? primaryInstance : undefined;
+  const showDsh = (agent ?? (configuredDsh ? "dsh" : "bindings")) === "dsh";
 
   return (
     <div className="studio-runtime-bindings">
@@ -795,6 +812,23 @@ export function RuntimeBindingPanel({
         <State kind="loading" />
       ) : (
         <>
+          {(editable || showDsh) && <section className="bwc-card binding-editor">
+            <label>Agent
+              <select value={showDsh ? "dsh" : "bindings"} disabled={!editable} onChange={(event) => {
+                setAgent(event.target.value);
+                setEditor(undefined);
+              }}>
+                <option value="bindings">{primaryInstance && !configuredDsh ? primaryInstance.display_name : "选择 Agent"}</option>
+                <option value="dsh">DSH Desktop</option>
+              </select>
+            </label>
+            {showDsh && <DshConnectionEditor botId={botId} conversationId={conversationId} current={configuredDsh} bindings={data.bindings}
+              preferenceRevision={data.preferences.revision} defaultBindingId={data.preferences.default_binding_id}
+              allowed={data.allowed_dsh_permissions ?? ["read-only"]} disabled={!editable}
+              refresh={() => { directory.refresh(); instances.refresh(); }} dirtyChanged={onDirtyChange} />}
+          </section>}
+          <details open={!showDsh || !!focusBinding || editor !== undefined}>
+            <summary>运行绑定与版本</summary>
           <PreferenceForm
             path={`bots/${botId}/agent-runtime-preferences`}
             current={data.preferences}
@@ -838,11 +872,11 @@ export function RuntimeBindingPanel({
               }}
             />
           )}
-          {!data.bindings.length && (
-            <State kind="empty" title="尚未登记运行绑定" />
+          {!data.bindings.length && !showDsh && (
+            <State kind="empty" title="尚未设置 Agent" body="选择 DSH Desktop，或新增已登记的其他运行绑定。" />
           )}
           {data.bindings.map((binding) => (
-            <section className="bwc-card" key={binding.id}>
+            <section className="bwc-card" key={binding.id} aria-label={binding.version.display_name}>
               <header>
                 <h3>{binding.version.display_name}</h3>
                 <Tag tone={binding.enabled ? "jade" : undefined}>
@@ -860,24 +894,22 @@ export function RuntimeBindingPanel({
                   )?.display_name ?? shortId(binding.runtime_instance_id)
                 }
               />
-              {editable && editor === undefined && (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => setEditor(binding)}
-                >
-                  追加版本
-                </button>
+              {editable && binding.enabled && editor === undefined && (
+                <div className="actions">
+                  <button type="button" className="button" onClick={() => setEditor(binding)}>追加版本</button>
+                  <Unbind path={base} binding={binding} refresh={directory.refresh} />
+                </div>
               )}
               <VersionHistory
                 path={`${base}/${binding.id}/versions`}
                 binding={binding}
                 projects={data.projects}
-                editable={editable}
+                editable={editable && binding.enabled}
                 refresh={directory.refresh}
               />
             </section>
           ))}
+          </details>
         </>
       )}
     </div>

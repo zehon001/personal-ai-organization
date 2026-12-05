@@ -44,6 +44,7 @@ class SessionView(BaseModel):
     workspace_binding_id: UUID | None
     profile_version_id: UUID
     model: str | None = None
+    reasoning: str | None = None
     context_snapshot_id: UUID
     context_snapshot: dict[str, Any]
     permission_snapshot: dict[str, Any] = {}
@@ -66,6 +67,9 @@ class SessionView(BaseModel):
             "runtime_adapter": selected.get("adapter_id"),
             "runtime_binding_id": selected.get("binding_id"),
             "model": selected.get("model_label"),
+            "reasoning": selected.get("native_configuration", {})
+            .get("selection", {})
+            .get("reasoning"),
             "resume_supported": selected.get("declared_capabilities", {}).get(
                 "resume", False
             ),
@@ -420,12 +424,12 @@ def close(conn, session_id):
     return session(conn, session_id)
 
 
-def record_close(conn, row):
+def record_close(conn, row, *, archive_native=True):
     if row["closed_at"]:
         return
     require_closable(conn, row)
     session_id = row["id"]
-    if row["native_session_id"] and row["selection"]:
+    if archive_native and row["native_session_id"] and row["selection"]:
         conn.execute(
             "INSERT INTO agent_session_archives(agent_session_id) VALUES(%s) ON CONFLICT DO NOTHING",
             (session_id,),

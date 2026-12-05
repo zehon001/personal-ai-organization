@@ -4,15 +4,22 @@ from pathlib import Path
 
 from . import capabilities, db, runtime_registry
 
-BASELINE = 112
+BASELINE = 113
+PREVIOUS_BASELINE = 112
 SCHEMA = Path(__file__).with_name("schema") / "001_baseline.sql"
+DSH_CONNECTIONS = SCHEMA.with_name("002_dsh_connections.sql")
+
+
+def install_dsh_connections(conn):
+    conn.execute(DSH_CONNECTIONS.read_text())
+    conn.execute("INSERT INTO pao_migrations(version) VALUES(%s)", (BASELINE,))
 
 
 def install_schema(conn):
     conn.execute("SET LOCAL check_function_bodies = false")
     conn.execute(SCHEMA.read_text())
     conn.execute("SET LOCAL check_function_bodies = true")
-    conn.execute("INSERT INTO pao_migrations(version) VALUES(%s)", (BASELINE,))
+    install_dsh_connections(conn)
 
 
 def foundation(conn):
@@ -42,8 +49,12 @@ def initialize():
             ).fetchone():
                 raise RuntimeError("空白安装需要尚无数据表的数据库")
             install_schema(conn)
-        elif not conn.execute(
-            "SELECT 1 FROM pao_migrations WHERE version=%s", (BASELINE,)
-        ).fetchone():
-            raise RuntimeError("已有数据库须通过离线导入迁移至当前空白基线")
+        else:
+            revision = conn.execute(
+                "SELECT max(version) AS version FROM pao_migrations"
+            ).fetchone()["version"]
+            if revision == PREVIOUS_BASELINE:
+                install_dsh_connections(conn)
+            elif revision != BASELINE:
+                raise RuntimeError("已有数据库须通过离线导入迁移至当前空白基线")
         foundation(conn)

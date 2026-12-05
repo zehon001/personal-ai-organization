@@ -34,6 +34,14 @@ HealthReason = Literal[
     "no_models",
     "timeout",
     "probe_failed",
+    "bridge/not-found",
+    "bridge/invalid-discovery",
+    "bridge/version",
+    "bridge/unsafe-discovery",
+    "bridge/socket-missing",
+    "bridge/stale-discovery",
+    "bridge/unavailable",
+    "bridge/legacy-profile",
 ]
 
 

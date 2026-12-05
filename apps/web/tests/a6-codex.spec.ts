@@ -175,7 +175,8 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
     beforeKnowledge.some((entry) => entry.version_id === knowledge.version_id),
   ).toBe(true);
 
-  await page.goto("/#/plugins/runtime-registry");
+  await page.goto("/#/runtime");
+  await page.getByText("登记其他本机 Agent", { exact: true }).click();
   await page
     .getByRole("combobox", { name: "Agent 类型" })
     .selectOption("codex.app_server");
@@ -524,7 +525,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
   await page.goto(chatUrl);
   await send("请记住 PAO-A6-DSH-257，本轮只输出这个编号。", "PAO-A6-DSH-257");
   const dshMain = await session();
-  expect(dshMain.native_session_id).toMatch(/^session-pao-/);
+  expect(dshMain.native_session_id?.endsWith(dshMain.id)).toBe(true);
   await send("现在只回复我刚才告诉你的合成编号。", "PAO-A6-DSH-257");
   expect((await session()).native_session_id).toBe(dshMain.native_session_id);
   const dshChatArtifact = await saveChatArtifact(dshMain, "PAO-A6-DSH-257");
@@ -580,7 +581,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
   await switchTo(dshBinding, codexMain);
   await send(exactMarker("PAO-A6-DSH-RETURN"), "PAO-A6-DSH-RETURN");
   const back = await session();
-  expect(back.native_session_id).toMatch(/^session-pao-/);
+  expect(back.native_session_id?.endsWith(back.id)).toBe(true);
   expect(back.native_session_id).not.toBe(dshMain.native_session_id);
   await page.reload();
   await expect(

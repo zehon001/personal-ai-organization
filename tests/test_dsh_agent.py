@@ -1,10 +1,11 @@
 import json
+from pathlib import Path
 from unittest.mock import Mock, call, create_autospec
 from uuid import uuid4
 
 import pytest
 
-from apps.api import chat_worker, dsh_agent, plugins, runtime_registry
+from apps.api import chat_worker, dsh_agent, runtime_registry
 from apps.api.agent_adapter import desktop
 from apps.extensions import sandbox
 from tests.test_a1_runtime_bindings import base, choices, get
@@ -298,11 +299,10 @@ def test_native_permission_mode_and_workspace_are_pinned(monkeypatch, tmp_path, 
     root = tmp_path.resolve()
     directory = root / "bot" / "sessions" / "chat" / "conversation" / "session"
     directory.mkdir(mode=0o700, parents=True)
-    desktop_root = root / "desktop"
+    desktop_root = Path(dsh_agent.bridge_connection().profile_directory)
     storages = desktop_root / "storages"
     storages.mkdir(mode=0o700, parents=True)
     registration = storages / "workspace.json"
-    monkeypatch.setenv("DSH_HOME", str(desktop_root))
     monkeypatch.setattr(dsh_agent, "ROOT", root)
     monkeypatch.setattr(dsh_agent, "turn_result", lambda *_: ("回复", 3))
     path = str(directory)
@@ -388,7 +388,9 @@ def test_native_permission_mode_and_workspace_are_pinned(monkeypatch, tmp_path, 
     ] * 2
 
 
-def test_permission_catalog_ignores_desktop_default_and_custom_presets(monkeypatch):
+def test_permission_catalog_reports_desktop_default_and_filters_custom_presets(
+    monkeypatch,
+):
     monkeypatch.setattr(
         dsh_agent,
         "rpc",
@@ -407,7 +409,7 @@ def test_permission_catalog_ignores_desktop_default_and_custom_presets(monkeypat
     )
     assert dsh_agent.permission_catalog() == (
         ["read-only", "workspace-write", "danger-full-access"],
-        "read-only",
+        "danger-full-access",
     )
 
 
@@ -569,90 +571,3 @@ def test_dsh_event_reader_matches_the_native_request_turn():
     assert (
         exceeded.value.code == "turn-failed" and exceeded.value.output_tokens == tokens
     )
-
-
-def test_github_discovery_and_management_use_pinned_native_bundles(client, monkeypatch):
-    route = "agent-runtime/adapters/dsh-desktop/plugins"
-    downloader = Mock(return_value={"sha": "a" * 40})
-    monkeypatch.setattr(plugins, "download", downloader)
-    response = command(
-        client,
-        route + "/sources",
-        {"url": "https://github.com@other.test/owner/bundle"},
-    )
-    assert response.status_code == 422
-    downloader.assert_not_called()
-    manifest = {
-        "format": 1,
-        "plugins": [
-            {
-                "name": "@pao/fixture",
-                "versions": [
-                    {
-                        "version": "1.2.3",
-                        "source": {
-                            "type": "git",
-                            "url": "https://github.com/pao/fixture",
-                            "commit": "b" * 40,
-                        },
-                    },
-                    {
-                        "version": "2.0.0",
-                        "source": {
-                            "type": "git",
-                            "url": "https://github.com/pao/fixture",
-                            "commit": "HEAD",
-                        },
-                    },
-                ],
-            }
-        ],
-    }
-    downloader.side_effect = [{"sha": "a" * 40}, manifest]
-    response = command(
-        client, route + "/sources", {"url": "https://github.com/pao/fixture"}
-    )
-    assert response.status_code == 201, response.text
-    source = response.json()
-    assert [(item["name"], item["version"]) for item in source["entries"]] == [
-        ("@pao/fixture", "1.2.3")
-    ]
-    assert downloader.call_args.args[0].endswith("/" + "a" * 40 + "/plugin-index.json")
-    native = Mock(return_value={"application": "applied"})
-    monkeypatch.setattr(dsh_agent, "rpc", native)
-    body = {"source_id": source["id"], "name": "@pao/fixture", "version": "1.2.3"}
-    assert command(client, route + "/bundles/install", body).status_code == 200
-    path, args = native.call_args.args
-    assert path == "pluginManager/installBundle"
-    assert args["spec"].endswith("#" + "b" * 40)
-    assert args["options"]["enabled"] is False
-    assert (
-        command(
-            client,
-            route + "/bundles/manage",
-            {"name": "@pao/fixture", "action": "enable"},
-        ).status_code
-        == 422
-    )
-    assert native.call_count == 1
-    assert (
-        command(
-            client,
-            route + "/bundles/manage",
-            {"name": "@pao/fixture", "action": "enable", "confirm": True},
-        ).status_code
-        == 200
-    )
-    assert native.call_args.args == (
-        "pluginManager/setBundleEnabled",
-        {"name": "@pao/fixture", "enabled": True},
-    )
-    assert (
-        command(
-            client,
-            route + "/bundles/manage",
-            {"name": "@pao/fixture", "action": "remove", "confirm": True},
-        ).status_code
-        == 200
-    )
-    assert client.get("/api/v1/" + route + "/bundles").json() == []

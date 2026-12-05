@@ -15,7 +15,7 @@ import {
   LayoutDashboard,
   ListTodo,
   MessagesSquare,
-  Puzzle,
+  Cable,
   Radar,
   Settings2,
   Workflow,
@@ -44,7 +44,7 @@ export const nav: {
   { id: "approvals", label: "审批中心", icon: ClipboardCheck, group: "管理" },
   { id: "automations", label: "自动化", icon: CalendarClock, group: "管理" },
   { id: "activity", label: "组织动态", icon: Activity, group: "管理" },
-  { id: "plugins", label: "插件", icon: Puzzle, group: "管理" },
+  { id: "runtime", label: "运行连接", icon: Cable, group: "管理" },
   { id: "settings", label: "设置", icon: Settings2, group: "管理" },
 ];
 export interface Bot {

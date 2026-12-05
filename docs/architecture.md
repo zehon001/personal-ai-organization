@@ -6,7 +6,7 @@ PAO 在本机保存一个由 Owner 管理的组织。Bot 的身份、角色卡�
 
 | 位置 | 职责 |
 | --- | --- |
-| [apps/web](../apps/web/) | React 中文控制台，包括聊天、Bot Studio、任务、知识、审批与运行目录 |
+| [apps/web](../apps/web/) | React 中文控制台，包括聊天、Bot Studio、任务、知识、审批与运行连接 |
 | [apps/api](../apps/api/) | FastAPI、组织状态和独立 Task Worker，Chat Worker 由 `scripts/model_service.py` 启动 |
 | [apps/extensions](../apps/extensions/) | 项目问答、文档、知识、Skill、成长、自动化及演示包 |
 | [基线 SQL](../apps/api/schema/001_baseline.sql) | PostgreSQL 组织、版本、执行、交付和审计数据 |
@@ -33,17 +33,12 @@ mkdir -p -m 700 "$PAO_CODEX_STATE_DIR"
 .venv/bin/python -m scripts.codex_app_server --transport unix
 ```
 
-第二个终端设置同一个变量，从仓库根目录运行 `./scripts/dev.sh`。在「运行目录」登记并检测 Codex，再在 Bot Studio 发布 Binding。授权读取本会话文件时，Profile 需允许工作区读取，运行绑定需选择「读取本会话文本」。如需指定本机二进制，可设置 `PAO_CODEX_BINARY`。 [A6 真实双 Agent 验收](https://github.com/zehon001/personal-ai-organization/blob/8272c3d5aa0b7b1794d76f37a21ead202d65da1a/reports/agent-agnostic/A6-acceptance.md)
+第二个终端设置同一个变量，从仓库根目录运行 `./scripts/dev.sh`。在「运行连接」登记并检测 Codex，再在「编辑 Bot → 能力 → 运行配置 → 运行绑定与版本」发布绑定。授权读取本会话文件时，Profile 需允许工作区读取，运行绑定需选择「读取本会话文本」。如需指定本机二进制，可设置 `PAO_CODEX_BINARY`。 [A6 真实双 Agent 验收](https://github.com/zehon001/personal-ai-organization/blob/8272c3d5aa0b7b1794d76f37a21ead202d65da1a/reports/agent-agnostic/A6-acceptance.md)
 
-**DSH Desktop。** 启用支持专用会话、工作区登记、原生指令及附件读取的 `dsh-agent-bridge`。桌面 Profile 的 `cordis.patch.yml` 使用本机绝对路径。重启桌面服务后在「运行目录」登记并检测 DSH。
+### DSH Desktop
 
-```yaml
-- id: dsh-agent-bridge
-  config:
-    scopedSocketPath: '/absolute/pao/.local/dsh-desktop.sock'
-    scopedWorkspaceRoot: '/absolute/pao/.local/dsh-workspaces'
-    scopedAgentPreset: pao-chat
-    scopedSessionPrefix: session-pao-
-```
+在 DSH Desktop 的官方市场安装或更新 `dsh-agent-bridge`，在插件配置中开启并保存「启用本机会话桥接」。从「编辑 Bot → 能力 → 运行配置」选择 DSH Desktop。一个可用 Profile 会直接连接，多个 Profile 时由 Owner 选择。设置模型、推理强度和原生会话权限，再点「保存运行配置」。模型和推理强度可以跟随 DSH 默认。权限列表来自当前 Profile 的目录和 Bot 发布版的组织权限。 [DSH 正式市场索引](https://raw.githubusercontent.com/zehon001/dsh-plugins/main/marketplace.json) · [桥接协议](https://github.com/zehon001/dsh-plugins/tree/main/plugins/dsh-agent-bridge#本机发现与握手)
 
-原生权限和模型随 Binding 发布。权限收窄后，可显式重置旧会话以采用当前配置。新会话把已发布的角色卡和行为规范写入运行目录的 `AGENTS.md`，连接器通过受限的原生附件读取工具访问当前会话已授权的文本。 [DSH 桥接源码](https://github.com/zehon001/dsh-plugins) · [原生附件验收](https://github.com/zehon001/personal-ai-organization/blob/8272c3d5aa0b7b1794d76f37a21ead202d65da1a/reports/chat-attachments/native-file-acceptance.md)
+PAO API 和 Worker 应与 DSH Desktop 由同一系统用户运行。PAO 校验 `~/.dsh-session-bridge/*/bridge.json`、Unix socket 与协议 v1 握手。连接以 `instanceId` 登记，桥接重启后继续识别同一 Profile。检测、模型目录、工作区授权、会话和调用都使用所选 Profile 的握手数据。多个 Bot 可共享连接，各自固定绑定版本、工作区与原生会话。新会话将发布版角色卡和行为规范写入工作区的 `AGENTS.md`，附件由原生受限工具读取。已开始的会话继续使用会话详情显示的值，重置 Agent 上下文即可采用新配置。 [原生附件验收](https://github.com/zehon001/personal-ai-organization/blob/8272c3d5aa0b7b1794d76f37a21ead202d65da1a/reports/chat-attachments/native-file-acceptance.md)
+
+在「运行连接」检测或移除旧登记。PAO 能明确对应到 Profile 时保留原登记 ID，归属仍待确定时可在旧连接中选一次 Profile。移除会列出仍在使用的 Bot、任务和待核验会话。换绑或解绑并处理活动执行后，有历史的登记退出日常列表，无引用的登记可删除。DSH 的插件管理、Profile、工作区和原生会话由 DSH 保管。

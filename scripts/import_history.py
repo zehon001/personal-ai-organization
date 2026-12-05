@@ -23,7 +23,7 @@ from apps.api import (
     workspace_domain,
     workspace_migration,
 )
-from apps.api.bootstrap import BASELINE, foundation, install_schema
+from apps.api.bootstrap import BASELINE, PREVIOUS_BASELINE, foundation, install_schema
 from apps.api.runtime_contract import AdapterError
 
 # Import application assembly before installing registered extension schemas.
@@ -32,8 +32,8 @@ from scripts import retired_dolphin
 from scripts.backup import pg_tool
 from scripts.workspace_backup import avatar_path, avatar_references, verify_restore
 
-PREVIOUS_BASELINE = 111
-SUPPORTED = {PREVIOUS_BASELINE, BASELINE}
+DOLPHIN_BASELINE = 111
+SUPPORTED = {DOLPHIN_BASELINE, PREVIOUS_BASELINE, BASELINE}
 ARCHIVE = {"pao_migrations"}
 RUNTIME_PULSES = {"worker_liveness"}
 
@@ -94,7 +94,7 @@ def restored_source(params, archive):
                 ).fetchone()["revision"]
                 if revision not in SUPPORTED:
                     raise ValueError("请先按恢复文档把旧快照离线转换为基线 111")
-                if revision == PREVIOUS_BASELINE:
+                if revision == DOLPHIN_BASELINE:
                     for table in ("project_answers", "project_questions_gaps"):
                         source.execute(
                             sql.SQL(

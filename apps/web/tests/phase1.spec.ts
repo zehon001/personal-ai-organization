@@ -656,7 +656,7 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   const firstTurn = await detail();
   expect(firstTurn.messages).toHaveLength(2);
   const nativeSession = firstTurn.agent_session;
-  expect(nativeSession.native_session_id).toMatch(/^session-pao-/);
+  expect(nativeSession.native_session_id?.endsWith(nativeSession.id)).toBe(true);
   const mainSession = await (await request.get(`/api/v1/conversations/${conversation.id}/agent-session`)).json();
   expect(nativeSession.native_session_id).not.toBe(mainSession?.native_session_id);
   await expect(observerRoot.getByText(/讨论 · 2 条回复/)).toBeVisible();

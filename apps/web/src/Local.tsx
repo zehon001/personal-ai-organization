@@ -145,7 +145,6 @@ export function LocalOverview() {
         <div className="actions">
           <Action primary to="projects">创建项目</Action>
           <Action to="bots/new/studio?return=overview">新建 Bot</Action>
-          <Action to="plugins/runtime-registry">登记运行实例</Action>
           <Action to="settings">查看可选演示包</Action>
         </div>
       </Panel>}

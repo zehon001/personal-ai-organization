@@ -104,16 +104,6 @@ async function fixture(page: Page) {
       state.conversationReads++;
       return route.fulfill({ json: [conversation] });
     }
-    if (path === "plugins/dsh-agent")
-      return route.fulfill({
-        json: {
-          connected: false,
-          enabled: true,
-          models: [],
-          permissions: ["read-only"],
-          message: "",
-        },
-      });
     if (path.endsWith("/messages"))
       return route.fulfill({
         json: [
