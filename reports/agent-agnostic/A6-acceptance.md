@@ -77,3 +77,25 @@
 - 对真实 App Server 分别在接收 `turn/start` 后丢弃受理回包，以及在写入本地 Turn 映射前退出 Worker。两次各只受理一次。重启模型服务后，通过固定账号及 Thread 的完整轮次与原派发输入补回对应 Turn，再结算正文及同 Thread 续聊。此故障窗口内未留存的用量遥测仍为空。Turn ID 已落盘、最终回执丢失的真实用例也通过。
 - 分页核验注入第二个符合关联标记的 Turn，派发计数和真实线程历史未增加，状态保持 `unknown_outcome`。用安装版协议形状定向核对单条非空无阶段正文、仅 commentary、后续还有工具及多个候选回复。只有明确的最终正文可结算。
 - `pytest -q tests/test_a6_codex.py` 在启用真实 Codex 的独立库通过 15 项。加入跨页歧义断言后，受理回包丢失用例单独复跑通过。关联的 A2 Worker 重启、同一原请求、共享账本及事件定向用例通过 6 项。首次同时运行两套测试时有一次共享数据库迁移锁冲突，串行复跑通过。
+
+## 长 Thread 分页收尾
+
+以 `b9684b3` 为基线。缺少受理回执时，Adapter 在固定账号和原 Thread 中沿 `nextCursor` 逐页查询，末页确认后才结算唯一匹配。重复游标使原调用继续保持 `unknown_outcome`。
+
+|合成场景|正式核验 API 与执行账本|
+|---|---|
+|201 轮，唯一匹配在第一页|读取第 21 页至末页，补回原 Turn 映射并保存确认结果。|
+|201 轮，另一匹配在末页|读取末页后拒绝结算，保留待核验状态。|
+|201 轮，最后一页返回已访问游标|检测到循环并退出，保留待核验状态。|
+
+三个场景均在独立 PostgreSQL 测试作用域内核对持久状态和私有 Turn 记录。记录的 RPC 只有账号、Thread 与轮次历史查询，`turn/start` 为零。三个用例在基线均因第 21 页缺失而失败。
+
+完整 DSH 文件先在空 `DSH_HOME` 复现五个失败。三档权限夹具现在在临时目录写入原生会话登记并检查权限漂移拒绝。归档用例验证 `turn_result` 当前调用参数、原生回执及显式关闭。插件管理用例走当前 DSH Adapter 路由。三档权限与插件使用合成数据和受控响应。
+
+```sh
+.venv/bin/python -m pytest -q tests/test_a6_codex.py::test_codex_recovers_missing_turn_id_in_a_long_thread
+DSH_HOME="$PWD/.local/final-pass/dsh-empty" .venv/bin/python -m pytest -q tests/test_dsh_agent.py
+PAO_CODEX_LIVE=1 .venv/bin/python -m pytest -q tests/test_a6_codex.py
+```
+
+分页专项 3 项、完整 DSH 文件 15 项、A6 套件 18 项全部通过。A6 套件包含三项合成分页及启用本机 Codex 的正常聊天、续聊、故障注入和中断用例。Python 仍报告既有 Starlette／HTTPX 弃用提示。

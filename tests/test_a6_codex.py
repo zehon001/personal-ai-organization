@@ -5,11 +5,12 @@ import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic, sleep
-from uuid import UUID
+from unittest.mock import Mock
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -18,7 +19,7 @@ from apps.api import codex_protocol as protocol
 from apps.api import codex_runtime_adapter as codex
 from apps.api.agent_adapter import desktop
 from apps.api.agent_execution import AgentExecutionService, ExecutionRequest
-from apps.api.codex_receipts import ZERO_USAGE
+from apps.api.codex_receipts import ZERO_USAGE, ThreadReference
 from apps.api.runtime_contract import AdapterError, RuntimeInput, RuntimePolicy
 from tests.test_a1_runtime_bindings import base, get, payload, save
 from tests.test_a2_agent_execution import expire_claim, invocation_row
@@ -106,7 +107,6 @@ def test_usage_does_not_reuse_previous_turn_or_count_duplicate_notifications():
 @pytest.mark.parametrize("phase", [{}, {"phase": None}])
 def test_single_unphased_final_from_complete_history(phase):
     from types import SimpleNamespace
-    from uuid import uuid4
 
     result = codex.final_result(
         SimpleNamespace(id=uuid4(), attempt=1),
@@ -254,6 +254,182 @@ def codex_session(client):
         pao_session_id=UUID(selected["id"]),
     )
     return request, binding
+
+
+@pytest.mark.parametrize(
+    "history", ["unique", "duplicate_on_last_page", "repeated_cursor"]
+)
+def test_codex_recovers_missing_turn_id_in_a_long_thread(
+    client,
+    request,
+    monkeypatch,
+    tmp_path,
+    history,
+):
+    root = tmp_path.resolve()
+    endpoint = protocol.Endpoint(root, "unix")
+    key = root / protocol.KEY_FILE
+    key.write_bytes(b"synthetic-pagination-key")
+    key.chmod(0o600)
+    transport = Mock()
+    monkeypatch.setattr(
+        protocol.Endpoint, "configured", classmethod(lambda cls: endpoint)
+    )
+    monkeypatch.setattr(protocol.Endpoint, "client", lambda _: nullcontext(transport))
+    account = {"account": {"type": "chatgpt", "email": "synthetic@example.test"}}
+    model = {
+        "model": "synthetic-codex",
+        "displayName": "Synthetic Codex",
+        "hidden": False,
+        "isDefault": True,
+        "defaultReasoningEffort": "low",
+        "supportedReasoningEfforts": [{"reasoningEffort": "low"}],
+    }
+    setup = {
+        "account/read": account,
+        "config/read": {
+            "config": {
+                "features": {
+                    **dict.fromkeys(protocol.DISABLED_FEATURES, False),
+                    "code_mode_host": True,
+                    "skip_host_skill_discovery": True,
+                },
+                "approval_policy": "never",
+                "web_search": "disabled",
+                "default_permissions": protocol.PERMISSION_PROFILE,
+                "permissions": {
+                    protocol.PERMISSION_PROFILE: {
+                        "filesystem": {":minimal": "read"},
+                        "network": {"enabled": False},
+                    }
+                },
+                "project_doc_max_bytes": 0,
+                "project_root_markers": [],
+                "model_provider": protocol.PROVIDER,
+                "chatgpt_base_url": protocol.CHATGPT_BASE_URL,
+                "shell_environment_policy": {"inherit": "none"},
+            }
+        },
+        "model/list": {"data": [model], "nextCursor": None},
+    }
+    transport.call.side_effect = lambda method, params, **kwargs: setup[method]
+    execution_request, _ = request.getfixturevalue("codex_session")
+
+    service = AgentExecutionService()
+    ident = service.enqueue(
+        execution_request,
+        RuntimeInput(text="原派发正文", context=("固定上下文",)),
+        command_key="missing-codex-turn",
+    )
+    assert service.claim(ident, 1) is not None
+    thread_id = uuid4()
+    store = codex.Receipts(root)
+    with db.command() as conn:
+        item, row = execution_ledger.load(conn, ident)
+        selection = agent_sessions.target(row).prepared
+        row = agent_sessions.prepare_workspace(conn, row, selection)
+        target = agent_sessions.target(row)
+        row = agent_sessions.save_mapping(
+            conn,
+            row,
+            target.session.model_copy(update={"native_session_id": str(thread_id)}),
+        )
+        # Seed the persisted facts from an accepted dispatch with a lost Turn ID.
+        execution_ledger.dispatch_intent(conn, item)
+        execution_ledger.finish(
+            conn,
+            item,
+            row,
+            "unknown_outcome",
+            error=AdapterError("unknown_outcome", "受理回包丢失"),
+        )
+        invocation = execution_ledger.runtime_invocation(item, row)
+        store.save_thread(
+            invocation.target,
+            ThreadReference(scope=store.scope(invocation.target), thread_id=thread_id),
+        )
+    assert store.turn(invocation) is None
+    original = uuid4()
+    final_text = "原轮次已完成"
+    matching_turn = {
+        "id": str(original),
+        "status": "completed",
+        "itemsView": "full",
+        "items": [
+            {
+                "type": "userMessage",
+                "clientId": str(ident),
+                "content": [
+                    {"type": "text", "text": "固定上下文\n\n原派发正文"},
+                ],
+            },
+            {"type": "agentMessage", "phase": "final_answer", "text": final_text},
+        ],
+    }
+    turns = [
+        matching_turn,
+        *(
+            {
+                "id": str(uuid4()),
+                "status": "completed",
+                "itemsView": "full",
+                "items": [],
+            }
+            for _ in range(200)
+        ),
+    ]
+    if history == "duplicate_on_last_page":
+        turns[-1] = {**matching_turn, "id": str(uuid4())}
+    offsets = list(range(0, len(turns), 10))
+    cursors = [None, *(f"page-{offset}" for offset in offsets[1:])]
+    last_cursor = cursors[1] if history == "repeated_cursor" else None
+    pages = {
+        cursor: {"data": turns[offset : offset + 10], "nextCursor": following}
+        for offset, cursor, following in zip(
+            offsets,
+            cursors,
+            [*cursors[1:], last_cursor],
+            strict=True,
+        )
+    }
+
+    def read(method, params, **kwargs):
+        if method == "account/read":
+            assert params == {"refreshToken": False}
+            return account
+        assert params["threadId"] == str(thread_id)
+        if method == "thread/read":
+            assert params["includeTurns"] is False
+            return {"thread": {"id": str(thread_id), "cwd": row["working_directory"]}}
+        assert method == "thread/turns/list"
+        assert (params["itemsView"], params["sortDirection"], params["limit"]) == (
+            "full",
+            "desc",
+            10,
+        )
+        return pages[params["cursor"]]
+
+    transport.call.reset_mock()
+    transport.call.side_effect = read
+    response = command(client, f"agent-invocations/{ident}/reconcile", {})
+    calls = transport.call.call_args_list
+    methods = [rpc.args[0] for rpc in calls]
+    assert methods.count("turn/start") == 0
+    assert methods[:2] == ["account/read", "thread/read"]
+    assert methods[2:] == ["thread/turns/list"] * len(cursors)
+    assert [rpc.args[1]["cursor"] for rpc in calls[2:]] == cursors
+    saved = invocation_row(ident)
+    if history == "unique":
+        assert response.status_code == 200, response.text
+        assert saved["status"] == "completed" and saved["result"]["text"] == final_text
+        receipt = store.turn(invocation)
+        assert (receipt.thread_id, receipt.turn_id) == (thread_id, original)
+    else:
+        assert response.status_code == 409
+        assert response.json()["code"] == saved["status"] == "unknown_outcome"
+        assert (
+            saved["outcome_certainty"] == "unknown" and store.turn(invocation) is None
+        )
 
 
 def fault_worker(path, fault):

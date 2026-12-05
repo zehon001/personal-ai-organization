@@ -1,4 +1,5 @@
-from unittest.mock import Mock, call
+import json
+from unittest.mock import Mock, call, create_autospec
 from uuid import uuid4
 
 import pytest
@@ -297,6 +298,11 @@ def test_native_permission_mode_and_workspace_are_pinned(monkeypatch, tmp_path, 
     root = tmp_path.resolve()
     directory = root / "bot" / "sessions" / "chat" / "conversation" / "session"
     directory.mkdir(mode=0o700, parents=True)
+    desktop_root = root / "desktop"
+    storages = desktop_root / "storages"
+    storages.mkdir(mode=0o700, parents=True)
+    registration = storages / "workspace.json"
+    monkeypatch.setenv("DSH_HOME", str(desktop_root))
     monkeypatch.setattr(dsh_agent, "ROOT", root)
     monkeypatch.setattr(dsh_agent, "turn_result", lambda *_: ("回复", 3))
     path = str(directory)
@@ -323,6 +329,16 @@ def test_native_permission_mode_and_workspace_are_pinned(monkeypatch, tmp_path, 
                 "permission": mode,
             }
             workspace["sessionIds"].append(session_id)
+            registration.write_text(
+                json.dumps(
+                    {
+                        "unit": {"name": "workspace", "version": 2},
+                        "global": {"archivedSessionIds": []},
+                        "tables": {"workspaces": {workspace["workspaceId"]: workspace}},
+                    }
+                )
+            )
+            registration.chmod(0o600)
             return {"sessionId": session_id, "agentPreset": "pao-chat"}
         if method == "session/projections":
             assert request == {"sessionId": session_id}
@@ -351,6 +367,10 @@ def test_native_permission_mode_and_workspace_are_pinned(monkeypatch, tmp_path, 
     }
     config["workspace_id"] = desktop.create_session(config)
     assert config["workspace_id"] == "fixture"
+    assert (
+        dsh_agent.native_registration(session_id, config["workspace_id"], path)
+        == "registered"
+    )
     assert desktop.resume(config) == "ready"
     prompt = [{"content": "测试配置"}, {"content": "测试消息"}]
     assert desktop.invoke(config, "request", prompt, lambda: True) == ("回复", 3)
@@ -458,16 +478,16 @@ def test_update_existing_native_session_requires_scope_and_readback(
     assert native.call_args_list == expected
 
 
-def test_native_turn_archives_after_reply_with_selected_permission(monkeypatch):
+def test_native_session_can_be_archived_after_reply_with_selected_permission(
+    monkeypatch,
+):
     ensure = Mock(return_value="workspace-id")
     monkeypatch.setattr(dsh_agent, "ensure_session", ensure)
-    mock_call = Mock(
-        side_effect=[{"accepted": True}, {"records": []}, {"archived": True}]
-    )
+    events = {"records": []}
+    mock_call = Mock(side_effect=[{"accepted": True}, events, {"archived": True}])
     monkeypatch.setattr(dsh_agent, "call", mock_call)
-    monkeypatch.setattr(
-        dsh_agent, "turn_result", lambda page, request, turn=None: ("回复", 3)
-    )
+    turn_result = create_autospec(dsh_agent.turn_result, return_value=("回复", 3))
+    monkeypatch.setattr(dsh_agent, "turn_result", turn_result)
     config = {
         "session_id": "session-pao-fixture",
         "workspace_id": None,
@@ -477,17 +497,25 @@ def test_native_turn_archives_after_reply_with_selected_permission(monkeypatch):
         "selection": {"model": "model", "provider": "provider", "reasoning": "high"},
         "follow_default_reasoning": False,
         "permission": "read-only",
-        "archive_after_run": True,
+        "reported_usage": {},
     }
     prompt = [{"content": "测试配置"}, {"content": "测试消息"}]
     assert dsh_agent.native_turn(config, "request", prompt, lambda: True) == ("回复", 3)
+    turn_result.assert_called_once_with(
+        events, "request", None, config["reported_usage"]
+    )
     assert ensure.call_args.kwargs["permission"] == "read-only"
     assert ensure.call_args.kwargs["directory"] == "/private/scratch"
+    desktop.close_session(config)
     assert [call.args[0] for call in mock_call.call_args_list] == [
         "session/prompt",
         "session/events",
         "session/archive",
     ]
+    assert mock_call.call_args_list[-1].args[1] == {
+        "sessionId": config["session_id"],
+        "workspacePath": config["workspace_path"],
+    }
     sent = mock_call.call_args_list[0].args[1]
     assert sent["selection"]["reasoning"] == "high"
     assert sent["permission"] == "read-only"
@@ -544,10 +572,13 @@ def test_dsh_event_reader_matches_the_native_request_turn():
 
 
 def test_github_discovery_and_management_use_pinned_native_bundles(client, monkeypatch):
+    route = "agent-runtime/adapters/dsh-desktop/plugins"
     downloader = Mock(return_value={"sha": "a" * 40})
     monkeypatch.setattr(plugins, "download", downloader)
     response = command(
-        client, "plugins/sources", {"url": "https://github.com@other.test/owner/bundle"}
+        client,
+        route + "/sources",
+        {"url": "https://github.com@other.test/owner/bundle"},
     )
     assert response.status_code == 422
     downloader.assert_not_called()
@@ -578,9 +609,11 @@ def test_github_discovery_and_management_use_pinned_native_bundles(client, monke
         ],
     }
     downloader.side_effect = [{"sha": "a" * 40}, manifest]
-    source = command(
-        client, "plugins/sources", {"url": "https://github.com/pao/fixture"}
-    ).json()
+    response = command(
+        client, route + "/sources", {"url": "https://github.com/pao/fixture"}
+    )
+    assert response.status_code == 201, response.text
+    source = response.json()
     assert [(item["name"], item["version"]) for item in source["entries"]] == [
         ("@pao/fixture", "1.2.3")
     ]
@@ -588,7 +621,7 @@ def test_github_discovery_and_management_use_pinned_native_bundles(client, monke
     native = Mock(return_value={"application": "applied"})
     monkeypatch.setattr(dsh_agent, "rpc", native)
     body = {"source_id": source["id"], "name": "@pao/fixture", "version": "1.2.3"}
-    assert command(client, "plugins/bundles/install", body).status_code == 200
+    assert command(client, route + "/bundles/install", body).status_code == 200
     path, args = native.call_args.args
     assert path == "pluginManager/installBundle"
     assert args["spec"].endswith("#" + "b" * 40)
@@ -596,7 +629,7 @@ def test_github_discovery_and_management_use_pinned_native_bundles(client, monke
     assert (
         command(
             client,
-            "plugins/bundles/manage",
+            route + "/bundles/manage",
             {"name": "@pao/fixture", "action": "enable"},
         ).status_code
         == 422
@@ -605,7 +638,7 @@ def test_github_discovery_and_management_use_pinned_native_bundles(client, monke
     assert (
         command(
             client,
-            "plugins/bundles/manage",
+            route + "/bundles/manage",
             {"name": "@pao/fixture", "action": "enable", "confirm": True},
         ).status_code
         == 200
@@ -617,9 +650,9 @@ def test_github_discovery_and_management_use_pinned_native_bundles(client, monke
     assert (
         command(
             client,
-            "plugins/bundles/manage",
+            route + "/bundles/manage",
             {"name": "@pao/fixture", "action": "remove", "confirm": True},
         ).status_code
         == 200
     )
-    assert client.get("/api/v1/plugins/bundles").json() == []
+    assert client.get("/api/v1/" + route + "/bundles").json() == []

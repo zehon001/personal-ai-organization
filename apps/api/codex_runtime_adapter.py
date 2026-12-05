@@ -719,7 +719,7 @@ class CodexRuntimeAdapter(AgentRuntimeAdapter):
     def native_turns(self, client, thread_id):
         cursor = None
         cursors = set()
-        for _ in range(20):
+        while True:
             page = client.call(
                 "thread/turns/list",
                 {
@@ -732,12 +732,11 @@ class CodexRuntimeAdapter(AgentRuntimeAdapter):
             )
             yield from page["data"]
             cursor = page.get("nextCursor")
-            if not cursor:
+            if cursor is None:
                 return
-            if cursor in cursors:
-                break
+            if not isinstance(cursor, str) or cursor in cursors:
+                raise AdapterError("unknown_outcome", "无法完整核验原 Codex 线程")
             cursors.add(cursor)
-        raise AdapterError("unknown_outcome", "无法完整核验原 Codex 线程")
 
     def original_turn(self, client, turn):
         for native in self.native_turns(client, turn.thread_id):

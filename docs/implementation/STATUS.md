@@ -4,6 +4,8 @@
 
 **A6 合并前复验。** 真实 Codex 在回包丢失和本地映射写入前退出两个窗口均找回原轮次并续聊。跨页歧义保持待核验。通用投递按固定 Session 写入模型标签。 [原轮次与模型证据](../../reports/agent-agnostic/A6-acceptance.md#合并前原轮次与模型复验)
 
+**A6 长 Thread 分页收尾。** 缺少 Turn ID 时沿原 Thread 游标读到末页后核验唯一归属。201 轮合成历史覆盖唯一匹配、末页重复匹配和循环游标。DSH 测试使用独立的原生登记夹具及当前 Adapter 路由。 [分页与 DSH 回归](../../reports/agent-agnostic/A6-acceptance.md#长-thread-分页收尾)
+
 **A5 · 空白组织、演示包和离线导入验收完成。** 基线 111、独立 Project ACL、本机实例登记、演示包生命周期均完成。101、107、110 快照通过 98 张表和 300 个 Workspace 条目指纹核对。原开发源库与 Workspace 保留。 [A5 阶段报告](../../reports/agent-agnostic/A5-acceptance.md) · [A4 成员与能力报告](../../reports/agent-agnostic/A4-acceptance.md) · [A3 双版本报告](../../reports/agent-agnostic/A3-acceptance.md)
 
 **A5 合并前复验。** 基线 111 备份恢复到独立库。移走源工作区和头像目录后，正式 API 回读了两个原代次的产物及三个 Profile 头像，并重新发布现行 Profile。 [跨机器恢复用例](../../reports/agent-agnostic/A5-acceptance.md#合并前跨机器恢复复验)
