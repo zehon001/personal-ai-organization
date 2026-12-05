@@ -31,6 +31,8 @@ A0 冻结契约，待 Owner 确认 A1 开工。DSH Desktop 是第一个真实 Ag
 |权限与原生工具|区分启动权限、运行时工具控制、可核验沙箱、原地降权、审批与拒绝能力。|支持已验证的 DSH 原生权限预设及开放 Chat 的同步。当前声明 `supports_approval_policy=false`、`allowed_tools=[]`。消息附件使用按轮授权的局部读取。|
 |用量和费用|分别报告 token、调用数、工具调用、耗时、货币计量及可硬性限制的项目。|桌面报输出 token 与最终文本。`PAO_DSH_MAX_COST` 设定硬性费用约束时当前拒绝派发，因为桌面账户无法提供该限制。|
 
+A6 的 Codex App Server 使用同一契约。工作目录与读权限按固定选择核验，文件工具经 Workspace Gateway 受控开放。Token 使用量只在原轮次的累计通知可归属时写入。通过本机 Transport 元数据和 Adapter 内部引用解析原生 Thread／Turn。 [A6 实机能力矩阵](../../reports/agent-agnostic/A6-acceptance.md)
+
 桌面能力按桥接版本和实例验证。独立 CLI 的协议记录和桌面回放有不同的证据边界，CLI 成功推理仍待独立验收。Local Text 可作为逐轮文本与增量事件的既有参考。DEMO 回执仍明确标注为合成。[DSH 协议实现](../../apps/api/dsh_agent.py#L489) · [BWC-0](../../reports/milestone-BWC-0.md) · [附件实测](../../reports/chat-attachments/native-file-acceptance.md) · [Local Text 调用](../../apps/extensions/text_runtime.py#L676)
 
 逐轮 Adapter 的 `native_session_id` 或等价外部引用可空，可直接接收 PAO 注入的授权上下文。Resume 与 Interrupt 分别声明。能力不足时返回结构化限制，运行中保留实际状态，未派发任务仍可由 PAO 撤销。A1 使用隔离调用验证这些契约。A2 再验证同一逐轮实现经 Conversation、PAO Session、Task Run 和 Artifact 的完整链路。 [A1 最小集成](../implementation/A1_RUNTIME_REGISTRY.md#a13-adapter-契约dsh-兼容和逐轮验证) · [A2 逐轮验收](../implementation/PLAN.md#逐轮-adapter-验收)

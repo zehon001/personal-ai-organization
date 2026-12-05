@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from . import db
 from . import models as m
+from .codex_runtime_adapter import codex_runtime
 from .dependencies import Conn, RequiredKey
 from .dsh_runtime_adapter import dsh_runtime
 from .runtime_contract import AdapterError, AgentRuntimeAdapter, RuntimeHealth
@@ -66,13 +67,23 @@ class RegistryAdapter:
 DSH_PROVIDER = AgentProvider(id="dsh", display_name="DeepSeek Harness")
 DSH_TYPE = "dsh.desktop"
 DSH_ADAPTER = dsh_runtime.adapter_id
+CODEX_PROVIDER = AgentProvider(id="codex", display_name="OpenAI Codex")
+CODEX_TYPE = "codex.app_server"
 TURN_PROVIDER = AgentProvider(id="pao", display_name="PAO")
 TURN_TYPE = "pao.turn_based"
 TURN_INSTANCE_KEY = "turn-based-controlled"
-PROVIDERS = {DSH_PROVIDER.id: DSH_PROVIDER, TURN_PROVIDER.id: TURN_PROVIDER}
+PROVIDERS = {
+    provider.id: provider for provider in (DSH_PROVIDER, CODEX_PROVIDER, TURN_PROVIDER)
+}
 ADAPTERS = {
     DSH_ADAPTER: RegistryAdapter(
         "dsh.desktop.local", dsh_runtime.describe, dsh_runtime.health, dsh_runtime
+    ),
+    codex_runtime.adapter_id: RegistryAdapter(
+        "codex.app_server.local",
+        codex_runtime.describe,
+        codex_runtime.health,
+        codex_runtime,
     ),
     turn_based.adapter_id: RegistryAdapter(
         "pao.turn_based.local",
@@ -89,6 +100,14 @@ TYPES = {
         adapter_id=DSH_ADAPTER,
         contract_version=1,
         declared_capabilities=ADAPTERS[DSH_ADAPTER].describe(),
+    ),
+    CODEX_TYPE: AgentType(
+        id=CODEX_TYPE,
+        provider_id=CODEX_PROVIDER.id,
+        display_name="Codex App Server",
+        adapter_id=codex_runtime.adapter_id,
+        contract_version=1,
+        declared_capabilities=codex_runtime.describe(),
     ),
     TURN_TYPE: AgentType(
         id=TURN_TYPE,

@@ -1,6 +1,6 @@
 # 个人 AI 组织
 
-中文、本机单 Owner 的组织控制台。包含总助手、Dolphin 问题排查和错误报表成员，以及一个跨项目 SDK 客服。左侧“知识进化”集中查看经验、Skill、采用与反馈。首次打开使用本地服务。右上角的数据模式可切换到独立的 DEMO 演示。
+中文、本机单 Owner 的组织控制台。首次启动创建空白组织。总助手、Dolphin 报表与排查、跨项目 SDK 客服由 Owner 显式安装示例包。左侧「知识进化」集中查看经验、Skill、采用与反馈。右上角的数据模式可切换到独立的 DEMO 展示。
 
 ## 规划版本
 
@@ -16,7 +16,7 @@
 ./scripts/dev.sh
 ```
 
-浏览器打开 http://127.0.0.1:5173。API 文档在 http://127.0.0.1:8875/docs。脚本启动开发库、API、任务 Worker、Web 和独立的桌面 DSH 对话 Worker。Ctrl-C 结束该次启动的应用进程。数据库单独使用 `scripts/db.sh stop` 关闭。只绑定本机，PostgreSQL socket 位于权限为 0700 的 .local 目录。
+浏览器打开 http://127.0.0.1:5173。API 文档在 http://127.0.0.1:8875/docs。脚本启动开发库、API、Task Worker、Web 和独立的 Chat Worker。Ctrl-C 结束该次启动的应用进程。数据库单独使用 `scripts/db.sh stop` 关闭。只绑定本机，PostgreSQL socket 位于权限为 0700 的 .local 目录。
 
 以下准备命令适用于独立开发实例。新 checkout 使用 Python 3.12+ 和 Node 22.12+。macOS 可通过 Homebrew 安装 postgresql@17，其他环境可指定 PAO_PG_BIN 为 PostgreSQL 17 的 bin 目录。已有专用 PostgreSQL dev 库可设 PAO_DATABASE_URL 跳过本地集群初始化。空白数据库直接启动。API 和 Worker 仅准备组织基础。旧开发库需要将一致快照显式离线导入独立目标库。开发数据和 Workspace 的恢复验证见 [A5 验收](reports/agent-agnostic/A5-acceptance.md)。
 
@@ -34,6 +34,20 @@ npm --prefix apps/web ci
 旧库与 Workspace 用 `scripts.backup` 生成受权归档。将 `PAO_DATABASE_URL` 指向新的本机数据库，使用 `.venv/bin/python -m scripts.import_history --help` 查看离线导入所需的备份、文件清单及 SHA-256 参数。导入提交前复核约束和指纹。启动导入后的组织时，使用目标连接及对应的 `PAO_WORKSPACE_ROOT`。旧库连接与 Workspace 根的实际切换单独进行。 [数据保留与切换标准](docs/implementation/A3_A6_FINAL_ROADMAP.md#a5-空白安装与-demo-pack)
 
 ## Bot Studio 与聊天
+
+### 本机 Codex
+
+使用已经通过 ChatGPT 登录的本机 Codex CLI `0.173.0-alpha.4.1`。在同一项目根目录的两个终端采用相同的私有状态目录。先启动 Codex App Server。
+
+```sh
+export PAO_CODEX_STATE_DIR="$PWD/.local/codex"
+mkdir -p -m 700 "$PAO_CODEX_STATE_DIR"
+.venv/bin/python -m scripts.codex_app_server --transport unix
+```
+
+第二个终端设置相同的 `PAO_CODEX_STATE_DIR`，执行 `./scripts/dev.sh`。需要认证回环连接时，将启动参数切换为 `--transport ws --port 45368`。可通过 `PAO_CODEX_BINARY` 指定已验收的本机可执行文件。跨重启使用同一状态目录和账号，原生 Thread 由本机 Codex 保存。
+
+在「运行目录」登记 Codex App Server，检测连接，再在 Bot Studio 的「运行绑定」选择该实例与模型。允许文件读取时，同时发布 Profile 的工作区读取权限并勾选「读取本会话文本」。该工具可读取授权会话的文本。Task 交付由 PAO 写入 Workspace。设置 `PAO_CODEX_MAX_COST` 后 PAO 会阻止缺少硬费用保障的派发。 [A6 能力与证据](reports/agent-agnostic/A6-acceptance.md)
 
 - 聊天搜索框右侧「+」可选择「新建 Bot」或「新建会话」。新建 Bot 按向导保存草稿，或从 Bot 更多操作复制配置。首次发布后进入默认组织会话。按需为 Bot 授权项目。
 - Bot 更多操作中的编辑、Profile 和版本历史均在大弹窗打开。Studio 的 Profile 分区共享一个草稿修订，「保存本分区」保存当前分区；发布后关闭弹窗才刷新底下的聊天数据，保留当前会话和输入。Bot 成员默认展开，可点击标题折叠，搜索时自动展开。最近会话位于成员之后，默认收起，搜索时自动展示匹配会话。

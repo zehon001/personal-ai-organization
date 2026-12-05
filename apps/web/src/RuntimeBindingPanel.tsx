@@ -307,6 +307,7 @@ type SettingsContract = {
   choices: {
     model?: { value: string; label: string; provider?: string; thinking_levels?: string[] }[];
     native_permission?: string[];
+    tools?: { value: string; label: string; description?: string }[];
   };
   high_permission_modes: string[];
 };
@@ -458,6 +459,25 @@ function VersionEditor({
             const property = properties[key];
             if (!property || property.type === "null" || property.const ||
                 property.maxItems === 0 || property.maxProperties === 0) return null;
+            if (key === "tools" && contract.data?.choices.tools?.length) {
+              const tools = Array.isArray(native.tools) ? native.tools : [];
+              return (
+                <fieldset key={key}>
+                  <legend>{nativeLabels.tools}</legend>
+                  {contract.data.choices.tools.map(({ value, label, description }) => (
+                    <label key={value} className="binding-check">
+                      <input type="checkbox" checked={tools.includes(value)} onChange={(event) => {
+                        setSettings({
+                          ...settings,
+                          tools: event.target.checked ? [...tools, value] : tools.filter((tool) => tool !== value),
+                        });
+                      }} />
+                      <span>{label}{description && <small> · {description}</small>}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              );
+            }
             if (property.type === "array" || property.type === "object") {
               return (
                 <label key={key}>{nativeLabels[key]}

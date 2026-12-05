@@ -57,8 +57,8 @@ function chatLink(id: string, options: Record<string, string> = {}) {
 }
 
 const agentNotices: Record<string, [string, string]> = {
-  archived: ["Agent 会话已在 DSH 归档", "重置上下文后可继续聊天。"],
-  missing: ["DSH 中找不到 Agent 会话", "重置上下文后可继续聊天。"],
+  archived: ["原生 Agent 会话已归档", "重置上下文后可继续聊天。"],
+  missing: ["找不到原生 Agent 会话", "重置上下文后可继续聊天。"],
   runtime_unavailable: ["运行实例暂不可用", "连接恢复后可继续聊天。"],
   provisioning: ["正在建立 Agent 会话", "你可以先编辑消息。"],
   unknown_outcome: ["Agent 执行结果待核验", "请先核对上一轮执行结果。"],
@@ -543,6 +543,7 @@ export default function ChatTimeline({
     const taskId = created[m.id] ?? linkedIds[m.id];
     const state = m.content.generation_state;
     const invocation = m.invocation;
+    const agentResponse = !!invocation?.agent_invocation_id || m.content.runtime === "agent";
     const cannotInterrupt =
       invocation?.dispatched && invocation.interrupt_supported === false;
     const blocks =
@@ -627,22 +628,16 @@ export default function ChatTimeline({
         )}
         {(invocation || state) && (
           <div className="model-state">
-            <Tag
-              tone={
-                ["dsh", "agent"].includes(m.content.runtime ?? "")
-                  ? "violet"
-                  : "blue"
-              }
-            >
-              {["dsh", "agent"].includes(m.content.runtime ?? "")
+            <Tag tone={agentResponse ? "violet" : "blue"}>
+              {agentResponse
                 ? "Agent"
-                : m.content.source === "local_model"
+                : m.content.runtime || (m.content.source === "local_model"
                   ? "Local Text"
                   : m.content.source === "DEMO"
                     ? "DEMO"
                     : invocation?.status === "failed"
                       ? "系统状态"
-                      : "Deterministic Service"}
+                      : "Deterministic Service")}
             </Tag>
             {invocation?.outcome_certainty === "unknown" && (
               <>
@@ -799,7 +794,9 @@ export default function ChatTimeline({
             </button>
             {!archive &&
               !owner &&
-              m.content.runtime === "dsh" &&
+              m.sender_id === bot.id &&
+              invocation?.agent_invocation_id &&
+              invocation.outcome_certainty === "confirmed" &&
               state === "completed" && (
                 <button
                   type="button"

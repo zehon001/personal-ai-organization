@@ -50,6 +50,7 @@ A2.0 基线已审查。A2.1～A2.6 完成统一执行服务、会话治理、正
 
 - 在 A3～A5 验收后，通过 A1 Runtime Registry、Binding 和 Adapter Contract 接入受控版本的 Codex 本机 App Server。通过 A2 执行服务、Session、账本及事件验收真实 Chat、Task、Worker 与 Artifact。 [接入决策](DECISIONS.md#adr-a6-01--第二个真实-agent-的验收边界)
 - 同库核验 DSH 与 Codex 显式换代、原身份和组织资产、各自回执及权限隔离。原生 Session、Resume、Interrupt、Workspace、权限和用量逐项实测声明。通用核心协议沿用既有契约。 [A6 最终规格](A3_A6_FINAL_ROADMAP.md#a6-接入真实-codex)
+- 在 macOS 实测 App Server v2 的私有 Unix 与认证回环传输。固定账号与原生线程，动态只读工具经 PAO 工作区授权。回读原轮次确认失联结果和中断，按原轮次计算已知用量。 [A6 阶段报告](../../reports/agent-agnostic/A6-acceptance.md)
 
 ### 逐轮 Adapter 验收
 

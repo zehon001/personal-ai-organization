@@ -9,9 +9,10 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from apps.api import db, dsh_agent
+from apps.api import bootstrap, db, dsh_agent
 from apps.api import runtime_registry as registry
 from scripts.migrations.initialize_before_empty import migrate as migrate_database
+from scripts.migrations.initialize_before_empty import register_legacy
 
 API = "/api/v1/agent-runtime"
 
@@ -33,8 +34,13 @@ def test_registry_resolves_static_provider_type_and_instance_without_probing(
     probe = Mock(side_effect=AssertionError("directory reads must not probe DSH"))
     monkeypatch.setattr(dsh_agent, "rpc", probe)
 
-    (provider,) = read(client, "/providers")
-    (kind,) = read(client, "/types")
+    providers = {row["id"]: row for row in read(client, "/providers")}
+    types = {row["id"]: row for row in read(client, "/types")}
+    assert set(providers) == {"dsh", "codex"}
+    assert set(types) == {"dsh.desktop", "codex.app_server"}
+    assert types["codex.app_server"]["provider_id"] == "codex"
+    provider = providers["dsh"]
+    kind = types["dsh.desktop"]
     (item,) = read(client, "/instances")
     assert provider["id"] == kind["provider_id"] == "dsh"
     assert kind["id"] == item["agent_type_id"] == "dsh.desktop"
@@ -56,8 +62,17 @@ def test_registry_resolves_static_provider_type_and_instance_without_probing(
     assert read(client, f"/instances/{item['id']}") == item
     assert {"owner_id", "connection_ref"}.isdisjoint(item)
     assert (
-        client.post(API + "/instances", json={"connection_ref": "ignored"}).status_code
-        == 405
+        client.post(
+            API + "/instances",
+            headers={"Idempotency-Key": "a6-arbitrary-endpoint"},
+            json={
+                "agent_type_id": "codex.app_server",
+                "instance_key": "bad-endpoint",
+                "display_name": "任意端点",
+                "connection_ref": "external",
+            },
+        ).status_code
+        == 422
     )
     probe.assert_not_called()
 
@@ -70,7 +85,7 @@ def test_migration_and_legacy_registration_are_idempotent(
 
     migrate_database(target_version=102)
     with db.transaction() as conn:
-        before = fingerprints(conn)
+        before = fingerprints(conn, "dsh_agent_settings")
         original = registry.get_instance(
             conn, conn.execute("SELECT id FROM runtime_instances").fetchone()["id"]
         )
@@ -78,7 +93,7 @@ def test_migration_and_legacy_registration_are_idempotent(
     migrate_database(target_version=104)
     migrate_database(target_version=104)
     with db.transaction() as conn:
-        registry.register_legacy(conn)
+        register_legacy(conn)
         versions = conn.execute(
             "SELECT version FROM pao_migrations WHERE version >= 102 ORDER BY version"
         ).fetchall()
@@ -89,7 +104,7 @@ def test_migration_and_legacy_registration_are_idempotent(
             ).fetchone()["count"]
             == 1
         )
-        assert fingerprints(conn) == before
+        assert fingerprints(conn, "dsh_agent_settings") == before
         assert registry.get_instance(conn, original["id"]) == original
     probe.assert_not_called()
 
@@ -119,12 +134,30 @@ def test_instance_is_unique_per_owner_and_foreign_ids_are_hidden(client, monkeyp
 
 @pytest.mark.parametrize("column", ["agent_type_id", "adapter_id", "connection_ref"])
 def test_storage_rejects_unregistered_implementation_or_connection(client, column):
-    with pytest.raises(psycopg.errors.ForeignKeyViolation), db.transaction() as conn:
+    with (
+        pytest.raises(psycopg.errors.RaiseException, match="immutable history"),
+        db.transaction() as conn,
+    ):
         conn.execute(
             sql.SQL("UPDATE runtime_instances SET {}=%s").format(
                 sql.Identifier(column)
             ),
             ("not.registered",),
+        )
+    values = {
+        "owner_id": db.OWNER,
+        "agent_type_id": "dsh.desktop",
+        "adapter_id": "dsh-desktop",
+        "connection_ref": "dsh.desktop.local",
+        column: "not.registered",
+    }
+    with pytest.raises(psycopg.errors.ForeignKeyViolation), db.transaction() as conn:
+        conn.execute(
+            """INSERT INTO runtime_instances(owner_id, agent_type_id, adapter_id,
+                                            connection_ref, instance_key, display_name)
+               VALUES (%(owner_id)s,%(agent_type_id)s,%(adapter_id)s,%(connection_ref)s,
+                       'invalid-registration','无效身份')""",
+            values,
         )
 
 
@@ -148,7 +181,7 @@ def test_new_static_registration_works_without_a_schema_change(client, monkeypat
     monkeypatch.setitem(registry.PROVIDERS, provider.id, provider)
     monkeypatch.setitem(registry.TYPES, kind.id, kind)
     monkeypatch.setitem(registry.ADAPTERS, kind.adapter_id, implementation)
-    migrate_database()
+    bootstrap.initialize()
 
     with db.transaction() as conn:
         row = conn.execute(
@@ -178,11 +211,10 @@ def test_new_static_registration_works_without_a_schema_change(client, monkeypat
     probe.assert_called_once_with()
 
 
-def fingerprints(conn):
+def fingerprints(conn, *historical_tables):
     result = {}
     for table in (
         "runtime_instances",
-        "dsh_agent_settings",
         "agent_sessions",
         "agent_invocations",
         "conversations",
@@ -191,6 +223,7 @@ def fingerprints(conn):
         "artifacts",
         "bot_workspaces",
         "bot_workspace_bindings",
+        *historical_tables,
     ):
         result[table] = conn.execute(
             sql.SQL(
@@ -242,6 +275,7 @@ def test_probe_reports_permission_configuration_and_options_without_side_effects
     assert health["observed_capabilities"] == {
         "model_override": True,
         "permission_mode": True,
+        "read_only": True,
     }
     assert health["observed_permission_modes"] == modes
     item = read(client, path)

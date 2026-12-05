@@ -8,6 +8,7 @@ from uuid import uuid5
 from psycopg.types.json import Jsonb
 
 from apps.api import capabilities, db, dsh_agent, runtime_registry
+from apps.extensions import router as _assembly  # noqa: F401 - historical capability manifests
 
 OWNER = db.OWNER
 SCHEMA = Path(__file__).with_name("a4_sql") / "api"
@@ -119,6 +120,10 @@ def register_legacy(conn):
 
 def register_controlled_fixture(conn):
     if runtime_registry.turn_based_enabled():
+        conn.execute(
+            """INSERT INTO runtime_adapter_registrations(agent_type_id,adapter_id,connection_ref)
+               VALUES ('pao.turn_based','turn-based','pao.turn_based.local') ON CONFLICT DO NOTHING"""
+        )
         conn.execute(
             """INSERT INTO runtime_instances(owner_id, agent_type_id, adapter_id, instance_key,
                                              display_name, enabled, connection_ref)
@@ -336,7 +341,6 @@ def migrate(
                 SCHEMA.joinpath("103_runtime_adapter_registrations.sql").read_text()
             )
             conn.execute("INSERT INTO pao_migrations(version) VALUES(103)")
-        runtime_registry.register_adapters(conn)
         register_controlled_fixture(conn)
         if target_version == 103:
             return

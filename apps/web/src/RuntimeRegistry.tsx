@@ -57,8 +57,12 @@ const capabilityNames: Record<string, string> = {
   working_directory: "指定工作目录",
   model_override: "选择模型",
   permission_mode: "配置原生权限模式",
+  read_only: "只读执行",
   file_tools: "文件工具",
   tool_events: "工具事件",
+  token_usage: "回报 Token 用量",
+  file_input: "文件输入",
+  vision: "图像输入",
   structured_output: "结构化输出",
   approval_policy: "原生审批策略",
 };

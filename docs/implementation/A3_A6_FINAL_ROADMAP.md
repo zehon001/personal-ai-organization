@@ -204,14 +204,14 @@ Web 由构建时 UI 注册表解析服务端已授权的 `ui_key`。报表及调
 
 ### 源码核对与接入范围
 
-当前 Registry 登记真实 DSH 和按配置启用的受控逐轮实例。A2 证明两种执行形态通过同一 PAO 入口，真实运行器证据来自 DSH。本机 `codex --version` 与 `codex app-server --help` 可读到 CLI `0.173.0-alpha.4.1` 和 App Server 的本地传输入口。运行版本和能力由 A6 实测确定，本轮证据覆盖安装元数据。 [运行目录](../../apps/api/runtime_registry.py#L48) · [A2.6 双模式验收](../../reports/agent-agnostic/A2.6-acceptance.md#13-项联合验收)
+以 A2 的真实 DSH 和受控逐轮证据为起点。A6 先核验部署平台、CLI 及其生成的 App Server v2 schema。当前实测 CLI 为 `0.173.0-alpha.4.1`。记录初始化、账号模式、Thread、Resume、Interrupt、流式输出、工具及原轮次查询。 [运行目录](../../apps/api/runtime_registry.py) · [App Server 正式协议](https://developers.openai.com/codex/app-server/)
 
-选用版本受控的 Codex App Server 和仅当前用户可访问的本地 Unix Socket。固定协议版本、账户引用和原生命名空间，API 和 Worker 经同一 Instance 查找所需原生映射。Runtime 注册使用 A1 的静态 Provider、Type、Adapter 和同 Owner 的 Instance。A6 开工确认可用版本、授权账户、沙箱和原调用回执读取。实机验收通过 Owner 获准的账户使用合成数据，凭据由 Adapter 通过本机安全配置取得。
+按实机选择受控本机传输。当前 macOS 验收覆盖同用户私有 Unix Socket 上的 WebSocket 和 capability token 认证的 `127.0.0.1` WebSocket。两者使用同一 JSON-RPC v2 客户端，传输选择留在 Codex Adapter 内。固定协议版本、账户引用和原生命名空间，API 与 Worker 经同一 Instance 查找映射。运行目录使用静态 Provider、Type、Adapter 和 Owner 显式登记的 Instance。实机验收使用合成数据及本机已经获准的登录。
 
 ### 数据库与 Adapter
 
 - 复用 `runtime_adapter_registrations`、`runtime_instances`、`agent_runtime_bindings` 与 Binding Version。Codex 的模型、思考强度、权限、工具与会话参数以 A3 的版本化 Adapter 配置存储。使用同一 `agent_sessions` 原生映射、`agent_invocations`、`agent_runtime_events`、Task Run、Artifact、Evidence 与 Outbox。A6 无需新增 Core 表、列、工作类型或 Codex Session API。若原生协议使用单独的 turn ID，Adapter 可保留其与原 Instance、PAO Invocation 和 attempt 的受控关联。组织状态和终态只从 A2 账本结算。
-- Adapter 实现 A1 的描述、探测、配置校验、准备和调用。其余能力逐项声明。Workspace 只取得 PAO 校验的逻辑视图与本轮工作目录，模型输入限于固定 Profile 和当前授权上下文。Task 以受控只读边界执行，文件产物由 PAO 从确认的输出经 Gateway 提交并校验 SHA-256。没有可验证的权限或预算控制时阻止对应派发。外部写、发布和任意工具权限不纳入本阶段。
+- Adapter 实现 A1 的描述、探测、配置校验、准备和调用。其余能力逐项声明。Workspace 使用 PAO 校验的逻辑视图和工作目录。App Server 固定只读关闭网络的沙箱，关闭原生 shell、外部 MCP、插件和审批。Profile、Binding、项目和调用租约允许时，通过动态工具和 Workspace Gateway 读取当前会话中的文本。Task 以受控只读边界执行，文件产物由 PAO 从确认输出经 Gateway 提交并校验 SHA-256。硬费用限额缺少可核验约束时阻止派发。
 - 使用 A2 `AgentExecutionService`、Session Registry、Invocation Ledger 和 Runtime Events。派发前写入派发意图，通知和回执归属原调用和 attempt，按稳定键去重。断连或 Worker 重启只核验原调用。仅在有明确未派发证据且符合 A1 规则的全新计划评估备用。轮次已受理却缺少匹配终态时保留 `unknown_outcome`。
 
 |能力|标为支持所需的独立实机证据|
@@ -233,14 +233,14 @@ Web 由构建时 UI 注册表解析服务端已授权的 `ui_key`。报表及调
 
 |检查|结论与证明条件|
 |---|---|
-|1. A3 后 Profile 是否完全不依赖 Agent 厂商？|目标为是。Profile Schema、草稿、发布和回滚在无 Agent 时可用，原生字段的唯一来源是 Binding Version。以两套配置独立变更及固定会话快照证明。|
-|2. A4 后 Core 是否完全不依赖领域业务？|目标为是。停用或替换扩展由静态装配处理，Core、Gate、Worker 和通用 UI 只用 Capability 契约。以未登记领域时运行 Core，及任意项目、普通 Bot 调用已授权扩展证明。|
-|3. A5 后空白安装是否完全独立于 Demo？|目标为是。空库两次启动只有核心结构和 Owner，从通用 API 和 UI 创建完整业务链。Pack 的安装及历史导入在其他库独立验收。|
-|4. A6 后能否证明同一个 Core 支持 DSH 和 Codex？|可以用同组织、同版本 Core 和同一 Bot 交替换代实测。每个 Adapter 的 Chat、Task、Worker、Artifact 与能力证据齐备才记为通过。当前只有 DSH 和受控逐轮的联合证据。|
-|5. 第三个 Agent 是否只需 Adapter 和注册配置？|对现有契约覆盖的能力，是。新增 Adapter、静态登记、配置 Schema 与实例／Binding 配置即可。需要以后扩展的通用能力单独评审。用 Codex 的变更范围和回归验证这一点。|
+|1. A3 后 Profile 是否完全不依赖 Agent 厂商？|Profile Schema、草稿、发布和回滚在无 Agent 时可用，原生配置来自 Binding Version。两套独立变更与固定快照已验收。 [A3 报告](../../reports/agent-agnostic/A3-acceptance.md)|
+|2. A4 后 Core 是否完全不依赖领域业务？|可选服务由静态装配处理，Core、Gate、Worker 和通用 UI 通过 Capability 契约交互。共享版本及普通成员的独立授权与撤销已验收。 [A4 报告](../../reports/agent-agnostic/A4-acceptance.md)|
+|3. A5 后空白安装是否完全独立于 Demo？|空库两次启动仅创建组织基础与 Owner。完整业务链由通用 API 和 UI 创建。Pack 与历史导入使用独立库验收。 [A5 报告](../../reports/agent-agnostic/A5-acceptance.md)|
+|4. A6 后能否证明同一个 Core 支持 DSH 和 Codex？|同组织、同 Core 和同一 Bot 交替换代已实测。两种 Adapter 的 Chat、Task、Worker 和 Artifact 通过同一入口完成。 [A6 报告](../../reports/agent-agnostic/A6-acceptance.md)|
+|5. 第三个 Agent 是否只需 Adapter 和注册配置？|现有契约覆盖的能力通过 Adapter、静态登记、配置 Schema 与 Instance／Binding 接入。定向测试登记额外 Type 和 Instance，A6 保持 Core 和数据库基线。|
 |6. 怎样增加新的专业成员或外部集成？|普通成员通过发布 Profile、采用 Skill 和授权 Tool／Capability 即可工作。需要新外部集成或共享业务服务时，再登记实现、契约和适用的 UI。分别验证只配置成员与替换可选登记两条路径。|
-|7. 是否还有旧 API、旧数据模型、旧业务路由或双轨执行？|当前仍有 Profile／目录兼容面、固定业务入口和带种子的启动链。最终目标为全部退出在线路径。A2 已删除 087 的旧运行绑定及旧会话投影，A3～A5 验收须证实其余旧接口、视图和执行器已移除。历史归档、纯浏览器 DEMO 和原生运行事实继续按各自来源展示。|
+|7. 是否还有旧 API、旧数据模型、旧业务路由或双轨执行？|标准在线路径使用最终 Profile、Binding Version、Capability 和统一账本。历史原文与回执由一次性导入和审计保留。浏览器 DEMO 继续独立展示。 [阶段删除与验收追踪](TRACEABILITY.md#a3a6-最终验收追踪)|
 
-## A3 开工建议
+## 阶段交付
 
-Owner 审阅通过后，从重新核验的远端 `main` 建立 A3 分支。先冻结 Profile 和 Binding 的两张 Schema、两版发布接口，以及 101／107 隔离副本上的字段和原请求映射清单。第一批实现把草稿、发布、回滚、预检和 DSH 准备切到单一配置所有权。同一阶段完成 Studio、沙盒、润色和历史迁移切换，并用受控逐轮和真实 DSH 验收。先确定不确定数据的处理和可恢复切换点，再应用到开发库。 [实施计划](PLAN.md#a3-profile-与-adapter-原生配置分离) · [验收追踪](TRACEABILITY.md#a3a6-最终验收追踪)
+以远端 `main@cc5d40e68054d8810a62b5f04b1f921795182b92` 为基线，A3、A4、A5 和 A6 各保留独立检查点。阶段报告详细记录定向用例、真实验收、历史指纹和失败修正。 [实施计划](PLAN.md#a1a6-正式实施路线) · [验收追踪](TRACEABILITY.md#a3a6-最终验收追踪)

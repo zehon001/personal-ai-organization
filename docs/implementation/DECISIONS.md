@@ -34,6 +34,8 @@ A4 用迁移 109、110 切换执行入口。版本化 Skill 采用保持独立�
 
 Codex 通过版本受控的本机 App Server 接入 A1 Registry、Binding 和 Adapter Contract，所有真实 Chat 与 Task 经 A2 执行服务、Session Registry、Invocation Ledger 和 Runtime Events。保持 Chat、Task、Session、Workspace 和 Artifact 的通用契约。Codex 与 DSH 在同一组织实测、在同一 Bot 显式换代，组织身份、Profile 和授权资产保留。原生能力逐项核实才能宣称可用。不确定的终态沿原 Invocation 核验。 [A6 验收边界](A3_A6_FINAL_ROADMAP.md#a6-接入真实-codex)
 
+本机环境实测后采用 App Server v2 上的私有 Unix WebSocket 或认证回环 WebSocket。配置探针发现原生只读 shell 仍能读到相邻的合成文件。Codex 执行保留原生只读沙箱，关闭 shell 及外部工具，当前会话文本读取由动态工具交给 Workspace Gateway。适配器私有目录只登记原生 Thread、Turn、作用域与用量参考值，PAO PostgreSQL 保有组织授权和结算事实。 [A6 协议与能力报告](../../reports/agent-agnostic/A6-acceptance.md)
+
 ## A0 架构决策
 
 2026-12-04。Owner 已审阅 A0.1 架构设计并批准 A1 开工。实施证据按 A1～A6 逐阶段登记。 [A0 审计](../architecture/AGENT_AGNOSTIC_AUDIT.md) · [实施路线](PLAN.md#a1a6-正式实施路线) · [需求追踪](TRACEABILITY.md#a0-架构决策与验收追踪)
