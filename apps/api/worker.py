@@ -75,7 +75,9 @@ def claim_one():
                     explicit_binding_id=task["binding_id"],
                 )
                 preflight.authorize(conn, request)
-                preferences = agent_runtime_bindings.preferences(conn, bot["id"])
+                preferences = agent_runtime_bindings.preferences(
+                    conn, bot["id"], "task"
+                )
                 if not (task["binding_id"] or preferences.default_binding_id):
                     raise AdapterError(
                         "configuration_error", "成员尚未配置 Agent 任务运行绑定"

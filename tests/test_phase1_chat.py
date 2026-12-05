@@ -251,7 +251,7 @@ def test_profile_polish_is_a_read_only_suggestion(
     binding = next(
         item
         for item in directory["bindings"]
-        if item["id"] == directory["preferences"]["default_binding_id"]
+        if item["id"] == directory["preferences"]["chat"]["default_binding_id"]
     )
 
     def invoke(config, _, prompt, active, **kwargs):

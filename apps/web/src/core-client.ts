@@ -11,6 +11,12 @@ export interface LocalBot {
   default_conversation_id: string | null;
 }
 export type ProjectChoice = { id: string; title: string };
+export type BindingPreferences = {
+  default_binding_id: string | null;
+  backup_binding_id: string | null;
+  revision: number;
+};
+export type RuntimePreferences = Record<"chat" | "task", BindingPreferences>;
 export type CapabilityField = { title?: string; type?: string; format?: string; enum?: string[]; anyOf?: CapabilityField[] };
 export type CapabilityManifest = {
   id: string;
@@ -345,22 +351,26 @@ export async function api<T>(
 }
 export function useData<T>(path: string, refreshMs = 0, revision = 0) {
   const [tick, bump] = useState(0),
-    [state, setState] = useState<{ path: string; data?: T; error?: Error }>({
+    [state, setState] = useState<{ path: string; tick: number; revision: number; data?: T; error?: Error }>({
       path: "",
+      tick: -1,
+      revision: -1,
     });
   useEffect(() => {
     let active = true;
     let timer: number | undefined;
-    setState((previous) => (previous.path === path ? previous : { path }));
+    setState((previous) => previous.path === path ? previous : { path, tick: -1, revision: -1 });
     async function read() {
       if (!path) return;
       try {
         const data = await api<T>(path);
-        if (active) setState({ path, data });
+        if (active) setState({ path, tick, revision, data });
       } catch (reason) {
         if (active)
           setState((previous) => ({
             path,
+            tick,
+            revision,
             error: reason as Error,
             data:
               reason instanceof TypeError && previous.path === path
@@ -397,6 +407,7 @@ export function useData<T>(path: string, refreshMs = 0, revision = 0) {
   return {
     data: state.path === path ? state.data : undefined,
     error: state.path === path ? state.error : undefined,
+    loading: !!path && (state.path !== path || state.tick !== tick || state.revision !== revision),
     refresh,
   };
 }

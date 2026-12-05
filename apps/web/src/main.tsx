@@ -204,7 +204,7 @@ function App() {
     else if (page === "chat")
       content = (
         <LocalChat
-          key={query.get("bot") ?? "session"}
+          key={JSON.stringify([query.get("bot"), query.getAll("project")])}
           detail={detail}
           query={query}
         />

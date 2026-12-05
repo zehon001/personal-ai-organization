@@ -143,6 +143,90 @@ test("项目问答用 Web 平台和适用版本提交确认与查询", async ({ 
   await capture(page, "project-qa-web-versions");
 });
 
+test("失效项目链接和读取中的撤权阻断写入，明确选择后按项目保存", async ({ page, request }) => {
+  test.skip(!live, "需要独立 PostgreSQL 和 API");
+  const projectA = await post<{ id: string }>(request, "projects", { title: "UX1 项目甲" });
+  const projectB = await post<{ id: string }>(request, "projects", { title: "UX1 项目乙" });
+  const title = "UX1 仅写入明确选择的项目";
+  const link = "/#/knowledge?tab=documents";
+  const bad = link + "&project=unavailable-ux1";
+  const invalid = page.getByRole("heading", { name: "项目链接已失效或无权访问" });
+  const loading = page.getByRole("heading", { name: "正在核验项目范围" });
+  const submit = page.getByRole("button", { name: "保存文档版本" });
+  const project = page.getByRole("combobox", { name: "项目", exact: true });
+  const writes: string[] = [];
+  page.on("request", (call) => {
+    if (call.url().endsWith("/api/v1/documents") && call.method() === "POST")
+      writes.push(call.postDataJSON().project_id);
+  });
+
+  let release: (() => void) | undefined;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  let withdrawn = false;
+  await page.route("**/api/v1/projects", async (route) => {
+    await delayed;
+    const response = await route.fetch();
+    const available = await response.json() as { id: string }[];
+    await route.fulfill({
+      response, json: withdrawn ? available.filter(({ id }) => id !== projectA.id) : available,
+    });
+  });
+  await page.goto(bad);
+  await expect(loading).toBeVisible();
+  await expect(submit).toHaveCount(0);
+  release?.();
+  await expect(invalid).toBeVisible();
+  await expect(project).toHaveValue("");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await capture(page, "ux1-invalid-document-project");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole("button", { name: "项目问答", exact: true }).click();
+  await expect(invalid).toBeVisible();
+  await expect(page.getByRole("button", { name: "执行能力" })).toHaveCount(0);
+  await page.getByRole("button", { name: "知识与 Skill", exact: true }).click();
+  await expect(invalid).toBeVisible();
+  await expect(page.getByText("创建知识或 Skill")).toHaveCount(0);
+  expect(writes).toEqual([]);
+
+  await page.goto(link + "&project=" + projectA.id);
+  await expect(submit).toBeEnabled();
+  await page.getByLabel("文档标题").fill("撤权前的草稿");
+  await page.getByLabel("文档内容").fill("合成内容");
+  withdrawn = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(invalid).toBeVisible();
+  await expect(submit).toHaveCount(0);
+  await page.getByRole("button", { name: "重新加载" }).click();
+  await expect(invalid).toBeVisible();
+  expect(writes).toEqual([]);
+
+  await project.selectOption(projectB.id);
+  await expect(submit).toBeEnabled();
+  await expect(page.getByLabel("文档标题")).toHaveValue("");
+  await page.getByLabel("文档标题").fill(title);
+  await page.getByLabel("文档内容").fill("合成归属核验");
+  await submit.click();
+  await expect(page.getByText(title, { exact: true })).toBeVisible();
+  await capture(page, "ux1-saved-in-explicit-project");
+  expect(writes).toEqual([projectB.id]);
+  expect(await get(request, "documents?project_id=" + projectA.id)).toEqual([]);
+  expect(await get(request, "documents?project_id=" + projectB.id)).toMatchObject([{ title, project_id: projectB.id }]);
+  await page.goBack();
+  await expect(invalid).toBeVisible();
+  await expect(submit).toHaveCount(0);
+  expect(writes).toEqual([projectB.id]);
+
+  const assistant = (await bots(request)).find(({ slug }) => slug === "personal-assistant")!;
+  await page.goto(`/#/bots/${assistant.id}/studio?section=workspace&project=unavailable-ux1`);
+  await page.getByRole("button", { name: "文件", exact: true }).click();
+  await expect(invalid).toBeVisible();
+  await expect(page.getByRole("button", { name: "新建文本", exact: true })).toHaveCount(0);
+  await page.goto(`/#/tasks?project=unavailable-ux1`);
+  await page.getByText("创建任务", { exact: true }).click();
+  await expect(invalid).toBeVisible();
+  await expect(page.getByRole("button", { name: "提交任务", exact: true })).toBeDisabled();
+});
+
 test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具", async ({
   page,
   request,

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, dshPermissionNames, useData } from "./core-client";
-import { Action, State, Tag } from "./ui";
+import { api, dshPermissionNames, useData, type ProjectChoice, type RuntimePreferences } from "./core-client";
+import { Action, Info, State, Tag } from "./ui";
 
 export const dshType = "dsh.desktop";
 export const dshProfilesPath = "agent-runtime/dsh/profiles";
@@ -42,15 +42,22 @@ export type DshSetting = {
   thinking_level: string | null;
   native_permission: string;
 };
-export type DshBinding = {
+type DshBinding = {
   id: string;
-  runtime_instance_id: string;
   enabled: boolean;
   version: {
+    display_name: string;
     version_number: number;
-    native_configuration: Record<string, unknown> | null;
     purposes: string[];
   };
+};
+type DshSavePreview = {
+  preferences: RuntimePreferences;
+  scope_version_id: string | null;
+  current_configuration: DshSetting | null;
+  allow_organization: boolean;
+  project_ids: string[];
+  pending_task_count: number;
 };
 type Catalog = {
   choices: {
@@ -145,8 +152,11 @@ export function DiscoveryHelp({
 function DshSettingsForm({
   botId,
   instanceId,
-  binding,
-  preferenceRevision,
+  preview,
+  bindings,
+  projects,
+  previewLoading,
+  refreshPreview,
   catalog,
   allowed,
   profile,
@@ -156,8 +166,11 @@ function DshSettingsForm({
 }: {
   botId: string;
   instanceId: string;
-  binding?: DshBinding;
-  preferenceRevision: number;
+  preview: DshSavePreview;
+  bindings: DshBinding[];
+  projects: ProjectChoice[];
+  previewLoading: boolean;
+  refreshPreview: () => void;
   catalog: Catalog;
   allowed: readonly string[];
   profile: DshProfile;
@@ -170,7 +183,7 @@ function DshSettingsForm({
   const permissionChoices = (choices.native_permission ?? []).filter((mode) =>
     allowed.includes(mode),
   );
-  const previous = binding?.version.native_configuration;
+  const previous = preview.current_configuration;
   const initialModel = String(previous?.model ?? models[0]?.value ?? "");
   const initialReasoning = String(previous?.thinking_level ?? "");
   const initialPermission = String(previous?.native_permission ?? "read-only");
@@ -192,13 +205,27 @@ function DshSettingsForm({
     dirtyChanged?.(dirty);
     return () => dirtyChanged?.(false);
   }, [dirty, dirtyChanged]);
+  const { chat, task } = preview.preferences;
+  function bindingName(id: string | null, purpose: "chat" | "task") {
+    if (!id) return "未设置";
+    const binding = bindings.find((item) => item.id === id);
+    if (!binding) return "已登记，正在读取名称";
+    const { version } = binding;
+    const warning = binding.enabled && version.purposes.includes(purpose) ? "" : "（当前用途不可用）";
+    return `${version.display_name} · v${version.version_number}${warning}`;
+  }
+  const scopes = [
+    ...(preview.allow_organization ? ["组织聊天"] : []),
+    ...preview.project_ids.map((id) => projects.find((item) => item.id === id)?.title ?? "项目访问待核验"),
+  ];
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (disabled || saving || previewLoading || !selected || (high && !confirmed)) return;
     const body = {
       runtime_instance_id: instanceId,
-      expected_preferences_revision: preferenceRevision,
-      expected_binding_revision: binding?.version.version_number ?? 0,
+      expected_preferences_revision: chat.revision,
+      expected_scope_version_id: preview.scope_version_id,
       native_configuration: {
         adapter_config_version: 1,
         model,
@@ -235,7 +262,7 @@ function DshSettingsForm({
         <Tag tone="jade">已连接</Tag> {profile.name}
       </div>
       <fieldset className="binding-editor" disabled={disabled || saving}>
-        <legend>当前 Bot 配置</legend>
+        <legend>聊天运行配置</legend>
         <label>
           模型
           <select
@@ -313,21 +340,33 @@ function DshSettingsForm({
           </label>
         )}
       </fieldset>
-      <p className="muted">
-        新会话使用保存的设置。已开始的会话沿用原设置，可在会话详情查看实际采用的值。
-      </p>
+      <div className="bwc-card">
+        <h3>保存影响</h3>
+        <dl className="binding-metadata">
+          <Info label="聊天默认">{bindingName(chat.default_binding_id, "chat")} → {profile.name}</Info>
+          <Info label="聊天备用">{bindingName(chat.backup_binding_id, "chat")}</Info>
+          <Info label="任务默认">{bindingName(task.default_binding_id, "task")}</Info>
+          <Info label="任务备用">{bindingName(task.backup_binding_id, "task")}</Info>
+          <Info label="新聊天范围">{scopes.join("、")}</Info>
+        </dl>
+        <p>待执行 Agent 任务 {preview.pending_task_count} 项，继续使用各自的任务绑定。已开始的会话沿用固定版本。</p>
+      </div>
       {!models.length && (
         <p role="alert">
           这个 DSH Profile 暂无可用模型。在 DSH Desktop 配置模型后重新检测。
         </p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <div role="alert">
+        <p>{error}</p>
+        <button type="button" className="button" onClick={refreshPreview}>重新核对保存影响</button>
+      </div>}
       {!disabled && (
         <button
           type="submit"
           className="button primary"
           disabled={
             saving ||
+            previewLoading ||
             !selected ||
             (!!reasoning && !levels.includes(reasoning)) ||
             !permissionChoices.includes(permission) ||
@@ -346,8 +385,7 @@ export function DshConnectionEditor({
   conversationId,
   current,
   bindings,
-  preferenceRevision,
-  defaultBindingId,
+  projects,
   allowed,
   disabled,
   refresh,
@@ -357,8 +395,7 @@ export function DshConnectionEditor({
   conversationId?: string | null;
   current?: ConnectionInstance;
   bindings: DshBinding[];
-  preferenceRevision: number;
-  defaultBindingId: string | null;
+  projects: ProjectChoice[];
   allowed: readonly string[];
   disabled: boolean;
   refresh: () => void;
@@ -393,14 +430,9 @@ export function DshConnectionEditor({
       ? `agent-runtime/instances/${instanceId}/configuration`
       : "",
   );
-  const matching = bindings.filter(
-    (item) =>
-      item.enabled &&
-      item.runtime_instance_id === instanceId &&
-      item.version.purposes.includes("chat"),
-  );
-  const binding =
-    matching.find((item) => item.id === defaultBindingId) ?? matching[0];
+  const preview = useData<DshSavePreview>(instanceId && profile
+    ? `bots/${botId}/dsh-configuration/preview?runtime_instance_id=${instanceId}`
+    : "");
 
   useEffect(() => {
     if (!profile || disabled || legacy) return;
@@ -511,20 +543,26 @@ export function DshConnectionEditor({
           }}
         />
       )}
-      {profile && instanceId && catalog.data && (
+      {preview.error && <State kind="error" title="无法核对保存影响" body={preview.error.message} retry={preview.refresh} />}
+      {preview.loading && !preview.data && <State kind="loading" title="正在核对保存影响" />}
+      {profile && instanceId && catalog.data && preview.data && !preview.error && (
         <DshSettingsForm
-          key={`${instanceId}:${binding?.version.version_number ?? 0}`}
+          key={`${instanceId}:${preview.data.scope_version_id ?? ""}`}
           botId={botId}
           instanceId={instanceId}
-          binding={binding}
+          preview={preview.data}
+          previewLoading={preview.loading}
+          refreshPreview={preview.refresh}
+          bindings={bindings}
+          projects={projects}
           catalog={catalog.data}
           allowed={allowed}
           profile={profile}
           disabled={disabled}
-          preferenceRevision={preferenceRevision}
           dirtyChanged={dirtyChanged}
           saved={() => {
             setSaved(true);
+            preview.refresh();
             refresh();
           }}
         />

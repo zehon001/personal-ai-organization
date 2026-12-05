@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, dshPermissionNames, HttpError, useData } from "./core-client";
+import { api, dshPermissionNames, HttpError, useData, type BindingPreferences, type RuntimePreferences } from "./core-client";
 import { Info, State, Tag } from "./ui";
 import { DshConnectionEditor, dshType, type ConnectionInstance } from "./DshConnection";
 import "./runtime-bindings.css";
@@ -26,17 +26,12 @@ type Binding = {
   enabled: boolean;
   version: Version;
 };
-type Preferences = {
-  default_binding_id: string | null;
-  backup_binding_id: string | null;
-  revision: number;
-};
 type Instance = ConnectionInstance;
 type Project = { id: string; title: string };
 type Directory = {
   editable: boolean;
   bindings: Binding[];
-  preferences: Preferences;
+  preferences: RuntimePreferences;
   projects: Project[];
   allowed_dsh_permissions?: string[];
   configuration_suggestion?: {
@@ -158,6 +153,7 @@ function useCommand() {
 }
 
 function PreferenceForm({
+  purpose,
   path,
   current,
   choices,
@@ -165,14 +161,16 @@ function PreferenceForm({
   refresh,
 }: {
   path: string;
-  current: Preferences;
+  purpose: Purpose;
+  current: BindingPreferences;
   choices: Binding[];
   editable: boolean;
   refresh: () => void;
 }) {
   const command = useCommand();
-  const [draft, setDraft] = useState<Preferences | null>(null);
+  const [draft, setDraft] = useState<BindingPreferences | null>(null);
   const selected = draft ?? current;
+  const eligible = (item: Binding) => item.enabled && item.version.purposes.includes(purpose);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -181,6 +179,7 @@ function PreferenceForm({
       await command.send(
         path,
         {
+          purpose,
           default_binding_id: draft.default_binding_id,
           backup_binding_id: draft.backup_binding_id,
           expected_revision: draft.revision,
@@ -198,11 +197,11 @@ function PreferenceForm({
       className="bwc-card binding-preferences"
       onSubmit={(event) => void save(event)}
     >
-      <h3>运行选择</h3>
+      <h3>{purposeNames[purpose]}运行选择</h3>
       {!current.default_binding_id && <p>尚未选择默认绑定。</p>}
       <div className="binding-selects">
         <label>
-          默认绑定
+          {purposeNames[purpose]}默认绑定
           <select
             disabled={!editable || command.pending}
             value={selected.default_binding_id ?? ""}
@@ -219,15 +218,15 @@ function PreferenceForm({
             }}
           >
             <option value="">未设置</option>
-            {choices.map((item) => (
-              <option key={item.id} value={item.id} disabled={!item.enabled}>
-                {item.version.display_name}
+            {choices.filter((item) => eligible(item) || item.id === selected.default_binding_id).map((item) => (
+              <option key={item.id} value={item.id} disabled={!eligible(item)}>
+                {item.version.display_name}{!eligible(item) && "（当前用途不可用）"}
               </option>
             ))}
           </select>
         </label>
         <label>
-          备用绑定
+          {purposeNames[purpose]}备用绑定
           <select
             disabled={
               !editable || command.pending || !selected.default_binding_id
@@ -242,10 +241,10 @@ function PreferenceForm({
           >
             <option value="">未设置</option>
             {choices
-              .filter((item) => item.id !== selected.default_binding_id)
+              .filter((item) => item.id !== selected.default_binding_id && (eligible(item) || item.id === selected.backup_binding_id))
               .map((item) => (
-                <option key={item.id} value={item.id} disabled={!item.enabled}>
-                  {item.version.display_name}
+                <option key={item.id} value={item.id} disabled={!eligible(item)}>
+                  {item.version.display_name}{!eligible(item) && "（当前用途不可用）"}
                 </option>
               ))}
           </select>
@@ -259,7 +258,7 @@ function PreferenceForm({
             disabled={!draft || command.pending}
             type="submit"
           >
-            {command.pending ? "正在保存…" : "保存运行选择"}
+            {command.pending ? "正在保存…" : `保存${purposeNames[purpose]}运行选择`}
           </button>
           {command.error && (
             <button
@@ -795,7 +794,9 @@ export function RuntimeBindingPanel({
   const [agent, setAgent] = useState<string>();
   const data = directory.data;
   const editable = data?.editable === true && !readOnly;
-  const primary = data?.bindings.find((item) => item.id === data.preferences.default_binding_id && item.enabled);
+  const primary = data?.bindings.find((item) =>
+    item.id === data.preferences.chat.default_binding_id && item.enabled && item.version.purposes.includes("chat"),
+  );
   const primaryInstance = instances.data?.find((item) => item.id === primary?.runtime_instance_id);
   const configuredDsh = primaryInstance?.agent_type_id === dshType ? primaryInstance : undefined;
   const showDsh = (agent ?? (configuredDsh ? "dsh" : "bindings")) === "dsh";
@@ -823,19 +824,21 @@ export function RuntimeBindingPanel({
               </select>
             </label>
             {showDsh && <DshConnectionEditor botId={botId} conversationId={conversationId} current={configuredDsh} bindings={data.bindings}
-              preferenceRevision={data.preferences.revision} defaultBindingId={data.preferences.default_binding_id}
+              projects={data.projects}
               allowed={data.allowed_dsh_permissions ?? ["read-only"]} disabled={!editable}
               refresh={() => { directory.refresh(); instances.refresh(); }} dirtyChanged={onDirtyChange} />}
           </section>}
           <details open={!showDsh || !!focusBinding || editor !== undefined}>
             <summary>运行绑定与版本</summary>
-          <PreferenceForm
+          {(["chat", "task"] as const).map((purpose) => <PreferenceForm
+            key={purpose}
+            purpose={purpose}
             path={`bots/${botId}/agent-runtime-preferences`}
-            current={data.preferences}
+            current={data.preferences[purpose]}
             choices={data.bindings}
             editable={editable}
             refresh={directory.refresh}
-          />
+          />)}
           <div className="section-head">
             <h2>运行实例绑定</h2>
             {editable && editor === undefined && (

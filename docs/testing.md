@@ -21,6 +21,8 @@ npm --prefix apps/web run lint
 npm --prefix apps/web run build
 npm --prefix apps/web test -- console.spec.ts
 npm --prefix apps/web test -- dsh-permission.spec.ts
+PAO_E2E_LOCAL=1 PAO_E2E_A2_MODE=turn PAO_E2E_A4=1 \
+  npm --prefix apps/web test -- a4-capabilities.spec.ts --grep '失效项目链接' --workers=1
 PAO_E2E_A5_MODE=blank PAO_E2E_SCREENSHOTS_DIR="$PWD/test-results/screenshots/blank" \
   npm --prefix apps/web test -- a5-bootstrap.spec.ts --grep '空白组织' --workers=1
 ```

@@ -201,7 +201,7 @@ def test_abandoned_sandbox_releases_quota_but_retains_original_request(
     binding = next(
         row
         for row in directory["bindings"]
-        if row["id"] == directory["preferences"]["default_binding_id"]
+        if row["id"] == directory["preferences"]["chat"]["default_binding_id"]
     )
     draft = get(client, f"bots/{bot['id']}/profile/draft")
     trial = post(

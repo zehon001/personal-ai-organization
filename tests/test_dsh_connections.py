@@ -8,14 +8,25 @@ from pathlib import Path
 from socketserver import UnixStreamServer
 from tempfile import TemporaryDirectory
 from threading import Thread
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from apps.api import chat_worker, dsh_bridge, main, runtime_registry
+from apps.api import (
+    agent_runtime_bindings,
+    bootstrap,
+    chat_worker,
+    db,
+    dsh_bridge,
+    main,
+    runtime_registry,
+    worker,
+)
 from tests.fixtures.desktop_dsh import fixture_bridge
 from tests.fixtures.organization import seed_organization
+from tests.test_a1_runtime_bindings import base, choices, get, payload, save
 from tests.test_phase1_chat import conversation, messages, registry, send
 
 API = "/api/v1/agent-runtime"
@@ -36,7 +47,7 @@ def desktop_host(parent, discovery, name):
         manifest.chmod(0o600)
 
     publish()
-    workspace = {}
+    workspaces = {}
     sessions = {}
     operations = []
 
@@ -80,28 +91,35 @@ def desktop_host(parent, discovery, name):
                 )
                 value = {"options": [{"value": mode} for mode in modes]}
             elif method == "workspace/create":
-                link = next(Path(bridge.workspace_root).joinpath(".targets").iterdir())
-                assert str(link.readlink()) == args["path"]
-                workspace.update(
-                    workspaceId=f"workspace-{name}", path=args["path"], sessionIds=[]
+                targets = Path(bridge.workspace_root).joinpath(".targets")
+                assert any(
+                    str(link.readlink()) == args["path"] for link in targets.iterdir()
                 )
+                workspace_id = f"workspace-{name}-{len(workspaces)}"
+                workspace = {
+                    "workspaceId": workspace_id,
+                    "path": args["path"],
+                    "sessionIds": [],
+                }
+                workspaces[workspace_id] = workspace
                 value = {"workspace": workspace}
             elif method == "session/create":
-                assert args["workspaceId"] == workspace["workspaceId"]
+                workspace = workspaces[args["workspaceId"]]
                 assert args["sessionId"].startswith(bridge.session_prefix)
                 workspace["sessionIds"].append(args["sessionId"])
-                sessions[args["sessionId"]] = args["permission"]
+                sessions[args["sessionId"]] = (workspace, args["permission"])
                 value = {
                     "sessionId": args["sessionId"],
                     "agentPreset": bridge.agent_preset,
                 }
             elif method == "session/projections":
+                workspace, permission = sessions[args["sessionId"]]
                 value = {
                     "kind": "sequenced",
                     "values": {
                         "agentPreset": bridge.agent_preset,
                         "workingDirectory": workspace["path"],
-                        "permissions": {"currentValue": sessions[args["sessionId"]]},
+                        "permissions": {"currentValue": permission},
                     },
                 }
             elif method == "session/selectModel":
@@ -123,6 +141,7 @@ def desktop_host(parent, discovery, name):
                     source["requestId"]
                     for rpc, source in reversed(operations)
                     if rpc == "session/prompt"
+                    and source["sessionId"] == args["address"]["sessionId"]
                 )
                 value = {
                     "records": [
@@ -237,12 +256,17 @@ def test_verified_profiles_are_reused_concurrently_and_route_catalog_and_worker(
     assert health_b["observed_permission_modes"] == ["read-only"]
 
     bot = registry(client)["personal-assistant"]
+    configure_path = f"/api/v1/bots/{bot['id']}/dsh-configuration"
+    preview = client.get(
+        configure_path + "/preview", params={"runtime_instance_id": second}
+    ).json()
     save = command(
         client,
-        f"/api/v1/bots/{bot['id']}/dsh-configuration",
+        configure_path,
         {
             "runtime_instance_id": second,
             "expected_preferences_revision": 1,
+            "expected_scope_version_id": preview["scope_version_id"],
             "native_configuration": {"model": "dsh-default", "thinking_level": "high"},
         },
         "PUT",
@@ -289,6 +313,189 @@ def test_verified_profiles_are_reused_concurrently_and_route_catalog_and_worker(
     assert second not in {row["id"] for row in client.get(API + "/instances").json()}
     assert client.get(f"{API}/instances/{second}").json()["removed_at"]
     assert not any(method == "session/archive" for method, _ in calls_b)
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["task-only", "mixed"])
+def test_saving_dsh_chat_keeps_task_routes_versions_queue_and_history(
+    client, profiles, shared, monkeypatch
+):
+    (a, _, _, calls_a), (b, _, _, calls_b) = profiles
+    first, second = connect(client, a), connect(client, b)
+    bot = registry(client)["personal-assistant"]
+    path = base(bot)
+    primary = save(
+        client,
+        path,
+        payload(
+            first["id"],
+            "任务默认",
+            purposes=["chat", "task"] if shared else ["task"],
+            allow_organization=shared,
+        ),
+    )
+    backup = save(
+        client,
+        path,
+        payload(second["id"], "任务备用", purposes=["task"], allow_organization=False),
+    )
+    assert choices(client, bot, primary["id"], backup["id"], revision=1).is_success
+    assert (
+        choices(client, bot, primary["id"], revision=1, purpose="chat").is_success
+        == shared
+    )
+    if shared:
+        old = conversation(client, bot["id"])
+        assert send(client, old, text="旧聊天第一轮").status_code == 201
+        chat_worker.generate(chat_worker.claim())
+        old_session = get(client, f"conversations/{old['id']}/agent-session")
+        old_history = messages(client, old)
+
+    def queue(title):
+        request = save(
+            client,
+            "requests",
+            {"project_id": "atlas", "title": title, "objective": title},
+        )
+        result = save(
+            client,
+            "tasks",
+            {
+                "request_id": request["id"],
+                "assignee_bot_id": bot["id"],
+                "title": title,
+                "objective": title,
+                "execution_mode": "agent_runtime",
+            },
+        )
+        return result["id"]
+
+    queued = queue("保存前排队")
+    config = f"bots/{bot['id']}/dsh-configuration"
+    task_choices = get(client, path)["preferences"]["task"]
+    assert task_choices["default_binding_id"] == primary["id"]
+    assert task_choices["backup_binding_id"] == backup["id"]
+    commit_route = agent_runtime_bindings.save_preferences
+
+    def conflicting_update(*args):
+        commit_route(*args)
+        raise HTTPException(409, "合成一致性冲突")
+
+    for instance in (first, second):
+        preview = get(client, config + "/preview?runtime_instance_id=" + instance["id"])
+        assert preview["pending_task_count"] == 1
+        assert preview["preferences"]["task"] == task_choices
+        body = {
+            "runtime_instance_id": instance["id"],
+            "expected_preferences_revision": preview["preferences"]["chat"]["revision"],
+            "expected_scope_version_id": preview["scope_version_id"],
+            "native_configuration": {"model": "dsh-default", "thinking_level": "high"},
+        }
+        before = get(client, path)
+        for change, status in (
+            ({"expected_scope_version_id": str(uuid4())}, 409),
+            (
+                {"native_configuration": {"native_permission": "danger-full-access"}},
+                403,
+            ),
+        ):
+            response = client.put(
+                "/api/v1/" + config,
+                json={**body, **change},
+                headers={"Idempotency-Key": uuid4().hex},
+            )
+            assert response.status_code == status, response.text
+            assert get(client, path) == before
+        key = "save-chat-" + instance["id"]
+        if instance == first:
+            with monkeypatch.context() as failure:
+                failure.setattr(
+                    agent_runtime_bindings, "save_preferences", conflicting_update
+                )
+                response = client.put(
+                    "/api/v1/" + config, json=body, headers={"Idempotency-Key": key}
+                )
+                assert response.status_code == 409, response.text
+            assert get(client, path) == before
+        change = save(client, config, body, method="PUT", key=key)
+        assert change["version"]["purposes"] == ["chat"]
+        assert change["id"] not in (primary["id"], backup["id"])
+        assert save(client, config, body, method="PUT", key=key) == change
+        updated = get(client, path)
+        assert updated["preferences"]["chat"]["default_binding_id"] == change["id"]
+        assert updated["preferences"]["task"] == task_choices
+        assert primary in updated["bindings"] and backup in updated["bindings"]
+
+    after = queue("保存后提交")
+    artifacts = {}
+    for task in (queued, after):
+        assert worker.claim_one()
+        assert worker.finish_one()
+        assert worker.finish_one()
+        details = get(client, f"tasks/{task}")
+        assert details["status"] == "completed", details
+        assert details["artifacts"][0]["content"] == "reply-a"
+        artifacts[task] = details["artifacts"]
+        with db.transaction() as conn:
+            session = conn.execute(
+                "SELECT runtime_binding_version_id, selection FROM agent_sessions WHERE task_run_id=%s",
+                (details["runs"][0]["id"],),
+            ).fetchone()
+        assert session["runtime_binding_version_id"] == UUID(primary["version"]["id"])
+        assert session["selection"]["permission_snapshot"]["permission"] == "read-only"
+
+    new = conversation(client, bot["id"], project=None)
+    assert send(client, new, text="新聊天走新 Profile").status_code == 201
+    chat_worker.generate(chat_worker.claim())
+    assert messages(client, new)[-1]["content"]["text"] == "reply-b"
+    assert (
+        get(client, f"conversations/{new['id']}/agent-session")["reasoning"] == "high"
+    )
+    if shared:
+        assert send(client, old, text="恢复旧聊天").status_code == 201
+        chat_worker.generate(chat_worker.claim())
+        assert messages(client, old)[: len(old_history)] == old_history
+        resumed = get(client, f"conversations/{old['id']}/agent-session")
+        assert resumed["native_session_id"] == old_session["native_session_id"]
+        assert (
+            resumed["runtime_binding_version_id"]
+            == old_session["runtime_binding_version_id"]
+        )
+        assert resumed["reasoning"] == "low"
+    assert sum(method == "session/prompt" for method, _ in calls_a) == (
+        4 if shared else 2
+    )
+    assert sum(method == "session/prompt" for method, _ in calls_b) == 1
+    for task, expected in artifacts.items():
+        assert get(client, f"tasks/{task}")["artifacts"] == expected
+
+
+def test_upgrade_preserves_legacy_routing_ids_revisions_and_event_history(client):
+    bot = registry(client)["personal-assistant"]
+    path = base(bot)
+    directory = get(client, path)
+    prior = directory["preferences"]["chat"]
+    with db.command() as conn:
+        conn.execute("DELETE FROM bot_agent_runtime_preferences WHERE purpose='task'")
+        conn.execute("ALTER TABLE bot_agent_runtime_preferences DROP COLUMN purpose")
+        conn.execute(
+            "ALTER TABLE bot_agent_runtime_preferences ADD PRIMARY KEY (owner_id, bot_id)"
+        )
+        conn.execute(
+            "DELETE FROM pao_migrations WHERE version=%s", (bootstrap.BASELINE,)
+        )
+        original_events = conn.execute(
+            "SELECT * FROM event_outbox ORDER BY cursor"
+        ).fetchall()
+    bootstrap.initialize()
+    bootstrap.initialize()
+    with db.transaction() as conn:
+        assert (
+            conn.execute("SELECT * FROM event_outbox ORDER BY cursor").fetchall()
+            == original_events
+        )
+    migrated = get(client, path)
+    assert migrated["bindings"] == directory["bindings"]
+    assert migrated["preferences"] == {"chat": prior, "task": prior}
 
 
 def test_legacy_pick_and_removal_keep_discovery_read_only(client, profiles):

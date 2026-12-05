@@ -91,6 +91,7 @@ function Documents(props: PanelProps) {
   const state = useCommand(() => bump((n) => n + 1));
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (docs.loading || docs.error || !docs.data || state.busy) return;
     const form = new FormData(event.currentTarget);
     await state.command("documents", {
       project_id: props.project,
@@ -126,7 +127,7 @@ function Documents(props: PanelProps) {
             文档内容
             <textarea name="body" rows={4} required />
           </label>
-          <button className="button primary" disabled={state.busy}>
+          <button className="button primary" disabled={docs.loading || !!docs.error || !docs.data || state.busy}>
             保存文档版本
           </button>
         </form>
@@ -134,7 +135,7 @@ function Documents(props: PanelProps) {
           <p role="alert">{docs.error?.message ?? state.error}</p>
         )}
       </Panel>
-      <Actions {...props} />
+      {docs.data && !docs.error && <Actions {...props} />}
     </>
   );
 }

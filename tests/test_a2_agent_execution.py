@@ -51,8 +51,11 @@ def stage(client, monkeypatch):
     }
     turn = save(client, base(bot), payload(instances[registry.TURN_TYPE], "逐轮验收"))
     desktop = save(client, base(bot), payload(instances[registry.DSH_TYPE], "DSH 验收"))
-    revision = get(client, base(bot))["preferences"]["revision"]
-    assert choices(client, bot, turn["id"], desktop["id"], revision=revision).is_success
+    for purpose in ("chat", "task"):
+        revision = get(client, base(bot))["preferences"][purpose]["revision"]
+        assert choices(
+            client, bot, turn["id"], desktop["id"], revision=revision, purpose=purpose
+        ).is_success
 
     chat = conversation(client, bot["id"])
     request = ExecutionRequest(
@@ -302,7 +305,9 @@ def test_plan_and_invoke_outside_transactions_without_native_dependencies(
 
 def test_only_authorized_new_default_can_use_backup(client, stage, monkeypatch):
     request, bot, turn, desktop = stage
-    assert choices(client, bot, desktop["id"], turn["id"], revision=2).is_success
+    assert choices(
+        client, bot, desktop["id"], turn["id"], revision=2, purpose="chat"
+    ).is_success
     probe = registry.refresh_health
 
     def offline(instance):
@@ -432,7 +437,9 @@ def test_idempotent_replay_uses_original_receipt_after_default_changes(
     request, bot, turn, desktop = stage
     service = AgentExecutionService()
     original = enqueue(service, stage)
-    assert choices(client, bot, desktop["id"], turn["id"], revision=2).is_success
+    assert choices(
+        client, bot, desktop["id"], turn["id"], revision=2, purpose="chat"
+    ).is_success
     plan = Mock(side_effect=AssertionError("同一请求不允许重新选路"))
     monkeypatch.setattr(service, "plan", plan)
     assert enqueue(service, stage) == original
@@ -634,7 +641,9 @@ def test_lost_receipt_reconciles_original_instance_and_attempt(
     with pytest.raises(AdapterError) as unknown:
         service.execute(service.claim(invocation_id, 1))
     assert unknown.value.code == "unknown_outcome"
-    assert choices(client, bot, desktop["id"], turn["id"], revision=2).is_success
+    assert choices(
+        client, bot, desktop["id"], turn["id"], revision=2, purpose="chat"
+    ).is_success
     selection = Mock(side_effect=AssertionError("核验不重新选路"))
     monkeypatch.setattr(preflight, "candidate", selection)
     with pytest.raises(AdapterError) as no_retry:
@@ -1298,8 +1307,10 @@ def test_runtime_events_recheck_recipient_acl_for_thread_and_conversation(
     binding = save(
         client, base(recipient), payload(turn["runtime_instance_id"], "逐轮分支")
     )
-    revision = get(client, base(recipient))["preferences"]["revision"]
-    assert choices(client, recipient, binding["id"], revision=revision).is_success
+    revision = get(client, base(recipient))["preferences"]["chat"]["revision"]
+    assert choices(
+        client, recipient, binding["id"], revision=revision, purpose="chat"
+    ).is_success
     chat = {"id": str(request.conversation_id)}
     owner = send(client, chat, text="合成分支根")
     text_runtime.generate(text_runtime.claim())

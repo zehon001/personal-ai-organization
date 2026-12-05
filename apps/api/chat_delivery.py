@@ -454,7 +454,7 @@ def recipient(conn, chat, bot_id, topic=None, *, mention=False, existing_version
         profile.organization_context.response_mode != "deterministic_service"
         or chat["project_id"] is None
     )
-    preferences = agent_runtime_bindings.preferences(conn, bot_id)
+    preferences = agent_runtime_bindings.preferences(conn, bot_id, "chat")
     has_runtime = may_execute and bool(
         (bound and bound["selection"]) or preferences.default_binding_id
     )

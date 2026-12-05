@@ -1,7 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ChevronRight, BookOpen, Files } from "lucide-react";
 import { Heading, Panel, State, Tag } from "./ui";
-import { HttpError, useData } from "./core-client";
+import { HttpError, useData, type ProjectChoice } from "./core-client";
+import { ProjectScopeNotice, projectScope } from "./project-scope";
 
 type Memory = {
   id: string;
@@ -1583,22 +1584,17 @@ function Registry({
     </div>
   );
 }
-export default function Assets({ page }: { page: string }) {
-  const [preferredProject, setProject] = useState(""),
+export default function Assets({ page, knowledgeProject }: { page: string; knowledgeProject?: string }) {
+  const [preferredProject, setProject] = useState<string | null>(null),
     [botId, setBot] = useState(""),
     [revision, bump] = useState(0);
-  const projects = useRead<{ id: string; title: string }[]>(
-    "projects",
-    revision,
-  );
+  const projects = useData<ProjectChoice[]>(knowledgeProject ? "" : "projects");
   const memberships = useRead<MemberChoice[]>(
     "sharing/membership-options",
     revision,
   );
-  const project =
-    projects.value?.find((p) => p.id === preferredProject)?.id ??
-    projects.value?.[0]?.id ??
-    "";
+  const scope = projectScope(projects, preferredProject);
+  const project = knowledgeProject ?? (scope.kind === "ready" ? scope.project.id : "");
   const eligible = (memberships.value ?? [])
     .filter((m) => m.project_id === project)
     .map((m) => ({ id: m.bot_id, display_name: m.display_name }));
@@ -1615,16 +1611,18 @@ export default function Assets({ page }: { page: string }) {
         }
       />
       <div className="module-filters">
-        <label>
+        {!knowledgeProject && <label>
           项目
-          <select value={project} onChange={(e) => setProject(e.target.value)}>
-            {projects.value?.map((p) => (
+          <select value={project} onChange={(e) => setProject(e.target.value)}
+            disabled={scope.kind === "loading" || scope.kind === "error" || !projects.data?.length}>
+            <option value="" disabled>请选择项目</option>
+            {projects.data?.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.title}
               </option>
             ))}
           </select>
-        </label>
+        </label>}
         <label>
           成员
           <select
@@ -1639,11 +1637,13 @@ export default function Assets({ page }: { page: string }) {
           </select>
         </label>
       </div>
-      {!selected ? (
-        projects.value && memberships.value ? (
+      {!project ? (
+        <ProjectScopeNotice scope={scope} retry={projects.refresh} hasProjects={!!projects.data?.length} />
+      ) : !selected ? (
+        memberships.value ? (
           <State kind="empty" title="暂无获准的成员" />
         ) : (
-          <Result error={projects.error ?? memberships.error} />
+          <Result error={memberships.error} />
         )
       ) : page === "memory" ? (
         <Memories

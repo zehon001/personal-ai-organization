@@ -23,7 +23,7 @@ def set_organization_binding(client, bot):
 
     instance = client.get(API + "agent-runtime/instances").json()[0]
     binding = create_binding(client, bot, instance)
-    assert choices(client, bot, binding["id"]).is_success
+    assert choices(client, bot, binding["id"], purpose="chat").is_success
 
 
 def test_global_bot_default_and_chat(client, desktop_dsh, monkeypatch):

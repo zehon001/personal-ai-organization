@@ -10,6 +10,7 @@ import {
   type ProjectChoice,
 } from "./core-client";
 import { Panel, State, Tag } from "./ui";
+import { ProjectScopeNotice, projectScope } from "./project-scope";
 import "./modules.css";
 
 export function useCommand(onSuccess?: () => void) {
@@ -205,19 +206,20 @@ type Adoption = {
 export function BotCapabilities({
   botId,
   readOnly,
+  initialProject,
 }: {
   botId: string;
   readOnly: boolean;
+  initialProject: string | null;
 }) {
   const [revision, bump] = useState(0);
   const projects = useData<ProjectChoice[]>("projects?bot_id=" + botId);
-  const [projectId, setProject] = useState("");
-  const project =
-    projects.data?.find((p) => p.id === projectId)?.id ??
-    projects.data?.[0]?.id ??
-    null;
+  const [projectId, setProject] = useState(initialProject);
+  const scope = projectScope(projects, projectId ?? projects.data?.[0]?.id ?? null);
+  const project = scope.kind === "ready" ? scope.project.id : null;
+  const canUseScope = scope.kind === "ready" || scope.kind === "unselected";
   const { grants, catalog } = useCapabilityChoices(
-    botId,
+    canUseScope ? botId : "",
     project,
     "owner",
     revision,
@@ -249,7 +251,7 @@ export function BotCapabilities({
   const base = `bots/${botId}/capability-bindings`;
   async function grant(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!selected) return;
+    if (!canUseScope || !selected) return;
     const reasons = new FormData(e.currentTarget);
     await state.command(base, {
       capability_id: selected.id,
@@ -265,7 +267,7 @@ export function BotCapabilities({
     const skill = skills.find(
       (value) => value.version_id === form.get("skill"),
     );
-    if (!skill) return;
+    if (!canUseScope || !skill) return;
     const result = await state.command<{ id: string }>(
       `assets/versions/${skill.version_id}/adoptions`,
       {
@@ -287,6 +289,7 @@ export function BotCapabilities({
         授权项目
         <select
           value={project ?? ""}
+          disabled={scope.kind === "loading" || scope.kind === "error"}
           onChange={(e) => {
             setProject(e.target.value);
             setCapability("");
@@ -297,9 +300,10 @@ export function BotCapabilities({
               {p.title}
             </option>
           ))}
-          {!projects.data?.length && <option value="">组织范围</option>}
+          {!project && <option value="" disabled={!!projects.data?.length}>{projects.data?.length ? "请选择项目" : "组织范围"}</option>}
         </select>
       </label>
+      {!canUseScope ? <ProjectScopeNotice scope={scope} retry={projects.refresh} /> : <>
       {state.error && <p role="alert">{state.error}</p>}
       {grants.error && (
         <State
@@ -452,6 +456,7 @@ export function BotCapabilities({
           )}
         </Panel>
       )}
+      </>}
     </div>
   );
 }
@@ -530,17 +535,17 @@ export function CapabilityChat({
 
 export function TaskCreator({
   onCreated,
+  initialProject,
 }: {
   onCreated: (id: string) => void;
+  initialProject: string | null;
 }) {
-  const [projectId, setProject] = useState("");
+  const [projectId, setProject] = useState(initialProject);
   const [botId, setBot] = useState("");
   const [target, setTarget] = useState("");
   const projects = useData<ProjectChoice[]>("projects");
-  const project =
-    projects.data?.find((p) => p.id === projectId)?.id ??
-    projects.data?.[0]?.id ??
-    "";
+  const scope = projectScope(projects, projectId);
+  const project = scope.kind === "ready" ? scope.project.id : "";
   const directory = useData<
     { id: string; display_name: string; lifecycle: string }[]
   >(project ? "bots?project_id=" + encodeURIComponent(project) : "");
@@ -602,6 +607,7 @@ export function TaskCreator({
           项目
           <select
             value={project}
+            disabled={scope.kind === "loading" || scope.kind === "error"}
             onChange={(e) => {
               setProject(e.target.value);
               setBot("");
@@ -609,6 +615,7 @@ export function TaskCreator({
             }}
             required
           >
+            <option value="" disabled>请选择项目</option>
             {projects.data?.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.title}
@@ -661,6 +668,7 @@ export function TaskCreator({
         </button>
         {state.error && <p role="alert">{state.error}</p>}
       </form>
+      <ProjectScopeNotice scope={scope} retry={projects.refresh} hasProjects={!!projects.data?.length} />
     </details>
   );
 }

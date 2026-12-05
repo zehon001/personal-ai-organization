@@ -85,8 +85,10 @@ def test_thread_reset_is_scoped_idempotent_and_has_durable_boundary(
     }
     native = save(client, base(bot), payload(instances[runtime.DSH_TYPE], "原生"))
     turn = save(client, base(bot), payload(instances[runtime.TURN_TYPE], "逐轮"))
-    revision = get(client, base(bot))["preferences"]["revision"]
-    assert choices(client, bot, turn["id"], revision=revision).is_success
+    revision = get(client, base(bot))["preferences"]["chat"]["revision"]
+    assert choices(
+        client, bot, turn["id"], revision=revision, purpose="chat"
+    ).is_success
     chat = conversation(client, bot["id"])
     path = f"conversations/{chat['id']}"
     actual = turn_based.invoke
@@ -583,8 +585,10 @@ def test_sandbox_chat_fairness_and_bot_limits_share_the_existing_budget(
     trials = []
     for bot in (first, second):
         binding = save(client, base(bot), payload(instance["id"], "固定验收绑定"))
-        current = get(client, base(bot))["preferences"]["revision"]
-        assert choices(client, bot, binding["id"], revision=current).is_success
+        current = get(client, base(bot))["preferences"]["chat"]["revision"]
+        assert choices(
+            client, bot, binding["id"], revision=current, purpose="chat"
+        ).is_success
         chat = post(client, "conversations", {"bot_id": bot["id"], "title": "公平调度"})
         profile = get(client, f"bots/{bot['id']}/profile/draft")
         trial = post(

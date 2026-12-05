@@ -2643,6 +2643,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/bots/{bot_id}/dsh-configuration/preview:
+    get:
+      tags:
+      - 运行绑定
+      summary: Preview Dsh
+      operationId: preview_dsh_api_v1_bots__bot_id__dsh_configuration_preview_get
+      parameters:
+      - name: bot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Bot Id
+      - name: runtime_instance_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Runtime Instance Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DshSavePreview'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/bots/{bot_id}/dsh-configuration:
     put:
       tags:
@@ -11553,7 +11605,7 @@ components:
           type: array
           title: Bindings
         preferences:
-          $ref: '#/components/schemas/BindingPreferences'
+          $ref: '#/components/schemas/RuntimePreferences'
         projects:
           items:
             $ref: '#/components/schemas/AllowedProject'
@@ -12878,6 +12930,41 @@ components:
       - profiles
       - issues
       title: DshProfiles
+    DshSavePreview:
+      properties:
+        preferences:
+          $ref: '#/components/schemas/RuntimePreferences'
+        scope_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Scope Version Id
+        current_configuration:
+          anyOf:
+          - $ref: '#/components/schemas/DshConfiguration'
+          - type: 'null'
+        allow_organization:
+          type: boolean
+          title: Allow Organization
+        project_ids:
+          items:
+            type: string
+          type: array
+          title: Project Ids
+        pending_task_count:
+          type: integer
+          title: Pending Task Count
+      additionalProperties: false
+      type: object
+      required:
+      - preferences
+      - scope_version_id
+      - current_configuration
+      - allow_organization
+      - project_ids
+      - pending_task_count
+      title: DshSavePreview
     Entry:
       properties:
         name:
@@ -16367,6 +16454,18 @@ components:
       - declared_capabilities
       - effective_capabilities
       title: RuntimeInstance
+    RuntimePreferences:
+      properties:
+        chat:
+          $ref: '#/components/schemas/BindingPreferences'
+        task:
+          $ref: '#/components/schemas/BindingPreferences'
+      additionalProperties: false
+      type: object
+      required:
+      - chat
+      - task
+      title: RuntimePreferences
     SandboxRequest:
       properties:
         expected_revision:
@@ -16426,12 +16525,12 @@ components:
           maximum: 2147483646.0
           minimum: 0.0
           title: Expected Preferences Revision
-        expected_binding_revision:
-          type: integer
-          maximum: 2147483646.0
-          minimum: 0.0
-          title: Expected Binding Revision
-          default: 0
+        expected_scope_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Expected Scope Version Id
         native_configuration:
           $ref: '#/components/schemas/DshConfiguration'
         confirm_high_permission:
@@ -16443,6 +16542,7 @@ components:
       required:
       - runtime_instance_id
       - expected_preferences_revision
+      - expected_scope_version_id
       - native_configuration
       title: SaveDshConfiguration
     ScalarField:
@@ -16683,6 +16783,12 @@ components:
       title: SessionView
     SetPreferences:
       properties:
+        purpose:
+          type: string
+          enum:
+          - chat
+          - task
+          title: Purpose
         default_binding_id:
           anyOf:
           - type: string
@@ -16703,6 +16809,7 @@ components:
       additionalProperties: false
       type: object
       required:
+      - purpose
       - default_binding_id
       - backup_binding_id
       - expected_revision

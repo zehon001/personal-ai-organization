@@ -110,16 +110,18 @@ def seed_organization(
                     native_configuration={"adapter_config_version": 1},
                 )
                 binding = bindings.create(conn, bot, instance.id, body)
-                bindings.set_preferences(
-                    bot_id,
-                    bindings.SetPreferences(
-                        default_binding_id=binding.id,
-                        backup_binding_id=None,
-                        expected_revision=0,
-                    ),
-                    conn,
-                    uuid4().hex,
-                )
+                for purpose in body.purposes:
+                    bindings.set_preferences(
+                        bot_id,
+                        bindings.SetPreferences(
+                            purpose=purpose,
+                            default_binding_id=binding.id,
+                            backup_binding_id=None,
+                            expected_revision=0,
+                        ),
+                        conn,
+                        uuid4().hex,
+                    )
             defaults = {
                 "personal-assistant": (
                     ("documents", "document.excerpt", 1),

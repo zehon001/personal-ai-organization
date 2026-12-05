@@ -98,7 +98,7 @@ async function fixture(page: Page) {
       return route.fulfill({ json: versions.at(-1) });
     if (path === "bots/" + bot.id + "/agent-runtime-bindings")
       return route.fulfill({
-        json: { preferences: { default_binding_id: null }, bindings: [] },
+        json: { preferences: { chat: { default_binding_id: null } }, bindings: [] },
       });
     if (path === "conversations") {
       state.conversationReads++;

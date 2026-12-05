@@ -32,6 +32,7 @@ import { cacheUsage, executionEventName } from "./AgentPanels";
 import ProfilePanel from "./ProfilePanel";
 import { CapabilityReceipt, TaskCreator } from "./Capabilities";
 import { Pending, botDisplay, statusName, time } from "./local-display";
+import { projectFromQuery } from "./project-scope";
 
 interface SummaryApproval {
   id: string;
@@ -268,7 +269,7 @@ export function LocalOverview() {
           )}
         </Panel>
         <Panel>
-          <Section title="知识进展" to="knowledge" />
+          <Section title="知识进展" to={project ? `knowledge?project=${encodeURIComponent(project.id)}` : "knowledge"} />
           {project && <label>项目<select value={project.id} onChange={(e) => setSelectedProject(e.target.value)}>
             {projects.data?.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
           </select></label>}
@@ -277,7 +278,7 @@ export function LocalOverview() {
               readCards.data.slice(0, 3).map((c) => (
                 <a
                   className="list-row"
-                  href={href("knowledge")}
+                  href={href(project ? `knowledge?project=${encodeURIComponent(project.id)}` : "knowledge")}
                   key={c.version_id}
                 >
                   <div className="grow">
@@ -657,7 +658,8 @@ export function LocalTasks({
         </Panel>
       ) : (
         <Panel>
-          <TaskCreator onCreated={(id) => { location.hash = "/tasks/" + id; }} />
+          <TaskCreator key={JSON.stringify(projectFromQuery(query))} initialProject={projectFromQuery(query)}
+            onCreated={(id) => { location.hash = "/tasks/" + id; }} />
           <div className="tabs">
             {["任务列表", "需求列表"].map((k) => (
               <button

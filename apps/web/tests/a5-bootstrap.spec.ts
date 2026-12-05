@@ -147,21 +147,20 @@ test("空白组织从创建项目到 Agent Worker 交付", async ({ page, reques
   ).toBeVisible();
   const bind = await get<{
     bindings: { id: string }[];
-    preferences: { default_binding_id: string | null };
+    preferences: Record<"chat" | "task", { default_binding_id: string | null }>;
   }>(request, `bots/${bot}/agent-runtime-bindings`);
-  if (!bind.preferences.default_binding_id) {
-    await page
-      .getByRole("combobox", { name: "默认绑定", exact: true })
-      .selectOption(bind.bindings[0].id);
-    await page.getByRole("button", { name: "保存运行选择" }).click();
+  for (const purpose of ["chat", "task"] as const) {
+    const label = purpose === "chat" ? "聊天" : "任务";
+    if (!bind.preferences[purpose].default_binding_id) {
+      await page.getByRole("combobox", { name: label + "默认绑定", exact: true })
+        .selectOption(bind.bindings[0].id);
+      await page.getByRole("button", { name: "保存" + label + "运行选择" }).click();
+    }
+    await expect.poll(async () =>
+      (await get<typeof bind>(request, `bots/${bot}/agent-runtime-bindings`))
+        .preferences[purpose].default_binding_id,
+    ).toBe(bind.bindings[0].id);
   }
-  await expect
-    .poll(
-      async () =>
-        (await get<typeof bind>(request, `bots/${bot}/agent-runtime-bindings`))
-          .preferences.default_binding_id,
-    )
-    .toBe(bind.bindings[0].id);
 
   await page.goto(chatUrl);
   await page
@@ -175,6 +174,7 @@ test("空白组织从创建项目到 Agent Worker 交付", async ({ page, reques
 
   await page.goto("/#/tasks");
   await page.getByText("创建任务", { exact: true }).click();
+  await page.getByRole("combobox", { name: "项目", exact: true }).selectOption({ label: projectTitle });
   await page.getByLabel("标题", { exact: true }).fill("整理科普卡片");
   await page
     .getByLabel("任务目标", { exact: true })

@@ -41,6 +41,36 @@ def current_version(capability_id):
     )
 
 
+def test_document_write_keeps_original_project_and_rechecks_revoked_authority(client):
+    first = post(client, "projects", {"title": "文档隔离甲"})["id"]
+    second = post(client, "projects", {"title": "文档隔离乙"})["id"]
+    data = {"project_id": first, "title": "当前目标", "body": "合成文档"}
+    key = "ux1-original-project"
+    created = post(client, "documents", data, key=key)
+    assert post(client, "documents", data, key=key) == created
+    post(client, "documents", {**data, "project_id": second}, key=key, status=409)
+    post(client, "documents", {**data, "project_id": "missing-ux1"}, status=403)
+    with db.command() as conn:
+        conn.execute(
+            "UPDATE owner_projects SET valid_until=now() WHERE owner_id=%s AND project_id=%s",
+            (db.OWNER, first),
+        )
+    post(client, "documents", data, key=key, status=403)
+    post(client, "documents", {**data, "title": "被拒绝的写入"}, status=403)
+    assert call(client, "GET", f"documents?project_id={second}") == []
+    with db.transaction() as conn:
+        rows = conn.execute(
+            "SELECT id,project_id FROM reading_documents WHERE project_id IN (%s,%s)",
+            (first, second),
+        ).fetchall()
+        assert rows == [{"id": UUID(created["id"]), "project_id": first}]
+        saved = conn.execute(
+            "SELECT project_id FROM event_outbox WHERE event_type='document.saved' AND aggregate_id=%s",
+            (created["id"],),
+        ).fetchall()
+        assert saved == [{"project_id": first}]
+
+
 def grant(client, bot_id, project, capability_id):
     return post(
         client,
@@ -476,8 +506,10 @@ def test_hybrid_member_routes_ordinary_prose_to_agent_and_explicit_questions_to_
     runtime = create_binding(
         client, member, controlled_instance(client), projects=[project]
     )
-    revision = get(client, base(member))["preferences"]["revision"]
-    assert choices(client, member, runtime["id"], revision=revision).is_success
+    revision = get(client, base(member))["preferences"]["chat"]["revision"]
+    assert choices(
+        client, member, runtime["id"], revision=revision, purpose="chat"
+    ).is_success
     binding = grant(client, member["id"], project, "project.qa.lookup")
     lookup = Mock(wraps=project_qa.lookup_record)
     monkeypatch.setattr(project_qa, "lookup_record", lookup)

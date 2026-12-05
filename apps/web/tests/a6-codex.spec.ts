@@ -29,7 +29,7 @@ type Binding = {
     native_configuration: { tools: string[] };
   };
 };
-type Directory = { bindings: Binding[]; preferences: { revision: number } };
+type Directory = { bindings: Binding[]; preferences: Record<"chat" | "task", { revision: number }> };
 type SessionEvent = { event_type: string; invocation_id: string };
 
 function exactMarker(marker: string) {
@@ -243,13 +243,14 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
 
   async function makeDefault(binding: Binding) {
     const previous = await get<Directory>(request, directory);
-    await command(
+    for (const purpose of ["chat", "task"] as const) await command(
       request,
       botPath + "/agent-runtime-preferences",
       {
+        purpose,
         default_binding_id: binding.id,
         backup_binding_id: null,
-        expected_revision: previous.preferences.revision,
+        expected_revision: previous.preferences[purpose].revision,
       },
       "PUT",
     );

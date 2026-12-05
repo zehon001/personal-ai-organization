@@ -56,7 +56,7 @@ def test_dsh_fixed_instructions_permission_narrowing_and_real_usage(
     primary = next(
         item
         for item in bindings["bindings"]
-        if item["id"] == bindings["preferences"]["default_binding_id"]
+        if item["id"] == bindings["preferences"]["chat"]["default_binding_id"]
     )
     versions = f"{directory}/{primary['id']}/versions"
 

@@ -63,6 +63,7 @@ class RollbackVersion(m.Input):
 
 
 class SetPreferences(m.Input):
+    purpose: Purpose
     default_binding_id: UUID | None
     backup_binding_id: UUID | None
     expected_revision: Revision
@@ -80,7 +81,7 @@ class SetPreferences(m.Input):
 class SaveDshConfiguration(m.Input):
     runtime_instance_id: UUID
     expected_preferences_revision: Revision
-    expected_binding_revision: Revision = 0
+    expected_scope_version_id: UUID | None
     native_configuration: DshConfiguration
     confirm_high_permission: bool = False
 
@@ -110,6 +111,11 @@ class BindingPreferences(m.Input):
     revision: int = 0
 
 
+class RuntimePreferences(m.Input):
+    chat: BindingPreferences
+    task: BindingPreferences
+
+
 class AllowedProject(m.Input):
     id: str
     title: str
@@ -122,11 +128,20 @@ class ConfigurationSuggestion(m.Input):
 
 class BindingDirectory(m.Input):
     bindings: list[BindingView]
-    preferences: BindingPreferences
+    preferences: RuntimePreferences
     projects: list[AllowedProject]
     editable: bool
     configuration_suggestion: ConfigurationSuggestion | None
     allowed_dsh_permissions: tuple[str, ...]
+
+
+class DshSavePreview(m.Input):
+    preferences: RuntimePreferences
+    scope_version_id: UUID | None
+    current_configuration: DshConfiguration | None
+    allow_organization: bool
+    project_ids: list[str]
+    pending_task_count: int
 
 
 BOT = """SELECT b.id, b.lifecycle, b.current_profile_version_id, v.profile,
@@ -211,13 +226,19 @@ def binding_view(row):
     return BindingView.model_validate(row, extra="ignore")
 
 
-def preferences(conn, bot_id):
+def preferences(conn, bot_id, purpose: Purpose):
     row = conn.execute(
         """SELECT default_binding_id, backup_binding_id, revision FROM bot_agent_runtime_preferences
-           WHERE owner_id=%s AND bot_id=%s""",
-        (db.OWNER, bot_id),
+           WHERE owner_id=%s AND bot_id=%s AND purpose=%s""",
+        (db.OWNER, bot_id, purpose),
     ).fetchone()
     return BindingPreferences(**(row or {}))
+
+
+def routing_preferences(conn, bot_id):
+    return RuntimePreferences(
+        chat=preferences(conn, bot_id, "chat"), task=preferences(conn, bot_id, "task")
+    )
 
 
 def insert_version(
@@ -341,7 +362,7 @@ def list_bindings(bot_id: UUID, conn: Conn):
                 (db.OWNER, bot_id),
             )
         ],
-        preferences=preferences(conn, bot_id),
+        preferences=routing_preferences(conn, bot_id),
         projects=owner_projects(conn, bot),
         editable=editable(bot),
         allowed_dsh_permissions=dsh_permissions(bot),
@@ -483,6 +504,8 @@ def set_preferences(bot_id: UUID, body: SetPreferences, conn: Conn, key: Require
         if binding_id is None:
             continue
         binding = require_binding(conn, bot_id, binding_id)
+        if body.purpose not in binding.version.purposes:
+            raise HTTPException(422, "此绑定不适用于所选用途")
         authorize_scopes(conn, bot, binding.version)
         instance = runtime_registry.get_instance(conn, binding.runtime_instance_id)
         runtime_registry.registered_adapter(instance)
@@ -499,19 +522,20 @@ def set_preferences(bot_id: UUID, body: SetPreferences, conn: Conn, key: Require
 
 
 def save_preferences(conn, bot_id, body):
-    prior = preferences(conn, bot_id)
+    prior = preferences(conn, bot_id, body.purpose)
     if body.expected_revision != prior.revision:
         raise HTTPException(409, "默认与备用选择已更新，请重新读取")
     result = conn.execute(
         """INSERT INTO bot_agent_runtime_preferences
-                 (owner_id,bot_id,default_binding_id,backup_binding_id,revision)
-               VALUES (%s,%s,%s,%s,%s)
-               ON CONFLICT (owner_id,bot_id) DO UPDATE SET default_binding_id=excluded.default_binding_id,
+                 (owner_id,bot_id,purpose,default_binding_id,backup_binding_id,revision)
+               VALUES (%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (owner_id,bot_id,purpose) DO UPDATE SET default_binding_id=excluded.default_binding_id,
                  backup_binding_id=excluded.backup_binding_id, revision=excluded.revision, updated_at=now()
                RETURNING default_binding_id, backup_binding_id, revision""",
         (
             db.OWNER,
             bot_id,
+            body.purpose,
             body.default_binding_id,
             body.backup_binding_id,
             prior.revision + 1,
@@ -522,7 +546,11 @@ def save_preferences(conn, bot_id, body):
         "bot.agent_runtime_binding.preferences_updated",
         "bot",
         bot_id,
-        payload={"previous": prior.model_dump(), "current": result},
+        payload={
+            "purpose": body.purpose,
+            "previous": prior.model_dump(),
+            "current": result,
+        },
     )
     return result
 
@@ -532,23 +560,88 @@ def dsh_permissions(bot):
     return allowed_permissions(policy.get("file_access_policy"))
 
 
+def dsh_save_target(conn, bot_id, instance_id, current):
+    candidates = [
+        binding_view(row)
+        for row in conn.execute(
+            BINDING
+            + " AND b.runtime_instance_id=%s AND b.enabled AND 'chat'=ANY(v.purposes)"
+            " ORDER BY (b.id=%s) DESC NULLS LAST,b.created_at,b.id",
+            (db.OWNER, bot_id, instance_id, current.default_binding_id),
+        )
+    ]
+    # Editing a shared version can change the next task even if its default ID stays the same.
+    target = next(
+        (
+            item
+            for item in candidates
+            if item.version.purposes == ["chat"]
+            and item.id != current.backup_binding_id
+        ),
+        None,
+    )
+    initial = target or (candidates[0] if candidates else None)
+    scope = target.version if target else None
+    if scope is None and current.default_binding_id:
+        prior = require_binding(conn, bot_id, current.default_binding_id).version
+        if "chat" in prior.purposes:
+            scope = prior
+    if scope is None and initial:
+        scope = initial.version
+    return target, scope, initial
+
+
+@router.get("/dsh-configuration/preview", response_model=DshSavePreview)
+def preview_dsh(bot_id: UUID, runtime_instance_id: UUID, conn: Conn):
+    owned_bot(conn, bot_id)
+    require_dsh_instance(conn, runtime_instance_id)
+    current = routing_preferences(conn, bot_id)
+    _, scope, initial = dsh_save_target(conn, bot_id, runtime_instance_id, current.chat)
+    configuration = initial.version.native_configuration if initial else None
+    queued = conn.execute(
+        """SELECT count(*) AS count FROM tasks t JOIN current_owner_projects o ON o.project_id=t.project_id
+           WHERE o.owner_id=%s AND t.assignee_bot_id=%s AND t.execution_mode='agent_runtime'
+             AND t.status IN ('queued','assigned','retrying','waiting_approval')""",
+        (db.OWNER, bot_id),
+    ).fetchone()["count"]
+    return DshSavePreview(
+        preferences=current,
+        scope_version_id=scope.id if scope else None,
+        current_configuration=DshConfiguration.model_validate(
+            configuration.model_dump()
+        )
+        if configuration
+        else None,
+        allow_organization=scope.allow_organization if scope else True,
+        project_ids=scope.project_ids if scope else [],
+        pending_task_count=queued,
+    )
+
+
+def require_dsh_instance(conn, instance_id):
+    instance = runtime_registry.get_instance(conn, instance_id)
+    if instance[
+        "agent_type_id"
+    ] != runtime_registry.DSH_TYPE or not runtime_registry.instance_enabled(instance):
+        raise HTTPException(409, "请选择可用的 DSH Desktop 连接")
+    return instance
+
+
 @router.put("/dsh-configuration", response_model=BindingView)
 def configure_dsh(
     bot_id: UUID, body: SaveDshConfiguration, conn: Conn, key: RequiredKey
 ):
+    bot = owned_bot(conn, bot_id)
+    require_editable(bot)
+
     def save():
-        bot = owned_bot(conn, bot_id)
-        require_editable(bot)
-        current = preferences(conn, bot_id)
+        current = preferences(conn, bot_id, "chat")
         if current.revision != body.expected_preferences_revision:
             raise HTTPException(409, "默认与备用选择已更新，请重新读取")
-        instance = runtime_registry.get_instance(conn, body.runtime_instance_id)
-        if instance[
-            "agent_type_id"
-        ] != runtime_registry.DSH_TYPE or not runtime_registry.instance_enabled(
-            instance
-        ):
-            raise HTTPException(409, "请选择可用的 DSH Desktop 连接")
+        instance = require_dsh_instance(conn, body.runtime_instance_id)
+        binding, scope, _ = dsh_save_target(conn, bot_id, instance["id"], current)
+        if body.expected_scope_version_id != (scope.id if scope else None):
+            raise HTTPException(409, "运行配置已更新，请重新读取")
         configuration = body.native_configuration
         if configuration.native_permission not in dsh_permissions(bot):
             raise HTTPException(403, "当前 Bot 的组织权限未授权所选 DSH 权限")
@@ -568,24 +661,10 @@ def configure_dsh(
             and configuration.provider != selected["selection"]["provider"]
         ):
             raise HTTPException(422, "模型与所选供应配置不匹配")
-        row = conn.execute(
-            BINDING
-            + " AND b.runtime_instance_id=%s AND b.enabled AND 'chat'=ANY(v.purposes)"
-            " ORDER BY (b.id=%s) DESC NULLS LAST,b.created_at,b.id LIMIT 1",
-            (db.OWNER, bot_id, instance["id"], current.default_binding_id),
-        ).fetchone()
-        binding = binding_view(row) if row else None
         version = binding.version if binding else None
-        if body.expected_binding_revision != (version.version_number if version else 0):
-            raise HTTPException(409, "运行配置已更新，请重新读取")
-        scope = version
-        if scope is None and current.default_binding_id:
-            prior = require_binding(conn, bot_id, current.default_binding_id).version
-            if "chat" in prior.purposes:
-                scope = prior
         settings = ConfigureVersion(
             display_name=version.display_name if version else instance["display_name"],
-            purposes=scope.purposes if scope else ["chat"],
+            purposes=["chat"],
             allow_organization=scope.allow_organization if scope else True,
             project_ids=scope.project_ids if scope else [],
             change_reason="保存 DSH Desktop 配置",
@@ -612,15 +691,18 @@ def configure_dsh(
                     expected_revision=version.version_number,
                 ),
             )
+        else:
+            validate_native(
+                conn, bot, instance["id"], configuration, body.confirm_high_permission
+            )
         if current.default_binding_id != binding.id:
             save_preferences(
                 conn,
                 bot_id,
                 SetPreferences(
+                    purpose="chat",
                     default_binding_id=binding.id,
-                    backup_binding_id=current.backup_binding_id
-                    if current.backup_binding_id != binding.id
-                    else None,
+                    backup_binding_id=current.backup_binding_id,
                     expected_revision=current.revision,
                 ),
             )
@@ -644,18 +726,22 @@ def unbind(bot_id: UUID, binding_id: UUID, conn: Conn, key: RequiredKey):
             (bot_id, binding_id),
         ).fetchall()
         session_ids = [session["id"] for session in sessions]
-        current = preferences(conn, bot_id)
+        routes = routing_preferences(conn, bot_id)
         selecting = conn.execute(
             """SELECT 1 FROM agent_invocations a JOIN agent_sessions s ON s.id=a.agent_session_id
                WHERE s.owner_id=%s AND s.bot_id=%s AND s.selection IS NULL
                  AND a.status IN ('queued','running','unknown_outcome')
                  AND (a.request->>'explicit_binding_id'=%s OR
-                      (a.request->>'explicit_binding_id' IS NULL AND %s)) LIMIT 1""",
+                      (a.request->>'explicit_binding_id' IS NULL AND
+                       ((s.kind='chat' AND %s) OR (s.kind='task' AND %s)))) LIMIT 1""",
             (
                 db.OWNER,
                 bot_id,
                 str(binding_id),
-                binding_id in (current.default_binding_id, current.backup_binding_id),
+                binding_id
+                in (routes.chat.default_binding_id, routes.chat.backup_binding_id),
+                binding_id
+                in (routes.task.default_binding_id, routes.task.backup_binding_id),
             ),
         ).fetchone()
         if selecting or runtime_registry.unsettled_sessions(conn, session_ids):
@@ -669,11 +755,17 @@ def unbind(bot_id: UUID, binding_id: UUID, conn: Conn, key: RequiredKey):
             )
         for session in sessions:
             agent_sessions.record_close(conn, session, archive_native=False)
-        if binding_id in (current.default_binding_id, current.backup_binding_id):
+        for purpose, current in (("chat", routes.chat), ("task", routes.task)):
+            if binding_id not in (
+                current.default_binding_id,
+                current.backup_binding_id,
+            ):
+                continue
             save_preferences(
                 conn,
                 bot_id,
                 SetPreferences(
+                    purpose=purpose,
                     default_binding_id=current.backup_binding_id
                     if binding_id == current.default_binding_id
                     else current.default_binding_id,

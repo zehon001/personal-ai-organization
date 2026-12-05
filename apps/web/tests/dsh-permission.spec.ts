@@ -39,14 +39,20 @@ async function stub(page: Page, initiallyOffline = false) {
     : { profiles, issues: [], marketplace };
   const registrations: string[] = [];
   const saves: Record<string, unknown>[] = [];
+  const emptyRoute = { default_binding_id: null, backup_binding_id: null, revision: 0 };
   const bindingDirectory = {
     editable: true,
-    bindings: [],
+    bindings: [
+      ["task-a", "项目任务专用", 3] as const,
+      ["task-b", "项目任务备用", 1] as const,
+    ].map(([id, display_name, version_number]) => ({
+      id, enabled: true, runtime_instance_id: "task-instance",
+      version: { display_name, version_number, purposes: ["task"], project_ids: ["atlas"] },
+    })),
     projects: [],
     preferences: {
-      default_binding_id: null,
-      backup_binding_id: null,
-      revision: 0,
+      chat: emptyRoute,
+      task: { default_binding_id: "task-a", backup_binding_id: "task-b", revision: 4 },
     },
     allowed_dsh_permissions: [
       "read-only",
@@ -102,6 +108,12 @@ async function stub(page: Page, initiallyOffline = false) {
         },
       });
     }
+    if (path === `${base}/dsh-configuration/preview`)
+      return route.fulfill({ json: {
+        preferences: bindingDirectory.preferences,
+        scope_version_id: null, current_configuration: null,
+        allow_organization: true, project_ids: [], pending_task_count: 2,
+      }});
     if (path === `${base}/dsh-configuration`) {
       saves.push(route.request().postDataJSON());
       return route.fulfill({ json: {} });
@@ -153,6 +165,9 @@ test("Bot 编辑页选择 DSH Profile 并保存模型、档位与已确认权限
     .getByRole("combobox", { name: "DSH Profile", exact: true })
     .selectOption("profile-b");
   await expect(page.getByText("已连接", { exact: true })).toBeVisible();
+  await expect(page.getByText("项目任务专用 · v3", { exact: true })).toBeVisible();
+  await expect(page.getByText("项目任务备用 · v1", { exact: true })).toBeVisible();
+  await expect(page.getByText(/待执行 Agent 任务 2 项/)).toBeVisible();
   await page
     .getByRole("combobox", { name: "模型", exact: true })
     .selectOption("short-model");
@@ -174,6 +189,8 @@ test("Bot 编辑页选择 DSH Profile 并保存模型、档位与已确认权限
   const save = page.getByRole("button", { name: "保存运行配置" });
   await expect(save).toBeDisabled();
   await page.getByRole("checkbox", { name: /确认完全访问/ }).check();
+  await save.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: screenshotDirectory("ux-1") + "dsh-save-impact.png" });
   await save.click();
   await expect(page.getByText("运行配置已保存")).toBeVisible();
   await expect(page.getByRole("link", { name: "打开聊天" })).toHaveAttribute(
@@ -185,7 +202,7 @@ test("Bot 编辑页选择 DSH Profile 并保存模型、档位与已确认权限
     {
       runtime_instance_id: "profile-b",
       expected_preferences_revision: 0,
-      expected_binding_revision: 0,
+      expected_scope_version_id: null,
       native_configuration: {
         adapter_config_version: 1,
         model: "fixture-model",

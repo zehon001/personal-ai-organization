@@ -44,11 +44,12 @@ def payload(instance, name, **settings):
     return {**values, **settings}
 
 
-def choices(client, bot, primary, backup=None, revision=0, *, key=None):
+def choices(client, bot, primary, backup=None, revision=0, *, key=None, purpose="task"):
     return command(
         client,
         f"bots/{bot['id']}/agent-runtime-preferences",
         {
+            "purpose": purpose,
             "default_binding_id": primary,
             "backup_binding_id": backup,
             "expected_revision": revision,
@@ -89,6 +90,7 @@ def pair(client, member):
     backup = save(client, base(bot), payload(instance, "备用验收"))
     result = choices(client, bot, primary["id"], backup["id"])
     assert result.is_success, result.text
+    assert choices(client, bot, primary["id"], backup["id"], purpose="chat").is_success
     return bot, primary, backup
 
 
@@ -102,11 +104,15 @@ def test_multiple_bindings_immutable_versions_preferences_and_audit(client, memb
     first = save(client, path, payload(instance, "主绑定"), key="create-one")
     second = save(client, path, payload(instance, "备用绑定"))
     initial = get(client, path)
-    assert initial["preferences"] == {
-        "default_binding_id": None,
-        "backup_binding_id": None,
-        "revision": 0,
-    }
+    assert (
+        initial["preferences"]["task"]
+        == initial["preferences"]["chat"]
+        == {
+            "default_binding_id": None,
+            "backup_binding_id": None,
+            "revision": 0,
+        }
+    )
     assert [
         row for row in initial["bindings"] if row["id"] in {first["id"], second["id"]}
     ] == [first, second]
@@ -147,7 +153,7 @@ def test_multiple_bindings_immutable_versions_preferences_and_audit(client, memb
     )
     assert new["version"]["created_by"] == str(db.OWNER)
     assert get(client, versions) == [new["version"], first["version"]]
-    assert get(client, path)["preferences"] == updated
+    assert get(client, path)["preferences"]["task"] == updated
 
     with (
         pytest.raises(psycopg.errors.RaiseException, match="immutable history"),
@@ -217,7 +223,7 @@ def test_concurrent_revision_and_idempotency(client, member):
         results = [future.result(timeout=8) for future in pending]
     assert sorted(response.status_code for response in results) == [200, 409]
     accepted = next(response.json() for response in results if response.is_success)
-    assert get(client, path)["preferences"] == accepted
+    assert get(client, path)["preferences"]["task"] == accepted
     assert accepted["revision"] == 1
 
 
@@ -251,8 +257,8 @@ def test_owner_and_bot_guards_run_before_replaying_receipts(client, member):
         )
     with pytest.raises(psycopg.errors.ForeignKeyViolation), db.transaction() as conn:
         conn.execute(
-            """INSERT INTO bot_agent_runtime_preferences(owner_id,bot_id,default_binding_id,revision)
-               VALUES(%s,%s,%s,1)""",
+            """INSERT INTO bot_agent_runtime_preferences(owner_id,bot_id,purpose,default_binding_id,revision)
+               VALUES(%s,%s,'task',%s,1)""",
             (db.OWNER, bot["id"], other_binding["id"]),
         )
 
@@ -288,7 +294,7 @@ def test_two_bots_share_real_instance_with_separate_profile_workspace_and_scope(
     primary = save(client, base(bot), payload(instance, "成员一授权"))
     secondary = save(client, base(other), payload(instance, "成员二授权"))
     assert choices(client, bot, primary["id"]).is_success
-    assert choices(client, other, secondary["id"]).is_success
+    assert choices(client, other, secondary["id"], purpose="chat").is_success
     with db.transaction() as conn:
         before = fingerprints(conn)
         first = preflight.select(request(bot))
@@ -451,7 +457,9 @@ def test_existing_session_and_unknown_outcome_keep_original_history(
         ).fetchone()
         before = fingerprints(conn)
 
-    changed = choices(client, bot, backup["id"], first["id"], revision=1)
+    changed = choices(
+        client, bot, backup["id"], first["id"], revision=1, purpose="chat"
+    )
     assert changed.is_success, changed.text
     save(
         client,

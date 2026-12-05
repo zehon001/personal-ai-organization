@@ -373,7 +373,9 @@ def select(request: ExecutionRequest):
         preferences = (
             None
             if request.explicit_binding_id
-            else bindings.preferences(conn, request.bot_id)
+            else bindings.preferences(
+                conn, request.bot_id, "task" if request.purpose == "task" else "chat"
+            )
         )
     observations = {}
     if request.explicit_binding_id:
@@ -467,7 +469,9 @@ def validate_pinned(conn, snapshot, request, *, new_plan=False, authorized=None)
         or (
             new_plan
             and snapshot.preferences_revision is not None
-            and bindings.preferences(conn, snapshot.bot_id).revision
+            and bindings.preferences(
+                conn, snapshot.bot_id, "task" if request.purpose == "task" else "chat"
+            ).revision
             != snapshot.preferences_revision
         )
     ):

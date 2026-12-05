@@ -81,18 +81,19 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
       }),
     );
     if (makeDefault) {
-      const config = await json<{ preferences: { revision: number } }>(
+      const config = await json<{ preferences: Record<"chat" | "task", { revision: number }> }>(
         await request.get(v1 + directory),
       );
-      await json(
+      for (const purpose of ["chat", "task"] as const) await json(
         await request.put(
           v1 + "bots/" + member.id + "/agent-runtime-preferences",
           {
             headers: { "Idempotency-Key": crypto.randomUUID() },
             data: {
+              purpose,
               default_binding_id: binding.id,
               backup_binding_id: null,
-              expected_revision: config.preferences.revision,
+              expected_revision: config.preferences[purpose].revision,
             },
           },
         ),
@@ -342,7 +343,7 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
       (item) => item.agent_type_id === "dsh.desktop",
     )!;
     const settings = await json<{
-      preferences: { revision: number };
+      preferences: { chat: { revision: number } };
       bindings: { id: string; runtime_instance_id: string }[];
     }>(await request.get(directory));
     const offline = settings.bindings.find(
@@ -352,7 +353,8 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
       await request.put(v1 + "bots/" + bot.id + "/agent-runtime-preferences", {
         headers: { "Idempotency-Key": crypto.randomUUID() },
         data: {
-          expected_revision: settings.preferences.revision,
+          purpose: "chat",
+          expected_revision: settings.preferences.chat.revision,
           default_binding_id: offline.id,
           backup_binding_id: binding.id,
         },

@@ -194,8 +194,10 @@ def test_dsh_catalog_keeps_the_selected_model_through_publication_and_sandbox(
             "native_permission": "read-only",
         },
     )
-    revision = get(client, base(member))["preferences"]["revision"]
-    assert choices(client, member, binding["id"], revision=revision).is_success
+    revision = get(client, base(member))["preferences"]["chat"]["revision"]
+    assert choices(
+        client, member, binding["id"], revision=revision, purpose="chat"
+    ).is_success
     profile_draft = get(client, path + "/draft")
     assert (
         "model" not in profile_draft["profile"]

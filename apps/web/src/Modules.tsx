@@ -10,6 +10,7 @@ import {
   type ProjectChoice,
 } from "./core-client";
 import { Heading, Info, Panel, State, Tag } from "./ui";
+import { ProjectScopeNotice, projectFromQuery, projectScope } from "./project-scope";
 import "./modules.css";
 
 type Approval = {
@@ -154,23 +155,20 @@ function Approvals({ id }: { id?: string }) {
   );
 }
 
-function KnowledgeModules() {
+function KnowledgeModules({ query }: { query: URLSearchParams }) {
   const catalog = useData<CapabilityManifest[]>("capabilities");
   const projects = useData<ProjectChoice[]>("projects");
-  const query = new URLSearchParams(location.hash.split("?")[1] ?? "");
   const tab = query.get("tab") ?? "assets";
   const tabs = Object.entries(capabilityUI).filter(([key]) =>
     catalog.data?.some((spec) => spec.ui_key === key),
   );
   const component = tabs.find(([key]) => key === tab)?.[1];
-  const project =
-    projects.data?.find((p) => p.id === query.get("project")) ??
-    projects.data?.[0];
-  function navigate(key: string, scope = project?.id) {
-    const newQuery = new URLSearchParams({
-      tab: key,
-      ...(scope ? { project: scope } : {}),
-    });
+  const scope = projectScope(projects, projectFromQuery(query));
+  const project = scope.kind === "ready" ? scope.project : undefined;
+  function navigate(key: string, nextProject?: string) {
+    const newQuery = new URLSearchParams(query);
+    newQuery.set("tab", key);
+    if (nextProject) newQuery.set("project", nextProject);
     location.hash = "/knowledge?" + newQuery.toString();
   }
   return (
@@ -201,35 +199,41 @@ function KnowledgeModules() {
           可选集成
         </button>
       </div>
-      {component && project && catalog.data ? (
-        <>
-          <label>
-            项目
-            <select
-              value={project.id}
-              onChange={(e) => navigate(tab, e.target.value)}
-            >
-              {projects.data?.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          <component.Panel
-            key={project.id + tab}
-            query={query}
-            project={project.id}
-            registry={catalog.data}
-            uiKey={tab}
-          />
-        </>
-      ) : tab === "integrations" ? (
+      {tab !== "integrations" && (
+        <label>
+          项目
+          <select
+            value={project?.id ?? ""}
+            disabled={scope.kind === "loading" || scope.kind === "error" || !projects.data?.length}
+            onChange={(e) => navigate(tab, e.target.value)}
+          >
+            <option value="" disabled>请选择项目</option>
+            {projects.data?.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {tab === "integrations" ? (
         <Extensions onChange={catalog.refresh} />
+      ) : !project ? (
+        <ProjectScopeNotice scope={scope} retry={projects.refresh} hasProjects={!!projects.data?.length} />
       ) : tab === "assets" ? (
-        <Assets page="knowledge" />
+        <Assets key={project.id} page="knowledge" knowledgeProject={project.id} />
+      ) : component && catalog.data ? (
+        <component.Panel
+          key={project.id + tab}
+          query={query}
+          project={project.id}
+          registry={catalog.data}
+          uiKey={tab}
+        />
+      ) : catalog.loading ? (
+        <State kind="loading" title="正在读取能力目录" />
       ) : (
-        <State kind="empty" title="此范围暂无可用能力" />
+        !catalog.error && <State kind="empty" title="此范围暂无可用能力" />
       )}
       {catalog.error && (
         <State
@@ -245,14 +249,15 @@ function KnowledgeModules() {
 export default function Modules({
   page,
   detail,
+  query,
 }: {
   page: string;
   detail?: string;
-  query?: unknown;
+  query: URLSearchParams;
 }) {
   if (page === "approvals") return <Approvals id={detail} />;
   if (page === "growth" || page === "automations")
     return <GrowthAutomation page={page} />;
   if (page === "memory") return <Assets page="memory" />;
-  return <KnowledgeModules />;
+  return <KnowledgeModules query={query} />;
 }

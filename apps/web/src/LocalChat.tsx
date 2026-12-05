@@ -7,6 +7,7 @@ import {
   useData,
   type Conv,
   type LocalBot,
+  type RuntimePreferences,
 } from "./core-client";
 import { Avatar, Info, Panel, Section, State } from "./ui";
 import {
@@ -24,6 +25,7 @@ import { Pending, botDisplay, statusName } from "./local-display";
 import RichText from "./RichText";
 import ChatTimeline from "./ChatTimeline";
 import { BotMenu, ChatCreateMenu } from "./ChatMenus";
+import { ProjectScopeNotice, projectFromQuery, projectScope } from "./project-scope";
 import "./local-chat.css";
 
 export default function LocalChat({
@@ -37,7 +39,7 @@ export default function LocalChat({
     reg = useData<LocalBot[]>("bots?include_archived=true");
   const [adding, setAdding] = useState(query.has("bot")),
     [botId, setBotId] = useState(query.get("bot") ?? ""),
-    [project, setProject] = useState(""),
+    [project, setProject] = useState(projectFromQuery(query)),
     [title, setTitle] = useState("");
   const [problem, setProblem] = useState(""),
     [saving, setSaving] = useState(false),
@@ -109,7 +111,7 @@ export default function LocalChat({
       : "",
   );
   const bindingDirectory = useData<{
-    preferences: { default_binding_id: string | null };
+    preferences: RuntimePreferences;
     bindings: {
       id: string;
       enabled: boolean;
@@ -124,14 +126,16 @@ export default function LocalChat({
   const defaultBinding = bindingDirectory.data?.bindings.find(
     ({ id, enabled, version }) =>
       enabled &&
-      id === bindingDirectory.data?.preferences.default_binding_id &&
+      id === bindingDirectory.data?.preferences.chat.default_binding_id &&
       version.purposes.includes("chat") &&
       (project ? version.project_ids.includes(project) : version.allow_organization),
   );
   const projects = useData<{ id: string; title: string }[]>(
     adding && formBot ? "projects?bot_id=" + formBot.id : "",
   );
-  const selectedProject = projects.data?.find((p) => p.id === project);
+  const scope = projectScope(projects, project);
+  const selectedProject = scope.kind === "ready" ? scope.project : undefined;
+  const scopeBlocked = project !== null && !selectedProject;
   const req = useRef<{ hash: string; key: string } | null>(null);
   const pinned = useData<Version>(
     selected?.profile_version_id && bot
@@ -182,7 +186,7 @@ export default function LocalChat({
   }
   function newConversation(id?: string) {
     setBotId(id ?? "");
-    setProject("");
+    setProject(projectFromQuery(query));
     setAdding(true);
     setProblem("");
   }
@@ -191,7 +195,7 @@ export default function LocalChat({
     if (
       !formBot ||
       !formProfile.data ||
-      (project && !selectedProject) ||
+      scopeBlocked ||
       !title.trim() ||
       saving
     )
@@ -201,7 +205,7 @@ export default function LocalChat({
     const body = {
       title: title.trim(),
       bot_id: formBot.id,
-      scope: project ? "project" : "organization",
+      scope: selectedProject ? "project" : "organization",
       project_id: selectedProject?.id ?? null,
     };
     const hash = JSON.stringify(body);
@@ -242,7 +246,6 @@ export default function LocalChat({
                 value={formBot?.id ?? ""}
                 onChange={(e) => {
                   setBotId(e.target.value);
-                  setProject("");
                 }}
               >
                 {reg.data
@@ -257,9 +260,10 @@ export default function LocalChat({
             <label>
               会话范围
               <select
-                value={project}
-                onChange={(e) => setProject(e.target.value)}
+                value={scopeBlocked ? " " : project ?? ""}
+                onChange={(e) => setProject(e.target.value || null)}
               >
+                {scopeBlocked && <option value=" " disabled>请选择会话范围</option>}
                 <option value="">{organizationScopeName}</option>
                 {projects.data?.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -284,7 +288,7 @@ export default function LocalChat({
                 required
               />
             </label>
-            {projects.error && (
+            {scopeBlocked ? <ProjectScopeNotice scope={scope} retry={projects.refresh} /> : projects.error && (
               <Pending error={projects.error} retry={projects.refresh} />
             )}
             {formProfile.error && (
@@ -305,7 +309,7 @@ export default function LocalChat({
                   saving ||
                   !formBot ||
                   !formProfile.data ||
-                  (!!project && !selectedProject) ||
+                  scopeBlocked ||
                   !title.trim()
                 }
               >

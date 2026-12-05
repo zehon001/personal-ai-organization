@@ -54,6 +54,7 @@ import { PreviewBindingSelect, RuntimeBindingPanel, type PreviewSelection } from
 import { readSaved, savedKeys } from "./draft-storage";
 import { WorkspacePanel } from "./WorkspacePanel";
 import { BotCapabilities } from "./Capabilities";
+import { projectFromQuery } from "./project-scope";
 import "./bot-studio.css";
 
 const sectionGroups = [
@@ -1108,9 +1109,11 @@ function StudioEditor({
             )}
             {selected.id === "workspace" ? (
               <WorkspacePanel
+                key={JSON.stringify(projectFromQuery(query))}
                 botId={bot.id}
                 description={selected.description}
                 readOnly={readOnly}
+                initialProject={projectFromQuery(query)}
               />
             ) : selected.id === "sessions" ? (
               <SessionsPanel botId={bot.id} readOnly={readOnly} />
@@ -1124,7 +1127,8 @@ function StudioEditor({
                 onDirtyChange={setBindingDirty}
               />
             ) : selected.id === "capabilities" ? (
-              <BotCapabilities botId={bot.id} readOnly={readOnly} />
+              <BotCapabilities key={JSON.stringify(projectFromQuery(query))} botId={bot.id} readOnly={readOnly}
+                initialProject={projectFromQuery(query)} />
             ) : selected.id === "history" ? (
               <div className="studio-history">
                 {versions.error && (

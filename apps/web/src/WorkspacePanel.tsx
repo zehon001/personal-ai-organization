@@ -14,6 +14,7 @@ import { WorkspaceMigration, type MigrationPlan } from "./WorkspaceMigration";
 import { StudioSelect, type StudioOption } from "./StudioSelect";
 import { State, Tag } from "./ui";
 import { href } from "./data";
+import { ProjectScopeNotice, projectScope } from "./project-scope";
 
 type WorkspaceSettings = {
   directory: string | null;
@@ -64,10 +65,12 @@ function WorkspaceRow({
 export function WorkspacePanel({
   botId,
   readOnly,
+  initialProject,
 }: {
   botId: string;
   description: string;
   readOnly: boolean;
+  initialProject: string | null;
 }) {
   const path = "bots/" + botId + "/workspace";
   const workspace = useData<Workspace>(path, 2500);
@@ -83,22 +86,18 @@ export function WorkspacePanel({
     "projects?bot_id=" + botId,
   );
   const sessions = useData<AgentSession[]>("bots/" + botId + "/sessions");
-  const [chosen, setChosen] = useState<string>();
+  const [chosen, setChosen] = useState(initialProject);
   const [session, setSession] = useState("");
   const [tab, setTab] = useState("概览");
-  const scopeReady = !!(projects.data || projects.error);
-  const projectOptions: StudioOption[] = scopeReady
+  const scope = projectScope(projects, chosen);
+  const scopeReady = scope.kind === "ready" || scope.kind === "unselected";
+  const projectOptions: StudioOption[] = scope.kind !== "loading" && scope.kind !== "error"
     ? [
         ["", organizationScopeName],
         ...(projects.data ?? []).map((p): StudioOption => [p.id, p.title]),
       ]
     : [];
-  const project =
-    chosen === ""
-      ? null
-      : (projects.data?.find((p) => p.id === chosen)?.id ??
-        projects.data?.[0]?.id ??
-        null);
+  const project = scope.kind === "ready" ? scope.project.id : null;
   const sessionOptions: StudioOption[] = (sessions.data ?? [])
     .filter((s) => s.project_id === project)
     .map((s) => [
@@ -243,16 +242,16 @@ export function WorkspacePanel({
               <StudioSelect
                 id="workspace-project"
                 label="工作区范围"
-                value={project ?? ""}
+                value={scopeReady ? project ?? "" : " "}
                 options={projectOptions}
-                placeholder={projects.error ? "项目读取失败" : "正在读取项目…"}
+                placeholder={scope.kind === "loading" ? "正在读取项目…" : "请选择工作区范围"}
                 onChange={(next) => {
-                  setChosen(next);
+                  setChosen(next || null);
                   setSession("");
                 }}
               />
             </WorkspaceRow>
-            {tab === "会话文件" && (
+            {tab === "会话文件" && scopeReady && (
               <WorkspaceRow
                 id="workspace-file-session"
                 label="选择会话"
@@ -281,13 +280,8 @@ export function WorkspacePanel({
             )}
           </div>
         )}
-        {scopedTab && projects.error && (
-          <State
-            kind="error"
-            title="项目读取失败"
-            body={projects.error.message}
-            retry={projects.refresh}
-          />
+        {scopedTab && !scopeReady && (
+          <ProjectScopeNotice scope={scope} retry={projects.refresh} />
         )}
         {tab === "会话文件" && sessions.error && (
           <State
@@ -447,7 +441,7 @@ export function WorkspacePanel({
               readOnly={readOnly}
             />
           )}
-        {tab === "产物" && workspaceReady && (
+        {tab === "产物" && scopeReady && workspaceReady && (
           <>
             {artifacts.error && <p role="alert">{artifacts.error.message}</p>}
             {history.error && <p role="alert">{history.error.message}</p>}

@@ -80,6 +80,7 @@ def turn_instance(client, monkeypatch):
         client,
         f"bots/{bot['id']}/agent-runtime-preferences",
         {
+            "purpose": "chat",
             "default_binding_id": str(binding_id),
             "backup_binding_id": None,
             "expected_revision": 1,
