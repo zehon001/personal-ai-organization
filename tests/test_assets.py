@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 from psycopg import sql
 
-from apps.api import db, workspace_domain
+from apps.api import chat_worker, db, workspace_domain
 from apps.api.main import app
 from apps.extensions import assets
 from tests.fixtures.organization import seed_organization
@@ -198,6 +198,112 @@ def test_evidence_before_publish_and_card_contract(api):
             "UPDATE asset_versions SET title='modified' WHERE id=%s",
             (v["version_id"],),
         )
+
+
+def test_skill_markdown_import_only_previews_safe_mapped_content(api):
+    markdown = """---
+name: local-project-projection
+description: >
+  Confirm the fields this project uses.
+allowed-tools: [Shell]
+---
+# Confirm selected project fields
+## Steps
+1. Read the authorized field.
+```text
+This block is source material.
+```
+"""
+    body = {"project_id": "atlas", "markdown": markdown}
+    before = get(api, "/assets/versions?project_id=atlas")
+    preview = post(api, "/assets/skills/import-preview", body, 200)
+    assert preview["mapped"]["steps"] == ["Read the authorized field."]
+    assert preview["unsupported"] == ["allowed-tools", "代码块与命令"]
+    assert preview["source"]["name"] == "SKILL.md"
+    assert "输入与输出映射" in preview["missing"]
+    assert get(api, "/assets/versions?project_id=atlas") == before
+    post(
+        api, "/assets/skills/import-preview", {**body, "project_id": "unknown-ux3"}, 403
+    )
+    post(
+        api,
+        "/assets/skills/import-preview",
+        {**body, "markdown": "---\nname: &x example\nvalue: *x\n---\ntext"},
+        422,
+    )
+    post(
+        api,
+        "/assets/skills/import-preview",
+        {**body, "markdown": "# Settings\npassword=synthetic-secret"},
+        422,
+    )
+
+
+def test_chat_skill_uses_one_fixed_receipt_and_checks_project_and_history(
+    client, native_reply
+):
+    api = client
+    bot = next(row for row in get(api, "/bots") if row["slug"] == "personal-assistant")
+
+    def chat(project="atlas"):
+        return post(
+            api,
+            "/conversations",
+            {"bot_id": bot["id"], "project_id": project, "title": "项目字段"},
+        )
+
+    older = chat()
+    path = f"/conversations/{older['id']}/messages"
+    post(api, path, {"text": "旧上下文"})
+    chat_worker.generate(chat_worker.claim())
+    v = create(api, bot["id"], skill_body())
+    for state in ("test", "review", "release"):
+        v = review(api, v, state)
+    version = v["version_id"]
+    request_path = f"/assets/versions/{version}/adoptions"
+    body = {"bot_id": bot["id"], "reason": "同一项目适用"}
+    pending = post(api, request_path, body)
+    assert post(api, request_path, body)["id"] == pending["id"]
+    post(
+        api,
+        f"/assets/adoption-requests/{pending['id']}/decide",
+        {"decision": "approve", "reason": "核对项目与版本"},
+        200,
+    )
+    adoption = get(api, "/assets/adoptions?project_id=atlas")[0]
+    use = {
+        "text": "请回读字段",
+        "skill": {"adoption_id": adoption["id"], "input": {"n": 1403}},
+    }
+    assert not get(api, f"/conversations/{older['id']}/skills")[0]["fixed"]
+    post(api, path, use, 409)
+    other = chat("documents")
+    post(api, f"/conversations/{other['id']}/messages", use, 403)
+    current = chat()
+    path = f"/conversations/{current['id']}/messages"
+    failed = post(api, path, {**use, "skill": {**use["skill"], "input": {"n": "无效"}}})
+    failure = get(api, "/assets/invocations/" + failed["content"]["skill_receipt_id"])
+    assert failure["outcome"] == "failed" and failure["output"] is None
+    assert chat_worker.claim() is None
+    message = post(api, path, use, key="skill-chat-retry")
+    assert post(api, path, use, key="skill-chat-retry") == message
+    receipt = get(api, "/assets/invocations/" + message["content"]["skill_receipt_id"])
+    assert receipt["output"] == {"value": 1403}
+    assert receipt["version_id"] == version and not receipt["agent_received_projection"]
+    chat_worker.generate(chat_worker.claim())
+    _, prompts = native_reply
+    assert '"value": 1403' in prompts[-1][-1]["content"]
+    persisted = get(api, "/assets/invocations/" + receipt["id"])
+    assert (
+        persisted["agent_received_projection"]
+        and persisted["agent_status"] == "completed"
+    )
+    assert get(api, f"/assets/versions/{version}/impact")["count"] == 1
+    history = get(api, f"/assets/versions/{version}/history")["invocations"]
+    assert {item["id"] for item in history} == {failure["id"], receipt["id"]}
+    post(api, f"/assets/adoptions/{adoption['id']}/revoke", {"reason": "停止采用"}, 200)
+    post(api, path, use, 403)
+    assert get(api, f"/assets/invocations/{receipt['id']}") == persisted
 
 
 def test_skill_release_use_feedback_and_rollback(api):

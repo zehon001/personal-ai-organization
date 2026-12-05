@@ -185,6 +185,7 @@ class RuntimeInput(BaseModel):
     text: str
     context: tuple[str, ...] = ()
     message_id: UUID | None = None
+    skill_receipt_id: UUID | None = None
     attachments: tuple[AttachmentView, ...] = ()
     timeout_seconds: Annotated[int, Field(gt=0, le=120)] = 120
 

@@ -25,11 +25,14 @@ PAO_E2E_LOCAL=1 PAO_E2E_A2_MODE=turn PAO_E2E_A4=1 \
   npm --prefix apps/web test -- a4-capabilities.spec.ts --grep '失效项目链接' --workers=1
 PAO_E2E_A5_MODE=blank PAO_E2E_SCREENSHOTS_DIR="$PWD/test-results/screenshots/blank" \
   npm --prefix apps/web test -- a5-bootstrap.spec.ts --grep '空白组织' --workers=1
+PAO_UX3=1 PAO_E2E_A2_MODE=turn npm --prefix apps/web test -- ux3-skills.spec.ts --workers=1
 ```
 
 Chrome 端到端测试启动临时数据库、API 和独立 Worker，使用受控 Adapter 验证从组织设置到聊天、项目 ACL、R0 任务与 Artifact 的流程。若本机没有 Chrome，运行 `npm --prefix apps/web exec -- playwright install chromium` 安装 Playwright 浏览器。也可以用 `CHROME_BIN` 指向本机 Chrome。
 
 DSH 浏览器表单测试使用合成目录。后端连接测试启动两个受控 Unix socket，覆盖握手、Profile 分流、并发复用、Worker 续接和移除。实机验收使用已安装的正式桥接与临时 Bot，对照两轮回复、DSH 原生会话 ID 和原生模型、推理档位及权限投影。
+
+实机 Skill 验收可在已启动私有 Codex App Server 的环境额外设置 `PAO_UX3_NATIVE=1` 和 `PAO_UX3_SKILL_FILE`，后者指向原始 `SKILL.md`。该用例对照 Agent 原生回复中的投影值、调用使用标记、固定运行版本和双入口回执。
 
 Playwright 运行记录保存在仓库根目录的 `test-results/playwright/`。各用例的主动截图默认使用 `test-results/screenshots/`，支持 `PAO_E2E_SCREENSHOTS_DIR` 指定本地目录。启动 `./scripts/dev.sh` 后，可用 `npm --prefix apps/web run screenshots` 生成静态 DEMO 桌面与窄屏截图。截图、运行记录、真实输入和恢复归档使用私有存储。
 

@@ -9,7 +9,7 @@ import {
   type Msg,
   type ProjectChoice,
 } from "./core-client";
-import { Panel, State, Tag } from "./ui";
+import { Action, Panel, State, Tag } from "./ui";
 import { ProjectScopeNotice, projectScope } from "./project-scope";
 import "./modules.css";
 
@@ -203,6 +203,16 @@ type Adoption = {
   ended_at: string | null;
 };
 
+function HistoricalCapability({ binding }: { binding: CapabilityGrant }) {
+  const manifest = useData<CapabilityManifest>(
+    `capabilities/${encodeURIComponent(binding.capability_id)}/versions/${binding.version}`,
+  );
+  return <>
+    <strong>{manifest.data?.title ?? binding.capability_id}</strong>
+    <small>历史授权 · v{binding.version}{manifest.error && " · 版本契约暂不可读"}</small>
+  </>;
+}
+
 export function BotCapabilities({
   botId,
   readOnly,
@@ -261,28 +271,6 @@ export function BotCapabilities({
       reason: reasons.get("reason"),
     });
   }
-  async function adopt(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = new FormData(e.currentTarget);
-    const skill = skills.find(
-      (value) => value.version_id === form.get("skill"),
-    );
-    if (!canUseScope || !skill) return;
-    const result = await state.command<{ id: string }>(
-      `assets/versions/${skill.version_id}/adoptions`,
-      {
-        bot_id: botId,
-        reason: form.get("reason"),
-        expected_adoption_id: adopted.find((x) => x.asset_id === skill.asset_id)
-          ?.id,
-      },
-    );
-    if (result)
-      await state.command(`assets/adoption-requests/${result.id}/decide`, {
-        decision: "approve",
-        reason: form.get("reason"),
-      });
-  }
   return (
     <div className="module-stack">
       <label>
@@ -322,19 +310,22 @@ export function BotCapabilities({
                 item.id === row.capability_id && item.version === row.version,
             );
             const tool = row.tool_grants.find((value) => !value.revoked_at);
+            const replacement = available.find((item) => item.id === row.capability_id && item.version !== row.version);
             return (
               <div className="list-row" key={row.id}>
                 <div className="grow">
-                  <strong>{spec?.title ?? row.capability_id}</strong>
+                  {spec ? <strong>{spec.title}</strong> : <HistoricalCapability binding={row} />}
                   <small>
-                    v{row.version} · {row.actions.join("、")}
+                    {spec && `现行 · v${row.version} · `}{row.actions.join("、")} · {tool ? "工具已授权" : "无有效工具授权"}
                   </small>
                 </div>
+                {!spec && replacement && !readOnly && <button className="button" type="button"
+                  onClick={() => setCapability(`${replacement.id}:${replacement.version}`)}>准备重新授予 v{replacement.version}</button>}
                 {row.revoked_at ? (
                   <Tag>已撤权</Tag>
                 ) : (
                   <>
-                    {spec?.tool_id && (
+                    {(tool || spec?.tool_id) && (
                       <button
                         type="button"
                         className="button"
@@ -345,7 +336,7 @@ export function BotCapabilities({
                             tool
                               ? { reason: "成员授权管理" }
                               : {
-                                  tool_id: spec.tool_id,
+                                  tool_id: spec?.tool_id,
                                   reason: "成员授权管理",
                                 },
                           )
@@ -407,53 +398,20 @@ export function BotCapabilities({
       {project && (
         <Panel>
           <h2>Skill 采用</h2>
-          {adopted.map((row) => (
-            <div key={row.id} className="list-row">
-              <strong className="grow">
-                {skills.find((s) => s.version_id === row.version_id)?.title ??
-                  row.version_id}
-              </strong>
-              <button
-                type="button"
-                className="button"
-                disabled={readOnly || state.busy}
-                onClick={() =>
-                  void state.command(`assets/adoptions/${row.id}/revoke`, {
-                    reason: "成员采用管理",
-                  })
-                }
-              >
-                撤销采用
-              </button>
-            </div>
-          ))}
-          {!readOnly && (
-            <form className="module-form" onSubmit={(e) => void adopt(e)}>
-              <label>
-                Skill 版本
-                <select name="skill" required defaultValue="">
-                  <option value="">请选择已发布版本</option>
-                  {skills
-                    .filter(
-                      (s) =>
-                        !adopted.some((row) => row.version_id === s.version_id),
-                    )
-                    .map((s) => (
-                      <option key={s.version_id} value={s.version_id}>
-                        {s.title} · v{s.version_number}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label>
-                采用理由
-                <input name="reason" required maxLength={200} />
-              </label>
-              <button className="button primary" disabled={state.busy}>
-                确认采用
-              </button>
-            </form>
-          )}
+          {adopted.map((row) => {
+            const version = versions.data?.find((item) => item.version_id === row.version_id);
+            return (
+              <div key={row.id} className="list-row">
+                <strong className="grow">{version?.title ?? "历史版本"}</strong>
+                <Tag tone={skills.some((item) => item.version_id === row.version_id) ? "jade" : ""}>
+                  {skills.some((item) => item.version_id === row.version_id) ? "采用生效" : "版本已停用"}
+                </Tag>
+                <Action to={"skills?" + new URLSearchParams({ project, bot: botId, version: row.version_id })}>查看采用</Action>
+              </div>
+            );
+          })}
+          {!adopted.length && <p>此 Bot 尚未采用当前项目中的 Skill。</p>}
+          <Action to={"skills?" + new URLSearchParams({ project, bot: botId })}>打开 Skills 授权</Action>
         </Panel>
       )}
       </>}

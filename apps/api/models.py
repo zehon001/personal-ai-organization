@@ -6,6 +6,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
     StringConstraints,
     model_validator,
 )
@@ -196,6 +197,12 @@ class MessageCreate(Input):
     client_message_id: UUID | None = None
     allow_unread_images: bool | None = None
     capability: CapabilitySelection | None = None
+    skill: "SkillSelection | None" = None
+
+
+class SkillSelection(Input):
+    adoption_id: UUID
+    input: dict[Short, JsonValue] = Field(default_factory=dict, max_length=40)
 
 
 class InvocationView(BaseModel):

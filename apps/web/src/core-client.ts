@@ -216,6 +216,7 @@ export interface Msg {
   };
   content: {
     text?: string;
+    skill_receipt_id?: string;
     source?: string;
     runtime?: string;
     model?: string;

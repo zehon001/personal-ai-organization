@@ -29,6 +29,7 @@ import { LocalActivity, LocalOrg, LocalOverview, LocalTasks } from "./Local";
 import { Heading, Panel, State, states, type ViewState } from "./ui";
 import { ServiceStatus, useServiceStatus } from "./ServiceStatus";
 const Modules = lazy(() => import("./Modules"));
+const CapabilityCenter = lazy(() => import("./CapabilityCenter"));
 import "./style.css";
 import "./workbench.css";
 const LocalChat = lazy(() => import("./LocalChat"));
@@ -74,7 +75,7 @@ function App() {
     studio = page === "bots" && subpage === "studio",
     current = nav.find((n) => n.id === page);
   const menuItems = nav.filter(
-    (item) => mode === "local" || !["runtime", "projects"].includes(item.id),
+    (item) => mode === "local" || !["runtime", "projects", "skills", "capabilities"].includes(item.id),
   );
   useEffect(() => {
     const update = () => {
@@ -231,6 +232,7 @@ function App() {
       content = <LocalTasks detail={detail} query={query} />;
     else if (page === "activity") content = <LocalActivity />;
     else if (page === "runtime") content = <RuntimeRegistry returnTo={query.get("return")} />;
+    else if (page === "capabilities") content = <CapabilityCenter query={query} />;
     else content = <Modules page={page} detail={detail} query={query} />;
   } else if (page === "overview") content = <Overview />;
   else if (page === "organization")

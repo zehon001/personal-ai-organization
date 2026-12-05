@@ -1,5 +1,6 @@
 """Chat context and delivery for the shared Agent Worker."""
 
+import json
 import logging
 from uuid import UUID
 
@@ -25,7 +26,7 @@ from apps.api.runtime_contract import (
     RuntimeInput,
     RuntimeResult,
 )
-from apps.extensions.assets import inspect_content
+from apps.extensions.assets import inspect_content, usage_row
 
 router = APIRouter(tags=["Chat Worker"])
 LOG = logging.getLogger(__name__)
@@ -293,6 +294,20 @@ def chat_input(c, item, row, selection, version):
     chat_attachments.recheck_sources(c, job, user)
     current = user["content"].get("text", "")
     inspect_content(current)
+    skill_receipt_id = user["content"].get("skill_receipt_id")
+    if skill_receipt_id:
+        receipt = usage_row(c, skill_receipt_id)
+        if (
+            receipt["message_id"] != user["id"]
+            or receipt["bot_id"] != row["bot_id"]
+            or str(receipt["version_id"])
+            not in row["context_snapshot"].get("skill_version_ids", ())
+            or receipt["outcome"] != "success"
+        ):
+            raise AdapterError("permission_denied", "Skill 回执与当前固定会话不符")
+        current += "\n\n【本轮 Skill 只读投影资料】\n" + json.dumps(
+            receipt["output"], ensure_ascii=False
+        )
     attachments = c.execute(
         """SELECT id,name,mime_type,content,byte_size,checksum AS sha256 FROM message_attachments
            WHERE message_id=%s ORDER BY scanned_at,id""",
@@ -346,6 +361,7 @@ def chat_input(c, item, row, selection, version):
         text=prompt[-1]["content"],
         context=inline_context,
         message_id=user["id"],
+        skill_receipt_id=skill_receipt_id,
         attachments=tuple(AttachmentView.model_validate(entry) for entry in attachments)
         if selection.declared_capabilities.get("native_attachments")
         else (),

@@ -1,9 +1,12 @@
 """Conversation messages, explicit recipients and scoped response invocations."""
 
+import json
 from uuid import UUID, uuid5
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
+
+from apps.extensions import assets
 
 from . import (
     agent_runtime_bindings,
@@ -556,9 +559,16 @@ def response(conn, chat, user, target, *, attempt, previous):
     bot, version, profile, routes = target
     mode = profile.organization_context.response_mode
     text = user["content"]["text"]
+    if user["content"].get("skill_outcome") == "failed":
+        message = "输入未通过 Skill 版本的字段校验，请修正后重新使用。"
+        return {"text": message, "source": "skill"}, {}, "failed", message
     try:
-        result, invocation_id = capabilities.chat_dispatch(
-            conn, chat, user, bot["id"], profile, attempt=attempt, previous=previous
+        result, invocation_id = (
+            (None, None)
+            if user["content"].get("skill_receipt_id")
+            else capabilities.chat_dispatch(
+                conn, chat, user, bot["id"], profile, attempt=attempt, previous=previous
+            )
         )
     except HTTPException as error:
         message = (
@@ -776,6 +786,26 @@ def send(conn, chat, data):
         len(recipients) != 1 or images or data.attachments or data.attachment_refs
     ):
         raise HTTPException(422, "显式能力调用需要一个接收者和结构化输入")
+    skill = None
+    if data.skill:
+        if (
+            not text
+            or data.capability
+            or len(recipients) != 1
+            or images
+            or data.attachments
+            or data.attachment_refs
+        ):
+            raise HTTPException(422, "使用 Skill 需要一位接收 Bot、文本消息和字段值")
+        if len(json.dumps(data.skill.input, ensure_ascii=False)) > 4000:
+            raise HTTPException(422, "聊天 Skill 的字段值超过 4000 字符")
+        if not targets[0][3]:
+            raise HTTPException(409, "请先给接收 Bot 配置可用的聊天 Agent")
+        scope = f"thread:{data.thread_id}" if data.thread_id else "main"
+        session = agent_sessions.latest(conn, chat["id"], recipients[0], scope)
+        skill = assets.require_chat_skill(
+            conn, data.skill.adoption_id, recipients[0], chat["project_id"], session
+        )
     attachment_inputs = [
         *data.attachments,
         *chat_attachments.resolve_refs(
@@ -848,6 +878,17 @@ def send(conn, chat, data):
     )
     chat_images.bind(conn, chat, user["id"], images)
     user["attachments"] = chat_attachments.insert(conn, user["id"], attachment_inputs)
+    if skill is not None:
+        receipt = assets.record_use(
+            conn, data.skill.adoption_id, skill, data.skill.input, message_id=user["id"]
+        )
+        user["content"].update(
+            skill_receipt_id=str(receipt["id"]), skill_outcome=receipt["outcome"]
+        )
+        conn.execute(
+            "UPDATE messages SET content=%s WHERE id=%s",
+            (Jsonb(user["content"]), user["id"]),
+        )
     event(conn, chat, user)
     replies = [
         invoke(conn, chat, user, target, sequence=seq + offset)

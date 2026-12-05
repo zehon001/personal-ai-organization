@@ -47,6 +47,7 @@ import RichText from "./RichText";
 import MessageAttachments from "./MessageAttachments";
 import ChatComposer from "./ChatComposer";
 import { CapabilityChat, CapabilityReceipt } from "./Capabilities";
+import { SkillChat, SkillReceipt } from "./Skills";
 import { referenceToComposer } from "./chat-drafts";
 import { BotMenu } from "./ChatMenus";
 import { RuntimeBindingSelect } from "./RuntimeBindingPanel";
@@ -611,6 +612,7 @@ export default function ChatTimeline({
             </button>
           ),
         )}
+        {m.content.skill_receipt_id && <SkillReceipt id={m.content.skill_receipt_id} source="chat" />}
         {!!m.attachments?.length && (
           <MessageAttachments
             attachments={m.attachments}
@@ -1030,6 +1032,12 @@ export default function ChatTimeline({
               messages.refresh();
               sent(m);
             }} />}
+            {!archivedConversation && <SkillChat conv={conv} sent={(m) => {
+              mainScroll.current.follow = true;
+              messages.refresh();
+              agent.refresh();
+              sent(m);
+            }} />}
             <ChatComposer
               conv={conv}
               bot={bot}
@@ -1210,6 +1218,10 @@ export default function ChatTimeline({
                 hidden={id !== topic?.id || id !== topicId}
               >
                 {id === topicId && <CapabilityChat conv={conv} topic={id} sent={() => {
+                  replyScroll.current.follow = true;
+                  refreshMessages();
+                }} />}
+                {id === topicId && <SkillChat conv={conv} topic={id} sent={() => {
                   replyScroll.current.follow = true;
                   refreshMessages();
                 }} />}

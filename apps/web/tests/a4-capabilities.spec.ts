@@ -183,7 +183,7 @@ test("失效项目链接和读取中的撤权阻断写入，明确选择后按�
   await page.getByRole("button", { name: "项目问答", exact: true }).click();
   await expect(invalid).toBeVisible();
   await expect(page.getByRole("button", { name: "执行能力" })).toHaveCount(0);
-  await page.getByRole("button", { name: "知识与 Skill", exact: true }).click();
+  await page.getByRole("button", { name: "知识记录", exact: true }).click();
   await expect(invalid).toBeVisible();
   await expect(page.getByText("创建知识或 Skill")).toHaveCount(0);
   expect(writes).toEqual([]);
@@ -265,10 +265,13 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   await expect(
     page.getByRole("button", { name: "撤销工具", exact: true }),
   ).toBeVisible();
-  await page.getByLabel("Skill 版本").selectOption(version);
-  await page.getByLabel("采用理由").fill("复用已有成员的版本");
-  await page.getByRole("button", { name: "确认采用" }).click();
-  await expect(page.getByRole("button", { name: "撤销采用" })).toBeVisible();
+  await page.getByRole("link", { name: "打开 Skills 授权" }).click();
+  await page.goto(`/#/skills?project=field-notes&bot=${id}&version=${version}`);
+  await page.getByLabel("用途与适用性").fill("复用已有成员的版本");
+  await page.getByRole("button", { name: "申请固定采用" }).click();
+  await page.getByLabel("审批理由").fill("核对项目与采用成员");
+  await page.getByRole("button", { name: "保存采用决定" }).click();
+  await expect(page.getByText("已采用 v1", { exact: true })).toBeVisible();
   await capture(page, "a4-studio-authorizations");
   const project = "field-notes";
   const chat = await post<{ id: string }>(request, "conversations", {
@@ -304,8 +307,11 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   await expect(page.getByRole("button", { name: "授予工具" })).toBeVisible();
   await page.getByRole("button", { name: "撤销能力" }).click();
   await expect(page.getByText("已撤权", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "撤销采用" }).click();
-  await expect(page.getByRole("button", { name: "撤销采用" })).toHaveCount(0);
+  await page.getByRole("link", { name: "查看采用" }).click();
+  await page.getByText("撤销采用", { exact: true }).click();
+  await page.getByLabel("撤销理由").fill("撤销新成员对此版本的采用");
+  await page.getByRole("button", { name: "确认撤销采用" }).click();
+  await expect(page.getByText("已采用 v1", { exact: true })).toHaveCount(0);
   const adopt = await get<{ bot_id: string; ended_at: string | null }[]>(
     request,
     "assets/adoptions?project_id=" + project,

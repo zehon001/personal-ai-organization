@@ -1,8 +1,9 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ChevronRight, BookOpen, Files } from "lucide-react";
-import { Heading, Panel, State, Tag } from "./ui";
+import { Action, Heading, Panel, State, Tag } from "./ui";
 import { HttpError, useData, type ProjectChoice } from "./core-client";
 import { ProjectScopeNotice, projectScope } from "./project-scope";
+import { SkillEditor, SkillImpact, SkillReceipt, type Usage as SkillUsage } from "./Skills";
 
 type Memory = {
   id: string;
@@ -57,6 +58,7 @@ type History = {
   reviews: Review[];
   evidence: Evidence[];
   feedback: { outcome: string; notes: string; created_at: string }[];
+  invocations?: SkillUsage[];
 };
 type Task = {
   id: string;
@@ -98,6 +100,7 @@ async function api<T>(
   path: string,
   body?: unknown,
   method = "POST",
+  key?: string,
 ): Promise<T> {
   const r = await fetch(
     "/api/v1/" + path,
@@ -107,7 +110,7 @@ async function api<T>(
           method,
           headers: {
             "Content-Type": "application/json",
-            "Idempotency-Key": crypto.randomUUID(),
+            "Idempotency-Key": key ?? crypto.randomUUID(),
           },
           body: JSON.stringify(body),
         },
@@ -192,21 +195,26 @@ function Submit({
   done,
 }: {
   children: ReactNode;
-  onSubmit: (f: FormData) => Promise<unknown>;
+  onSubmit: (f: FormData, key: string) => Promise<unknown>;
   label: string;
   done: () => void;
 }) {
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [error, setError] = useState(false);
+  const operation = useRef<{ signature: string; key: string } | undefined>(undefined);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
     const f = new FormData(e.currentTarget);
+    const signature = JSON.stringify([...f]);
+    if (operation.current?.signature !== signature)
+      operation.current = { signature, key: crypto.randomUUID() };
     setBusy(true);
     setMessage("");
     try {
-      await onSubmit(f);
+      await onSubmit(f, operation.current.key);
+      operation.current = undefined;
       setMessage("已保存");
       setError(false);
       done();
@@ -406,7 +414,7 @@ function Memories({
     </div>
   );
 }
-function defaultSkill() {
+function shareSkillSample() {
   const schema = (field: string) => ({
     type: "object",
     properties: { [field]: { type: "integer" } },
@@ -448,9 +456,7 @@ function VersionEditor({
   const b = version?.body;
   async function save(f: FormData) {
     const body =
-      kind === "skill"
-        ? JSON.parse(formText(f, "manifest"))
-        : kind === "knowledge"
+      kind === "knowledge"
           ? {
               kind,
               knowledge_type: f.get("knowledge_type"),
@@ -487,7 +493,7 @@ function VersionEditor({
   }
   return (
     <details>
-      <summary>{version ? "修订并创建新版本" : "创建知识或 Skill"}</summary>
+      <summary>{version ? "修订并创建新版本" : "创建知识记录"}</summary>
       <Submit label="保存草稿版本" onSubmit={save} done={reload}>
         {!version && (
           <label>
@@ -512,14 +518,7 @@ function VersionEditor({
           name="summary"
           initial={version?.summary}
         />
-        {kind === "skill" ? (
-          <Field
-            name="manifest"
-            title="只读 Skill 清单与测试用例"
-            area
-            initial={JSON.stringify(b ?? defaultSkill(), null, 2)}
-          />
-        ) : kind === "knowledge" ? (
+        {kind === "knowledge" ? (
           <>
             <label>
               知识类型
@@ -676,11 +675,12 @@ const nextSteps: Record<string, [string, string][]> = {
   approved: [["publish", "发布到本项目"]],
   drafted: [
     ["test", "执行契约与边界测试"],
+    ["withdraw", "撤回草稿"],
     ["reject", "拒绝草稿"],
   ],
-  sandbox_tested: [["review", "确认评审"]],
-  reviewed: [["release", "发布固定版本"]],
-  released: [["deprecate", "废弃版本"]],
+  sandbox_tested: [["review", "确认评审"], ["withdraw", "撤回待评审版本"]],
+  reviewed: [["release", "发布固定版本"], ["withdraw", "撤回待发布版本"]],
+  released: [["deprecate", "停用版本"]],
   published: [["deprecate", "废弃版本"]],
 };
 function VersionDetail({
@@ -690,6 +690,8 @@ function VersionDetail({
   botName,
   revision,
   reload,
+  selectVersion,
+  latest,
 }: {
   v: Version;
   previous?: Version;
@@ -697,6 +699,8 @@ function VersionDetail({
   botName: string;
   revision: number;
   reload: () => void;
+  selectVersion: (id: string) => void;
+  latest: boolean;
 }) {
   const h = useRead<History>(
       "assets/versions/" + v.version_id + "/history",
@@ -720,6 +724,9 @@ function VersionDetail({
     ),
     isPinned = current?.version_id === v.version_id;
   const [use, setUse] = useState<Usage | null>(null);
+  const latestReview = h.value?.reviews.at(-1);
+  const published = ["released", "published"].includes(v.stage);
+  const pending = requests.value?.filter((item) => item.version_id === v.version_id && item.bot_id === bot && item.status === "pending") ?? [];
   const usableTasks =
     tasks.value?.filter(
       (t) => t.assignee_bot_id === bot && t.project_id === v.project_id,
@@ -735,6 +742,7 @@ function VersionDetail({
         </div>
         <h2>{v.title}</h2>
         <p className="conclusion">{v.summary}</p>
+        {v.kind === "skill" && v.body.source != null && <p>来源为经预检确认的 SKILL.md</p>}
         <div className="scope">
           <strong>适用范围</strong> {list(v.body.applicability).join("；")}
         </div>
@@ -861,25 +869,39 @@ function VersionDetail({
               )}
           </details>
         )}
-        <VersionEditor
+        {v.kind === "skill" ? latest && !!bot && <details>
+          <summary>修订并创建新版本</summary>
+          <SkillEditor project={v.project_id} bot={v.author_bot_id} version={v} saved={(id) => { reload(); selectVersion(id); }} />
+        </details> : <VersionEditor
           version={v}
           project={v.project_id}
           bot={bot}
           reload={reload}
-        />
+        />}
       </Panel>
+      {v.kind === "skill" && <Panel>
+        <h2>使用记录</h2>
+        {h.error ? <Result error={h.error} /> : !h.value ? <State kind="loading" /> : !h.value.invocations?.length
+          ? <p>已采用的 Bot 可在项目对话中使用此版本。投影结果和 Agent 执行状态会保存在这里。</p>
+          : h.value.invocations.map(({ id }) => <SkillReceipt key={id} id={id} source="registry" />)}
+      </Panel>}
       {nextSteps[v.stage] && (
         <Panel>
           <h2>版本审核</h2>
+          {v.kind === "skill" && published && <SkillImpact version={v.version_id} />}
+          {v.kind === "skill" && latestReview?.detail.tests?.length && (
+            <ul aria-label="最近测试结果">{latestReview.detail.tests.map(({ name, passed }, index) =>
+              <li key={index}>{name} · {passed ? "通过" : "失败"}</li>)}</ul>
+          )}
           <Submit
             label="提交本次操作"
             done={reload}
-            onSubmit={(f) =>
+            onSubmit={(f, key) =>
               api("assets/versions/" + v.version_id + "/review", {
                 action: formText(f, "action"),
                 reason: formText(f, "reason"),
                 evidence_ids: f.get("evidence") ? [f.get("evidence")] : [],
-              })
+              }, "POST", key)
             }
           >
             <label>
@@ -909,17 +931,26 @@ function VersionDetail({
           </Submit>
         </Panel>
       )}
-      {["released", "published"].includes(v.stage) && (
+      {!!bot && (published || isPinned) && (
         <Panel>
           <h2>{botName} 的固定采用</h2>
           {isPinned ? (
             <>
               <Tag tone="jade">已采用 v{v.version_number}</Tag>
-              {usableTasks.length ? (
+              {v.kind === "skill" && <p>可在该 Bot 的项目聊天中打开「使用 Skill」。新采用通过新会话或上下文重置生效。</p>}
+              {v.kind === "skill" && <SkillImpact version={v.version_id} bot={bot} />}
+              {v.kind === "skill" && <details>
+                <summary>撤销采用</summary>
+                <Submit label="确认撤销采用" done={reload} onSubmit={(f, key) =>
+                  api(`assets/adoptions/${current.id}/revoke`, { reason: formText(f, "reason") }, "POST", key)}>
+                  <Field name="reason" title="撤销理由" />
+                </Submit>
+              </details>}
+              {usableTasks.length && published ? (
                 <Submit
                   label="在任务中使用此版本"
                   done={reload}
-                  onSubmit={async (f) =>
+                  onSubmit={async (f, key) =>
                     setUse(
                       await api<Usage>(
                         "assets/adoptions/" + current.id + "/use",
@@ -929,7 +960,7 @@ function VersionDetail({
                             v.kind === "skill"
                               ? JSON.parse(formText(f, "input"))
                               : {},
-                        },
+                        }, "POST", key,
                       ),
                     )
                   }
@@ -952,40 +983,34 @@ function VersionDetail({
                 <p>此成员在本项目有任务后可登记实际使用。</p>
               )}
             </>
-          ) : (
+          ) : pending.length === 0 && (
             <Submit
               label={current ? "申请切换到此版本" : "申请固定采用"}
               done={reload}
-              onSubmit={(f) =>
+              onSubmit={(f, key) =>
                 api("assets/versions/" + v.version_id + "/adoptions", {
                   bot_id: bot,
                   expected_adoption_id: current?.id ?? null,
                   reason: formText(f, "reason"),
-                })
+                }, "POST", key)
               }
             >
+              {v.kind === "skill" && current && <SkillImpact version={current.version_id} bot={bot} />}
               <Field name="reason" title="用途与适用性" />
             </Submit>
           )}
-          {requests.value
-            ?.filter(
-              (r) =>
-                r.version_id === v.version_id &&
-                r.bot_id === bot &&
-                r.status === "pending",
-            )
-            .map((r) => (
+          {pending.map((r) => (
               <details key={r.id} open>
                 <summary>待决定的采用申请</summary>
                 <p>{r.reason}</p>
                 <Submit
                   label="保存采用决定"
                   done={reload}
-                  onSubmit={(f) =>
+                  onSubmit={(f, key) =>
                     api("assets/adoption-requests/" + r.id + "/decide", {
                       decision: f.get("decision"),
                       reason: formText(f, "reason"),
-                    })
+                    }, "POST", key)
                   }
                 >
                   <label>
@@ -1343,7 +1368,7 @@ function SharedAssets({
                   name="skill"
                   title="脱敏后可执行的 Skill 清单"
                   area
-                  initial={JSON.stringify(defaultSkill(), null, 2)}
+                  initial={JSON.stringify(shareSkillSample(), null, 2)}
                 />
               )}
               {proofSelect("sourceProof", "源项目独立运行", proofs.value)}
@@ -1468,36 +1493,51 @@ function Registry({
   botName,
   revision,
   reload,
+  skills,
+  versionId,
 }: {
   project: string;
   bot: string;
   botName: string;
   revision: number;
   reload: () => void;
+  skills: boolean;
+  versionId?: string;
 }) {
   const result = useRead<Version[]>(
     "assets/versions?project_id=" + project,
     revision,
   );
   const [matched, setMatched] = useState<Version[] | null>(null);
-  const [id, setId] = useState(""),
-    v = result.value?.find((o) => o.version_id === id) ?? result.value?.[0];
+  const [id, setId] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const versions = result.value?.filter((row) => (row.kind === "skill") === skills);
+  const selected = skills ? versionId : id;
+  const v = selected ? versions?.find((o) => o.version_id === selected) : versions?.[0];
+  function selectVersion(next: string) {
+    if (skills) location.hash = "/skills?" + new URLSearchParams({ project, version: next, bot });
+    else setId(next);
+  }
   return (
     <div className="module-stack">
       <Panel>
-        <VersionEditor project={project} bot={bot} reload={reload} />
-        <details>
+        {skills ? bot ? <details open={createOpen} onToggle={(event) => setCreateOpen(event.currentTarget.open)}>
+          <summary>创建或导入 Skill</summary>
+          <SkillEditor project={project} bot={bot} saved={(id) => { setCreateOpen(false); reload(); selectVersion(id); }} />
+        </details> : <p>请在成员选择器选择已获准访问此项目的 Bot。 <Action to={`projects/${encodeURIComponent(project)}`}>打开项目授权</Action></p>
+        : <VersionEditor project={project} bot={bot} reload={reload} />}
+        {bot && <details>
           <summary>检索成员可见的发布版本</summary>
           <Submit
             label="检索知识"
             done={() => {}}
             onSubmit={async (f) =>
               setMatched(
-                await api<Version[]>("knowledge/retrieve", {
+                (await api<Version[]>("knowledge/retrieve", {
                   project_id: project,
                   bot_id: bot,
                   query: formText(f, "query"),
-                }),
+                })).filter((row) => (row.kind === "skill") === skills),
               )
             }
           >
@@ -1509,7 +1549,7 @@ function Registry({
                 <button
                   key={row.version_id}
                   className="button"
-                  onClick={() => setId(row.version_id)}
+                  onClick={() => selectVersion(row.version_id)}
                 >
                   {row.title} · v{row.version_number}
                 </button>
@@ -1517,23 +1557,23 @@ function Registry({
             ) : (
               <p>本范围没有命中的发布版本。</p>
             ))}
-        </details>
+        </details>}
         <EvidenceForm project={project} reload={reload} />
         <SharedAssets
           project={project}
-          versions={result.value ?? []}
+          versions={versions ?? []}
           revision={revision}
           reload={reload}
         />
       </Panel>
       {!result.value ? (
         <Result error={result.error} />
-      ) : !v ? (
+      ) : !v && !versions?.length ? (
         <Panel>
           <State
             kind="empty"
-            title="本项目暂无知识版本"
-            body="可以从一条有来源的经验或一份可测试的 Skill 开始。"
+            title={skills ? "本项目还没有 Skill" : "本项目暂无知识版本"}
+            body={skills ? "创建只读投影，或预检并导入一份 SKILL.md。" : "可以从一条有来源的经验开始。"}
           />
         </Panel>
       ) : (
@@ -1541,14 +1581,14 @@ function Registry({
           <Panel>
             <h2>资产与版本</h2>
             <div className="asset-version-list">
-              {result.value.map((row) => (
+              {versions?.map((row) => (
                 <button
                   key={row.version_id}
                   className={
                     "asset-version-row " +
-                    (row.version_id === v.version_id ? "selected" : "")
+                    (row.version_id === v?.version_id ? "selected" : "")
                   }
-                  onClick={() => setId(row.version_id)}
+                  onClick={() => selectVersion(row.version_id)}
                 >
                   {row.kind === "skill" ? (
                     <Files size={17} />
@@ -1566,7 +1606,7 @@ function Registry({
               ))}
             </div>
           </Panel>
-          <VersionDetail
+          {v ? <VersionDetail
             key={v.version_id + bot + v.stage}
             v={v}
             previous={result.value.find(
@@ -1578,15 +1618,19 @@ function Registry({
             botName={botName}
             revision={revision}
             reload={reload}
-          />
+            selectVersion={selectVersion}
+            latest={!versions?.some((item) => item.asset_id === v.asset_id && item.version_number > v.version_number)}
+          /> : <State kind="denied" title="此项目没有可访问的指定版本" body="可从此项目的版本列表明确选择。" />}
         </div>
       )}
     </div>
   );
 }
-export default function Assets({ page, knowledgeProject }: { page: string; knowledgeProject?: string }) {
+export default function Assets({ page, knowledgeProject, selectedVersionId, initialBot }: {
+  page: string; knowledgeProject?: string; selectedVersionId?: string; initialBot?: string;
+}) {
   const [preferredProject, setProject] = useState<string | null>(null),
-    [botId, setBot] = useState(""),
+    [botId, setBot] = useState(initialBot ?? ""),
     [revision, bump] = useState(0);
   const projects = useData<ProjectChoice[]>(knowledgeProject ? "" : "projects");
   const memberships = useRead<MemberChoice[]>(
@@ -1598,18 +1642,18 @@ export default function Assets({ page, knowledgeProject }: { page: string; knowl
   const eligible = (memberships.value ?? [])
     .filter((m) => m.project_id === project)
     .map((m) => ({ id: m.bot_id, display_name: m.display_name }));
-  const selected = eligible.find((b) => b.id === botId) ?? eligible[0];
+  const selected = eligible.find((b) => b.id === botId) ?? (page === "skills" ? undefined : eligible[0]);
   const reload = () => bump((n) => n + 1);
   return (
     <div className="module-stack">
-      <Heading
+      {page !== "skills" && <Heading
         title={page === "memory" ? "私有记忆" : "知识进化"}
         sub={
           page === "memory"
             ? "按项目与成员查看记忆、核对来源和纠正记录。"
             : "按版本验证、共享组织经验，并跟踪成员的实际采用。"
         }
-      />
+      />}
       <div className="module-filters">
         {!knowledgeProject && <label>
           项目
@@ -1629,6 +1673,7 @@ export default function Assets({ page, knowledgeProject }: { page: string; knowl
             value={selected?.id ?? ""}
             onChange={(e) => setBot(e.target.value)}
           >
+            {page === "skills" && <option value="" disabled>请选择成员</option>}
             {eligible.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.display_name}
@@ -1639,7 +1684,7 @@ export default function Assets({ page, knowledgeProject }: { page: string; knowl
       </div>
       {!project ? (
         <ProjectScopeNotice scope={scope} retry={projects.refresh} hasProjects={!!projects.data?.length} />
-      ) : !selected ? (
+      ) : !selected && page !== "skills" ? (
         memberships.value ? (
           <State kind="empty" title="暂无获准的成员" />
         ) : (
@@ -1647,18 +1692,20 @@ export default function Assets({ page, knowledgeProject }: { page: string; knowl
         )
       ) : page === "memory" ? (
         <Memories
-          key={project + selected.id}
+          key={project + selected?.id}
           project={project}
-          bot={selected.id}
+          bot={selected?.id ?? ""}
           revision={revision}
           reload={reload}
         />
       ) : (
         <Registry
-          key={project + selected.id}
+          key={project + selected?.id}
           project={project}
-          bot={selected.id}
-          botName={selected.display_name}
+          bot={selected?.id ?? ""}
+          botName={selected?.display_name ?? ""}
+          skills={page === "skills"}
+          versionId={selectedVersionId}
           revision={revision}
           reload={reload}
         />

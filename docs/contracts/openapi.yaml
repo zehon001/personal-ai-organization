@@ -6547,6 +6547,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/conversations/{chat_id}/skills:
+    get:
+      summary: Chat Skills
+      operationId: chat_skills_api_v1_conversations__chat_id__skills_get
+      parameters:
+      - name: chat_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Chat Id
+      - name: thread_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Thread Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChatSkill'
+                title: Response Chat Skills Api V1 Conversations  Chat Id  Skills Get
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/conversations/{chat_id}/attachment-references/check:
     post:
       summary: Check Attachment References
@@ -8778,6 +8833,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/assets/skills/import-preview:
+    post:
+      tags:
+      - Knowledge and memory
+      summary: Preview Skill Import
+      operationId: preview_skill_import_api_v1_assets_skills_import_preview_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillImport'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillImportPreview'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/assets/versions:
     post:
       tags:
@@ -8959,6 +9057,60 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/apps__extensions__assets__VersionView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/assets/versions/{version_id}/impact:
+    get:
+      tags:
+      - Knowledge and memory
+      summary: Version Impact
+      operationId: version_impact_api_v1_assets_versions__version_id__impact_get
+      parameters:
+      - name: version_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Version Id
+      - name: bot_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Bot Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionImpact'
         '403':
           description: 本机或项目访问限制
           content:
@@ -9234,6 +9386,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdoptionView'
+        '403':
+          description: 本机或项目访问限制
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '404':
+          description: 资源不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '409':
+          description: 命令重放、修订或状态冲突
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainError'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/assets/invocations/{invocation_id}:
+    get:
+      tags:
+      - Knowledge and memory
+      summary: Usage Receipt
+      operationId: usage_receipt_api_v1_assets_invocations__invocation_id__get
+      parameters:
+      - name: invocation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Invocation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageView'
         '403':
           description: 本机或项目访问限制
           content:
@@ -12222,6 +12419,36 @@ components:
       - statement
       - certainty
       title: Cause
+    ChatSkill:
+      properties:
+        adoption_id:
+          type: string
+          format: uuid
+          title: Adoption Id
+        version_id:
+          type: string
+          format: uuid
+          title: Version Id
+        version_number:
+          type: integer
+          title: Version Number
+        title:
+          type: string
+          title: Title
+        input_schema:
+          $ref: '#/components/schemas/RecordSchema'
+        fixed:
+          type: boolean
+          title: Fixed
+      type: object
+      required:
+      - adoption_id
+      - version_id
+      - version_number
+      - title
+      - input_schema
+      - fixed
+      title: ChatSkill
     CleanupResult:
       properties:
         eligible_files:
@@ -14084,6 +14311,27 @@ components:
       - height
       - created_at
       title: ImageUpload
+    ImpactSession:
+      properties:
+        conversation_id:
+          type: string
+          format: uuid
+          title: Conversation Id
+        thread_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Thread Id
+        title:
+          type: string
+          title: Title
+      type: object
+      required:
+      - conversation_id
+      - thread_id
+      - title
+      title: ImpactSession
     Installation:
       properties:
         pack_id:
@@ -14967,6 +15215,10 @@ components:
         capability:
           anyOf:
           - $ref: '#/components/schemas/CapabilitySelection'
+          - type: 'null'
+        skill:
+          anyOf:
+          - $ref: '#/components/schemas/SkillSelection'
           - type: 'null'
       additionalProperties: false
       type: object
@@ -17193,6 +17445,10 @@ components:
           type: string
           const: skill
           title: Kind
+        source:
+          anyOf:
+          - $ref: '#/components/schemas/SkillSource'
+          - type: 'null'
         migration_notes:
           anyOf:
           - type: string
@@ -17330,6 +17586,60 @@ components:
       - name
       - input
       title: SkillCase
+    SkillImport:
+      properties:
+        project_id:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Project Id
+        markdown:
+          type: string
+          maxLength: 100000
+          minLength: 1
+          title: Markdown
+      additionalProperties: false
+      type: object
+      required:
+      - project_id
+      - markdown
+      title: SkillImport
+    SkillImportPreview:
+      properties:
+        source:
+          $ref: '#/components/schemas/SkillSource'
+        title:
+          type: string
+          title: Title
+        summary:
+          type: string
+          title: Summary
+        mapped:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          type: object
+          title: Mapped
+        missing:
+          items:
+            type: string
+          type: array
+          title: Missing
+        unsupported:
+          items:
+            type: string
+          type: array
+          title: Unsupported
+      type: object
+      required:
+      - source
+      - title
+      - summary
+      - mapped
+      - missing
+      - unsupported
+      title: SkillImportPreview
     SkillRef:
       properties:
         skill_id:
@@ -17352,6 +17662,42 @@ components:
       - skill_id
       - version_id
       title: SkillRef
+    SkillSelection:
+      properties:
+        adoption_id:
+          type: string
+          format: uuid
+          title: Adoption Id
+        input:
+          additionalProperties:
+            $ref: '#/components/schemas/JsonValue'
+          propertyNames:
+            maxLength: 200
+            minLength: 1
+          type: object
+          maxProperties: 40
+          title: Input
+      additionalProperties: false
+      type: object
+      required:
+      - adoption_id
+      title: SkillSelection
+    SkillSource:
+      properties:
+        name:
+          type: string
+          const: SKILL.md
+          title: Name
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Sha256
+      additionalProperties: false
+      type: object
+      required:
+      - name
+      - sha256
+      title: SkillSource
     StageReceipt:
       properties:
         id:
@@ -18318,13 +18664,46 @@ components:
           format: uuid
           title: Adoption Id
         task_id:
-          type: string
-          format: uuid
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
           title: Task Id
+        message_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Message Id
+        conversation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Conversation Id
+        thread_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Thread Id
         version_id:
           type: string
           format: uuid
           title: Version Id
+        version_number:
+          type: integer
+          title: Version Number
+        title:
+          type: string
+          title: Title
+        project_id:
+          type: string
+          title: Project Id
+        bot_id:
+          type: string
+          format: uuid
+          title: Bot Id
         outcome:
           type: string
           title: Outcome
@@ -18337,15 +18716,38 @@ components:
         duration_ms:
           type: integer
           title: Duration Ms
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        agent_invocation_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Invocation Id
+        agent_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Agent Status
+        agent_received_projection:
+          type: boolean
+          title: Agent Received Projection
+          default: false
       type: object
       required:
       - id
       - adoption_id
-      - task_id
       - version_id
+      - version_number
+      - title
+      - project_id
+      - bot_id
       - outcome
       - output
       - duration_ms
+      - created_at
       title: UsageView
     Validation:
       properties:
@@ -18424,13 +18826,34 @@ components:
             $ref: '#/components/schemas/FeedbackView'
           type: array
           title: Feedback
+        invocations:
+          items:
+            $ref: '#/components/schemas/UsageView'
+          type: array
+          title: Invocations
       type: object
       required:
       - reviews
       - evidence
       - adoptions
       - feedback
+      - invocations
       title: VersionHistory
+    VersionImpact:
+      properties:
+        count:
+          type: integer
+          title: Count
+        sessions:
+          items:
+            $ref: '#/components/schemas/ImpactSession'
+          type: array
+          title: Sessions
+      type: object
+      required:
+      - count
+      - sessions
+      title: VersionImpact
     VersionInput:
       properties:
         project_id:

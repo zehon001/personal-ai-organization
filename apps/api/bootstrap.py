@@ -4,12 +4,14 @@ from pathlib import Path
 
 from . import capabilities, db, runtime_registry
 
-BASELINE = 114
+BASELINE = 115
+RUNTIME_BASELINE = 114
 DSH_BASELINE = 113
 PREVIOUS_BASELINE = 112
 SCHEMA = Path(__file__).with_name("schema") / "001_baseline.sql"
 DSH_CONNECTIONS = SCHEMA.with_name("002_dsh_connections.sql")
 RUNTIME_PURPOSES = SCHEMA.with_name("003_runtime_purposes.sql")
+SKILL_RECEIPTS = SCHEMA.with_name("004_skill_receipts.sql")
 
 
 def install_dsh_connections(conn):
@@ -19,6 +21,11 @@ def install_dsh_connections(conn):
 
 def install_runtime_purposes(conn):
     conn.execute(RUNTIME_PURPOSES.read_text())
+    conn.execute("INSERT INTO pao_migrations(version) VALUES(%s)", (RUNTIME_BASELINE,))
+
+
+def install_skill_receipts(conn):
+    conn.execute(SKILL_RECEIPTS.read_text())
     conn.execute("INSERT INTO pao_migrations(version) VALUES(%s)", (BASELINE,))
 
 
@@ -28,6 +35,7 @@ def install_schema(conn):
     conn.execute("SET LOCAL check_function_bodies = true")
     install_dsh_connections(conn)
     install_runtime_purposes(conn)
+    install_skill_receipts(conn)
 
 
 def foundation(conn):
@@ -66,6 +74,9 @@ def initialize():
                 revision = DSH_BASELINE
             if revision == DSH_BASELINE:
                 install_runtime_purposes(conn)
+                revision = RUNTIME_BASELINE
+            if revision == RUNTIME_BASELINE:
+                install_skill_receipts(conn)
             elif revision != BASELINE:
                 raise RuntimeError("已有数据库须通过离线导入迁移至当前空白基线")
         foundation(conn)

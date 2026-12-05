@@ -25,6 +25,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from apps.extensions import assets
 from apps.extensions import router as extensions
 
 from . import (
@@ -913,9 +914,9 @@ def new_message(chat_id: UUID, body: m.MessageCreate, conn: Conn, key: Key = Non
     chat = core.conversation(conn, chat_id, lock=True)
     if body.client_message_id:
         key = f"chat:{chat_id}:{body.client_message_id}"
-    if (body.attachments or body.attachment_refs) and not key:
+    if (body.attachments or body.attachment_refs or body.skill) and not key:
         raise HTTPException(
-            422, "含附件的消息需要 client_message_id 或 Idempotency-Key"
+            422, "含附件或 Skill 的消息需要 client_message_id 或 Idempotency-Key"
         )
     return db.once(
         conn,
@@ -924,6 +925,16 @@ def new_message(chat_id: UUID, body: m.MessageCreate, conn: Conn, key: Key = Non
         body.model_dump(mode="json", exclude_none=True),
         lambda: chat_delivery.send(conn, chat, body),
     )
+
+
+@router.get("/conversations/{chat_id}/skills", response_model=list[assets.ChatSkill])
+def chat_skills(chat_id: UUID, conn: Conn, thread_id: UUID | None = None):
+    chat = core.conversation(conn, chat_id)
+    topic = chat_delivery.thread(conn, chat, thread_id) if thread_id else None
+    bot, _, _, _ = chat_delivery.recipient(conn, chat, chat["bot_id"], topic)
+    scope = f"thread:{thread_id}" if thread_id else "main"
+    session = agent_sessions.latest(conn, chat_id, bot["id"], scope)
+    return assets.chat_choices(conn, bot["id"], chat["project_id"], session)
 
 
 @router.post(

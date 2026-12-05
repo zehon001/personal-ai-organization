@@ -9,7 +9,7 @@ import {
   type LocalBot,
   type ProjectChoice,
 } from "./core-client";
-import { Heading, Info, Panel, State, Tag } from "./ui";
+import { Action, Heading, Info, Panel, State, Tag } from "./ui";
 import { ProjectScopeNotice, projectFromQuery, projectScope } from "./project-scope";
 import "./modules.css";
 
@@ -155,7 +155,7 @@ function Approvals({ id }: { id?: string }) {
   );
 }
 
-function KnowledgeModules({ query }: { query: URLSearchParams }) {
+function KnowledgeModules({ query, skills }: { query: URLSearchParams; skills: boolean }) {
   const catalog = useData<CapabilityManifest[]>("capabilities");
   const projects = useData<ProjectChoice[]>("projects");
   const tab = query.get("tab") ?? "assets";
@@ -167,19 +167,22 @@ function KnowledgeModules({ query }: { query: URLSearchParams }) {
   const project = scope.kind === "ready" ? scope.project : undefined;
   function navigate(key: string, nextProject?: string) {
     const newQuery = new URLSearchParams(query);
-    newQuery.set("tab", key);
-    if (nextProject) newQuery.set("project", nextProject);
-    location.hash = "/knowledge?" + newQuery.toString();
+    if (!skills) newQuery.set("tab", key);
+    if (nextProject) {
+      newQuery.set("project", nextProject);
+      if (nextProject !== project?.id) newQuery.delete("version");
+    }
+    location.hash = (skills ? "/skills?" : "/knowledge?") + newQuery.toString();
   }
   return (
     <div className="module-stack">
-      <div className="module-tabs">
+      {skills ? <Heading title="Skills" sub="创建只读字段投影，管理发布版本、成员采用和执行回执。" /> : <div className="module-tabs">
         <button
           type="button"
           className={"button " + (tab === "assets" ? "primary" : "")}
           onClick={() => navigate("assets")}
         >
-          知识与 Skill
+          知识记录
         </button>
         {tabs.map(([key, item]) => (
           <button
@@ -198,8 +201,9 @@ function KnowledgeModules({ query }: { query: URLSearchParams }) {
         >
           可选集成
         </button>
-      </div>
-      {tab !== "integrations" && (
+        <Action to={project ? `skills?project=${encodeURIComponent(project.id)}` : "skills"}>Skills</Action>
+      </div>}
+      {(skills || tab !== "integrations") && (
         <label>
           项目
           <select
@@ -216,12 +220,13 @@ function KnowledgeModules({ query }: { query: URLSearchParams }) {
           </select>
         </label>
       )}
-      {tab === "integrations" ? (
+      {!skills && tab === "integrations" ? (
         <Extensions onChange={catalog.refresh} />
       ) : !project ? (
         <ProjectScopeNotice scope={scope} retry={projects.refresh} hasProjects={!!projects.data?.length} />
-      ) : tab === "assets" ? (
-        <Assets key={project.id} page="knowledge" knowledgeProject={project.id} />
+      ) : skills || tab === "assets" ? (
+        <Assets key={JSON.stringify([skills, project.id, query.get("bot")])} page={skills ? "skills" : "knowledge"}
+          knowledgeProject={project.id} selectedVersionId={query.get("version") ?? undefined} initialBot={query.get("bot") ?? undefined} />
       ) : component && catalog.data ? (
         <component.Panel
           key={project.id + tab}
@@ -259,5 +264,5 @@ export default function Modules({
   if (page === "growth" || page === "automations")
     return <GrowthAutomation page={page} />;
   if (page === "memory") return <Assets page="memory" />;
-  return <KnowledgeModules query={query} />;
+  return <KnowledgeModules query={query} skills={page === "skills"} />;
 }

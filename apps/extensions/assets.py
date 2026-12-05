@@ -15,6 +15,8 @@ from pydantic import AwareDatetime, BaseModel, Field, JsonValue, StringConstrain
 from apps.api import core, db
 from apps.api.models import Action, Input, Project, Short, Text
 
+from .skill_markdown import preview_markdown
+
 router = APIRouter(tags=["Knowledge and memory"])
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=160)]
 Kind = Literal["experience", "knowledge", "skill"]
@@ -320,8 +322,39 @@ class Knowledge(Input):
     source_refs: list[Text] = Field(min_length=1, max_length=30)
 
 
+class SkillSource(Input):
+    name: Literal["SKILL.md"]
+    sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+class SkillImport(Input):
+    project_id: Project
+    markdown: str = Field(min_length=1, max_length=100000)
+
+
+class SkillImportPreview(BaseModel):
+    source: SkillSource
+    title: str
+    summary: str
+    mapped: dict[str, list[str]]
+    missing: list[str]
+    unsupported: list[str]
+
+
+@router.post("/assets/skills/import-preview", response_model=SkillImportPreview)
+def preview_skill_import(body: SkillImport):
+    with db.transaction() as conn:
+        db.authorize_project(conn, body.project_id)
+    inspect_content(body.markdown)
+    try:
+        return preview_markdown(body.markdown)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
 class Skill(Input):
     kind: Literal["skill"]
+    source: SkillSource | None = None
     migration_notes: Text | None = None
     applicability: list[Text] = Field(min_length=1, max_length=30)
     limitations: list[Text] = Field(max_length=30)
@@ -686,6 +719,39 @@ class AdoptionView(BaseModel):
     ended_at: datetime | None
 
 
+class ImpactSession(BaseModel):
+    conversation_id: UUID
+    thread_id: UUID | None
+    title: str
+
+
+class VersionImpact(BaseModel):
+    count: int
+    sessions: list[ImpactSession]
+
+
+@router.get("/assets/versions/{version_id}/impact", response_model=VersionImpact)
+def version_impact(version_id: UUID, bot_id: UUID | None = None):
+    with db.transaction() as conn:
+        version = version_row(conn, version_id, bot_id=bot_id)
+        rows = conn.execute(
+            """SELECT s.conversation_id,
+               CASE WHEN s.scope_key LIKE 'thread:%%' THEN substring(s.scope_key FROM 8)::uuid END AS thread_id,
+               c.title,count(*) OVER () AS count
+               FROM agent_sessions s JOIN conversations c ON c.id=s.conversation_id
+               JOIN current_bot_memberships b ON b.bot_id=s.bot_id AND b.project_id=s.project_id
+               WHERE s.owner_id=%s AND s.project_id=%s AND s.kind='chat'
+               AND s.status NOT IN ('closed','archived') AND c.status='open'
+               AND (%s::uuid IS NULL OR s.bot_id=%s) AND s.context_snapshot->'skill_version_ids' ? %s
+               ORDER BY s.last_activity_at DESC LIMIT 30""",
+            (db.OWNER, version["project_id"], bot_id, bot_id, str(version_id)),
+        ).fetchall()
+    return VersionImpact(
+        count=rows[0]["count"] if rows else 0,
+        sessions=[ImpactSession(**row) for row in rows],
+    )
+
+
 def assert_visible(c, vid, bot, project):
     if not c.execute(
         "SELECT asset_visible_to(%s,%s,%s) AS allowed", (vid, bot, project)
@@ -726,6 +792,14 @@ def request_adoption(version_id: UUID, body: AdoptionInput, key: Key):
                 current and current["version_id"] == version_id
             ):
                 raise HTTPException(409, "当前采用已变化或已指向该版本")
+            pending = c.execute(
+                """SELECT * FROM adoption_requests WHERE version_id=%s AND bot_id=%s AND project_id=%s
+                   AND expected_adoption_id IS NOT DISTINCT FROM %s AND status='pending'
+                   ORDER BY created_at LIMIT 1""",
+                (version_id, body.bot_id, row["project_id"], body.expected_adoption_id),
+            ).fetchone()
+            if pending:
+                return pending
             req = c.execute(
                 """INSERT INTO adoption_requests(asset_id,version_id,bot_id,project_id,expected_adoption_id,reason)
                   VALUES(%s,%s,%s,%s,%s,%s) RETURNING *""",
@@ -891,18 +965,154 @@ class UsageInput(Input):
 class UsageView(BaseModel):
     id: UUID
     adoption_id: UUID
-    task_id: UUID
+    task_id: UUID | None = None
+    message_id: UUID | None = None
+    conversation_id: UUID | None = None
+    thread_id: UUID | None = None
     version_id: UUID
+    version_number: int
+    title: str
+    project_id: str
+    bot_id: UUID
     outcome: str
     output: dict[str, Any] | None
     duration_ms: int
+    created_at: datetime
+    agent_invocation_id: UUID | None = None
+    agent_status: str | None = None
+    agent_received_projection: bool = False
+
+
+USAGES = """SELECT iv.*,ad.version_id,ad.bot_id,ad.project_id,v.version_number,v.title,
+          m.conversation_id,m.thread_id, a.id AS agent_invocation_id,
+          COALESCE(a.status, ci.status) AS agent_status,
+          COALESCE(a.runtime_input->>'skill_receipt_id'=iv.id::text AND a.dispatched_at IS NOT NULL,false)
+              AS agent_received_projection
+          FROM asset_invocations iv JOIN asset_adoptions ad ON ad.id=iv.adoption_id
+          JOIN asset_versions v ON v.id=ad.version_id
+          LEFT JOIN messages m ON m.id=iv.message_id
+          LEFT JOIN chat_invocations ci ON ci.user_message_id=iv.message_id AND ci.bot_id=ad.bot_id
+          LEFT JOIN LATERAL (
+            SELECT i.id, i.status, i.runtime_input, i.dispatched_at
+            FROM agent_invocations i JOIN agent_sessions s ON s.id=i.agent_session_id
+            WHERE i.user_message_id=iv.message_id AND s.bot_id=ad.bot_id AND s.project_id=ad.project_id
+            ORDER BY (i.status='completed') DESC, i.attempt DESC LIMIT 1
+          ) a ON true"""
+
+
+def usage_row(conn, ident):
+    row = conn.execute(USAGES + " WHERE iv.id=%s", (ident,)).fetchone()
+    if not row:
+        raise HTTPException(404, "找不到使用回执")
+    db.authorize_project(conn, row["project_id"], row["bot_id"])
+    return row
+
+
+@router.get("/assets/invocations/{invocation_id}", response_model=UsageView)
+def usage_receipt(invocation_id: UUID):
+    with db.transaction() as conn:
+        return usage_row(conn, invocation_id)
+
+
+def record_use(conn, adoption_id, row, values, *, task_id=None, message_id=None):
+    start = monotonic()
+    outcome = "success"
+    inspect_content(*(f"{name}={value}" for name, value in values.items()))
+    if row["kind"] == "skill":
+        try:
+            output = apply_skill(row["body"], values)
+        except ValueError:
+            output, outcome = None, "failed"
+    elif row["kind"] == "knowledge":
+        output = {"summary": row["summary"], "content": row["body"]["content"]}
+    else:
+        output = {
+            "summary": row["summary"],
+            "recommended_steps": row["body"]["recommended_steps"],
+        }
+    invocation = conn.execute(
+        """INSERT INTO asset_invocations(adoption_id,task_id,message_id,outcome,output,duration_ms)
+           VALUES(%s,%s,%s,%s,%s,%s) RETURNING id""",
+        (
+            adoption_id,
+            task_id,
+            message_id,
+            outcome,
+            Jsonb(output) if output is not None else None,
+            int((monotonic() - start) * 1000),
+        ),
+    ).fetchone()
+    db.emit(
+        conn,
+        "adoption.used",
+        "asset_invocation",
+        invocation["id"],
+        project=row["project_id"],
+        correlation=task_id or message_id,
+        payload={"version_id": row["version_id"], "outcome": outcome},
+    )
+    return usage_row(conn, invocation["id"])
+
+
+def require_chat_skill(conn, adoption_id, bot_id, project_id, session):
+    if project_id is None:
+        raise HTTPException(422, "Skill 需要项目聊天")
+    db.authorize_project(conn, project_id, bot_id)
+    adopted = conn.execute(
+        """SELECT version_id FROM asset_adoptions WHERE id=%s AND bot_id=%s AND project_id=%s
+           AND ended_at IS NULL""",
+        (adoption_id, bot_id, project_id),
+    ).fetchone()
+    if not adopted:
+        raise HTTPException(403, "此 Bot 在当前项目没有有效的 Skill 采用")
+    version = adopted["version_id"]
+    if str(version) not in pins(conn, bot_id, project_id)["skill_version_ids"]:
+        raise HTTPException(403, "此 Skill 版本已停用或超出授权范围")
+    if session and str(version) not in session["context_snapshot"].get(
+        "skill_version_ids", ()
+    ):
+        raise HTTPException(409, "当前会话未固定此版本，请重置 Agent 上下文")
+    return version_row(conn, version, bot_id=bot_id)
+
+
+class ChatSkill(BaseModel):
+    adoption_id: UUID
+    version_id: UUID
+    version_number: int
+    title: str
+    input_schema: RecordSchema
+    fixed: bool
+
+
+def chat_choices(conn, bot_id, project_id, session):
+    if project_id is None:
+        return []
+    versions = pins(conn, bot_id, project_id)["skill_version_ids"]
+    if not versions:
+        return []
+    fixed = (
+        session["context_snapshot"].get("skill_version_ids", ())
+        if session
+        else versions
+    )
+    return [
+        ChatSkill(**row, fixed=str(row["version_id"]) in fixed)
+        for row in conn.execute(
+            """SELECT a.id AS adoption_id, v.id AS version_id,v.version_number,v.title,
+                      v.body->'input_schema' AS input_schema
+               FROM asset_adoptions a JOIN asset_versions v ON v.id=a.version_id
+               WHERE a.bot_id=%s AND a.project_id=%s AND a.ended_at IS NULL AND v.id=ANY(%s::uuid[])
+               ORDER BY v.title,v.id""",
+            (bot_id, project_id, versions),
+        )
+    ]
 
 
 @router.post(
     "/assets/adoptions/{adoption_id}/use", response_model=UsageView, status_code=201
 )
 def use_asset(adoption_id: UUID, body: UsageInput, key: Key):
-    with db.transaction() as c:
+    with db.command() as c:
         record = c.execute(
             """SELECT ad.* FROM asset_adoptions ad JOIN tasks t ON t.assignee_bot_id=ad.bot_id
            AND t.project_id=ad.project_id WHERE ad.id=%s AND t.id=%s""",
@@ -915,41 +1125,10 @@ def use_asset(adoption_id: UUID, body: UsageInput, key: Key):
         assert_visible(c, record["version_id"], record["bot_id"], record["project_id"])
 
         def write():
-            current = c.execute(
-                "SELECT ended_at FROM asset_adoptions WHERE id=%s", (adoption_id,)
-            ).fetchone()
-            if current["ended_at"]:
+            if record["ended_at"]:
                 raise HTTPException(409, "采用已变更")
             check_published(c, row)
-            start = monotonic()
-            outcome = "success"
-            inspect_content(*(f"{name}={value}" for name, value in body.input.items()))
-            if row["kind"] == "skill":
-                try:
-                    output = apply_skill(row["body"], body.input)
-                except ValueError:
-                    output, outcome = None, "failed"
-            elif row["kind"] == "knowledge":
-                output = {"summary": row["summary"], "content": row["body"]["content"]}
-            else:
-                output = {
-                    "summary": row["summary"],
-                    "recommended_steps": row["body"]["recommended_steps"],
-                }
-            iv = c.execute(
-                """INSERT INTO asset_invocations(adoption_id,task_id,outcome,duration_ms) VALUES(%s,%s,%s,%s)
-                            RETURNING *""",
-                (adoption_id, body.task_id, outcome, int((monotonic() - start) * 1000)),
-            ).fetchone()
-            db.emit(
-                c,
-                "adoption.used",
-                "asset_invocation",
-                iv["id"],
-                project=record["project_id"],
-                correlation=body.task_id,
-            )
-            return dict(iv, output=output, version_id=record["version_id"])
+            return record_use(c, adoption_id, row, body.input, task_id=body.task_id)
 
         return db.once(c, key, f"adoption.use/{adoption_id}", body, write, True)
 
@@ -1020,6 +1199,7 @@ class VersionHistory(BaseModel):
     evidence: list[EvidenceView]
     adoptions: list[AdoptionView]
     feedback: list[FeedbackView]
+    invocations: list[UsageView]
 
 
 @router.get("/assets/versions/{version_id}/history", response_model=VersionHistory)
@@ -1043,6 +1223,13 @@ def version_history(version_id: UUID):
             "feedback": c.execute(
                 """SELECT f.* FROM asset_feedback f JOIN asset_invocations i ON f.invocation_id=i.id
                       JOIN asset_adoptions a ON a.id=i.adoption_id WHERE a.version_id=%s ORDER BY f.created_at""",
+                (version_id,),
+            ).fetchall(),
+            "invocations": c.execute(
+                USAGES
+                + """ WHERE ad.version_id=%s AND EXISTS (
+                    SELECT 1 FROM current_bot_memberships b WHERE b.bot_id=ad.bot_id AND b.project_id=ad.project_id
+                ) ORDER BY iv.created_at DESC LIMIT 100""",
                 (version_id,),
             ).fetchall(),
         }

@@ -35,6 +35,7 @@ export const nav: {
   { id: "projects", label: "项目", icon: FolderOpen, group: "项目与成员" },
   { id: "organization", label: "组织成员", icon: Boxes, group: "项目与成员" },
   { id: "knowledge", label: "知识与 Skills", icon: BookOpen, group: "知识与 Skills" },
+  { id: "skills", label: "Skills", icon: Boxes, group: "知识与 Skills" },
   { id: "memory", label: "私有记忆", icon: Database, group: "知识与 Skills" },
   {
     id: "growth",
@@ -43,6 +44,7 @@ export const nav: {
     group: "知识与 Skills",
   },
   { id: "runtime", label: "运行连接", icon: Cable, group: "设置" },
+  { id: "capabilities", label: "能力中心", icon: Workflow, group: "设置" },
   { id: "automations", label: "自动化", icon: CalendarClock, group: "设置" },
   { id: "activity", label: "组织动态", icon: Activity, group: "设置" },
   { id: "settings", label: "设置", icon: Settings2, group: "设置" },

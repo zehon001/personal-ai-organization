@@ -119,3 +119,26 @@
 .task-creator form {
   margin-top: 0.7rem;
 }
+.skill-editor fieldset {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+}
+.skill-editor :is(pre, textarea) {
+  max-width: 100%;
+}
+.skill-editor pre {
+  overflow: auto;
+  max-height: 28rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.skill-sample + .skill-sample {
+  margin-block-start: 8px;
+}
+.skill-impact .button {
+  margin: 4px;
+}

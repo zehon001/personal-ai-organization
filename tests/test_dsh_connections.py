@@ -481,7 +481,13 @@ def test_upgrade_preserves_legacy_routing_ids_revisions_and_event_history(client
             "ALTER TABLE bot_agent_runtime_preferences ADD PRIMARY KEY (owner_id, bot_id)"
         )
         conn.execute(
-            "DELETE FROM pao_migrations WHERE version=%s", (bootstrap.BASELINE,)
+            "ALTER TABLE asset_invocations DROP COLUMN message_id, DROP COLUMN output"
+        )
+        conn.execute("ALTER TABLE asset_invocations ALTER COLUMN task_id SET NOT NULL")
+        conn.execute("DROP INDEX asset_invocations_adoption_time")
+        conn.execute(
+            "DELETE FROM pao_migrations WHERE version>=%s",
+            (bootstrap.RUNTIME_BASELINE,),
         )
         original_events = conn.execute(
             "SELECT * FROM event_outbox ORDER BY cursor"
