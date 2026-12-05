@@ -1,6 +1,10 @@
 import { defineConfig } from "@playwright/test";
 import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
+if (["blank", "pack"].includes(process.env.PAO_E2E_A5_MODE ?? "")) {
+  process.env.PAO_E2E_A2_MODE ??= "turn";
+}
 const live =
   ["PAO_E2E_LOCAL", "PAO_E2E_DSH", "PAO_E2E_BWC", "PAO_BWC7_LIVE"].some(
     (flag) => process.env[flag] === "1",
@@ -17,6 +21,7 @@ const systemChrome =
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 export default defineConfig({
   testDir: "./tests",
+  outputDir: fileURLToPath(new URL("../../test-results/playwright/", import.meta.url)),
   use: {
     baseURL: live
       ? testUrl

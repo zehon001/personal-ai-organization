@@ -1,12 +1,8 @@
+import { screenshotDirectory } from "./screenshot-output";
 import { expect, test } from "@playwright/test";
-import { fileURLToPath } from "node:url";
 import type { AgentSession, Conv, DshSettings, Msg } from "../src/core-client";
 
-const reports = process.env.PAO_E2E_SCREENSHOTS_DIR
-  ? process.env.PAO_E2E_SCREENSHOTS_DIR + "/"
-  : fileURLToPath(
-      new URL("../../../reports/dsh-agent-studio/", import.meta.url),
-    );
+const reports = screenshotDirectory("dsh");
 
 test("真实 DSHAgent 配置、GitHub 来源及项目会话", async ({ page, request }) => {
   test.skip(!process.env.PAO_E2E_DSH, "需要可用的桌面 DSH 和网络连接");

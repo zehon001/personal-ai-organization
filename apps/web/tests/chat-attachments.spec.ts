@@ -1,3 +1,4 @@
+import { screenshotDirectory } from "./screenshot-output";
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import type {
@@ -9,7 +10,9 @@ import type {
   TextAttachmentInput,
 } from "../src/core-client";
 
-const screenshots = "../../reports/chat-attachments/";
+const stabilityScreenshots = screenshotDirectory("chat-stability");
+
+const screenshots = screenshotDirectory("chat-attachments");
 const stamp = "2026-11-29T03:00:00Z";
 const bot: LocalBot = {
   id: "attachment-bot",
@@ -260,9 +263,9 @@ for (const action of ["取消", "更换", "保留"])
     if (action === "取消")
       await expect(page.locator(".composer-quote")).toHaveCount(0);
     else {
-      mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+      mkdirSync(stabilityScreenshots, { recursive: true });
       await page.screenshot({
-        path: "../../reports/bot-chat-stability/local-quote-replaced.png",
+        path: stabilityScreenshots + "local-quote-replaced.png",
       });
     }
     await send.click();
@@ -614,9 +617,9 @@ test("稳定性：完整图文提及引用草稿跨会话和刷新恢复", async
   expect(
     await page.evaluate(() => JSON.stringify(sessionStorage)),
   ).not.toContain("data:image");
-  mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+  mkdirSync(stabilityScreenshots, { recursive: true });
   await page.screenshot({
-    path: "../../reports/bot-chat-stability/draft-desktop.png",
+    path: stabilityScreenshots + "draft-desktop.png",
   });
   await page.setViewportSize({ width: 390, height: 844 });
   const closeContext = page.getByRole("button", {
@@ -629,7 +632,7 @@ test("稳定性：完整图文提及引用草稿跨会话和刷新恢复", async
     page.getByRole("textbox", { name: "消息", exact: true }),
   ).toBeInViewport();
   await page.screenshot({
-    path: "../../reports/bot-chat-stability/draft-mobile.png",
+    path: stabilityScreenshots + "draft-mobile.png",
   });
   expect(
     await page.evaluate(
@@ -859,9 +862,9 @@ for (const lost of [false, true])
     ).toEqual({ ...original, status: "unknown" });
     await box.fill("用户后续草稿");
     if (!lost) {
-      mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+      mkdirSync(stabilityScreenshots, { recursive: true });
       await page.screenshot({
-        path: "../../reports/bot-chat-stability/edge-retry-tracked.png",
+        path: stabilityScreenshots + "edge-retry-tracked.png",
       });
     }
     state.finish();

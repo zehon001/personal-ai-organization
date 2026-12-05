@@ -1,11 +1,9 @@
+import { screenshotDirectory } from "./screenshot-output";
 import { expect, test } from "@playwright/test";
-import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 
 test.use({ actionTimeout: 12000 });
-const reports =
-  process.env.PAO_E2E_SCREENSHOTS_DIR ??
-  fileURLToPath(new URL("../../../reports/bwc/", import.meta.url));
+const reports = screenshotDirectory("agent-workspaces");
 test("真实会话、任务引用、工作区和离线草稿", async ({
   page,
   request,
@@ -44,7 +42,7 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   await expect(
     page.getByText("已收到最终回复", { exact: false }).first(),
   ).toBeVisible();
-  await page.screenshot({ path: reports + "/chat-desktop.png" });
+  await page.screenshot({ path: reports + "chat-desktop.png" });
   await log
     .locator(".message.owner")
     .getByRole("button", { name: "消息操作", exact: true })
@@ -55,7 +53,7 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   await page
     .getByText("打开交付物 · agent-result.md", { exact: true })
     .click({ timeout: 45000 });
-  await page.screenshot({ path: reports + "/task-result.png" });
+  await page.screenshot({ path: reports + "task-result.png" });
   await page.goto(chatUrl);
   await expect(
     page.getByRole("link", { name: "查看关联任务", exact: true }),
@@ -74,7 +72,7 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBeTruthy();
-  await page.screenshot({ path: reports + "/chat-mobile-offline.png" });
+  await page.screenshot({ path: reports + "chat-mobile-offline.png" });
   await context.setOffline(false);
   await expect(
     page.getByRole("button", { name: "发送消息", exact: true }),
@@ -85,16 +83,16 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   await workspace.getByRole("button", { name: "文件", exact: true }).click();
   await workspace.getByRole("button", { name: /^identity 目录/ }).click();
   await expect(workspace.getByText(/\.sha256/)).toBeVisible();
-  await page.screenshot({ path: reports + "/bot-workspace.png" });
+  await page.screenshot({ path: reports + "bot-workspace.png" });
   await page.getByRole("button", { name: /Agent 会话/ }).click();
   await page
     .getByText(/任务 · .* · 就绪/)
     .first()
     .click();
-  await page.screenshot({ path: reports + "/bot-sessions.png" });
+  await page.screenshot({ path: reports + "bot-sessions.png" });
   await page.getByRole("button", { name: /运行绑定/ }).click();
   await expect(page.getByText("当前绑定", { exact: true })).toBeVisible();
-  await page.screenshot({ path: reports + "/runtime-binding.png" });
+  await page.screenshot({ path: reports + "runtime-binding.png" });
   await page.getByRole("button", { name: /Agent 会话/ }).click();
   await page
     .getByText(/任务 · .* · 就绪/)
@@ -111,7 +109,7 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   await expect(
     page.locator(".list-row").filter({ hasText: "Personal Assistant" }).first(),
   ).toBeVisible();
-  await page.screenshot({ path: reports + "/organization-activity.png" });
+  await page.screenshot({ path: reports + "organization-activity.png" });
 });
 test("桌面 Runtime 离线时仍保存主会话和 Thread", async ({ page }) => {
   const url = process.env.PAO_E2E_OFFLINE_RUNTIME_URL;
@@ -134,7 +132,7 @@ test("桌面 Runtime 离线时仍保存主会话和 Thread", async ({ page }) =>
   await expect(
     page.getByRole("log", { name: "会话消息" }).getByText("会话已建立"),
   ).toBeVisible();
-  await page.screenshot({ path: reports + "/runtime-offline.png" });
+  await page.screenshot({ path: reports + "runtime-offline.png" });
   const main = page.getByRole("log", { name: "会话消息" });
   await page
     .getByRole("textbox", { name: "消息", exact: true })

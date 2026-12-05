@@ -1,6 +1,6 @@
+import { screenshotDirectory } from "./screenshot-output";
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import type {
   AgentSession,
   Conv,
@@ -10,9 +10,7 @@ import type {
 } from "../src/core-client";
 
 const mode = process.env.PAO_E2E_A2_MODE;
-const reports =
-  process.env.PAO_E2E_SCREENSHOTS_DIR ??
-  fileURLToPath(new URL("../../../reports/agent-agnostic/", import.meta.url));
+const reports = screenshotDirectory("agent-execution");
 const v1 = "/api/v1/";
 
 async function json<T>(response: APIResponse): Promise<T> {
@@ -263,12 +261,12 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
       .last()
       .scrollIntoViewIfNeeded();
     await page.screenshot({
-      path: reports + "/a2-5-events-chat.png",
+      path: reports + "a2-5-events-chat.png",
       animations: "disabled",
     });
   }
   await page.screenshot({
-    path: reports + "/a2-3-chat-" + mode + ".png",
+    path: reports + "a2-3-chat-" + mode + ".png",
     animations: "disabled",
   });
 
@@ -334,7 +332,7 @@ test("A2 正式 Chat 在重启和刷新后保留会话", async ({ page, request 
     390,
   );
   await page.screenshot({
-    path: reports + "/a2-3-thread-" + mode + ".png",
+    path: reports + "a2-3-thread-" + mode + ".png",
     animations: "disabled",
   });
 
@@ -462,7 +460,7 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
   const dialog = page.getByRole("dialog", { name: "引用为任务" });
   await dialog.getByLabel("运行绑定").selectOption(binding.id);
   if (mode === "turn")
-    await page.screenshot({ path: reports + "/a2-4-task-choice.png" });
+    await page.screenshot({ path: reports + "a2-4-task-choice.png" });
   const created = page.waitForResponse(
     (response) =>
       response.url().endsWith("/create-task") &&
@@ -510,7 +508,7 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
     page.getByText(run?.pao_session_id ?? "", { exact: true }),
   ).toBeVisible();
   await page.screenshot({
-    path: reports + "/a2-4-task-" + mode + ".png",
+    path: reports + "a2-4-task-" + mode + ".png",
     animations: "disabled",
   });
   const events = await json<EventData[]>(
@@ -528,7 +526,7 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
   if (mode === "desktop") {
     await complete.scrollIntoViewIfNeeded();
     await page.screenshot({
-      path: reports + "/a2-5-events-task.png",
+      path: reports + "a2-5-events-task.png",
       animations: "disabled",
     });
   }
@@ -564,7 +562,7 @@ test("A3 原生高权限独立确认并显示当前版本", async ({ page, reque
   await page.getByRole("checkbox", { name: /^确认完全访问/ }).check();
   await expect(publish).toBeEnabled();
   await page.screenshot({
-    path: reports + "/a3-permission-confirmation.png",
+    path: reports + "a3-permission-confirmation.png",
     animations: "disabled",
   });
 });

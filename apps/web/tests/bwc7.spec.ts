@@ -1,11 +1,9 @@
+import { screenshotDirectory } from "./screenshot-output";
 import { expect, test } from "@playwright/test";
 import { mkdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 test.use({ actionTimeout: 8000 });
-const screenshots = fileURLToPath(
-  new URL("../../../reports/bwc7/", import.meta.url),
-);
+const screenshots = screenshotDirectory("workspace-files");
 test("Owner 工作区上传、提交、下载与回收恢复", async ({ page, request }) => {
   test.setTimeout(65000);
   test.skip(process.env.PAO_BWC7_LIVE !== "1", "需要独占本机验收服务");
@@ -41,7 +39,7 @@ test("Owner 工作区上传、提交、下载与回收恢复", async ({ page, re
   await workspace.getByRole("button", { name: /acceptance.md/ }).click();
   await expect(workspace.locator("pre")).toHaveText("经 Owner 核验的第二版。");
   mkdirSync(screenshots, { recursive: true });
-  await page.screenshot({ path: screenshots + "/owner-files.png" });
+  await page.screenshot({ path: screenshots + "owner-files.png" });
   await workspace
     .getByLabel("移动目标路径")
     .fill("shared/reference/acceptance.md");
@@ -64,10 +62,10 @@ test("Owner 工作区上传、提交、下载与回收恢复", async ({ page, re
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBeTruthy();
-  await page.screenshot({ path: screenshots + "/owner-activity-mobile.png" });
+  await page.screenshot({ path: screenshots + "owner-activity-mobile.png" });
   await workspace.getByRole("button", { name: "权限", exact: true }).click();
   await expect(workspace.getByText("未支持（unsupported）")).toBeVisible();
-  await page.screenshot({ path: screenshots + "/access-mobile.png" });
+  await page.screenshot({ path: screenshots + "access-mobile.png" });
 });
 
 test("真实 DSH 回复仅在 Owner 提交后出现文件卡片", async ({ page }) => {
@@ -100,5 +98,5 @@ test("真实 DSH 回复仅在 Owner 提交后出现文件卡片", async ({ page 
   await page.reload();
   await expect(card).toBeVisible();
   mkdirSync(screenshots, { recursive: true });
-  await page.screenshot({ path: screenshots + "/chat-artifact.png" });
+  await page.screenshot({ path: screenshots + "chat-artifact.png" });
 });

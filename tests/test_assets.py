@@ -185,7 +185,7 @@ def test_evidence_before_publish_and_card_contract(api):
     schema = json.loads(
         (
             Path(__file__).resolve().parents[1]
-            / "docs/implementation/schemas/experience-card.schema.json"
+            / "docs/contracts/schemas/experience-card.schema.json"
         ).read_text()
     )
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(card)
@@ -316,7 +316,12 @@ def test_assets_browser(api, tmp_path):
     thread = Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{port}"
-    dest = Path(os.environ.get("PAO_SCREENSHOTS", str(tmp_path)))
+    dest = Path(
+        os.environ.get(
+            "PAO_SCREENSHOTS",
+            Path(__file__).resolve().parents[1] / "test-results/screenshots/assets",
+        )
+    )
     dest.mkdir(parents=True, exist_ok=True)
     try:
         with sync_playwright() as pw:

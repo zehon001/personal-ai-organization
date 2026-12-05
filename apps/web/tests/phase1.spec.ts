@@ -1,12 +1,8 @@
+import { screenshotDirectory } from "./screenshot-output";
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { fileURLToPath } from "node:url";
 import type { Conv, Msg } from "../src/core-client";
 
-const reports = process.env.PAO_E2E_SCREENSHOTS_DIR
-  ? process.env.PAO_E2E_SCREENSHOTS_DIR + "/"
-  : fileURLToPath(
-      new URL("../../../reports/phase-1-bot-chat/", import.meta.url),
-    );
+const reports = screenshotDirectory("studio");
 test.use({ actionTimeout: 10000 });
 
 async function chooseStudioOption(

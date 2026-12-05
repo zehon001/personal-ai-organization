@@ -9,7 +9,7 @@ from openapi_spec_validator import validate
 
 from apps.api.main import app
 
-SNAPSHOT = Path(__file__).resolve().parents[2] / "docs/implementation/openapi.yaml"
+SNAPSHOT = Path(__file__).resolve().parents[2] / "docs/contracts/openapi.yaml"
 
 
 class OpenAPIContractTests(unittest.TestCase):

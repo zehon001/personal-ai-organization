@@ -573,7 +573,7 @@ def test_native_task_overlaps_chat_and_replays_once(client):
         schema = json.loads(
             (
                 Path(__file__).resolve().parents[1]
-                / "docs/implementation/schemas/task-envelope.schema.json"
+                / "docs/contracts/schemas/task-envelope.schema.json"
             ).read_text()
         )
         Draft202012Validator(schema, format_checker=FormatChecker()).validate(

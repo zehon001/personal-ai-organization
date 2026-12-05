@@ -5,7 +5,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 
 const directory = fileURLToPath(
-  new URL("../../../reports/screenshots/", import.meta.url),
+  new URL("../../../test-results/screenshots/demo/", import.meta.url),
 );
 mkdirSync(directory, { recursive: true });
 const systemChrome =
@@ -24,22 +24,22 @@ try {
   const url = "http://127.0.0.1:5173/#/";
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => localStorage.setItem("org-mode", "demo"));
   const routes = {
     overview: ["overview", "组织总览"],
-    chat: ["chat/pa", "聊天"],
+    chat: ["chat/pa", "演示会话记录"],
     knowledge: ["knowledge", "知识进化"],
-    experience: ["knowledge/k1", "核对报表过滤条件"],
-    task: ["tasks/t1", "核查异常样本的证据链"],
+    experience: ["knowledge/k1", "核对交接文档版本"],
+    task: ["tasks/t1", "复核交付材料的证据"],
   };
   for (const [name, [route, title]] of Object.entries(routes)) {
-    await page.addInitScript(() => localStorage.setItem("org-mode", "demo"));
     await page.goto(url + route);
     await page
       .getByRole("heading", { name: title, exact: true, level: 1 })
       .waitFor();
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({
-      path: join(directory, "m1-" + name + ".png"),
+      path: join(directory, name + ".png"),
       fullPage: true,
     });
   }
@@ -82,7 +82,7 @@ try {
       );
       if (size.width === 375 && route === "overview")
         await page.screenshot({
-          path: join(directory, "m1-overview-mobile.png"),
+          path: join(directory, "overview-mobile.png"),
           fullPage: true,
         });
     }

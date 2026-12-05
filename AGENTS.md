@@ -1,8 +1,8 @@
 # Personal AI Organization
 
-从根目录工作。开始或恢复前先读 docs/implementation/STATUS.md、PLAN.md、TRACEABILITY.md，对照 Git、当前阶段报告与实际服务。契约差异查 CONTRACTS.md 与 DECISIONS.md。当前按 Personal_AI_Organization_V2_Spec/ 中的 V2 只读设计基线实施和验收，docs/references/v1/ 的 V1 规划书作为产品场景与交互设计的补充参考。
+从仓库根目录工作。用 [README](README.md) 定位启动入口，按改动范围查看 [架构](docs/architecture.md)、[API 契约](docs/contracts/openapi.yaml)、[测试](docs/testing.md) 或 [离线恢复](docs/recovery.md)。
 
-- apps/web 是中文控制台，apps/api 是 FastAPI 与独立 Worker，apps/extensions 承载组织服务与可选系统集成。PostgreSQL 是事实源，Runtime 不能更改组织权限。
-- Dolphin 报表、Dolphin 问题调查和 SDK QA 是演示包中的可选普通成员。成员通过 Profile、Skill、Tool、Capability 和项目授权开展工作。项目 ACL 先于检索。项目问答未命中时登记知识缺口。报表、根因、修复决策、执行窗口和发布各自留存证据。
-- 本项目允许本地修改和 dev 数据库操作。Dolphin 及已有仓库只读。授权范围不包括外部发送、写入、发布、推送。严禁提交原始业务报告、设备标识或凭据。
-- scripts/db.sh start 管理私有开发数据库，scripts/dev.sh 启动应用。验证命令见 README.md。每个单元验证后更新状态、需求追踪和阶段报告。区分 DEMO、真实本地资产、实时服务。每次界面交付实际操作并截图。
+- `apps/web` 是中文控制台，`apps/api` 提供 FastAPI 和独立 Worker，`apps/extensions` 装配组织服务。PostgreSQL 保存组织状态和审计事实。项目 ACL 先于检索与执行。Runtime 无权变更组织授权。
+- 使用当前空白基线开发，按测试场景创建合成项目和普通 Bot。演示包显式安装。真实本地 Agent、受控 Adapter 和静态 DEMO 的验收证据分别记录。
+- 本仓库允许本地改动和专用开发库操作。现有业务仓库和 Owner 正在使用的数据库、Workspace 均只读。外部写入、发送、发布和推送需要本次用户授权。业务原始材料、设备标识和凭据留在私有存储。
+- 运行受影响的测试。界面改动用 Chrome 实操，截图保存在已忽略的 `test-results/`。产品用法或契约变化时更新对应的现行文档，阶段验收集中在 [验收记录](docs/verification.md)。

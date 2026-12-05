@@ -1,5 +1,8 @@
+import { screenshotDirectory } from "./screenshot-output";
 import { expect, test } from "@playwright/test";
 import { mkdirSync } from "node:fs";
+
+const stabilityScreenshots = screenshotDirectory("chat-stability");
 
 test("稳定性真实本地 API：文件草稿、丢失回执与 Workspace 输入框", async ({
   page,
@@ -94,9 +97,9 @@ test("稳定性真实本地 API：文件草稿、丢失回执与 Workspace 输�
   await expect(modal.getByRole("status")).toContainText("已确认提交");
   await expect(modal.locator("pre")).toHaveText("跨关闭保留的真实文件草稿");
   expect(commits).toBe(2);
-  mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+  mkdirSync(stabilityScreenshots, { recursive: true });
   await page.screenshot({
-    path: "../../reports/bot-chat-stability/local-workspace-desktop.png",
+    path: stabilityScreenshots + "local-workspace-desktop.png",
   });
   await modal
     .getByRole("button", { name: "用于当前聊天", exact: true })
@@ -138,6 +141,6 @@ test("稳定性真实本地 API：文件草稿、丢失回执与 Workspace 输�
     ),
   ).toBeTruthy();
   await page.screenshot({
-    path: "../../reports/bot-chat-stability/local-composer-mobile.png",
+    path: stabilityScreenshots + "local-composer-mobile.png",
   });
 });

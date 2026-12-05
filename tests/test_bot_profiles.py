@@ -12,7 +12,7 @@ from apps.api.profile_schema import BotProfile, Context
 
 EXAMPLE = (
     Path(__file__).resolve().parents[1]
-    / "docs/phase-1-bot-chat/schemas/bot-profile.example.json"
+    / "docs/contracts/schemas/bot-profile.example.json"
 )
 
 

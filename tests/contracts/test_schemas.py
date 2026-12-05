@@ -5,8 +5,8 @@ from uuid import UUID
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-SCHEMAS = Path(__file__).resolve().parents[2] / "docs/implementation/schemas"
-# Stable synthetic IDs shared by the examples. No reference to real Dolphin data.
+SCHEMAS = Path(__file__).resolve().parents[2] / "docs/contracts/schemas"
+# Stable synthetic IDs shared by the examples.
 IDS = [str(UUID(int=i)) for i in range(1, 18)]
 
 

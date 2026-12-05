@@ -1,12 +1,12 @@
+import { screenshotDirectory } from "./screenshot-output";
 import { expect, test, type Page } from "@playwright/test";
-import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 import type { Conv, LocalBot } from "../src/core-client";
 import type { Version } from "../src/bot-profile";
 
-const screenshots =
-  process.env.PAO_E2E_SCREENSHOTS_DIR ??
-  fileURLToPath(new URL("../../../reports/chat-layout/", import.meta.url));
+const stabilityScreenshots = screenshotDirectory("chat-stability");
+
+const screenshots = screenshotDirectory("chat-layout");
 const bot: LocalBot = {
   id: "reading-bot",
   slug: "reading-bot",
@@ -96,6 +96,10 @@ async function fixture(page: Page) {
       return route.fulfill({ json: versions });
     if (path === "bots/" + bot.id + "/profile")
       return route.fulfill({ json: versions.at(-1) });
+    if (path === "bots/" + bot.id + "/agent-runtime-bindings")
+      return route.fulfill({
+        json: { preferences: { default_binding_id: null }, bindings: [] },
+      });
     if (path === "conversations") {
       state.conversationReads++;
       return route.fulfill({ json: [conversation] });
@@ -384,12 +388,12 @@ test("局部收尾：文件失败重试先进入 pending，阻止解除并保持
     state.modal.getByRole("button", { name: "核验／重试原操作", exact: true }),
   ).toBeDisabled();
   expect(state.attempts[1]).toEqual(state.attempts[0]);
-  mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+  mkdirSync(stabilityScreenshots, { recursive: true });
   await state.modal
     .getByRole("button", { name: "核验／重试原操作", exact: true })
     .scrollIntoViewIfNeeded();
   await page.screenshot({
-    path: "../../reports/bot-chat-stability/local-operation-pending.png",
+    path: stabilityScreenshots + "local-operation-pending.png",
   });
   state.finish();
   await expect
@@ -633,12 +637,12 @@ test("收尾：commit 回执丢失后换代可只读核验并继续保存", asyn
   await expect(modal.getByText(/第 2 代.*已确认版本 1/)).toBeVisible();
   expect(state.commits).toBe(1);
   expect(state.writes).toHaveLength(1);
-  mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+  mkdirSync(stabilityScreenshots, { recursive: true });
   await modal
     .getByRole("button", { name: "提交文件", exact: true })
     .scrollIntoViewIfNeeded();
   await page.screenshot({
-    path: "../../reports/bot-chat-stability/edge-history-receipt.png",
+    path: stabilityScreenshots + "edge-history-receipt.png",
   });
   await modal.getByRole("button", { name: "提交文件", exact: true }).click();
   await expect.poll(() => state.commits).toBe(2);
@@ -754,9 +758,9 @@ test("收尾：新建零回复 Thread 的根消息按 sequence 刷新", async ({
   ).toBeVisible();
   expect(exactReads).toBeGreaterThan(0);
   expect(await page.locator("#message-reading-note").count()).toBe(1);
-  mkdirSync("../../reports/bot-chat-stability", { recursive: true });
+  mkdirSync(stabilityScreenshots, { recursive: true });
   await page.screenshot({
-    path: "../../reports/bot-chat-stability/edge-empty-thread.png",
+    path: stabilityScreenshots + "edge-empty-thread.png",
   });
   await message.getByRole("button", { name: /^开始讨论/ }).click();
   await expect(
@@ -784,7 +788,7 @@ test("成员优先、最近会话默认折叠，搜索和加号菜单可用", as
   await memberToggle.click();
   await expect(memberLink).not.toBeVisible();
   await page.screenshot({
-    path: screenshots + "/members-collapsed-desktop.png",
+    path: screenshots + "members-collapsed-desktop.png",
   });
   await memberToggle.press("Enter");
   await expect(memberLink).toBeVisible();
@@ -809,7 +813,7 @@ test("成员优先、最近会话默认折叠，搜索和加号菜单可用", as
   await expect(
     page.getByRole("link", { name: "新建 Bot", exact: true }),
   ).toHaveAttribute("href", "#/bots/new/studio?return=chat");
-  await page.screenshot({ path: screenshots + "/create-menu.png" });
+  await page.screenshot({ path: screenshots + "create-menu.png" });
   await create.press("Tab");
   await expect(
     page.getByRole("link", { name: "新建 Bot", exact: true }),
@@ -827,7 +831,7 @@ test("成员优先、最近会话默认折叠，搜索和加号菜单可用", as
   await expect(page.getByRole("log", { name: "会话消息" })).toContainText(
     "今天先整理第一章。",
   );
-  await page.screenshot({ path: screenshots + "/chat-desktop.png" });
+  await page.screenshot({ path: screenshots + "chat-desktop.png" });
   await page.getByRole("button", { name: "关闭上下文", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await memberToggle.click();
@@ -839,7 +843,7 @@ test("成员优先、最近会话默认折叠，搜索和加号菜单可用", as
     ),
   ).toBeTruthy();
   await page.screenshot({
-    path: screenshots + "/members-collapsed-mobile.png",
+    path: screenshots + "members-collapsed-mobile.png",
     fullPage: true,
   });
   await memberToggle.click();
@@ -874,7 +878,7 @@ test("Bot 弹窗保留聊天，取消未保存关闭，发布后关闭才刷新"
   await expect(modal).toBeVisible();
   expect(state.registryReads).toBe(reads.bots);
   expect(state.conversationReads).toBe(reads.chats);
-  await page.screenshot({ path: screenshots + "/bot-editor-desktop.png" });
+  await page.screenshot({ path: screenshots + "bot-editor-desktop.png" });
   await modal.getByRole("button", { name: "关闭 Bot 编辑" }).click();
   await expect(modal).not.toBeVisible();
   await expect.poll(() => state.registryReads).toBe(reads.bots + 1);
@@ -900,7 +904,7 @@ test("窄屏编辑和查看均留在原页，发布失败保留草稿，Escape �
     page.getByRole("textbox", { name: "消息", exact: true }),
   ).toBeEditable();
   await page.screenshot({
-    path: screenshots + "/chat-mobile.png",
+    path: screenshots + "chat-mobile.png",
     fullPage: true,
   });
   const modal = await edit(page);
@@ -928,7 +932,7 @@ test("窄屏编辑和查看均留在原页，发布失败保留草稿，Escape �
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBeTruthy();
-  await page.screenshot({ path: screenshots + "/bot-editor-mobile.png" });
+  await page.screenshot({ path: screenshots + "bot-editor-mobile.png" });
   const reads = state.registryReads;
   await page.keyboard.press("Escape");
   await expect(modal).not.toBeVisible();
@@ -989,7 +993,7 @@ test("真实本地 API：从加号新建 Bot，聊天中弹窗发布并保留输
   await page.getByRole("button", { name: "确认发布" }).click();
   await expect(modal.locator(".studio-feedback")).toHaveText("已发布 v2");
   await expect(page).toHaveURL(url);
-  await page.screenshot({ path: screenshots + "/live-bot-editor.png" });
+  await page.screenshot({ path: screenshots + "live-bot-editor.png" });
   const refreshed = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return (
@@ -1026,7 +1030,7 @@ test("真实本地 API：从加号新建 Bot，聊天中弹窗发布并保留输
       pinned.profile_version_id,
   );
   expect((await original.json()).version_number).toBe(1);
-  await page.screenshot({ path: screenshots + "/live-chat.png" });
+  await page.screenshot({ path: screenshots + "live-chat.png" });
 });
 
 test("稳定性：文件草稿跨标签及关闭恢复，丢失 commit 回执沿原 stage 核验", async ({
@@ -1297,7 +1301,7 @@ test("稳定性：Thread 独立重置、草稿和持久 Profile 分界", async (
   );
   await expect(box).toHaveValue("重置也保留的分支草稿");
   await page.screenshot({
-    path: "../../reports/bot-chat-stability/thread-context.png",
+    path: stabilityScreenshots + "thread-context.png",
   });
 });
 

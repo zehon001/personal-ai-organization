@@ -20,7 +20,12 @@ def test_studio_required_context_browser(client, desktop_dsh, tmp_path):
 
     bot_id = registry(client)["personal-assistant"]["id"]
     base = f"bots/{bot_id}"
-    dest = Path(os.environ.get("PAO_STUDIO_SCREENSHOTS", tmp_path))
+    dest = Path(
+        os.environ.get(
+            "PAO_STUDIO_SCREENSHOTS",
+            Path(__file__).resolve().parents[1] / "test-results/screenshots/studio",
+        )
+    )
     dest.mkdir(parents=True, exist_ok=True)
     with local_site() as url, sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome")
@@ -102,7 +107,12 @@ def test_studio_model_and_workspace_browser(client, monkeypatch, tmp_path):
         "choose_directory",
         lambda: bot_workspaces.DirectoryChoice(directory=str(chosen_parent)),
     )
-    dest = Path(os.environ.get("PAO_STUDIO_SCREENSHOTS", tmp_path))
+    dest = Path(
+        os.environ.get(
+            "PAO_STUDIO_SCREENSHOTS",
+            Path(__file__).resolve().parents[1] / "test-results/screenshots/studio",
+        )
+    )
     dest.mkdir(parents=True, exist_ok=True)
     with local_site() as url, sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome")

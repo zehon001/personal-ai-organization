@@ -15,7 +15,7 @@ def main():
 
     contract = app.openapi()
     validate(contract)
-    path = ROOT / "docs/implementation/openapi.yaml"
+    path = ROOT / "docs/contracts/openapi.yaml"
     path.write_text(
         yaml.safe_dump(contract, allow_unicode=True, sort_keys=False, width=110)
     )
