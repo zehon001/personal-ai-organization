@@ -94,7 +94,7 @@ test("稳定性真实本地 API：文件草稿、丢失回执与 Workspace 输�
   await modal
     .getByRole("button", { name: "核验／重试原操作", exact: true })
     .click();
-  await expect(modal.getByRole("status")).toContainText("已确认提交");
+  await expect(modal.getByRole("status")).toContainText("已提交至收件箱");
   await expect(modal.locator("pre")).toHaveText("跨关闭保留的真实文件草稿");
   expect(commits).toBe(2);
   mkdirSync(stabilityScreenshots, { recursive: true });

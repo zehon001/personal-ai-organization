@@ -4,15 +4,21 @@ from uuid import uuid4
 
 import pytest
 
-from apps.api import agent_sessions, db, dsh_agent
+from apps.api import agent_sessions, db, dsh_agent, execution_ledger
 from apps.api import chat_worker as text_runtime
 from apps.api.agent_adapter import desktop
+from tests.test_a1_runtime_bindings import get
+from tests.test_bwc_recovery import (
+    WorkerLost,
+    deliver_chat,
+    expire,
+    lose_after_intent,
+    submit,
+)
 
 
 def post(client, path, body=None):
-    response = client.post(
-        "/api/v1/" + path, json=body or {}, headers={"Idempotency-Key": uuid4().hex}
-    )
+    response = submit(client, path, body or {})
     assert response.is_success, response.text
     return response.json()
 
@@ -29,7 +35,7 @@ def conversation(client):
 
 def set_native_state(monkeypatch, row, state):
     def resume(config):
-        if config["session_id"] == row["runtime_session_ref"]:
+        if config["session_id"] == row["native_session_id"]:
             raise dsh_agent.DSHErr("合成 DSH 状态", code=state, status=409)
         return "ready"
 
@@ -38,27 +44,35 @@ def set_native_state(monkeypatch, row, state):
 
 @pytest.mark.parametrize("state", ["archived", "missing"])
 def test_external_session_replacement_keeps_history(
-    client, desktop_dsh, monkeypatch, state
+    client, native_reply, monkeypatch, state
 ):
     chat, path = conversation(client)
-    session_path = f"/api/v1/{path}/agent-session"
-    original = client.get(session_path).json()
+    session_path = path + "/agent-session"
+    response, prompts = native_reply
+    response["text"] = "旧会话回执"
     first = post(client, path + "/messages", {"text": "旧会话消息"})
-    claimed = text_runtime.claim()
-    assert text_runtime.checkpoint(claimed[0], "completed", "旧会话回执", 1)
+    deliver_chat()
+    original = get(client, session_path)
+    assert original["status"] == "ready" and original["native_session_id"]
     set_native_state(monkeypatch, original, state)
-    observed = client.get(session_path).json()
-    assert observed["id"] == original["id"] and observed["status"] == state
+    assert get(client, session_path) == original
+    observed = post(client, f"agent-sessions/{original['id']}/resume")
+    assert observed["id"] == original["id"] and observed["status"] == "needs_reset"
+    reset = post(client, path + "/reset-agent-context", {"session_id": original["id"]})
+    assert reset["generation"] == original["generation"] + 1
+    assert reset["native_session_id"] is None
 
+    response["text"] = "新会话回执"
     second = post(client, path + "/messages", {"text": "新会话当前消息"})
-    replacement = client.get(session_path).json()
-    assert replacement["id"] != original["id"] and replacement["status"] == "ready"
+    deliver_chat()
+    replacement = get(client, session_path)
+    assert replacement["id"] == reset["id"] and replacement["status"] == "ready"
+    assert replacement["native_session_id"] != original["native_session_id"]
     assert replacement["profile_version_id"] == original["profile_version_id"]
     assert replacement["workspace_binding_id"] == original["workspace_binding_id"]
-    claimed = text_runtime.claim()
-    assert "新会话当前消息" in str(claimed[1]) and "旧会话消息" not in str(claimed[1])
-    assert text_runtime.checkpoint(claimed[0], "completed", "新会话回执", 1)
-    history = client.get(f"/api/v1/{path}/messages").json()
+    assert len(prompts) == 2
+    assert "新会话当前消息" in str(prompts[1]) and "旧会话消息" not in str(prompts[1])
+    history = get(client, path + "/messages")
     assert [m["id"] for m in history] == [
         first["id"],
         first["assistant_message_ids"][0],
@@ -71,7 +85,7 @@ def test_external_session_replacement_keeps_history(
         "新会话当前消息",
         "新会话回执",
     ]
-    with db.command() as conn:
+    with db.transaction() as conn:
         before = agent_sessions.session(conn, original["id"])
         after = agent_sessions.current(conn, chat["id"], chat["bot_id"])
         assert (
@@ -81,32 +95,43 @@ def test_external_session_replacement_keeps_history(
 
 
 @pytest.mark.parametrize("claimed_before_archive", [False, True])
-def test_queued_invocation_moves_only_before_dispatch(
-    client, desktop_dsh, monkeypatch, claimed_before_archive
+def test_external_archive_blocks_queued_invocation_until_explicit_reset(
+    client, native_reply, monkeypatch, claimed_before_archive
 ):
     _, path = conversation(client)
-    original = client.get(f"/api/v1/{path}/agent-session").json()
+    _, prompts = native_reply
+    post(client, path + "/messages", {"text": "建立会话"})
+    deliver_chat()
+    original = get(client, path + "/agent-session")
     sent = post(client, path + "/messages", {"text": "排队期间归档"})
-    if claimed_before_archive:
-        first_claim = text_runtime.claim()
-        assert first_claim and str(first_claim[0]) == sent["assistant_message_ids"][0]
+    claimed = text_runtime.claim() if claimed_before_archive else None
     set_native_state(monkeypatch, original, "archived")
-    assert client.get(f"/api/v1/{path}/agent-session").json()["status"] == "archived"
-    claimed = text_runtime.claim()
+    reset_path = path + "/reset-agent-context"
+    assert submit(client, reset_path, {"session_id": original["id"]}).status_code == 409
+    if not claimed_before_archive:
+        claimed = text_runtime.claim()
+    assert claimed
     assert str(claimed[0]) == sent["assistant_message_ids"][0]
-    assert text_runtime.checkpoint(claimed[0], "completed", "排队消息仅完成一次", 1)
-    assert text_runtime.claim() is None
-    with db.command() as conn:
-        turns = conn.execute(
-            "SELECT * FROM agent_invocations WHERE chat_invocation_id=%s ORDER BY attempt",
-            (sent["invocation_ids"][0],),
-        ).fetchall()
-        assert [item["status"] for item in turns] == ["failed", "completed"]
-        assert (
-            turns[0]["dispatched_at"] is None
-            and str(turns[0]["agent_session_id"]) == original["id"]
-        )
-        assert turns[0]["agent_session_id"] != turns[1]["agent_session_id"]
+    text_runtime.generate(claimed)
+    assert get(client, path + "/agent-session")["status"] == "needs_reset"
+    with db.transaction() as conn:
+        failed = execution_ledger.get(conn, claimed[1].invocation_id)
+    assert failed["status"] == "failed" and failed["dispatched_at"] is None
+    assert str(failed["agent_session_id"]) == original["id"]
+    assert len(prompts) == 1 and text_runtime.claim() is None
+
+    replacement = post(client, reset_path, {"session_id": original["id"]})
+    retry_path = path + f"/invocations/{sent['invocation_ids'][0]}/retry"
+    assert submit(client, retry_path).status_code == 409
+    post(client, path + "/messages", {"text": "重置后发送"})
+    deliver_chat()
+    history = get(client, path + "/messages")
+    assert history[-3]["id"] == sent["assistant_message_ids"][0]
+    assert history[-3]["delivery_status"] == "failed"
+    assert history[-1]["delivery_status"] == "completed"
+    assert get(client, path + "/agent-session")["id"] == replacement["id"]
+    assert len(prompts) == 2 and "重置后发送" in str(prompts[-1])
+    assert "排队期间归档" not in str(prompts[-1])
 
 
 @pytest.mark.parametrize("confirmed", [False, True])
@@ -114,39 +139,44 @@ def test_running_external_archive_checks_original_request(
     client, desktop_dsh, monkeypatch, confirmed
 ):
     _, path = conversation(client)
-    session_path = f"/api/v1/{path}/agent-session"
-    original = client.get(session_path).json()
+    session_path = path + "/agent-session"
     first = post(client, path + "/messages", {"text": "等待结果核验"})
     claimed = text_runtime.claim()
-    assert client.get(session_path).json()["status"] == "running"
-    with db.command() as conn:
-        item = conn.execute(
-            "SELECT * FROM agent_invocations WHERE assistant_message_id=%s",
-            (claimed[0],),
-        ).fetchone()
-        agent_sessions.observe(conn, item, "dispatching")
+    monkeypatch.setattr(desktop, "invoke", lose_after_intent)
+    with pytest.raises(WorkerLost):
+        text_runtime.generate(claimed)
+    original = get(client, session_path)
+    assert original["status"] == "running" and original["native_session_id"]
+    with db.transaction() as conn:
+        item = execution_ledger.get(conn, claimed[1].invocation_id)
+    expire(item["id"])
     set_native_state(monkeypatch, original, "archived")
 
     def result(config, key):
         assert (
-            config["session_id"] == original["runtime_session_ref"]
+            config["session_id"] == original["native_session_id"]
             and key == item["idempotency_key"]
         )
         return ("核验所得回复", 2) if confirmed else None
 
     monkeypatch.setattr(desktop, "result", result)
     monkeypatch.setattr(desktop, "invoke", lambda *_: pytest.fail("不得重放已派发请求"))
-    observed = client.get(session_path).json()
-    assert observed["status"] == ("archived" if confirmed else "unknown_outcome")
-    saved = client.get(f"/api/v1/agent-invocations/{item['id']}").json()
+    assert get(client, session_path)["status"] == "running"
+    assert text_runtime.recover_agent_jobs() == []
+    saved = get(client, f"agent-invocations/{item['id']}")
     assert saved["outcome_certainty"] == ("confirmed" if confirmed else "unknown")
-    reply = client.get(f"/api/v1/{path}/messages").json()[-1]
+    reply = get(client, path + "/messages")[-1]
+    assert reply["id"] == first["assistant_message_ids"][0]
     assert reply["delivery_status"] == ("completed" if confirmed else "failed")
-    retry_url = f"/api/v1/{path}/invocations/{first['invocation_ids'][0]}/retry"
-    assert (
-        client.post(retry_url, headers={"Idempotency-Key": uuid4().hex}).status_code
-        == 409
-    )
+    retry_path = f"{path}/invocations/{first['invocation_ids'][0]}/retry"
+    assert submit(client, retry_path).status_code == 409
+    if confirmed:
+        assert reply["content"]["text"] == "核验所得回复"
+        observed = post(client, f"agent-sessions/{original['id']}/resume")
+        assert observed["status"] == "needs_reset"
+    else:
+        assert get(client, session_path)["status"] == "unknown_outcome"
+        assert submit(client, path + "/reset-agent-context").status_code == 409
     assert text_runtime.claim() is None
 
 
@@ -224,28 +254,29 @@ def test_worker_recovers_completed_result_before_pao_save(
     _, path = conversation(client)
     sent = post(client, path + "/messages", {"text": "完成后进程退出"})
     claimed = text_runtime.claim()
-    with db.command() as conn:
-        item = conn.execute(
-            "SELECT * FROM agent_invocations WHERE assistant_message_id=%s",
-            (claimed[0],),
-        ).fetchone()
-        agent_sessions.observe(conn, item, "dispatching")
+    monkeypatch.setattr(desktop, "invoke", lose_after_intent)
+    with pytest.raises(WorkerLost):
+        text_runtime.generate(claimed)
+    with db.transaction() as conn:
+        item, session = execution_ledger.load(conn, claimed[1].invocation_id)
+    expire(item["id"])
 
     reads = []
 
     def available_result(config, request_id):
         reads.append(request_id)
-        assert request_id == f"{sent['invocation_ids'][0]}:1"
+        assert request_id == item["idempotency_key"]
+        assert config["session_id"] == session["native_session_id"]
         return "已根据原生结束事件恢复", 3
 
     monkeypatch.setattr(desktop, "result", available_result)
     monkeypatch.setattr(desktop, "invoke", lambda *_: pytest.fail("不得重放已派发请求"))
-    text_runtime.recover_native_jobs()
-    text_runtime.recover_native_jobs()
+    assert text_runtime.recover_agent_jobs() == []
+    assert text_runtime.recover_agent_jobs() == []
     assert reads == [item["idempotency_key"]]
     assert text_runtime.claim() is None
-    messages = client.get(f"/api/v1/{path}/messages").json()
-    assert (
-        len(messages) == 2
-        and messages[-1]["content"]["text"] == "已根据原生结束事件恢复"
-    )
+    first, reply = get(client, path + "/messages")
+    assert first["id"] == sent["id"]
+    assert reply["id"] == sent["assistant_message_ids"][0]
+    assert reply["delivery_status"] == "completed"
+    assert reply["content"]["text"] == "已根据原生结束事件恢复"

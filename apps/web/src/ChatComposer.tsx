@@ -1242,19 +1242,6 @@ export default function ChatComposer({
           ))}
         </div>
       )}
-      {imageNotice && (
-        <label className="image-consent">
-          <input
-            type="checkbox"
-            checked={consent}
-            onChange={(e) => {
-              touchDraft();
-              setConsent(e.target.checked);
-            }}
-          />
-          当前接收者无法理解图片。仅保存图片，有文字时按文字回复。
-        </label>
-      )}
       </div>
       {picker && (
         <div className="mention-picker">
@@ -1309,6 +1296,19 @@ export default function ChatComposer({
           </small>
         )}
       </div>
+      {imageNotice && (
+        <label className="image-consent">
+          <input
+            type="checkbox"
+            checked={consent}
+            onChange={(e) => {
+              touchDraft();
+              setConsent(e.target.checked);
+            }}
+          />
+          当前接收者无法理解图片。仅保存图片，有文字时按文字回复。
+        </label>
+      )}
       <div className="compose-entry">
         <input
           type="file"

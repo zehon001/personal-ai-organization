@@ -387,7 +387,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
     adapter: string,
     shot: string,
   ) {
-    await send("只回复合成交付词 " + marker + "，本条消息将转为任务。", marker);
+    await send(exactMarker(marker), marker);
     const item = log.locator(".message.owner").last();
     await item.getByRole("button", { name: "消息操作", exact: true }).click();
     await item.getByRole("button", { name: "引用为任务", exact: true }).click();
@@ -481,10 +481,11 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
       expect(taskSession.model).toBe(codexModel);
       expect(taskSession.reasoning).toBe(codexEffort);
     }
-    await page
-      .getByText("打开交付物 · agent-result.md", { exact: true })
-      .click();
-    await expect(page.getByText(marker, { exact: true })).toBeVisible();
+    const delivery = page.getByText("打开交付物 · agent-result.md", { exact: true });
+    await delivery.click();
+    await expect(
+      page.locator("details[open]").filter({ has: delivery }),
+    ).toContainText(marker);
     await page
       .getByText("运行记录 · " + run.runtime_source, { exact: true })
       .click();

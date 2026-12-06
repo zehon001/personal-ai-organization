@@ -11,6 +11,8 @@ import httpx
 
 from apps.api import db, worker
 from apps.api.tests.test_core import create_task, seeded_chat
+from tests.test_a1_runtime_bindings import base, choices, get, payload, save
+from tests.test_a2_agent_execution import controlled_instance
 
 pytest_plugins = ["apps.api.tests.test_core"]
 
@@ -50,8 +52,22 @@ def next_event(client, path, last=None):
     raise AssertionError("未收到 SSE 事件")
 
 
-def test_tcp_sse_resume_and_worker_process_restart(api):
-    chat = seeded_chat(api)
+def test_tcp_sse_resume_and_worker_process_restart(api, monkeypatch):
+    monkeypatch.setenv("PAO_ENABLE_TURN_BASED", "1")
+    chat = seeded_chat(api, slug="personal-assistant")
+    bot = {"id": chat["bot_id"]}
+    instance = controlled_instance(api)
+    binding = save(api, base(bot), payload(instance["id"], "进程重启验收"))
+    preferences = get(api, base(bot))["preferences"]
+    for purpose in ("chat", "task"):
+        updated = choices(
+            api,
+            bot,
+            binding["id"],
+            revision=preferences[purpose]["revision"],
+            purpose=purpose,
+        )
+        assert updated.is_success, updated.text
     task = create_task(api, chat)
     # First worker exits after committing a session, before dispatch/output persistence.
     result = subprocess.run(
@@ -64,6 +80,9 @@ def test_tcp_sse_resume_and_worker_process_restart(api):
         timeout=8,
     )
     assert result.returncode == 0
+    running = get(api, "tasks/" + task["id"])
+    assert running["status"] == "running" and not running["artifacts"]
+    (initial_run,) = running["runs"]
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         address = "http://127.0.0.1:" + str(listener.getsockname()[1]) + "/api/v1/"
@@ -103,9 +122,12 @@ def test_tcp_sse_resume_and_worker_process_restart(api):
                     detail = client.get("tasks/" + task["id"]).json()
                     if detail["status"] == "completed":
                         break
-                    assert time.monotonic() < limit
+                    assert detail["status"] == "running", detail
+                    assert time.monotonic() < limit, detail
                     time.sleep(0.05)
                 assert len(detail["artifacts"]) == 1 and len(detail["runs"]) == 1
+                assert detail["runs"][0]["id"] == initial_run["id"]
+                assert detail["runs"][0]["runtime_source"] == "turn-based"
 
 
 def test_outbox_retry_dead_letter_and_replay(api):

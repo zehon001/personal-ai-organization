@@ -16,6 +16,7 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
     (await (await request.get("/api/v1/bots")).json()) as {
       id: string;
       slug: string;
+      current_profile_version_id: string;
     }[]
   ).find((b) => b.slug === "personal-assistant")!;
   await page.goto("/#/chat");
@@ -84,7 +85,11 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   const workspace = page.getByRole("region", { name: "组织工作区" });
   await workspace.getByRole("button", { name: "文件", exact: true }).click();
   await workspace.getByRole("button", { name: /^identity 目录/ }).click();
-  await expect(workspace.getByText(/\.sha256/)).toBeVisible();
+  await expect(
+    workspace.getByRole("button", {
+      name: new RegExp(bot.current_profile_version_id + ".*\\.sha256"),
+    }),
+  ).toBeVisible();
   await page.screenshot({ path: reports + "bot-workspace.png" });
   await page.getByRole("button", { name: /Agent 会话/ }).click();
   await page

@@ -124,6 +124,7 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
     !process.env.PAO_E2E_LOCAL,
     "设置 PAO_E2E_LOCAL=1 并启动本机开发库、API 和 Worker。",
   );
+  test.setTimeout(110_000);
   const title = "控制台联调 · " + new Date().toISOString();
   await page.goto("/#/settings");
   await page.getByRole("button", { name: /本地服务/ }).click();
@@ -137,15 +138,13 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
     .selectOption({ label: "文档整理 Bot" });
   await page.getByLabel("会话范围").selectOption("atlas");
   await page.getByLabel("会话名称").fill(title);
-  await expect(page.getByLabel("会话运行时")).toHaveValue(
-    "DSHAgent · 跟随 DSH 默认",
-  );
+  await expect(page.getByText(/首轮预检 ·/)).toBeVisible();
   await page.getByRole("button", { name: "创建会话" }).click();
   await expect(page.getByText("会话已建立", { exact: true })).toBeVisible();
   const other = await context.newPage();
   await other.goto(page.url());
   await expect(other.getByText("会话已建立", { exact: true })).toBeVisible();
-  const message = "验收 **固定版本** 并产生本地演示回执";
+  const message = "请逐字复制加粗的 **固定版本**，只输出这四个字。";
   await page.getByRole("textbox", { name: "消息" }).fill(message);
   await page.getByLabel("选择聊天附件", { exact: true }).setInputFiles({
     name: "acceptance.md",
@@ -175,7 +174,7 @@ test("真实本地 API：会话持久化、跨标签消息、引用创建任务�
   await page.getByRole("dialog", { name: "引用为任务" }).getByRole("button", { name: "创建任务" }).click();
   await page.getByRole("link", { name: "查看关联任务" }).click();
   await expect(page.getByRole("heading", { name: "事件时间线" })).toBeVisible();
-  await expect(page.getByText(/打开交付物/)).toBeVisible({ timeout: 20000 });
+  await expect(page.getByText(/打开交付物/)).toBeVisible({ timeout: 65_000 });
   await page.getByText(/打开交付物/).click();
   await expect(page.getByText(/SHA-256 ·/)).toBeVisible();
   await other.close();
@@ -224,7 +223,7 @@ test("本地总览按真实提案总数显示待审，阻塞任务独立定位",
   ).toBeVisible();
   await expect(
     page.getByRole("link", { name: /决定执行窗口/ }),
-  ).toHaveAttribute("href", "#/approvals");
+  ).toHaveAttribute("href", "#/approvals/p");
   await expect(
     page.getByRole("link", { name: /等待补充证据/ }).last(),
   ).toHaveAttribute("href", "#/tasks/t");

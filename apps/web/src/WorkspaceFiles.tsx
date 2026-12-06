@@ -456,13 +456,14 @@ export function WorkspaceFiles({
     setFeedback("");
     setError("");
   }
-  async function run(action: () => Promise<string>) {
+  async function run(action: () => Promise<string>, onSuccess?: () => void) {
     const token = view.current;
     setPending(true);
     setError("");
     try {
       const message = await action();
       if (!alive.current || token !== view.current) return;
+      onSuccess?.();
       setFeedback(message);
       files.refresh();
       trash.refresh();
@@ -823,16 +824,18 @@ export function WorkspaceFiles({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void run(async () => {
-                  await api(base + "/move", {
-                    ...scope,
-                    path: pathFor(selected.name),
-                    destination,
-                    expected_sha256: selected.sha256,
-                  });
-                  go(destination.split("/").slice(0, -1).join("/"));
-                  return "文件已移动";
-                });
+                void run(
+                  async () => {
+                    await api(base + "/move", {
+                      ...scope,
+                      path: pathFor(selected.name),
+                      destination,
+                      expected_sha256: selected.sha256,
+                    });
+                    return "文件已移动";
+                  },
+                  () => go(destination.split("/").slice(0, -1).join("/")),
+                );
               }}
             >
               <label>

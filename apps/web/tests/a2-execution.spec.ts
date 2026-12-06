@@ -497,12 +497,12 @@ test("A2 任务引用显式绑定并打开真实交付物", async ({ page, reque
   } else {
     expect(session.native_session_id).toBeNull();
   }
-  await page.getByText("打开交付物 · agent-result.md", { exact: true }).click();
-  await expect(
-    mode === "desktop"
-      ? page.getByText(marker, { exact: true })
-      : page.getByText(/受控逐轮回执/),
-  ).toBeVisible();
+  const delivery = page.getByText("打开交付物 · agent-result.md", { exact: true });
+  await delivery.click();
+  const openedDelivery = page.locator("details[open]").filter({ has: delivery });
+  await expect(openedDelivery).toContainText(
+    mode === "desktop" ? marker : "受控逐轮回执",
+  );
   await page
     .getByText("运行记录 · " + run?.runtime_source, { exact: true })
     .click();

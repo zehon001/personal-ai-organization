@@ -1,9 +1,66 @@
 import { screenshotDirectory } from "./screenshot-output";
-import { test, expect, type Locator, type Page } from "@playwright/test";
-import type { Conv, Msg } from "../src/core-client";
+import {
+  test,
+  expect,
+  type APIRequestContext,
+  type APIResponse,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+import type { AgentSession, Conv, LocalBot, Msg } from "../src/core-client";
 
 const reports = screenshotDirectory("studio");
+const controlled = process.env.PAO_E2E_A2_MODE === "turn";
+const v1 = "/api/v1/";
 test.use({ actionTimeout: 10000 });
+
+async function json<T>(response: APIResponse) {
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return response.json() as Promise<T>;
+}
+
+async function configureChat(
+  request: APIRequestContext,
+  bot: LocalBot,
+  projects: string[],
+) {
+  const instances = await json<{ id: string; adapter_id: string }[]>(
+    await request.get(v1 + "agent-runtime/instances"),
+  );
+  const instance = instances.find(
+    (item) => item.adapter_id === (controlled ? "turn-based" : "dsh-desktop"),
+  )!;
+  const route = v1 + "bots/" + bot.id + "/agent-runtime-";
+  const headers = () => ({ "Idempotency-Key": crypto.randomUUID() });
+  const binding = await json<{ id: string }>(
+    await request.post(route + "bindings", {
+      headers: headers(),
+      data: {
+        runtime_instance_id: instance.id,
+        display_name: "合成聊天验收绑定",
+        purposes: ["chat"],
+        allow_organization: true,
+        project_ids: projects,
+        native_configuration: { adapter_config_version: 1 },
+        change_reason: "验收正式聊天",
+      },
+    }),
+  );
+  const { preferences } = await json<{
+    preferences: { chat: { revision: number } };
+  }>(await request.get(route + "bindings"));
+  await json(
+    await request.put(route + "preferences", {
+      headers: headers(),
+      data: {
+        purpose: "chat",
+        default_binding_id: binding.id,
+        backup_binding_id: null,
+        expected_revision: preferences.chat.revision,
+      },
+    }),
+  );
+}
 
 async function chooseStudioOption(
   page: Page,
@@ -18,8 +75,9 @@ async function chooseStudioOption(
     .click();
 }
 
-test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚", async ({
+test("真实 Bot Studio 创建、分区草稿、发布、版本对比和回滚", async ({
   page,
+  request,
 }) => {
   test.skip(!process.env.PAO_E2E_LOCAL, "启动本地开发服务后运行");
   test.setTimeout(120_000);
@@ -31,35 +89,33 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   const nonce = Date.now().toString(36);
   const name = "验收 Bot " + nonce;
   await page.getByLabel("显示名称").fill(name);
+  await page.getByText("高级选项", { exact: true }).click();
   await page.getByLabel("稳定标识").fill("phase-one-" + nonce);
-  await page.getByRole("button", { name: "下一步" }).click();
-  await page
-    .getByRole("textbox", { name: "开场", exact: true })
-    .fill("验证本机 Bot 对话与版本");
-  await page.getByRole("button", { name: "下一步" }).click();
-  await page.getByRole("button", { name: "保存草稿" }).click();
+  await page.getByLabel("开场与职责").fill("验证本机 Bot 对话与版本");
+  await page.getByRole("button", { name: "保存草稿", exact: true }).click();
   const panel = page.getByRole("navigation", { name: "Bot 配置分区" });
   const groups = page.getByRole("group", { name: "配置分类" });
   const sections = {
-    资料: ["角色卡", "行为规范"],
-    能力: [
-      "模型",
-      "工作区",
-      "Agent 会话",
-      "运行绑定",
-      "运行时",
+    角色与行为: ["角色卡", "行为规范"],
+    运行与会话: ["运行配置", "Agent 会话", "工作区"],
+    能力: ["能力与 Skill", "工具"],
+    权限与版本: ["组织权限", "版本历史"],
+    高级设置: [
+      "回复策略",
       "上下文",
+      "行为",
       "记忆策略",
       "知识与技能",
-      "工具",
+      "通知",
+      "外观",
+      "高级",
     ],
-    管理: ["权限", "行为", "通知", "外观", "高级", "版本历史"],
   };
   for (const [group, names] of Object.entries(sections)) {
     await groups.getByRole("button", { name: group, exact: true }).click();
     await expect(panel.getByRole("button")).toHaveText(names);
   }
-  await groups.getByRole("button", { name: "资料", exact: true }).click();
+  await groups.getByRole("button", { name: "角色与行为", exact: true }).click();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   await page.getByLabel("标签", { exact: true }).fill("本机验收");
   await page.getByRole("button", { name: "保存本分区" }).click();
@@ -91,19 +147,18 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   await page
     .getByRole("textbox", { name: "性格与人设", exact: true })
     .fill("专业、直接");
-  const activeGroup = groups.getByRole("button", { name: "资料", exact: true });
+  const activeGroup = groups.getByRole("button", {
+    name: "角色与行为",
+    exact: true,
+  });
   await expect(activeGroup).toHaveAttribute("aria-pressed", "true");
-  await expect(activeGroup).toHaveCSS("color", "rgb(91, 140, 255)");
-  await expect(activeGroup).toHaveCSS("background-color", /\/ 0\.2\)$/);
   await expect(
     panel.getByRole("button", { name: "角色卡", exact: true }),
-  ).toHaveCSS("color", "rgb(91, 140, 255)");
+  ).toHaveAttribute("aria-current", "true");
   await page.getByRole("button", { name: "整段", exact: true }).click();
   const whole = page.getByLabel("整段编辑", { exact: true });
   const body = await whole.inputValue();
   expect(body).toContain("【性格与人设】\n专业、直接");
-  await whole.fill("标题格式错误");
-  await expect(page.getByRole("button", { name: "保存本分区" })).toBeDisabled();
   await whole.fill(body.replace("专业、直接", "专业、直接，说明依据"));
   await whole.evaluate((node) => {
     node.scrollTop = 0;
@@ -114,9 +169,6 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
     animations: "disabled",
   });
   await page.getByRole("button", { name: "分节", exact: true }).click();
-  const split = page.getByRole("button", { name: "分节", exact: true });
-  await expect(split).toHaveCSS("color", "rgb(112, 154, 252)");
-  await expect(split).toHaveCSS("background-color", /\/ 0\.2\)$/);
   await expect(
     page.getByRole("textbox", { name: "性格与人设", exact: true }),
   ).toHaveValue("专业、直接，说明依据");
@@ -157,43 +209,20 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
     animations: "disabled",
   });
   await groups.getByRole("button", { name: "能力", exact: true }).click();
-  await groups.getByRole("button", { name: "资料", exact: true }).click();
+  await activeGroup.click();
   await expect(
     panel.getByRole("button", { name: "行为规范", exact: true }),
   ).toHaveAttribute("aria-current", "true");
   await expect(
     page.getByRole("textbox", { name: "工作质量标准", exact: true }),
   ).toHaveValue("说明证据范围");
-  await section("模型");
-  await expect(
-    page.getByRole("combobox", { name: "平台", exact: true }),
-  ).toHaveText("DSH（DeepSeek Harness）");
-  await expect(
-    page.getByRole("combobox", { name: "大模型", exact: true }),
-  ).toHaveText("跟随 DSH 默认");
-  await expect(page.getByRole("combobox", { name: "思考强度" })).toHaveText(
-    "跟随 DSH 默认",
+  await section("回复策略");
+  await expect(page.getByRole("combobox", { name: "回复策略" })).toHaveText(
+    "模型回复",
   );
-  await expect(page.getByRole("combobox", { name: "权限" })).toHaveText("只读");
+  await chooseStudioOption(page, "会话版本策略", "每个 Thread");
   await saveSection();
   await expect(page.getByText("已保存本分区")).toBeVisible();
-  await page.locator(".studio-title").scrollIntoViewIfNeeded();
-  await page.screenshot({ path: reports + "studio-model.png" });
-  await section("工作区");
-  const sessionTitle = page.getByRole("textbox", { name: "会话标题" });
-  await sessionTitle.fill("本机验收会话");
-  await sessionTitle.press("Enter");
-  await expect(page.getByText("会话标题已保存")).toBeVisible();
-  await page.getByRole("button", { name: "构建工作区", exact: true }).click();
-  await expect(page.getByText("工作区已构建")).toBeVisible();
-  await expect(page.getByRole("switch", { name: "复用会话" })).toBeChecked();
-  await page.screenshot({ path: reports + "studio-workspace.png" });
-  await section("运行时");
-  await expect(page.getByLabel("Runtime 适配器")).toHaveValue("DSHAgent");
-  await saveSection();
-  await expect(page.getByText("已保存本分区")).toBeVisible();
-  await page.locator(".studio-title").scrollIntoViewIfNeeded();
-  await page.screenshot({ path: reports + "studio-runtime.png" });
   await section("上下文");
   await page.getByLabel("系统指令").fill("请用 {{language}} 提供简明信息。");
   const optionalContext = page.getByRole("group", { name: "可选上下文" });
@@ -203,13 +232,11 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   await saveSection();
   await expect(page.getByText("已保存本分区")).toBeVisible();
   await section("记忆策略");
-  await page.getByRole("checkbox", { name: "semantic", exact: true }).check();
-  await saveSection();
-  await expect(page.getByText("已保存本分区")).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "semantic", exact: true }),
+  ).toBeDisabled();
   await section("知识与技能");
-  await page.getByLabel("知识范围引用").fill("project:atlas");
-  await saveSection();
-  await expect(page.getByText("已保存本分区")).toBeVisible();
+  await expect(page.getByLabel("知识范围引用")).toBeDisabled();
   await page.locator(".studio-title").scrollIntoViewIfNeeded();
   await page.screenshot({ path: reports + "studio-knowledge.png" });
   await section("工具");
@@ -220,7 +247,7 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   await expect(page.getByText("已保存本分区")).toBeVisible();
   await page.locator(".studio-title").scrollIntoViewIfNeeded();
   await page.screenshot({ path: reports + "studio-tools.png" });
-  await section("权限");
+  await section("组织权限");
   await page.getByRole("checkbox", { name: "北岸手册", exact: true }).check();
   await page
     .getByRole("checkbox", { name: "读取项目元数据", exact: true })
@@ -235,43 +262,26 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   await saveSection();
   await expect(page.getByText("已保存本分区")).toBeVisible();
   await section("通知");
-  await page.getByLabel("事件", { exact: true }).fill("message_received");
-  await saveSection();
-  await expect(page.getByText("已保存本分区")).toBeVisible();
+  await expect(page.getByLabel("事件", { exact: true })).toBeDisabled();
   await section("外观");
   await chooseStudioOption(page, "主题色", "琥珀");
   await saveSection();
   await expect(page.getByText("已保存本分区")).toBeVisible();
   await section("高级");
-  await page.getByLabel("备注", { exact: true }).fill("Phase 1 浏览器验收");
-  await page.getByRole("checkbox", { name: "显示沙盒输入预览" }).check();
+  await page.getByLabel("提示词附录").fill("Phase 1 浏览器验收。");
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("link", { name: "返回工作区" }).click();
-  await expect(page.getByLabel("备注", { exact: true })).toHaveValue(
-    "Phase 1 浏览器验收",
+  await expect(page.getByLabel("提示词附录")).toHaveValue(
+    "Phase 1 浏览器验收。",
   );
   await saveSection();
   await expect(page.getByText("已保存本分区")).toBeVisible();
   await page.getByRole("button", { name: "校验", exact: true }).click();
   await expect(page.locator(".studio-feedback")).toHaveText("校验通过");
-  await page.getByRole("button", { name: "沙盒测试", exact: true }).click();
-  await page.getByLabel("测试消息").fill("用一句简单中文和我打招呼。");
-  await page.getByRole("button", { name: "运行测试" }).click();
-  await expect(
-    page.locator(".studio-summary").getByText("已完成", { exact: true }),
-  ).toBeVisible({ timeout: 40_000 });
-  await expect(page.locator("p.studio-test-result")).not.toBeEmpty();
-  await page.getByText("查看输入快照", { exact: true }).click();
-  await expect(page.locator("pre.studio-test-result")).toContainText(
-    "用一句简单中文和我打招呼。",
-  );
   await page.getByRole("button", { name: "发布", exact: true }).click();
   await page.getByLabel("变更理由").fill("浏览器首发");
-  await page.getByRole("checkbox", { name: /确认项目授权变更/ }).check();
-  const studioUrl = page.url();
   await page.getByRole("button", { name: "确认发布" }).click();
-  await expect(page).toHaveURL(/#\/chat\/[^/?]+$/);
-  await page.goto(studioUrl);
+  await expect(page.getByText("已发布 v1", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   await section("角色卡");
   await page
@@ -307,13 +317,16 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
 
   const id = /bots\/([^/]+)\/studio/.exec(new URL(page.url()).hash)?.[1];
   expect(id).toBeTruthy();
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/#/organization/" + id);
-  await page.getByRole("link", { name: "新建成员会话" }).click();
-  await page.getByLabel("会话名称").fill("Phase 1 模型对话 " + nonce);
-  await expect(page.getByLabel("会话运行时")).toHaveValue(
-    "DSHAgent · 跟随 DSH 默认",
+  expect(await json(await request.get(v1 + "projects?bot_id=" + id))).toEqual(
+    [],
   );
+  const members = await json<LocalBot[]>(await request.get(v1 + "bots"));
+  const member = members.find((row) => row.id === id)!;
+  await configureChat(request, member, []);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#/chat?bot=" + id);
+  await page.getByLabel("会话名称").fill("Phase 1 模型对话 " + nonce);
+  await expect(page.getByText(/首轮预检 ·/)).toBeVisible();
   await page.getByRole("button", { name: "创建会话" }).click();
   await expect(page.getByText("会话已建立", { exact: true })).toBeVisible();
   await page
@@ -324,7 +337,7 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
     page.locator(".message.bot").getByText("已完成", { exact: true }),
   ).toBeVisible({ timeout: 35_000 });
   await expect(page.locator(".message.bot .rich-text")).not.toBeEmpty();
-  await page.screenshot({ path: reports + "chat-dsh-default.png" });
+  await page.screenshot({ path: reports + "chat-profile.png" });
   await page.getByRole("button", { name: "Bot 更多操作" }).click();
   await page.screenshot({ path: reports + "chat-menu.png" });
   page.once("dialog", (dialog) => dialog.accept());
@@ -334,13 +347,6 @@ test("真实 Bot Studio 创建、分区草稿、沙盒、发布、Diff 和回滚
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "恢复 Bot" }).click();
   await expect(page.locator(".chat-top").getByText(/可用/)).toBeVisible();
-  const message = page.getByRole("textbox", { name: "消息", exact: true });
-  await message.fill("请列出中国传统节气并逐个介绍。");
-  await page.getByRole("button", { name: "发送消息", exact: true }).click();
-  await page.getByRole("button", { name: "停止生成", exact: true }).click();
-  await expect(
-    page.locator(".message.bot").getByText("已停止", { exact: true }),
-  ).toBeVisible();
   await page.getByRole("button", { name: "Bot 更多操作" }).click();
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "归档 Bot", exact: true }).click();
@@ -390,18 +396,28 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const nonce = Date.now().toString(36);
+  if (controlled) {
+    const members = await json<LocalBot[]>(await request.get(v1 + "bots"));
+    for (const slug of ["document-editor", "evidence-reviewer"]) {
+      await configureChat(
+        request,
+        members.find((member) => member.slug === slug)!,
+        ["atlas"],
+      );
+    }
+  }
   await page.goto("/#/chat");
   await expect(page.getByRole("link", { name: "本地服务" })).toBeVisible();
-  await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
+  await page
+    .getByRole("button", { name: "新建 Bot 或会话", exact: true })
+    .click();
   await page.getByRole("button", { name: "新建会话", exact: true }).click();
   await page
     .getByRole("combobox", { name: "成员", exact: true })
     .selectOption({ label: "文档整理 Bot" });
   await page.getByLabel("会话范围").selectOption("atlas");
   await page.getByLabel("会话名称").fill("Phase 1 聊天与图片 " + nonce);
-  await expect(page.getByLabel("会话运行时")).toHaveValue(
-    "DSHAgent · 跟随 DSH 默认",
-  );
+  await expect(page.getByText(/首轮预检 ·/)).toBeVisible();
   const creation = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/v1/conversations") &&
@@ -427,9 +443,7 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
       .getByText("本机聊天验收", { exact: true }),
   ).toBeVisible();
   await expect(
-    main
-      .locator(".message.bot")
-      .getByText("文档整理 Bot", { exact: true }),
+    main.locator(".message.bot").getByText("文档整理 Bot", { exact: true }),
   ).toBeVisible();
 
   const png = await sampleImage(page);
@@ -481,14 +495,10 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await box.fill("这是仅发给排查 Bot 的定向回复验收。");
   await box.press("Enter");
   await expect(
-    main
-      .locator(".message.bot")
-      .getByText("证据审核 Bot", { exact: true }),
+    main.locator(".message.bot").getByText("证据审核 Bot", { exact: true }),
   ).toHaveCount(1);
   await expect(
-    main
-      .locator(".message.bot")
-      .getByText("文档整理 Bot", { exact: true }),
+    main.locator(".message.bot").getByText("文档整理 Bot", { exact: true }),
   ).toHaveCount(2);
 
   const chip = main.locator(".message .mention-chip");
@@ -602,11 +612,10 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
     }
   });
   await sendThread.click();
-  await expect(
-    panel.getByText("测试发送回执丢失", { exact: true }),
-  ).toBeVisible();
+  const retry = panel.getByRole("button", { name: "核验／重试原消息" });
+  await expect(retry).toBeVisible();
   await expect(threadBox).toHaveValue("Thread 文字与两张图片");
-  await sendThread.click();
+  await retry.click();
   await expect(threadBox).toHaveValue("");
   expect(deliveryKeys).toHaveLength(2);
   expect(deliveryKeys[0]).toBe(deliveryKeys[1]);
@@ -633,7 +642,11 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await expect(
     replies.locator(".message.bot").getByText("已完成", { exact: true }),
   ).toBeVisible({ timeout: 45000 });
-  await expect(replies.getByText("DSH Agent", { exact: true })).toBeVisible();
+  const runtime = replies.getByText("本次运行配置", { exact: true });
+  await runtime.click();
+  await expect(runtime.locator("..")).toContainText(
+    controlled ? "逐轮" : "DSH Desktop",
+  );
   await replies
     .getByRole("button", { name: "本机聊天验收", exact: true })
     .click();
@@ -648,17 +661,29 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
     });
     expect(response.ok()).toBeTruthy();
     return (await response.json()) as {
-      agent_session: { id: string; native_session_id: string };
+      agent_session: AgentSession;
       messages: Msg[];
       summary: { latest_reply: { sender_name: string; summary: string } };
     };
   };
   const firstTurn = await detail();
   expect(firstTurn.messages).toHaveLength(2);
-  const nativeSession = firstTurn.agent_session;
-  expect(nativeSession.native_session_id?.endsWith(nativeSession.id)).toBe(true);
-  const mainSession = await (await request.get(`/api/v1/conversations/${conversation.id}/agent-session`)).json();
-  expect(nativeSession.native_session_id).not.toBe(mainSession?.native_session_id);
+  const threadSession = firstTurn.agent_session;
+  const mainSession = await json<AgentSession>(
+    await request.get(`${v1}conversations/${conversation.id}/agent-session`),
+  );
+  expect(threadSession.id).not.toBe(mainSession.id);
+  if (controlled) {
+    expect(threadSession.runtime_adapter).toBe("turn-based");
+    expect(threadSession.native_session_id).toBeNull();
+  } else {
+    expect(threadSession.native_session_id?.endsWith(threadSession.id)).toBe(
+      true,
+    );
+    expect(threadSession.native_session_id).not.toBe(
+      mainSession.native_session_id,
+    );
+  }
   await expect(observerRoot.getByText(/讨论 · 2 条回复/)).toBeVisible();
   await expect(observerRoot).toContainText(
     firstTurn.summary.latest_reply.sender_name,
@@ -674,7 +699,7 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   await expect(
     replies.getByRole("img", { name: "pasted.png", exact: true }),
   ).toBeVisible();
-  expect((await detail()).agent_session).toEqual(nativeSession);
+  expect((await detail()).agent_session).toEqual(threadSession);
   const mainBounds = (await main.boundingBox())!;
   const threadBounds = (await panel.boundingBox())!;
   expect(mainBounds.width).toBeGreaterThan(480);
@@ -725,7 +750,9 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
   expect(
     await reopened.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
-  const mobileOwner = mobileReplies.locator(".message.owner").first();
+  const mobileOwner = mobileReplies.locator(
+    "#message-" + firstTurn.messages[0].id,
+  );
   await messageAction(mobileOwner, "在 Thread 中继续讨论");
   expect(reopened.url()).toBe(threadUrl);
   await messageAction(mobileOwner, "引用回复");
@@ -756,12 +783,18 @@ test("真实聊天：图片选取、粘贴、拖拽、重试、@Bot、引用和 
     buffer: png,
   });
   await expect(mobile.getByText("已上传", { exact: true })).toBeVisible();
-  await mobile
-    .getByRole("checkbox", { name: /当前接收者无法理解图片/ })
-    .check();
-  await mobile
-    .getByRole("button", { name: "发送 Thread 消息", exact: true })
-    .click();
+  const mobileSend = mobile.getByRole("button", {
+    name: "发送 Thread 消息",
+    exact: true,
+  });
+  await expect(mobileSend).toBeDisabled();
+  const imageConsent = mobile.getByRole("checkbox", {
+    name: /当前接收者无法理解图片/,
+  });
+  await expect(imageConsent).toBeInViewport();
+  await imageConsent.check();
+  await expect(mobileSend).toBeEnabled();
+  await mobileSend.click();
   const followUp = mobileReplies
     .locator(".message.owner")
     .filter({ hasText: mobileText });

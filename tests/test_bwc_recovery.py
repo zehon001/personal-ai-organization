@@ -196,7 +196,10 @@ def test_thread_runtime_unavailable_and_unknown_preserve_branch(
     assert detail["root"]["id"] == str(root["id"])
     assert detail["runtime_state"] == "runtime_unavailable"
     assert [m["delivery_status"] for m in detail["messages"]] == ["sent", "failed"]
-    assert "无法连接桌面 DSH" in detail["messages"][-1]["content"]["text"]
+    assert (
+        "无法读取 DSH Desktop 的模型或权限目录"
+        in detail["messages"][-1]["content"]["text"]
+    )
 
     def ready_reply(config, key, prompt, active):
         assert active() and "合成根消息" in str(prompt)

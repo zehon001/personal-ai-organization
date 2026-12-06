@@ -35,7 +35,9 @@ test("Owner 工作区上传、提交、下载与回收恢复", async ({ page, re
   await workspace.getByRole("button", { name: "编辑新版本" }).click();
   await workspace.getByLabel("文件正文").fill("经 Owner 核验的第二版。");
   await workspace.getByRole("button", { name: "提交文件" }).click();
-  await expect(workspace.getByRole("status")).toHaveText("文件已提交");
+  await expect(workspace.getByRole("status")).toHaveText(
+    "已提交至收件箱（当前位置版本 1）",
+  );
   await workspace.getByRole("button", { name: /acceptance.md/ }).click();
   await expect(workspace.locator("pre")).toHaveText("经 Owner 核验的第二版。");
   mkdirSync(screenshots, { recursive: true });
@@ -49,9 +51,8 @@ test("Owner 工作区上传、提交、下载与回收恢复", async ({ page, re
   await workspace.getByRole("button", { name: "移入回收站" }).click();
   await workspace.getByText("回收站", { exact: true }).click();
   await workspace.getByRole("button", { name: "恢复", exact: true }).click();
-  await expect(
-    workspace.getByRole("button", { name: /acceptance.md/ }),
-  ).toBeVisible();
+  await workspace.getByRole("button", { name: /acceptance.md/ }).click();
+  await expect(workspace.locator("pre")).toHaveText("经 Owner 核验的第二版。");
   await page.setViewportSize({ width: 390, height: 844 });
   const summary = page.getByRole("button", { name: "收起摘要" });
   if (await summary.isVisible()) await summary.click();
@@ -64,7 +65,10 @@ test("Owner 工作区上传、提交、下载与回收恢复", async ({ page, re
   ).toBeTruthy();
   await page.screenshot({ path: screenshots + "owner-activity-mobile.png" });
   await workspace.getByRole("button", { name: "权限", exact: true }).click();
-  await expect(workspace.getByText("未支持（unsupported）")).toBeVisible();
+  await expect(workspace.getByText("原生文件权限", { exact: true })).toBeVisible();
+  await expect(
+    workspace.getByText("在「Agent 会话」查看当前权限。Task 使用独立的权限快照。", { exact: true }),
+  ).toBeVisible();
   await page.screenshot({ path: screenshots + "access-mobile.png" });
 });
 
