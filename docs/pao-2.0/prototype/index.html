@@ -250,6 +250,11 @@ $$("[data-default-agent]").forEach(x=>x.onclick=()=>{d.agent=x.dataset.defaultAg
 if($("#defaultModel"))$("#defaultModel").onchange=e=>d.model=e.target.value;if($("#defaultThinking"))$("#defaultThinking").onchange=e=>d.thinking=e.target.value;if($("#defaultPermission"))$("#defaultPermission").onchange=e=>d.permission=e.target.value;
 $$("[data-path-picker]").forEach(x=>x.onclick=()=>toast("原型中使用路径输入模拟目录选择；正式版使用系统目录选择器"))}
 
+function profileLead(text,kind){return parseProfileDocument(kind,text).lead}
+function writeProfileLead(text,kind,lead){const parsed=parseProfileDocument(kind,text);return serializeProfileDocument(kind,lead,parsed.sections)}
+function parseProfileDocument(kind,text){const lines=String(text||"").replace(/\r\n?/g,"\n").split("\n");const titleAt=line=>{const m=kind==="card"?/^【([^】]+)】$/.exec(line):/^## (.+)$/.exec(line);return m?m[1]:undefined};const starts=[];lines.forEach((line,i)=>{if(titleAt(line)!==undefined)starts.push({title:titleAt(line),i})});const unescape=line=>line.startsWith("\\")&&titleAt(line.slice(1))!==undefined?line.slice(1):line;const leadEnd=starts.length?starts[0].i:lines.length;const lead=lines.slice(0,leadEnd).map(unescape).join("\n").replace(/\n+$/,"");const sections=starts.map((start,index)=>{let end=starts[index+1]?.i??lines.length;if(end>start.i+1&&lines[end-1]==="")end--;return{title:start.title,body:lines.slice(start.i+1,end).map(unescape).join("\n")}});return{lead,sections}}
+function serializeProfileDocument(kind,lead,sections){const heading=kind==="card"?title=>"【"+title+"】":title=>"## "+title;const escape=text=>String(text||"").split("\n").map(line=>{const isHeading=kind==="card"?/^【[^】]+】$/.test(line):/^## .+$/.test(line);return isHeading||line.startsWith("\\")?"\\"+line:line}).join("\n");return [escape(lead),...sections.map(section=>heading(section.title)+"\n"+escape(section.body))].filter((part,index)=>index===0?part.length>0:true).join("\n\n")}
+
 renderBot();
 </script>
 </body>
