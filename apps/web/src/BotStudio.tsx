@@ -434,17 +434,24 @@ function TextCard({
   );
 }
 
-export default function BotStudio({
-  id,
-  query,
-  guard,
-  onPublished,
-}: {
+type StudioProps = {
   id: string;
   query: URLSearchParams;
   guard: RefObject<(() => boolean) | null>;
   onPublished?: () => void;
-}) {
+};
+
+export default function BotStudio(props: StudioProps) {
+  const { id, query } = props;
+  return (
+    <StudioRoute
+      key={JSON.stringify([id, query.get("section"), projectFromQuery(query)])}
+      {...props}
+    />
+  );
+}
+
+function StudioRoute({ id, query, guard, onPublished }: StudioProps) {
   const bot = useData<LocalBot>("bots/" + id);
   const base = "bots/" + id + "/profile";
   const saved = useData<Draft>(base + "/draft");
@@ -461,7 +468,6 @@ export default function BotStudio({
     );
   return (
     <StudioEditor
-      key={JSON.stringify([bot.data.id, query.get("section"), projectFromQuery(query)])}
       bot={bot.data}
       original={saved.data}
       base={base}

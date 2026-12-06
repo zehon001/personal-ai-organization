@@ -57,7 +57,8 @@ test("A3 在 Studio 独立发布 Profile 和运行版本并执行只读预览", 
   const publishModal = page.getByRole("dialog", { name: "发布 Bot Profile" });
   await publishModal.getByLabel("变更理由").fill("独立发布 Profile");
   await publishModal.getByRole("button", { name: "确认发布" }).click();
-  await expect(page).toHaveURL(/#\/chat\//);
+  await expect(page.getByText("已发布 v1", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(studio + "$"));
   const published = await json<{ id: string; version_number: number; profile: { behavior_norms: { lead: string } } }>(
     await request.get(bot + "/profile"),
   );
@@ -95,14 +96,22 @@ test("A3 在 Studio 独立发布 Profile 和运行版本并执行只读预览", 
     await page.screenshot({ path: screenshots + "/a3-binding-" + mode + ".png", animations: "disabled" });
   }
 
-  await page.getByRole("button", { name: "资料", exact: true }).click();
+  await page.getByRole("button", { name: "角色与行为", exact: true }).click();
   await page.getByRole("button", { name: "行为规范", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "前言", exact: true })).toHaveValue(
+    published.profile.behavior_norms.lead,
+  );
   await page.getByRole("button", { name: "沙盒测试", exact: true }).click();
   const preview = page.getByRole("dialog", { name: "沙盒测试" });
   const marker = "PAO-A3-7521";
   await preview.getByLabel("测试消息").fill("只回复合成编号 " + marker);
   await preview.getByRole("combobox", { name: "沙盒运行版本" }).selectOption(fixedBinding.id);
+  const queued = page.waitForResponse((response) =>
+    response.url().endsWith("/profile/test") && response.request().method() === "POST",
+  );
   await preview.getByRole("button", { name: "运行测试" }).click();
+  const receipt = await queued;
+  expect(receipt.status(), await receipt.text()).toBe(202);
   const trials = () => request.get(bot + "/profile/tests").then(json<Trial[]>);
   await expect.poll(async () => (await trials())[0]?.status, { timeout: 120_000 }).toBe("completed");
   const sandbox = (await trials())[0];

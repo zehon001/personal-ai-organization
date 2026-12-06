@@ -39,6 +39,10 @@ SESSION_UNAVAILABLE = {
 }
 
 
+class ModelConfigurationError(DSHErr):
+    """User-facing advice assembled from the validated model catalog."""
+
+
 class Selection(m.Input):
     provider: m.Short
     model: m.Short
@@ -427,7 +431,7 @@ def resolve_model(resolved, model_ref, reasoning=None):
     if follow_default:
         selection = resolved.effective_selection
         if selection is None:
-            raise DSHErr(
+            raise ModelConfigurationError(
                 "此 DSH Profile 暂无可用的默认模型。请刷新目录或固定一个可用模型。",
                 code="dsh-default-model-unavailable",
                 status=422,
@@ -437,7 +441,7 @@ def resolve_model(resolved, model_ref, reasoning=None):
             (model for model in resolved.models if model.profile_id == model_ref), None
         )
         if selection is None:
-            raise DSHErr(
+            raise ModelConfigurationError(
                 "固定的 DSH 模型已不在目录中。请刷新目录后重新选择。",
                 code="dsh-model-unavailable",
                 status=422,
@@ -457,7 +461,7 @@ def resolve_model(resolved, model_ref, reasoning=None):
         levels = "、".join(option.efforts) if option and option.efforts else ""
         advice = f"可选档位为 {levels}。" if levels else "此模型暂无可选档位。"
         policy = "Profile 当前默认模型" if follow_default else "固定模型"
-        raise DSHErr(
+        raise ModelConfigurationError(
             f"{policy} {selection.model} 不支持推理档 {effort}。{advice}请返回运行配置重新选择。",
             code="reasoning-unavailable",
             status=422,

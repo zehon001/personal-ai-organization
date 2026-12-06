@@ -71,11 +71,7 @@ def native_error(
         return AdapterError("runtime_unavailable", error.detail)
     if error.code == "timeout":
         return AdapterError("runtime_unavailable", "原生会话或运行实例当前不可用")
-    if error.code in (
-        "dsh-default-model-unavailable",
-        "dsh-model-unavailable",
-        "reasoning-unavailable",
-    ):
+    if isinstance(error, dsh_agent.ModelConfigurationError):
         return AdapterError("configuration_error", error.detail)
     if error.code == "bridge/default-model-changed":
         return AdapterError(
@@ -84,7 +80,13 @@ def native_error(
     if (
         configuration
         or error.status_code in (400, 422)
-        or error.code == "bridge/model-unavailable"
+        or error.code
+        in (
+            "bridge/model-unavailable",
+            "dsh-default-model-unavailable",
+            "dsh-model-unavailable",
+            "reasoning-unavailable",
+        )
     ):
         return AdapterError("configuration_error", "无法应用 DSH 原生配置")
     if error.status_code == 503:

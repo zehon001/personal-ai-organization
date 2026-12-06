@@ -696,9 +696,9 @@ export default function ChatTimeline({
               <small>
                 {
                   {
-                    queued: "等待 Agent",
-                    running: "Agent 执行中",
-                    generating: "Agent 正在生成",
+                    queued: agentResponse ? "等待 Agent" : "等待生成",
+                    running: agentResponse ? "Agent 执行中" : "生成中",
+                    generating: agentResponse ? "Agent 正在生成" : "生成中",
                     completed: "已完成",
                     failed: "生成失败",
                     cancelled: "已停止",

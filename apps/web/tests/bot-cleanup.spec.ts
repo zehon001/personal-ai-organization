@@ -73,6 +73,13 @@ test("归档成员移出日常入口，旧会话与成员详情仍可读取", as
   );
   await page.locator(".chat-recent summary").click();
   await expect(page.locator(".chat-recent").getByRole("link")).toHaveCount(1);
+  const archivedChats = page.locator(".chat-history");
+  await expect(archivedChats.getByRole("link")).toHaveCount(0);
+  await archivedChats.locator("summary").click();
+  await archivedChats.getByRole("link", { name: /旧验收成员的会话/ }).click();
+  await expect(page.getByRole("log", { name: "会话消息" })).toContainText(
+    "历史消息继续保留。",
+  );
 
   await page.goto("/#/organization");
   await expect(page.locator(".org-card")).toHaveCount(1);
@@ -83,13 +90,11 @@ test("归档成员移出日常入口，旧会话与成员详情仍可读取", as
   ).toHaveText("1");
 
   await page.goto("/#/bots/new/studio");
-  await page.getByText("从已有 Bot 复制", { exact: true }).click();
-  await expect(page.locator(".wizard-options").getByRole("link")).toHaveCount(
-    1,
-  );
-  await expect(page.locator(".wizard-options")).not.toContainText(
-    archived.display_name,
-  );
+  const copy = page.getByText("从已有 Bot 复制", { exact: true });
+  await copy.click();
+  const sources = page.locator(".wizard-options").filter({ has: copy });
+  await expect(sources.getByRole("link")).toHaveCount(1);
+  await expect(sources).not.toContainText(archived.display_name);
 
   await page.goto("/#/chat/" + chats[0].id);
   await expect(page.getByRole("log", { name: "会话消息" })).toContainText(

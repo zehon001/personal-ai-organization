@@ -205,6 +205,35 @@ export default function LocalChat({
         ),
       ),
   );
+  const isArchived = (chat: Conv) =>
+    chat.status === "archived" ||
+    reg.data?.some(
+      (member) =>
+        member.id === chat.bot_id &&
+        ["archived", "retired"].includes(member.lifecycle),
+    );
+  const recent = matchingConversations.filter((chat) => !isArchived(chat));
+  const history = matchingConversations.filter(isArchived);
+
+  function conversationLink(chat: Conv) {
+    return (
+      <a
+        key={chat.id}
+        className={"chat-rail-item" + (chat.id === selected?.id ? " selected" : "")}
+        aria-current={chat.id === selected?.id ? "page" : undefined}
+        href={href("chat/" + chat.id)}
+      >
+        {chat.agent_state ? <Cable size={16} /> : <MessageSquare size={16} />}
+        <span>
+          <strong>{chat.title}</strong>
+          <small>
+            {chat.latest_message || chat.project_id || organizationScopeName}
+          </small>
+        </span>
+      </a>
+    );
+  }
+
   function refreshChat() {
     reg.refresh();
     conversations.refresh();
@@ -426,42 +455,32 @@ export default function LocalChat({
                 <summary className="list-title">
                   <ChevronRight size={15} />
                   最近会话
-                  <small>{matchingConversations.length}</small>
+                  <small>{recent.length}</small>
                 </summary>
                 <div className="chat-rail-group">
-                  {!matchingConversations.length && (
+                  {!recent.length && (
                     <small className="chat-rail-empty">
-                      {term ? "未找到会话" : "暂无会话"}
+                      {term ? "未找到最近会话" : "暂无会话"}
                     </small>
                   )}
-                  {matchingConversations.map((c) => (
-                    <a
-                      key={c.id}
-                      className={
-                        "chat-rail-item" +
-                        (c.id === selected?.id ? " selected" : "")
-                      }
-                      aria-current={c.id === selected?.id ? "page" : undefined}
-                      href={href("chat/" + c.id)}
-                    >
-                      {c.agent_state ? (
-                        <Cable size={16} />
-                      ) : (
-                        <MessageSquare size={16} />
-                      )}
-                      <span>
-                        <strong>{c.title}</strong>
-                        <small>
-                          {c.status === "archived" && "已归档 · "}
-                          {c.latest_message ||
-                            c.project_id ||
-                            organizationScopeName}
-                        </small>
-                      </span>
-                    </a>
-                  ))}
+                  {recent.map(conversationLink)}
                 </div>
               </details>
+              {!!history.length && (
+                <details
+                  className="chat-history chat-rail-section"
+                  open={!!term || (!!selected && isArchived(selected))}
+                >
+                  <summary className="list-title">
+                    <ChevronRight size={15} />
+                    已归档会话
+                    <small>{history.length}</small>
+                  </summary>
+                  <div className="chat-rail-group">
+                    {history.map(conversationLink)}
+                  </div>
+                </details>
+              )}
             </div>
           </aside>
           {selected && bot ? (
