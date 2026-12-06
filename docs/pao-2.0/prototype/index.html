@@ -120,7 +120,6 @@ for(const [id,b] of Object.entries(state.bots)){const sid=id+"-main";state.sessi
  {role:"user",text:"那如果我从 DSH 换成 Codex，原来的聊天记录和工作上下文怎么办？",quote:"PAO 聊天由 PAO 持有，Agent 可以替换。",time:"09:46"},
  {role:"assistant",text:"聊天记录始终保存在 PAO。Agent 的原生 Session 只是映射，不是唯一记录。切换时保留旧 Session；目标 Agent 无法恢复时，使用可审查的上下文包继续。",time:"09:47"}
 ]:[{role:"assistant",text:"你好，我是"+b.name+"。你可以在这里和我持续交流。",time:"现在"}]}
-}
 let contextMenuSession=null,modalAction=null,pendingDeleteId=null,pendingDeleteBot=null,editorDraft=null,editorMode="whole",editorSub="card",editorSelectedCard=0;
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),2200)}
 function currentBot(){return state.bots[state.activeBot]}function currentSession(){return state.sessions[state.activeSession]}
