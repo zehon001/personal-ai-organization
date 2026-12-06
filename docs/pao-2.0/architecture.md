@@ -90,9 +90,15 @@ Adapter 是协议边界，不是将不同 Agent 强行包装成完全相同的�
 
 ## 3. 领域模型
 
-### 3.1 Bot
+### 3.1 Bot / BotGroup
 
 ```text
+BotGroup
+- id
+- name
+- sort_order
+- created_at / updated_at
+
 Bot
 - id (stable UUID)
 - name
@@ -102,13 +108,12 @@ Bot
 - behavior_markdown
 - specialty
 - group_id (nullable)
-- default_agent_binding_id (nullable)
 - workspace_override (nullable)
 - lifecycle_state
 - created_at / updated_at
 ```
 
-Bot 不包含 project_id、task_queue、approval_policy 或 memory_center_id。
+BotGroup 是 Owner 可维护的轻量分类。Bot 不持有 Agent Binding；Agent 由当前 Conversation 的聊天输入区选择。Bot 不包含 project_id、task_queue、approval_policy 或 memory_center_id。
 
 ### 3.2 Conversation / Message / Thread
 
@@ -142,7 +147,7 @@ Thread
 
 消息内容采用有序 content blocks，至少支持 text、image、file、reference。工具活动作为受控事件投影，不把 Agent 私有原始 payload 当作用户消息。
 
-### 3.3 Agent Session Mapping
+### 3.3 Conversation Agent Selection / Session Mapping
 
 ```text
 AgentConnection
@@ -153,20 +158,22 @@ AgentConnection
 - credential_reference (secret value outside ordinary DB)
 - health_state
 
-AgentBinding
+ConversationAgentSelection
 - id
-- bot_id
+- conversation_id
 - connection_id
 - model_id
-- options_json
+- thinking_level
+- permission_profile
 - capability_snapshot
 - revision
+- selected_at
 
 AgentSessionMapping
 - id
 - conversation_id
 - thread_id (nullable)
-- agent_binding_id
+- agent_selection_id
 - native_session_id (nullable)
 - runtime_working_directory
 - context_cursor
@@ -174,7 +181,7 @@ AgentSessionMapping
 - created_at / last_activity_at
 ```
 
-PAO Conversation 可以关联多个 Session Mapping，以支持更换 Agent。旧映射保留，直到用户清理或 Agent 原生会话策略到期。
+Agent 选择属于当前 Conversation 的运行配置，不属于 Bot 人格/角色卡配置。用户在聊天输入区选择 Agent 后，Adapter 能力发现决定该 Agent 可选的模型、思考强度和权限。Conversation 可保留多条 Agent Selection 与 Session Mapping，以支持在不同 Agent 间切换；旧映射保留，直到用户清理或 Agent 原生会话策略到期。
 
 ### 3.4 Skill
 
