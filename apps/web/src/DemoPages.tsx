@@ -467,7 +467,7 @@ export function ModeSettings({
               {
                 id: "demo",
                 name: "演示工作区",
-                description: "查看标注为 DEMO 的组织快照，在浏览器中试用聊天。",
+                description: "打开示例组织和浏览器内的交互预览，适合了解产品。",
                 icon: Network,
               },
               {
@@ -493,10 +493,13 @@ export function ModeSettings({
             </button>
           ))}
         </div>
-        <dl>
-          <Info label="本地 API">/api/v1 · 同源代理</Info>
-          <Info label="执行范围">当前工作区</Info>
-        </dl>
+        <details>
+          <summary>数据连接详情</summary>
+          <dl>
+            <Info label="本地服务">与当前控制台同源</Info>
+            <Info label="执行范围">当前本地工作区</Info>
+          </dl>
+        </details>
       </Panel>
     </>
   );

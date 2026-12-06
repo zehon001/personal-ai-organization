@@ -1,7 +1,9 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ChevronRight, BookOpen, Files } from "lucide-react";
-import { Action, Heading, Panel, State, Tag } from "./ui";
-import { HttpError, useData, type ProjectChoice } from "./core-client";
+import { Action, Feedback, Heading, Panel, State, Tag } from "./ui";
+import { useConfirmation, type Confirmation } from "./Confirmation";
+import { Pending } from "./local-display";
+import { api as request, HttpError, useData, type ProjectChoice } from "./core-client";
 import { ProjectScopeNotice, projectScope } from "./project-scope";
 import { SkillEditor, SkillImpact, SkillReceipt, type Usage as SkillUsage } from "./Skills";
 
@@ -96,60 +98,19 @@ const lines = (s: string) =>
     .map((x) => x.trim())
     .filter(Boolean);
 
-async function api<T>(
-  path: string,
-  body?: unknown,
-  method = "POST",
-  key?: string,
-): Promise<T> {
-  const r = await fetch(
-    "/api/v1/" + path,
-    body === undefined
-      ? {}
-      : {
-          method,
-          headers: {
-            "Content-Type": "application/json",
-            "Idempotency-Key": key ?? crypto.randomUUID(),
-          },
-          body: JSON.stringify(body),
-        },
-  );
-  if (!r.ok) {
-    const v = await r.json().catch(() => ({}));
-    const message =
-      typeof v.detail === "string"
-        ? v.detail
-        : Array.isArray(v.detail)
-          ? v.detail
-              .map(
-                (d: { loc: string[]; msg: string }) =>
-                  d.loc.slice(1).join(".") + " " + d.msg,
-              )
-              .join("；")
-          : "读取失败";
-    throw new Error("HTTP " + r.status + " · " + message);
-  }
-  return r.json();
+function api<T>(path: string, body?: unknown, method = "POST", key?: string) {
+  return request<T>(path, body, key, method);
 }
+
 function useRead<T>(path: string, revision: number) {
   const source = useData<T>(path, 0, revision);
   return {
-    key: path,
     value: source.data,
-    error:
-      source.error instanceof HttpError
-        ? `HTTP ${source.error.status} · ${source.error.message}`
-        : source.error?.message,
+    error: source.error,
+    refresh: source.refresh,
   };
 }
-function Result({ error }: { error?: string }) {
-  return error ? (
-    <State kind={error.includes("403") ? "denied" : "error"} body={error} />
-  ) : (
-    <State kind="loading" />
-  );
-}
+
 const formText = (f: FormData, key: string) => String(f.get(key) ?? "").trim();
 function Field({
   name,
@@ -193,35 +154,47 @@ function Submit({
   onSubmit,
   label: button,
   done,
+  confirmation,
+  success = "提交已确认。",
 }: {
   children: ReactNode;
   onSubmit: (f: FormData, key: string) => Promise<unknown>;
   label: string;
   done: () => void;
+  confirmation?: Confirmation | ((values: FormData) => Confirmation | undefined);
+  success?: string;
 }) {
-  const [busy, setBusy] = useState(false),
-    [message, setMessage] = useState(""),
-    [error, setError] = useState(false);
+  const confirm = useConfirmation();
+  const working = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: "success" | "error" | "warning"; message: string }>();
   const operation = useRef<{ signature: string; key: string } | undefined>(undefined);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
-    const f = new FormData(e.currentTarget);
-    const signature = JSON.stringify([...f]);
-    if (operation.current?.signature !== signature)
-      operation.current = { signature, key: crypto.randomUUID() };
-    setBusy(true);
-    setMessage("");
+    if (working.current) return;
+    working.current = true;
     try {
-      await onSubmit(f, operation.current.key);
+      const form = new FormData(e.currentTarget);
+      const question = typeof confirmation === "function" ? confirmation(form) : confirmation;
+      if (question && !(await confirm(question))) return;
+      const signature = JSON.stringify([...form]);
+      if (operation.current?.signature !== signature)
+        operation.current = { signature, key: crypto.randomUUID() };
+      setBusy(true);
+      setFeedback(undefined);
+      await onSubmit(form, operation.current.key);
       operation.current = undefined;
-      setMessage("已保存");
-      setError(false);
+      setFeedback({ kind: "success", message: success });
       done();
     } catch (err) {
-      setMessage(String(err));
-      setError(true);
+      const uncertain = err instanceof TypeError || (err instanceof HttpError && err.status >= 500);
+      const detail = err instanceof Error ? err.message : String(err);
+      setFeedback({
+        kind: uncertain ? "warning" : "error",
+        message: uncertain ? "结果待核验。重试原操作会沿用同一提交身份。" + detail : detail,
+      });
     } finally {
+      working.current = false;
       setBusy(false);
     }
   }
@@ -229,9 +202,9 @@ function Submit({
     <form className="module-form" onSubmit={submit}>
       {children}
       <button className="button primary" disabled={busy}>
-        {busy ? "处理中…" : button}
+        {busy ? "正在提交…" : button}
       </button>
-      {message && <small role={error ? "alert" : "status"}>{message}</small>}
+      {feedback && <Feedback kind={feedback.kind}>{feedback.message}</Feedback>}
     </form>
   );
 }
@@ -272,7 +245,7 @@ function Memories({
           <Submit
             label="保存候选"
             done={refresh}
-            onSubmit={(f) => api("memory/candidates", payload(f))}
+            onSubmit={(f, key) => api("memory/candidates", payload(f), "POST", key)}
           >
             <Field name="statement" title="需要记住的内容" area />
             <Field
@@ -306,19 +279,20 @@ function Memories({
           <Submit
             label="检索"
             done={() => {}}
-            onSubmit={async () =>
+            success="检索完成。"
+            onSubmit={async (form) =>
               setLookup(
                 await api<Memory[]>("memory/retrieve", {
                   project_id: project,
                   bot_id: bot,
-                  query,
+                  query: formText(form, "query"),
                 }),
               )
             }
           >
             <label>
               包含的文字
-              <input value={query} onChange={(e) => setQuery(e.target.value)} />
+              <input name="query" value={query} onChange={(e) => setQuery(e.target.value)} />
             </label>
           </Submit>
           {lookup &&
@@ -333,7 +307,7 @@ function Memories({
             ))}
         </details>
         {!result.value ? (
-          <Result error={result.error} />
+          <Pending error={result.error} retry={result.refresh} />
         ) : !result.value.filter((m) => !filter || m.status === filter)
             .length ? (
           <State kind="empty" title="此范围暂无记忆" />
@@ -357,10 +331,10 @@ function Memories({
                     <Submit
                       label="保存决定"
                       done={refresh}
-                      onSubmit={(f) =>
+                      onSubmit={(f, key) =>
                         api("memories/" + m.id + "/" + formText(f, "action"), {
                           reason: formText(f, "reason"),
-                        })
+                        }, "POST", key)
                       }
                     >
                       <label>
@@ -393,8 +367,8 @@ function Memories({
                           setCorrect("");
                           refresh();
                         }}
-                        onSubmit={(f) =>
-                          api("memories/" + m.id + "/correct", payload(f))
+                        onSubmit={(f, key) =>
+                          api("memories/" + m.id + "/correct", payload(f), "POST", key)
                         }
                       >
                         <Field
@@ -454,7 +428,7 @@ function VersionEditor({
 }) {
   const [kind, setKind] = useState(version?.kind ?? "experience");
   const b = version?.body;
-  async function save(f: FormData) {
+  async function save(f: FormData, key: string) {
     const body =
       kind === "knowledge"
           ? {
@@ -489,7 +463,7 @@ function VersionEditor({
       body,
       asset_id: version?.asset_id ?? null,
       expected_version: version?.version_number ?? 0,
-    });
+    }, "POST", key);
   }
   return (
     <details>
@@ -499,6 +473,7 @@ function VersionEditor({
           <label>
             类型
             <select
+              name="kind"
               value={kind}
               onChange={(e) => setKind(e.target.value as typeof kind)}
             >
@@ -628,7 +603,7 @@ function EvidenceForm({
       <Submit
         label="确认来源并登记"
         done={reload}
-        onSubmit={(f) =>
+        onSubmit={(f, key) =>
           api("assets/evidence", {
             project_id: project,
             kind: formText(f, "kind"),
@@ -638,7 +613,7 @@ function EvidenceForm({
             valid_until: f.get("end")
               ? new Date(formText(f, "end")).toISOString()
               : null,
-          })
+          }, "POST", key)
         }
       >
         <label>
@@ -788,7 +763,7 @@ function VersionDetail({
         <details>
           <summary>证据、验证记录与反馈</summary>
           {!h.value ? (
-            <Result error={h.error} />
+            <Pending error={h.error} retry={h.refresh} />
           ) : (
             <>
               <ul>
@@ -881,7 +856,7 @@ function VersionDetail({
       </Panel>
       {v.kind === "skill" && <Panel>
         <h2>使用记录</h2>
-        {h.error ? <Result error={h.error} /> : !h.value ? <State kind="loading" /> : !h.value.invocations?.length
+        {h.error ? <Pending error={h.error} retry={h.refresh} /> : !h.value ? <State kind="loading" /> : !h.value.invocations?.length
           ? <p>已采用的 Bot 可在项目对话中使用此版本。投影结果和 Agent 执行状态会保存在这里。</p>
           : h.value.invocations.map(({ id }) => <SkillReceipt key={id} id={id} source="registry" />)}
       </Panel>}
@@ -896,6 +871,11 @@ function VersionDetail({
           <Submit
             label="提交本次操作"
             done={reload}
+            confirmation={(form) => formText(form, "action") === "deprecate" ? {
+              title: "停用此版本",
+              detail: `${v.title} v${v.version_number} 将停止接受新的使用。已保存的历史回执仍可回查。`,
+              label: "确认停用",
+            } : undefined}
             onSubmit={(f, key) =>
               api("assets/versions/" + v.version_id + "/review", {
                 action: formText(f, "action"),
@@ -941,7 +921,13 @@ function VersionDetail({
               {v.kind === "skill" && <SkillImpact version={v.version_id} bot={bot} />}
               {v.kind === "skill" && <details>
                 <summary>撤销采用</summary>
-                <Submit label="确认撤销采用" done={reload} onSubmit={(f, key) =>
+                <Submit label="撤销此授权" done={reload}
+                  confirmation={{
+                    title: "撤销 Skill 采用",
+                    detail: `${botName} 之后无法在此项目使用 ${v.title} v${v.version_number}。已有消息和执行回执继续可查。`,
+                    label: "确认撤销采用",
+                  }}
+                  onSubmit={(f, key) =>
                   api(`assets/adoptions/${current.id}/revoke`, { reason: formText(f, "reason") }, "POST", key)}>
                   <Field name="reason" title="撤销理由" />
                 </Submit>
@@ -1035,11 +1021,11 @@ function VersionDetail({
                   setUse(null);
                   reload();
                 }}
-                onSubmit={(f) =>
+                onSubmit={(f, key) =>
                   api("assets/invocations/" + use.id + "/feedback", {
                     outcome: f.get("outcome"),
                     notes: formText(f, "notes"),
-                  })
+                  }, "POST", key)
                 }
               >
                 <label>
@@ -1207,7 +1193,7 @@ function SharedAssets({
     </label>
   );
   if (!choices.value || !groups.value || !inbox.value)
-    return <Result error={choices.error ?? groups.error ?? inbox.error} />;
+    return <Pending error={choices.error ?? groups.error ?? inbox.error} retry={() => { choices.refresh(); groups.refresh(); inbox.refresh(); }} />;
   return (
     <details>
       <summary>跨项目共享与采用</summary>
@@ -1217,12 +1203,12 @@ function SharedAssets({
           <Submit
             label="创建共享范围"
             done={reload}
-            onSubmit={(f) =>
+            onSubmit={(f, key) =>
               api("sharing/audiences", {
                 name: formText(f, "name"),
                 kind: f.get("kind"),
                 members: pairs(f),
-              })
+              }, "POST", key)
             }
           >
             <Field name="name" title="范围名称" />
@@ -1246,7 +1232,7 @@ function SharedAssets({
               <Submit
                 label="更新成员授权"
                 done={reload}
-                onSubmit={(f) =>
+                onSubmit={(f, key) =>
                   api(
                     "sharing/audiences/" + g.id + "/members",
                     {
@@ -1254,7 +1240,7 @@ function SharedAssets({
                       members: pairs(f),
                       reason: formText(f, "reason"),
                     },
-                    "PUT",
+                    "PUT", key,
                   )
                 }
               >
@@ -1275,7 +1261,7 @@ function SharedAssets({
             <Submit
               label="提交跨项目共享审批"
               done={reload}
-              onSubmit={(f) =>
+              onSubmit={(f, key) =>
                 api("assets/versions/" + version.version_id + "/sharing", {
                   audience_id: activeGroup.id,
                   target_project: target,
@@ -1298,12 +1284,13 @@ function SharedAssets({
                         ? JSON.parse(formText(f, "skill"))
                         : null,
                   },
-                })
+                }, "POST", key)
               }
             >
               <label>
                 源项目版本
                 <select
+                  name="sourceVersion"
                   value={version.version_id}
                   onChange={(e) => chooseVersion(e.target.value)}
                 >
@@ -1317,6 +1304,7 @@ function SharedAssets({
               <label>
                 共享给
                 <select
+                  name="audience"
                   value={activeGroup.id}
                   onChange={(e) => chooseGroup(e.target.value)}
                 >
@@ -1331,6 +1319,7 @@ function SharedAssets({
                 消费项目
                 <select
                   aria-label="消费项目"
+                  name="destination"
                   value={target}
                   onChange={(e) => chooseDest(e.target.value)}
                 >
@@ -1453,11 +1442,11 @@ function SharedAssets({
                 <Submit
                   label="保存共享决定"
                   done={reload}
-                  onSubmit={(f) =>
+                  onSubmit={(f, key) =>
                     api("sharing/requests/" + x.id + "/decision", {
                       decision: f.get("decision"),
                       reason: formText(f, "reason"),
-                    })
+                    }, "POST", key)
                   }
                 >
                   <label>
@@ -1520,6 +1509,10 @@ function Registry({
   }
   return (
     <div className="module-stack">
+      {result.error && result.value && <Feedback kind="warning">
+        连接暂时中断，显示上一次读取的版本。
+        <button type="button" className="text-action" onClick={result.refresh}>重新加载</button>
+      </Feedback>}
       <Panel>
         {skills ? bot ? <details open={createOpen} onToggle={(event) => setCreateOpen(event.currentTarget.open)}>
           <summary>创建或导入 Skill</summary>
@@ -1530,6 +1523,7 @@ function Registry({
           <summary>检索成员可见的发布版本</summary>
           <Submit
             label="检索知识"
+            success="检索完成。"
             done={() => {}}
             onSubmit={async (f) =>
               setMatched(
@@ -1567,7 +1561,7 @@ function Registry({
         />
       </Panel>
       {!result.value ? (
-        <Result error={result.error} />
+        <Pending error={result.error} retry={result.refresh} />
       ) : !v && !versions?.length ? (
         <Panel>
           <State
@@ -1686,9 +1680,11 @@ export default function Assets({ page, knowledgeProject, selectedVersionId, init
         <ProjectScopeNotice scope={scope} retry={projects.refresh} hasProjects={!!projects.data?.length} />
       ) : !selected && page !== "skills" ? (
         memberships.value ? (
-          <State kind="empty" title="暂无获准的成员" />
+          <State kind="empty" title="暂无获准的成员"
+            body="选择此项目可访问的成员后，可以查看该成员有权使用的记录。"
+            actions={<Action to={`projects/${encodeURIComponent(project)}`}>打开项目授权</Action>} />
         ) : (
-          <Result error={memberships.error} />
+          <Pending error={memberships.error} retry={memberships.refresh} />
         )
       ) : page === "memory" ? (
         <Memories

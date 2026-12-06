@@ -1,29 +1,35 @@
 import { Bot as BotIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { bots } from "./data";
-import { State } from "./ui";
+import { State, type ViewState } from "./ui";
 import { HttpError, type LocalBot } from "./core-client";
 import { lifeNames, profileAvatarSrc } from "./bot-profile";
 
 export function Pending({
   error,
   retry,
+  title,
+  actions,
 }: {
   error?: Error;
   retry?: () => void;
+  title?: string;
+  actions?: ReactNode;
 }) {
-  return (
-    <State
-      kind={
-        error instanceof HttpError && [401, 403].includes(error.status)
-          ? "denied"
-          : error
-            ? "error"
-            : "loading"
-      }
-      body={error ? "本地服务暂时无法返回此内容。" + error.message : undefined}
-      retry={error ? retry : undefined}
-    />
-  );
+  const status = error instanceof HttpError ? error.status : undefined;
+  let kind: ViewState = "loading";
+  let body: string | undefined;
+  if (status === 401 || status === 403) kind = "denied";
+  else if (status === 404) kind = "missing";
+  else if (error instanceof TypeError) {
+    kind = "offline";
+    body = "连接暂时中断。恢复连接后可在当前页面重新加载。";
+  } else if (error) {
+    kind = "error";
+    body = error.message;
+  }
+  return <State kind={kind} title={title} body={body} actions={actions}
+    retry={kind === "error" || kind === "offline" ? retry : undefined} />;
 }
 const statusNames: Record<string, string> = {
   ...lifeNames,

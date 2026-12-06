@@ -303,14 +303,17 @@ test("普通成员创建、发布、共享 Skill 和能力、撤销具体工具"
   await capture(page, "a4-chat-capability-evidence");
 
   await page.goto(studio + "?section=capabilities");
-  await page.getByRole("button", { name: "撤销工具" }).click();
+  await page.getByRole("button", { name: "撤销工具", exact: true }).click();
+  await page.getByRole("dialog", { name: "撤销工具授权" }).getByRole("button", { name: "确认撤销工具" }).click();
   await expect(page.getByRole("button", { name: "授予工具" })).toBeVisible();
-  await page.getByRole("button", { name: "撤销能力" }).click();
+  await page.getByRole("button", { name: "撤销能力", exact: true }).click();
+  await page.getByRole("dialog", { name: "撤销能力授权" }).getByRole("button", { name: "确认撤销能力" }).click();
   await expect(page.getByText("已撤权", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "查看采用" }).click();
   await page.getByText("撤销采用", { exact: true }).click();
   await page.getByLabel("撤销理由").fill("撤销新成员对此版本的采用");
-  await page.getByRole("button", { name: "确认撤销采用" }).click();
+  await page.getByRole("button", { name: "撤销此授权", exact: true }).click();
+  await page.getByRole("dialog", { name: "撤销 Skill 采用" }).getByRole("button", { name: "确认撤销采用" }).click();
   await expect(page.getByText("已采用 v1", { exact: true })).toHaveCount(0);
   const adopt = await get<{ bot_id: string; ended_at: string | null }[]>(
     request,
@@ -434,8 +437,10 @@ test("总览与审批卡展示实际执行范围，批准后才交付文档", as
   await row.click();
   await expect(page).toHaveURL(new RegExp("#/approvals/" + ticket.id + "$"));
   await expect(page.getByRole("heading", { name: summary })).toBeVisible();
-  await expect(page.getByText("受批主体", { exact: true })).toBeVisible();
+  await expect(page.getByText("申请成员", { exact: true })).toBeVisible();
   await expect(page.getByText(member.display_name, { exact: true })).toBeVisible();
+  await expect(page.getByText(member.id, { exact: true })).toBeHidden();
+  await page.getByText("原始记录与审批参数", { exact: true }).click();
   await expect(page.getByText(member.id, { exact: true })).toBeVisible();
   const approvedParameters = page.locator("pre.approval-parameters");
   await expect(approvedParameters).toBeVisible();

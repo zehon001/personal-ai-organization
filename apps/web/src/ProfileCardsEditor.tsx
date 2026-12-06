@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useConfirmation } from "./Confirmation";
+import { Feedback } from "./ui";
 import { ArrowDown, ArrowUp, Plus, Save, Sparkles, Trash2 } from "lucide-react";
 import { asList } from "./bot-profile";
 import type { Values } from "./studio-fields";
@@ -169,6 +171,8 @@ function TextSectionsEditor({
     id: string;
     message: string;
   }>();
+  const confirm = useConfirmation();
+  const [removed, setRemoved] = useState<{ section: Section; index: number }>();
   const roleCard = kind === "card";
   const leadLabel = roleCard ? "开场" : "前言";
 
@@ -210,16 +214,23 @@ function TextSectionsEditor({
     onChange({ ...value, sections: next });
   }
 
-  function deleteSection(section: Section) {
-    if (
-      section.text.trim() &&
-      !window.confirm(`删掉「${section.title.trim() || "未命名小节"}」这一节？`)
-    )
-      return;
-    onChange({
-      ...value,
-      sections: sections.filter((item) => item.id !== section.id),
-    });
+  async function deleteSection(section: Section) {
+    if (section.text.trim() && !(await confirm({
+      title: "移除草稿小节",
+      detail: `将从草稿移除「${section.title.trim() || "未命名小节"}」。可在当前编辑区撤销。`,
+      label: "确认移除小节",
+    }))) return;
+    setRemoved({ section, index: sections.findIndex((item) => item.id === section.id) });
+    onChange({ ...value, sections: sections.filter((item) => item.id !== section.id) });
+  }
+
+  function restoreSection() {
+    if (!removed) return;
+    const next = [...sections];
+    next.splice(removed.index, 0, removed.section);
+    onChange({ ...value, sections: next });
+    setRemoved(undefined);
+    requestAnimationFrame(() => document.getElementById(`${root}-${removed.section.id}-text`)?.focus());
   }
 
   async function polishSection(section: Section, title: string) {
@@ -319,7 +330,7 @@ function TextSectionsEditor({
                   aria-label="删除小节"
                   title="删掉这一节"
                   disabled={comparing || polishing === section.id}
-                  onClick={() => deleteSection(section)}
+                  onClick={() => void deleteSection(section)}
                 >
                   <Trash2 size={13} aria-hidden="true" />
                 </button>
@@ -480,6 +491,10 @@ function TextSectionsEditor({
         <div className="studio-text-cards">
           {renderSection({ id: leadId, title: "", text: lead }, -1)}
           {sections.map(renderSection)}
+          {removed && <Feedback kind="success">
+            已移除草稿小节。{" "}
+            <button type="button" className="text-action" onClick={restoreSection}>撤销移除</button>
+          </Feedback>}
           <div className="studio-add-cards">
             <small>加一节</small>
             {templates[kind].map((title) => (
@@ -549,6 +564,8 @@ export function ProfileCardsEditor({
   slug: string;
 }) {
   const { value, disabled, onChange } = props;
+  const confirm = useConfirmation();
+  const cardList = useRef<HTMLElement>(null);
   const cards = asList(value.cards) as RoleCard[];
   const [selectedId, setSelectedId] = useState(value.active_card_id);
   const selected = cards.find((card) => card.id === selectedId) ?? cards[0];
@@ -593,11 +610,12 @@ export function ProfileCardsEditor({
     );
   }
 
-  function deleteCard(card: RoleCard) {
-    if (
-      !window.confirm(`确定删除「${card.name.trim() || "未命名角色卡"}」吗？`)
-    )
-      return;
+  async function deleteCard(card: RoleCard) {
+    if (!(await confirm({
+      title: "删除草稿角色卡",
+      detail: `将从草稿删除「${card.name.trim() || "未命名角色卡"}」。已发布的版本仍可在版本历史查看。`,
+      label: "确认删除角色卡",
+    }))) return;
     const next = cards.filter((item) => item.id !== card.id);
     onChange({
       ...value,
@@ -606,11 +624,14 @@ export function ProfileCardsEditor({
         active?.id === card.id ? (next[0]?.id ?? null) : (active?.id ?? null),
     });
     setSelectedId(next[0]?.id);
+    requestAnimationFrame(() => cardList.current?.querySelector<HTMLElement>(
+      'button[aria-pressed="true"], .studio-role-add'
+    )?.focus());
   }
 
   return (
     <div className="studio-role-card-split">
-      <aside className="studio-role-card-list" aria-label="角色卡列表">
+      <aside ref={cardList} className="studio-role-card-list" aria-label="角色卡列表">
         <h3>角色卡</h3>
         <div className="studio-role-card-items">
           {cards.map((card) => (
@@ -674,7 +695,7 @@ export function ProfileCardsEditor({
                   className="button studio-role-remove"
                   type="button"
                   disabled={disabled}
-                  onClick={() => deleteCard(selected)}
+                  onClick={() => void deleteCard(selected)}
                 >
                   <Trash2 size={13} aria-hidden="true" /> 删除
                 </button>

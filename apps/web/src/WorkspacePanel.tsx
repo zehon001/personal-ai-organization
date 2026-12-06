@@ -370,29 +370,27 @@ export function WorkspacePanel({
           </dl>
         )}
         {tab === "概览" && binding && (
-          <dl className="studio-workspace-details">
-            <dt>父目录</dt>
-            <dd>
-              {binding.configured_parent ??
-                data?.active_directory.split("/").slice(0, -1).join("/")}
-            </dd>
-            <dt>生效根目录</dt>
-            <dd>{data?.active_directory}</dd>
-            <dt>Binding</dt>
-            <dd>
-              {binding.id} · 第 {binding.generation} 代
-            </dd>
-            <dt>已用 / 配额</dt>
-            <dd>
-              {binding.used_bytes} B / {binding.quota_bytes / 1048576} MiB
-            </dd>
-            <dt>最近核验</dt>
-            <dd>
-              {binding.last_verified_at
+          <>
+            <dl className="studio-workspace-details">
+              <dt>工作区版本</dt>
+              <dd>第 {binding.generation} 代</dd>
+              <dt>已用 / 配额</dt>
+              <dd>{binding.used_bytes} B / {binding.quota_bytes / 1048576} MiB</dd>
+              <dt>最近核验</dt>
+              <dd>{binding.last_verified_at
                 ? new Date(binding.last_verified_at).toLocaleString("zh-CN")
-                : "尚未核验"}
-            </dd>
-          </dl>
+                : "尚未核验"}</dd>
+            </dl>
+            <details>
+              <summary>目录与绑定诊断</summary>
+              <dl className="studio-workspace-details">
+                <dt>父目录</dt>
+                <dd>{binding.configured_parent ?? data?.active_directory.split("/").slice(0, -1).join("/")}</dd>
+                <dt>生效根目录</dt><dd>{data?.active_directory}</dd>
+                <dt>绑定标识</dt><dd><code>{binding.id}</code></dd>
+              </dl>
+            </details>
+          </>
         )}
         {tab === "概览" && (
           <div className="actions">

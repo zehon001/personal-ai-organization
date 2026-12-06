@@ -147,8 +147,8 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
   await expect(editor.getByRole("button", { name: /发布核对/ })).toContainText(
     "正在用",
   );
-  page.once("dialog", (dialog) => dialog.dismiss());
   await editor.getByRole("button", { name: "删除", exact: true }).click();
+  await page.getByRole("dialog", { name: "删除草稿角色卡" }).getByRole("button", { name: "取消" }).click();
   await expect(lead).toHaveValue("负责检查发布记录。");
 
   await editor.getByRole("button", { name: "添加背景", exact: true }).click();
@@ -194,10 +194,8 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
     name: "职责与非职责",
     exact: true,
   });
-  page.once("dialog", (dialog) => dialog.dismiss());
-  await responsibilities
-    .getByRole("button", { name: "删除小节", exact: true })
-    .click();
+  await responsibilities.getByRole("button", { name: "删除小节", exact: true }).click();
+  await page.getByRole("dialog", { name: "移除草稿小节" }).getByRole("button", { name: "取消" }).click();
   await expect(responsibilities).toBeVisible();
   await mode.getByRole("button", { name: "整段" }).click();
   const roleText = await whole.inputValue();
@@ -209,10 +207,13 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
   await expect(
     editor.getByRole("textbox", { name: "交接记录", exact: true }),
   ).toHaveValue("按交接人记录状态。");
-  page.once("dialog", (dialog) => dialog.accept());
-  await responsibilities
-    .getByRole("button", { name: "删除小节", exact: true })
-    .click();
+  await responsibilities.getByRole("button", { name: "删除小节", exact: true }).click();
+  await page.getByRole("dialog", { name: "移除草稿小节" }).getByRole("button", { name: "确认移除小节" }).click();
+  await expect(responsibilities).toHaveCount(0);
+  await editor.getByRole("button", { name: "撤销移除", exact: true }).click();
+  await expect(responsibilities).toBeVisible();
+  await responsibilities.getByRole("button", { name: "删除小节", exact: true }).click();
+  await page.getByRole("dialog", { name: "移除草稿小节" }).getByRole("button", { name: "确认移除小节" }).click();
   await expect(responsibilities).toHaveCount(0);
   await expect(
     editor.getByRole("button", { name: "添加职责与非职责", exact: true }),
@@ -266,8 +267,8 @@ test("角色卡可以切换、生效并发布，自由分节与行为规范共�
     name: "工作方法指导",
     exact: true,
   });
-  page.once("dialog", (dialog) => dialog.accept());
   await methods.getByRole("button", { name: "删除小节", exact: true }).click();
+  await page.getByRole("dialog", { name: "移除草稿小节" }).getByRole("button", { name: "确认移除小节" }).click();
   await expect(methods).toHaveCount(0);
   await mode.getByRole("button", { name: "整段" }).click();
   await whole.fill(
@@ -492,8 +493,8 @@ test("在页头编辑名字和头像，角色卡始终展示固定的 Bot 标识
   ).toHaveValue("新角色卡");
   await expect(slug).toHaveValue(bot.slug);
   await expect(slug).toBeDisabled();
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "删除", exact: true }).click();
+  await page.getByRole("dialog", { name: "删除草稿角色卡" }).getByRole("button", { name: "确认删除角色卡" }).click();
   await page.getByRole("button", { name: "保存本分区" }).click();
   await expect(page.getByText("已保存本分区", { exact: true })).toBeVisible();
   expect(saves[0]).toMatchObject({

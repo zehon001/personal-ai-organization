@@ -361,7 +361,8 @@ export function WorkspaceFiles({
         } else
           setConflict("原操作已提交；后续草稿保留，请重新读取当前版本后提交。");
       }
-      return "文件已确认提交（版本 " + op.receipt.version + "）";
+      const destination = op.receipt.path.startsWith("shared/inbox/") ? "已提交至收件箱" : "文件已提交";
+      return `${destination}（当前位置版本 ${op.receipt.version}）`;
     } catch (reason) {
       op.state =
         reason instanceof HttpError && reason.status < 500

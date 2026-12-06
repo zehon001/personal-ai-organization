@@ -1,8 +1,10 @@
+import { Pending } from "./local-display";
 import { useState, type ComponentType, type FormEvent } from "react";
 import {
   CapabilityFields,
   CapabilityReceipt,
   capabilityInput,
+  CommandFeedback,
   useCommand,
 } from "./Capabilities";
 import {
@@ -10,7 +12,7 @@ import {
   type CapabilityInvocation,
   type CapabilityManifest,
 } from "./core-client";
-import { Panel, State } from "./ui";
+import { Action, Panel, State } from "./ui";
 
 type PanelProps = {
   query: URLSearchParams;
@@ -160,7 +162,11 @@ export function Extensions({ onChange }: { onChange: () => void }) {
   return (
     <Panel>
       <h2>可选集成</h2>
-      {data.data?.length === 0 && <State kind="empty" title="暂无可选集成" />}
+      {!data.data && <Pending error={data.error} retry={data.refresh}
+        title={data.error ? undefined : "正在读取可选集成"} />}
+      {data.data?.length === 0 && <State kind="empty" title="暂无可选集成"
+        body="此工作区尚未登记可选集成。可在运行连接查看本机 Agent。"
+        actions={<Action to="runtime">查看运行连接</Action>} />}
       {data.data?.map((entry) => (
         <div className="list-row" key={entry.id}>
           <div className="grow">
@@ -183,9 +189,7 @@ export function Extensions({ onChange }: { onChange: () => void }) {
           </button>
         </div>
       ))}
-      {(state.error || data.error) && (
-        <p role="alert">{state.error || data.error?.message}</p>
-      )}
+      <CommandFeedback state={state} success="集成状态已更新。" />
     </Panel>
   );
 }

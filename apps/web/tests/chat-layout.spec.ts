@@ -646,7 +646,7 @@ test("收尾：commit 回执丢失后换代可只读核验并继续保存", asyn
   await modal.getByRole("button", { name: "提交文件", exact: true }).click();
   await expect.poll(() => state.commits).toBe(2);
   await expect(
-    modal.getByRole("status").filter({ hasText: "已确认提交" }),
+    modal.getByRole("status").filter({ hasText: /已提交(?:至收件箱)?（当前位置版本/ }),
   ).toBeVisible();
   expect(state.commits).toBe(2);
   expect(state.writes.map((item) => item.generation)).toEqual([2, 3]);
@@ -1190,7 +1190,7 @@ test("稳定性：文件草稿跨标签及关闭恢复，丢失 commit 回执沿
   releasePreview();
   holdPreview = false;
   await expect(
-    modal.getByRole("status").filter({ hasText: "已确认提交" }),
+    modal.getByRole("status").filter({ hasText: /已提交(?:至收件箱)?（当前位置版本/ }),
   ).toBeVisible();
   expect(stages).toHaveLength(2);
   expect(stages[1]).toEqual(stages[0]);

@@ -1,3 +1,4 @@
+import { useConfirmation } from "./Confirmation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, dshPermissionNames, HttpError, useData, type BindingPreferences, type RuntimePreferences } from "./core-client";
 import { Info, State, Tag } from "./ui";
@@ -781,10 +782,14 @@ function VersionHistory({
 
 function Unbind({ path, binding, refresh }: { path: string; binding: Binding; refresh: () => void }) {
   const command = useCommand();
+  const confirm = useConfirmation();
   return <>
     <button type="button" className="button" disabled={command.pending} onClick={async () => {
-      if (window.confirm(`解除「${binding.version.display_name}」？原聊天和 DSH 会话会保留。继续旧聊天时可重置 Agent 上下文。`) &&
-        await command.send(`${path}/${binding.id}`, {}, "DELETE")) refresh();
+      if (await confirm({
+        title: "解除运行绑定",
+        detail: `${binding.version.display_name} 将停止接受新的执行。聊天和执行记录仍可回查，可以建立新上下文后继续聊天。`,
+        label: "确认解除",
+      }) && await command.send(`${path}/${binding.id}`, {}, "DELETE")) refresh();
     }}>解除绑定</button>
     {command.error && <p role="alert">{command.error}</p>}
   </>;

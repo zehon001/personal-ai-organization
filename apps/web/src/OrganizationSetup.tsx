@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { useCommand } from "./Capabilities";
+import { CommandFeedback, useCommand } from "./Capabilities";
+import { useConfirmation } from "./Confirmation";
+import { Pending } from "./local-display";
 import { useData, type LocalBot, type ProjectChoice } from "./core-client";
 import { href } from "./data";
 import { Action, Heading, Panel, State, Tag } from "./ui";
@@ -25,6 +27,7 @@ function ProjectMembers({
   const memberships = useData<Membership[]>(`projects/${project.id}/members`);
   const [selected, setSelected] = useState("");
   const state = useCommand(memberships.refresh);
+  const confirm = useConfirmation();
   const availableBots = bots.filter((bot) => !["archived", "retired"].includes(bot.lifecycle));
   const returnTo = `projects/${encodeURIComponent(project.id)}`;
   const context = new URLSearchParams({ project: project.id, return: returnTo });
@@ -55,6 +58,9 @@ function ProjectMembers({
         <Action to={`bots/new/studio?${context}`}>创建成员</Action>
         {continuing && <Action to={`bots/${continuing.id}/studio?section=setup&${context}`}>继续设置 {continuing.display_name}</Action>}
       </div>
+      {!memberships.data ? <Pending error={memberships.error} retry={memberships.refresh} title={memberships.error ? undefined : "正在读取项目成员"} /> :
+        !memberships.data.length && <State kind="empty" title="尚未授予项目访问"
+          body={availableBots.length ? "选择成员并填写理由。成员的已发布角色也须允许访问此项目。" : "先为当前项目创建成员，发布角色后即可单独授予访问。"} />}
       {memberships.data?.map((row) => {
         const bot = bots.find((member) => member.id === row.bot_id);
         return (
@@ -87,7 +93,12 @@ function ProjectMembers({
                 type="button"
                 className="button"
                 disabled={state.busy}
-                onClick={() =>
+                onClick={async () => {
+                  if (!(await confirm({
+                    title: "撤销项目访问",
+                    detail: `${bot?.display_name ?? "此成员"}之后无法从聊天、任务或工作区访问${project.title}。撤权会登记到此项目的授权记录。`,
+                    label: "确认撤销项目访问",
+                  }))) return;
                   void state.command(
                     `projects/${project.id}/members/${row.bot_id}`,
                     {
@@ -96,8 +107,8 @@ function ProjectMembers({
                       reason: "撤销项目成员授权",
                     },
                     "PUT",
-                  )
-                }
+                  );
+                }}
               >
                 撤销项目授权
               </button>
@@ -138,9 +149,7 @@ function ProjectMembers({
           </button>
         </form>
       )}
-      {(state.error || memberships.error) && (
-        <p role="alert">{state.error || memberships.error?.message}</p>
-      )}
+      <CommandFeedback state={state} success="项目授权变更已确认。" />
     </Panel>
   );
 }
@@ -151,13 +160,19 @@ export function ProjectsPage({ detail }: { detail: string }) {
   const scope = projectScope(projects, detail || null);
   const project = scope.kind === "ready" ? scope.project : undefined;
   const state = useCommand(projects.refresh);
+  const [nameError, setNameError] = useState("");
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const saved = await state.command<ProjectChoice>("projects", {
-      title: new FormData(form).get("title"),
-    });
-    if (saved) {
+    const title = String(new FormData(form).get("title") ?? "").trim();
+    if (!title) {
+      setNameError("请输入项目名称。");
+      form.querySelector("input")?.focus();
+      return;
+    }
+    const page = location.href;
+    const saved = await state.command<ProjectChoice>("projects", { title });
+    if (saved && page === location.href) {
       form.reset();
       location.hash = href(`projects/${encodeURIComponent(saved.id)}`);
     }
@@ -173,15 +188,17 @@ export function ProjectsPage({ detail }: { detail: string }) {
         <form className="module-form" onSubmit={(event) => void create(event)}>
           <label>
             项目名称
-            <input name="title" required maxLength={200} />
+            <input name="title" required maxLength={200} readOnly={state.busy} aria-invalid={!!nameError}
+              aria-describedby={nameError ? "project-name-error" : undefined}
+              onChange={() => setNameError("")} />
           </label>
+          {nameError && <small id="project-name-error" role="alert" className="field-error">{nameError}</small>}
           <button className="button primary" disabled={state.busy}>
             创建项目
           </button>
         </form>
-        {(state.error || projects.error) && (
-          <p role="alert">{state.error || projects.error?.message}</p>
-        )}
+        <CommandFeedback state={state} />
+        {!!projects.error && !detail && <Pending error={projects.error} retry={projects.refresh} />}
       </Panel>
       {!!projects.data?.length && (
           <div className="module-filters">
@@ -203,11 +220,8 @@ export function ProjectsPage({ detail }: { detail: string }) {
           </div>
       )}
       {project ? (
-          <ProjectMembers
-            key={project.id}
-            project={project}
-            bots={bots.data ?? []}
-          />
+        bots.data ? <ProjectMembers key={project.id} project={project} bots={bots.data} /> :
+          <Pending error={bots.error} retry={bots.refresh} title={bots.error ? undefined : "正在读取成员目录"} />
       ) : (
         <ProjectScopeNotice scope={scope} retry={projects.refresh} hasProjects={!!projects.data?.length} />
       )}
@@ -250,10 +264,13 @@ function PackCard({ pack, refresh }: { pack: Pack; refresh: () => void }) {
   );
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState<Item[]>();
+  const [receipt, setReceipt] = useState("");
   const state = useCommand();
+  const confirm = useConfirmation();
   const hasConflict = preview?.some((item) => item.status === "conflict");
   const live = installed && installed.state !== "uninstalled";
   async function inspect() {
+    setReceipt("");
     const result = await state.command<{ items: Item[] }>(
       `demo-packs/${pack.id}/preview`,
       { version },
@@ -261,12 +278,18 @@ function PackCard({ pack, refresh }: { pack: Pack; refresh: () => void }) {
     setPreview(result?.items);
   }
   async function change(action: string) {
+    if (action === "uninstall" && !(await confirm({
+      title: "卸载本地演示包",
+      detail: `将卸载${pack.title}的本地安装。系统会先核对包内对象的改动与依赖，并保留已登记的历史。`,
+      label: "确认卸载",
+    }))) return;
     const result = await state.command(`demo-packs/${pack.id}/${action}`, {
       expected_revision: installed?.revision ?? 0,
       version: ["install", "upgrade"].includes(action) ? version : undefined,
       reason,
     });
     if (result) {
+      setReceipt("演示包更新已确认，当前状态已重新读取。");
       setPreview(undefined);
       setReason("");
       refresh();
@@ -387,7 +410,7 @@ function PackCard({ pack, refresh }: { pack: Pack; refresh: () => void }) {
           </div>
         </div>
       )}
-      {state.error && <p role="alert">{state.error}</p>}
+      <CommandFeedback state={state} success={receipt || undefined} />
     </Panel>
   );
 }
@@ -397,13 +420,11 @@ export function DemoPacks() {
   return (
     <section className="module-stack">
       <Heading title="可选演示包" />
-      {parts.error ? (
-        <State kind="error" body={parts.error.message} retry={parts.refresh} />
-      ) : (
-        parts.data?.map((pack) => (
-          <PackCard key={pack.id} pack={pack} refresh={parts.refresh} />
-        ))
-      )}
+      {!parts.data ? (
+        <Pending error={parts.error} retry={parts.refresh} title={parts.error ? undefined : "正在读取演示包"} />
+      ) : parts.data.length ? (
+        parts.data.map((pack) => <PackCard key={pack.id} pack={pack} refresh={parts.refresh} />)
+      ) : <State kind="empty" title="暂无可安装的演示包" body="可以在数据来源打开静态演示工作区。" />}
     </section>
   );
 }

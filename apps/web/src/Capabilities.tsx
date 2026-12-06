@@ -1,6 +1,8 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useCallback, useRef, useState, type FormEvent } from "react";
+import { useConfirmation } from "./Confirmation";
 import {
   api,
+  HttpError,
   useData,
   type CapabilityGrant,
   type CapabilityInvocation,
@@ -9,15 +11,27 @@ import {
   type Msg,
   type ProjectChoice,
 } from "./core-client";
-import { Action, Panel, State, Tag } from "./ui";
+import { Action, Feedback, Panel, State, Tag } from "./ui";
+import { Pending } from "./local-display";
 import { ProjectScopeNotice, projectScope } from "./project-scope";
 import "./modules.css";
 
 export function useCommand(onSuccess?: () => void) {
   const keys = useRef(new Map<string, string>());
+  const working = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, recordError] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const setError = useCallback((detail: string) => {
+    recordError(detail);
+    setUncertain(false);
+    setConfirmed(false);
+  }, []);
+
   async function command<T>(path: string, body: unknown, method = "POST") {
+    if (working.current) return undefined;
+    working.current = true;
     const signature = JSON.stringify([path, body, method]);
     const key = keys.current.get(signature) ?? crypto.randomUUID();
     keys.current.set(signature, key);
@@ -26,16 +40,35 @@ export function useCommand(onSuccess?: () => void) {
     try {
       const result = await api<T>(path, body, key, method);
       keys.current.delete(signature);
+      setConfirmed(true);
       onSuccess?.();
       return result;
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      recordError(problem instanceof Error ? problem.message : String(problem));
+      setUncertain(problem instanceof TypeError || (problem instanceof HttpError && problem.status >= 500));
       return undefined;
     } finally {
+      working.current = false;
       setBusy(false);
     }
   }
-  return { command, busy, error, setError };
+  return { command, busy, error, confirmed, uncertain, setError };
+}
+
+export function CommandFeedback({
+  state,
+  success,
+}: {
+  state: Pick<ReturnType<typeof useCommand>, "busy" | "error" | "confirmed" | "uncertain">;
+  success?: string;
+}) {
+  if (state.busy) return <Feedback kind="pending">正在提交…</Feedback>;
+  if (state.uncertain) return (
+    <Feedback kind="warning">结果待核验。重试原操作会沿用同一提交身份。<p>{state.error}</p></Feedback>
+  );
+  if (state.error) return <Feedback kind="error">{state.error}</Feedback>;
+  if (state.confirmed && success) return <Feedback kind="success">{success}</Feedback>;
+  return null;
 }
 
 export function useCapabilityChoices(
@@ -258,6 +291,8 @@ export function BotCapabilities({
     (row) => row.bot_id === botId && !row.ended_at,
   );
   const state = useCommand(() => bump((n) => n + 1));
+  const confirm = useConfirmation();
+  const projectTitle = project ? projects.data?.find(({ id }) => id === project)?.title ?? project : "组织范围";
   const base = `bots/${botId}/capability-bindings`;
   async function grant(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -277,10 +312,11 @@ export function BotCapabilities({
         授权项目
         <select
           value={project ?? ""}
-          disabled={scope.kind === "loading" || scope.kind === "error"}
+          disabled={scope.kind === "loading" || scope.kind === "error" || state.busy}
           onChange={(e) => {
             setProject(e.target.value);
             setCapability("");
+            state.setError("");
           }}
         >
           {projects.data?.map((p) => (
@@ -292,16 +328,13 @@ export function BotCapabilities({
         </select>
       </label>
       {!canUseScope ? <ProjectScopeNotice scope={scope} retry={projects.refresh} /> : <>
-      {state.error && <p role="alert">{state.error}</p>}
-      {grants.error && (
-        <State
-          kind="error"
-          body={grants.error.message}
-          retry={grants.refresh}
-        />
-      )}
+      <CommandFeedback state={state} success="授权变更已确认。" />
+      {(grants.error || catalog.error) && <Pending error={grants.error ?? catalog.error}
+        retry={() => { grants.refresh(); catalog.refresh(); }} />}
       <Panel>
         <h2>能力与工具授权</h2>
+        {grants.data && !grants.data.some((row) => row.project_id === project && !row.revoked_at) &&
+          <State kind="empty" title="暂无有效能力授权" body="从本页选择能力版本授予，工具可在对应能力下单独授权。" />}
         {grants.data
           ?.filter((row) => row.project_id === project)
           .map((row) => {
@@ -330,7 +363,12 @@ export function BotCapabilities({
                         type="button"
                         className="button"
                         disabled={readOnly || state.busy}
-                        onClick={() =>
+                        onClick={async () => {
+                          if (tool && !(await confirm({
+                            title: "撤销工具授权",
+                            detail: `${projectTitle}中的${spec?.title ?? "此能力"}会失去该工具的授权。能力授权及原调用记录仍可回查。`,
+                            label: "确认撤销工具",
+                          }))) return;
                           void state.command(
                             `${base}/${row.id}/tools${tool ? "/" + tool.id + "/revoke" : ""}`,
                             tool
@@ -339,8 +377,8 @@ export function BotCapabilities({
                                   tool_id: spec?.tool_id,
                                   reason: "成员授权管理",
                                 },
-                          )
-                        }
+                          );
+                        }}
                       >
                         {tool ? "撤销工具" : "授予工具"}{" "}
                       </button>
@@ -349,11 +387,16 @@ export function BotCapabilities({
                       type="button"
                       className="button"
                       disabled={readOnly || state.busy}
-                      onClick={() =>
+                      onClick={async () => {
+                        if (!(await confirm({
+                          title: "撤销能力授权",
+                          detail: `此成员此后无法在${projectTitle}使用${spec?.title ?? "此能力"}及其授权工具。原调用记录仍可回查。`,
+                          label: "确认撤销能力",
+                        }))) return;
                         void state.command(`${base}/${row.id}/revoke`, {
                           reason: "成员授权管理",
-                        })
-                      }
+                        });
+                      }}
                     >
                       撤销能力
                     </button>

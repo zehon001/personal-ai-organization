@@ -1,6 +1,9 @@
 import {
   ArrowRight,
   CircleAlert,
+  CircleCheck,
+  Clock3,
+  Info as InfoIcon,
   CloudOff,
   Inbox,
   LoaderCircle,
@@ -131,6 +134,7 @@ export const states = {
   error: ["读取失败", "重新加载以再次读取当前工作区。", CircleAlert],
   denied: ["无权访问", "当前身份没有此范围的读取权限。", LockKeyhole],
   offline: ["服务未接入", "当前工作区尚未连接此项服务。", CloudOff],
+  missing: ["记录不可用", "请返回列表选择可访问的记录。", Inbox],
 } as const;
 export type ViewState = keyof typeof states;
 export function State({
@@ -138,11 +142,13 @@ export function State({
   title,
   body,
   retry,
+  actions,
 }: {
   kind: ViewState;
   title?: string;
   body?: string;
   retry?: () => void;
+  actions?: ReactNode;
 }) {
   const [t, d, Icon] = states[kind];
   return (
@@ -150,14 +156,38 @@ export function State({
       className={"state " + kind}
       role={kind === "error" ? "alert" : "status"}
     >
-      <Icon size={28} />
+      <Icon size={24} aria-hidden="true" />
       <h3>{title ?? t}</h3>
       <p>{body ?? d}</p>
-      {retry && (
-        <button className="button" onClick={retry}>
-          重新加载
-        </button>
-      )}
+      {kind === "loading" && <div className="state-skeleton" aria-hidden="true"><span /><span /></div>}
+      {(retry || actions) && <div className="state-actions">
+        {retry && <button type="button" className="button" onClick={retry}>重新加载</button>}
+        {actions}
+      </div>}
+    </div>
+  );
+}
+
+const feedbackIcons = {
+  info: InfoIcon,
+  pending: Clock3,
+  success: CircleCheck,
+  warning: CircleAlert,
+  error: CircleAlert,
+};
+
+export function Feedback({ kind = "info", children, toast = false, dismiss }: {
+  kind?: keyof typeof feedbackIcons;
+  children: ReactNode;
+  toast?: boolean;
+  dismiss?: () => void;
+}) {
+  const Icon = feedbackIcons[kind];
+  return (
+    <div className={`feedback feedback-${kind}${toast ? " toast" : ""}`} role={kind === "error" ? "alert" : "status"}>
+      <Icon size={15} aria-hidden="true" />
+      <div className="grow">{children}</div>
+      {dismiss && <button className="icon-button" type="button" aria-label="关闭提示" onClick={dismiss}>×</button>}
     </div>
   );
 }

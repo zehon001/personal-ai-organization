@@ -1,15 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Pending } from "./local-display";
 import Assets from "./Assets";
 import GrowthAutomation from "./GrowthAutomation";
 import { capabilityUI, Extensions } from "./CapabilityUIRegistry";
-import { useCommand } from "./Capabilities";
+import { CommandFeedback, useCommand } from "./Capabilities";
 import {
   useData,
   type CapabilityManifest,
   type LocalBot,
   type ProjectChoice,
 } from "./core-client";
-import { Action, Heading, Info, Panel, State, Tag } from "./ui";
+import { Action, Feedback, Heading, Info, Panel, State, Tag } from "./ui";
 import { ProjectScopeNotice, projectFromQuery, projectScope } from "./project-scope";
 import "./modules.css";
 
@@ -49,14 +50,30 @@ const statusNames: Record<string, string> = {
 function ApprovalCard({
   value,
   memberName,
+  projectName,
   reload,
 }: {
   value: Approval;
   memberName?: string;
+  projectName?: string;
   reload: () => void;
 }) {
   const [reason, setReason] = useState("");
+  const [copied, setCopied] = useState<"done" | "error">();
   const state = useCommand(reload);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(undefined), 4800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(value, null, 2));
+      setCopied("done");
+    } catch {
+      setCopied("error");
+    }
+  }
   return (
     <Panel>
       <div className="section-head">
@@ -64,35 +81,32 @@ function ApprovalCard({
         <Tag>{statusNames[value.status] ?? value.status}</Tag>
       </div>
       <p>{value.reason}</p>
-      <p>
-        {value.risk} · {value.project_id ?? "组织范围"} · {value.action}
-      </p>
-      <p>
-        <code>
-          {value.resource_type} · {value.resource_id}
-          {value.resource_version && " · v" + value.resource_version}
-        </code>
-      </p>
-      <p>
-        {new Date(value.execute_after).toLocaleString()} 至{" "}
-        {new Date(value.expires_at).toLocaleString()}
-      </p>
-      <dl>
-        <Info label="受批主体">
-          {value.bot_id
-            ? memberName
-              ? <><span>{memberName}</span><code>{value.bot_id}</code></>
-              : <code>{value.bot_id}</code>
-            : "组织所有者"}
-        </Info>
-        <Info label="审批参数">
-          {Object.keys(value.parameters).length ? (
-            <pre className="approval-parameters">
-              {JSON.stringify(value.parameters, null, 2)}
-            </pre>
-          ) : "无附加参数"}
+      <dl className="approval-details">
+        <Info label="项目">{projectName ?? (value.project_id ? "项目范围" : "组织范围")}</Info>
+        <Info label="申请成员">{memberName ?? (value.bot_id ? "成员" : "组织所有者")}</Info>
+        <Info label="风险">{value.risk}</Info>
+        <Info label="执行窗口">
+          {new Date(value.execute_after).toLocaleString("zh-CN")} 至{" "}
+          {new Date(value.expires_at).toLocaleString("zh-CN")}
         </Info>
       </dl>
+      <details className="approval-diagnostics">
+        <summary>原始记录与审批参数</summary>
+        <dl>
+          <Info label="动作"><code>{value.action}</code></Info>
+          <Info label="资源">
+            <code>{value.resource_type} · {value.resource_id}{value.resource_version && " · v" + value.resource_version}</code>
+          </Info>
+          {value.project_id && <Info label="项目标识"><code>{value.project_id}</code></Info>}
+          {value.bot_id && <Info label="成员标识"><code>{value.bot_id}</code></Info>}
+          <Info label="审批参数">
+            {Object.keys(value.parameters).length ? (
+              <pre className="approval-parameters">{JSON.stringify(value.parameters, null, 2)}</pre>
+            ) : "无附加参数"}
+          </Info>
+        </dl>
+        <button className="button" type="button" onClick={() => void copy()}>复制原始记录</button>
+      </details>
       {["pending", "deferred", "needs_input"].includes(value.status) && (
         <div className="module-form">
           <label>
@@ -120,7 +134,9 @@ function ApprovalCard({
           </div>
         </div>
       )}
-      {state.error && <p role="alert">{state.error}</p>}
+      <CommandFeedback state={state} success="审批决定已确认。" />
+      {copied && <Feedback toast kind={copied === "done" ? "success" : "error"}
+        dismiss={() => setCopied(undefined)}>{copied === "done" ? "已复制审批记录。" : "复制失败，可在详情中选择文本复制。"}</Feedback>}
     </Panel>
   );
 }
@@ -129,6 +145,7 @@ function Approvals({ id }: { id?: string }) {
   const approvals = useData<Approval[]>(id ? "" : "approvals", 4000);
   const one = useData<Approval>(id ? "approvals/" + id : "");
   const members = useData<LocalBot[]>("bots?include_archived=true");
+  const projects = useData<ProjectChoice[]>("projects");
   const rows = id ? one.data && [one.data] : approvals.data;
   const error = id ? one.error : approvals.error;
   const reload = id ? one.refresh : approvals.refresh;
@@ -136,7 +153,7 @@ function Approvals({ id }: { id?: string }) {
     <div className="module-stack">
       <Heading title="组织审批" sub="核对动作范围、参数和执行窗口。" />
       {error ? (
-        <State kind="error" body={error.message} retry={reload} />
+        <Pending error={error} retry={reload} actions={id && <Action to="approvals">返回审批列表</Action>} />
       ) : !rows ? (
         <State kind="loading" />
       ) : rows.length ? (
@@ -145,11 +162,13 @@ function Approvals({ id }: { id?: string }) {
             key={value.id}
             value={value}
             memberName={members.data?.find((member) => member.id === value.bot_id)?.display_name}
+            projectName={projects.data?.find((project) => project.id === value.project_id)?.title}
             reload={reload}
           />
         ))
       ) : (
-        <State kind="empty" title="暂无审批票据" />
+        <State kind="empty" title="暂无审批票据" body="需要确认的任务和能力操作会在此生成票据。"
+          actions={<Action to="tasks">查看需求与任务</Action>} />
       )}
     </div>
   );
@@ -180,6 +199,7 @@ function KnowledgeModules({ query, skills }: { query: URLSearchParams; skills: b
         <button
           type="button"
           className={"button " + (tab === "assets" ? "primary" : "")}
+          aria-pressed={tab === "assets"}
           onClick={() => navigate("assets")}
         >
           知识记录
@@ -188,6 +208,7 @@ function KnowledgeModules({ query, skills }: { query: URLSearchParams; skills: b
           <button
             type="button"
             className={"button " + (key === tab ? "primary" : "")}
+            aria-pressed={key === tab}
             key={key}
             onClick={() => navigate(key)}
           >
@@ -197,6 +218,7 @@ function KnowledgeModules({ query, skills }: { query: URLSearchParams; skills: b
         <button
           type="button"
           className={"button " + (tab === "integrations" ? "primary" : "")}
+          aria-pressed={tab === "integrations"}
           onClick={() => navigate("integrations")}
         >
           可选集成
@@ -235,17 +257,13 @@ function KnowledgeModules({ query, skills }: { query: URLSearchParams; skills: b
           registry={catalog.data}
           uiKey={tab}
         />
-      ) : catalog.loading ? (
+      ) : !catalog.data && !catalog.error ? (
         <State kind="loading" title="正在读取能力目录" />
       ) : (
         !catalog.error && <State kind="empty" title="此范围暂无可用能力" />
       )}
       {catalog.error && (
-        <State
-          kind="error"
-          body={catalog.error.message}
-          retry={catalog.refresh}
-        />
+        <Pending error={catalog.error} retry={catalog.refresh} />
       )}
     </div>
   );

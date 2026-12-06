@@ -379,14 +379,16 @@ main {
   width: fit-content;
   justify-content: center;
   gap: 7px;
-  min-height: 36px;
+  min-height: var(--control-height);
   padding: 7px 13px;
   font-weight: 560;
   font-size: 13px;
   border: 1px solid var(--line-strong);
   background: var(--control);
-  border-radius: 7px;
-  white-space: nowrap;
+  border-radius: var(--radius-control);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .button:hover,
 .icon-button:hover,
@@ -439,7 +441,7 @@ main {
   min-width: 0;
 }
 .panel {
-  padding: 20px 22px;
+  padding: clamp(var(--space-field), 2vw, var(--space-panel));
 }
 .section-head,
 .metric-top,
@@ -1340,7 +1342,7 @@ select,
   font-size: 12px;
 }
 .state {
-  min-height: 195px;
+  min-height: 154px;
   display: flex;
   align-items: center;
   justify-content: center;

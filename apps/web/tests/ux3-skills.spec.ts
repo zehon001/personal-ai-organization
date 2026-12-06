@@ -143,6 +143,8 @@ test("Skill 导入、发布、独立采用、聊天实用与撤销均可回查",
       .selectOption(action);
     await page.getByLabel("决定依据").fill("核对本版本用途和独立样本");
     await page.getByRole("button", { name: "提交本次操作" }).click();
+    if (action === "deprecate")
+      await page.getByRole("dialog", { name: "停用此版本" }).getByRole("button", { name: "确认停用" }).click();
     await expect.poll(() => stage(id)).toBe(expected);
   }
   async function release(id: string) {
@@ -234,7 +236,8 @@ test("Skill 导入、发布、独立采用、聊天实用与撤销均可回查",
   await expect(page.getByText("Agent 已使用本次投影并完成回复")).toBeVisible();
   await page.getByText("撤销采用", { exact: true }).click();
   await page.getByLabel("撤销理由").fill("结束此成员对测试版本的采用");
-  await page.getByRole("button", { name: "确认撤销采用" }).click();
+  await page.getByRole("button", { name: "撤销此授权", exact: true }).click();
+  await page.getByRole("dialog", { name: "撤销 Skill 采用" }).getByRole("button", { name: "确认撤销采用" }).click();
   await expect(page.getByText("已采用 v1", { exact: true })).toHaveCount(0);
   expect(await get(request, chatPath + "/skills")).toEqual([]);
   expect(

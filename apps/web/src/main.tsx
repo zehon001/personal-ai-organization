@@ -26,11 +26,14 @@ import DemoChatHistory from "./DemoChatHistory";
 import Knowledge from "./Knowledge";
 import { DemoOrg, DemoOther, DemoTasks, ModeSettings } from "./DemoPages";
 import { LocalActivity, LocalOrg, LocalOverview, LocalTasks } from "./Local";
-import { Heading, Panel, State, states, type ViewState } from "./ui";
+import { Feedback, Heading, Panel, State, states, type ViewState } from "./ui";
+import { readSaved, saveLocal } from "./draft-storage";
+import { ConfirmationProvider } from "./Confirmation";
 import { ServiceStatus, useServiceStatus } from "./ServiceStatus";
 const Modules = lazy(() => import("./Modules"));
 const CapabilityCenter = lazy(() => import("./CapabilityCenter"));
 import "./style.css";
+import "./design-system.css";
 import "./workbench.css";
 const LocalChat = lazy(() => import("./LocalChat"));
 const BotStudio = lazy(() => import("./BotStudio"));
@@ -71,6 +74,7 @@ function App() {
     sidebar = useRef<HTMLElement>(null);
   const guard = useRef<(() => boolean) | null>(null);
   const lastLocation = useRef(location.href);
+  const localReturn = useRef(readSaved<string>("pao-local-return"));
   const { page, detail, subpage, query } = route,
     studio = page === "bots" && subpage === "studio",
     current = nav.find((n) => n.id === page);
@@ -149,13 +153,22 @@ function App() {
       dialog.current?.showModal();
     } else dialog.current?.close();
   }, [search]);
+  useEffect(() => {
+    if (mode === "local" && page !== "settings" && location.hash.startsWith("#/")) {
+      localReturn.current = location.hash;
+      saveLocal("pao-local-return", location.hash);
+    }
+  }, [mode, page, detail, subpage, query]);
   function setMode(m: Mode) {
+    if (m === mode) return;
     changeMode(m);
     try {
       localStorage.setItem("org-mode", m);
     } catch {
       /* Private browsing may limit persistence. */
     }
+    const back = localReturn.current;
+    location.hash = m === "demo" ? href("overview") : back?.startsWith("#/") ? back : href("settings");
   }
   const state = query.get("state");
   let content: ReactNode;
@@ -189,10 +202,8 @@ function App() {
         <>
           <Heading title="Bot Studio" />
           <Panel>
-            <State kind="offline" title="请切换到本地服务" />
-            <a className="button" href={href("settings")}>
-              打开数据模式设置
-            </a>
+            <State kind="offline" title="Bot Studio 使用本地数据"
+              actions={<button type="button" className="button" onClick={() => setMode("local")}>返回本地工作区</button>} />
           </Panel>
         </>
       );
@@ -201,23 +212,15 @@ function App() {
       <>
         <Heading title="页面不存在" />
         <Panel>
-          <a className="button" href={href("overview")}>
-            返回组织总览
-          </a>
+          <State kind="missing" title="找不到这个页面"
+            actions={<a className="button" href={href("overview")}>返回组织总览</a>} />
         </Panel>
       </>
     );
   else if (page === "settings")
     content = <><ModeSettings mode={mode} setMode={setMode} />{mode === "local" && <><ServiceStatus health={service} /><DemoPacks /></>}</>;
   else if (mode === "local") {
-    if (!online && page !== "chat")
-      content = (
-        <>
-          <Heading title={current.label} />
-          <State kind="offline" title="网络已离线" />
-        </>
-      );
-    else if (page === "overview") content = <LocalOverview />;
+    if (page === "overview") content = <LocalOverview />;
     else if (page === "organization") content = <LocalOrg detail={detail} />;
     else if (page === "projects") content = <ProjectsPage detail={detail} />;
     else if (page === "chat")
@@ -386,6 +389,14 @@ function App() {
             </a>
           </div>
         </header>
+        {mode === "demo" && <div className="workspace-banner">
+          <Feedback>静态演示使用示例组织。
+            <button type="button" className="text-action" onClick={() => setMode("local")}>返回本地工作区</button>
+          </Feedback>
+        </div>}
+        {mode === "local" && !online && page !== "chat" && <div className="workspace-banner">
+          <Feedback kind="warning">网络已离线，当前页面和草稿仍可查看。联网后会重新读取。</Feedback>
+        </div>}
         <div className={"content page-" + page}>
           <Suspense fallback={<State kind="loading" />}>{content}</Suspense>
         </div>
@@ -426,11 +437,17 @@ function App() {
               </a>
             ))
           ) : (
-            <State kind="empty" title="没有匹配结果" />
+            <State kind="empty" title="没有匹配的页面" body="可按导航中的页面名称搜索。"
+              actions={<button type="button" className="button" onClick={() => {
+                setTerm("");
+                dialog.current?.querySelector("input")?.focus();
+              }}>清空搜索</button>} />
           )}
         </div>
       </dialog>
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <ConfirmationProvider><App /></ConfirmationProvider>,
+);

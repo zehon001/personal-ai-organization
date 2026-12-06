@@ -14,7 +14,8 @@ import {
   type ProjectChoice,
 } from "./core-client";
 import { href } from "./data";
-import { Heading, Panel, State, Tag } from "./ui";
+import { Pending } from "./local-display";
+import { Action, Heading, Panel, State, Tag } from "./ui";
 
 type Choice = { grant: CapabilityGrant; spec: CapabilityManifest };
 type Rule = {
@@ -99,11 +100,17 @@ function useScope() {
   );
   const bots = members.data?.filter((b) => b.lifecycle === "active") ?? [];
   const bot = bots.find((b) => b.id === botId)?.id ?? bots[0]?.id ?? "";
-  return { projects, project, bots, bot, setProject, setBot };
+  return { projects, members, project, bots, bot, setProject, setBot };
 }
 
 function Scope({ scope }: { scope: ReturnType<typeof useScope> }) {
+  if (!scope.projects.data)
+    return <Pending error={scope.projects.error} retry={scope.projects.refresh} title={scope.projects.error ? undefined : "正在读取项目"} />;
+  if (!scope.project)
+    return <State kind="empty" title="暂无可访问项目" body="项目是设置规则、记录评估和查看结果的范围。"
+      actions={<Action to="projects">打开项目</Action>} />;
   return (
+    <>
     <div className="module-filters">
       <label>
         项目
@@ -123,9 +130,10 @@ function Scope({ scope }: { scope: ReturnType<typeof useScope> }) {
         成员
         <select
           value={scope.bot}
+          disabled={!scope.members.data || !scope.bots.length}
           onChange={(e) => scope.setBot(e.target.value)}
         >
-          {!scope.bot && <option value="">暂无获准成员</option>}
+          {!scope.bot && <option value="">{scope.members.data ? "暂无获准成员" : "正在读取成员"}</option>}
           {scope.bots.map((b) => (
             <option key={b.id} value={b.id}>
               {b.display_name}
@@ -134,6 +142,11 @@ function Scope({ scope }: { scope: ReturnType<typeof useScope> }) {
         </select>
       </label>
     </div>
+    {!scope.members.data ? <Pending error={scope.members.error} retry={scope.members.refresh}
+      title={scope.members.error ? undefined : "正在读取成员"} /> :
+      !scope.bot && <State kind="empty" title="此项目暂无可用成员" body="发布成员角色并授予项目访问后可继续。"
+        actions={<Action to={`projects/${encodeURIComponent(scope.project)}`}>查看项目授权</Action>} />}
+    </>
   );
 }
 
@@ -466,18 +479,18 @@ function Automations() {
     <div className="module-stack">
       <Heading title="自动化" sub="按项目授予能力，设置触发条件和运行预算。" />
       <Scope scope={scope} />
-      {visible?.length ? (
+      {scope.project && (visible?.length ? (
         <Panel>
           <h2>项目规则</h2>
           {visible.map((rule) => (
             <RuleDetails key={rule.id} rule={rule} refresh={rules.refresh} />
           ))}
         </Panel>
-      ) : rules.error ? (
-        <State kind="error" body={rules.error.message} retry={rules.refresh} />
+      ) : !rules.data ? (
+        <Pending error={rules.error} retry={rules.refresh} title={rules.error ? undefined : "正在读取规则"} />
       ) : (
-        <State kind="empty" title="暂无符合范围的规则" />
-      )}
+        <State kind="empty" title="暂无项目规则" body="为成员授予可用能力后，可以设置触发规则。" />
+      ))}
       {scope.project && scope.bot && (
         <RuleForm
           key={scope.project + scope.bot}
@@ -686,8 +699,10 @@ function Growth() {
           }}
         />
       )}
+      {scope.project && <>
       <Panel>
         <h2>样本记录</h2>
+        {cases.data?.length === 0 && <State kind="empty" title="暂无评估样本" body="在本页准备输入和预期结果，即可登记一条样本。" />}
         {cases.data?.map((item) => (
           <div className="list-row" key={item.id}>
             <div className="grow">
@@ -699,6 +714,7 @@ function Growth() {
           </div>
         ))}
         <h2>运行历史</h2>
+        {history.data?.length === 0 && <State kind="empty" title="尚未运行评估" body="样本和可执行版本就绪后，可从本页发起评估。" />}
         {history.data?.map((run) => (
           <EvaluationDetail run={run} key={run.id} />
         ))}
@@ -725,6 +741,7 @@ function Growth() {
             reviews.error?.message}
         </p>
       )}
+      </>}
     </div>
   );
 }

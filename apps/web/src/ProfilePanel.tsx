@@ -1,3 +1,4 @@
+import { Pending } from "./local-display";
 import { useRef, useState } from "react";
 import { useData, type LocalBot, type ProjectChoice } from "./core-client";
 import BotStudioModal from "./BotStudioModal";
@@ -44,19 +45,11 @@ export default function ProfilePanel({
             ))}
           </>
         ) : (
-          <State
-            kind={
-              data.error
-                ? "error"
-                : bot.current_profile_version_id
-                  ? "loading"
-                  : "empty"
-            }
-            title={
-              bot.current_profile_version_id ? undefined : "尚未发布 Profile"
-            }
-            body={data.error?.message}
-          />
+          bot.current_profile_version_id ? (
+            <Pending error={data.error} retry={data.refresh}
+              title={data.error ? undefined : "正在读取角色卡"} />
+          ) : <State kind="empty" title="尚未发布角色"
+            body="在成员上下文继续配置。发布角色后可核对项目访问与 Agent 连接。" />
         )}
       </Panel>
       <Panel className="metadata member-context">
@@ -65,9 +58,9 @@ export default function ProfilePanel({
           <Info label="状态">{lifeNames[bot.lifecycle]}</Info>
           {!!tags.length && <Info label="标签">{tags.join("、")}</Info>}
           <Info label="可访问项目">
-            {projects.error ? "读取失败"
-              : projects.data ? projects.data.map(({ title }) => title).join("、") || "暂无有效访问"
-              : "正在读取"}
+            {projects.error ? (
+              <button type="button" className="text-action" onClick={projects.refresh}>重新读取项目访问</button>
+            ) : projects.data ? projects.data.map(({ title }) => title).join("、") || "暂无有效访问" : "正在读取"}
           </Info>
         </dl>
         <div className="actions">

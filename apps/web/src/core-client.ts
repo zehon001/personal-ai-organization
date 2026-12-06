@@ -427,9 +427,11 @@ export function useData<T>(path: string, refreshMs = 0, revision = 0) {
       if (!document.hidden) refresh();
     };
     window.addEventListener("focus", revalidate);
+    window.addEventListener("online", revalidate);
     document.addEventListener("visibilitychange", revalidate);
     return () => {
       window.removeEventListener("focus", revalidate);
+      window.removeEventListener("online", revalidate);
       document.removeEventListener("visibilitychange", revalidate);
     };
   }, [path, refresh]);

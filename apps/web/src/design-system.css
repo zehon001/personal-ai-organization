@@ -1,0 +1,185 @@
+:root {
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-field: 12px;
+  --space-section: 16px;
+  --space-panel: 24px;
+  --radius-control: 8px;
+  --control-height: 36px;
+  --touch-height: 44px;
+}
+
+:where(.module-form, .module-filters, .stack-form, .binding-editor)
+  :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="color"]), select, textarea),
+.design-field {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-height);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: var(--space-sm) 10px;
+  background: var(--control);
+  color: var(--ink);
+}
+
+textarea.design-field,
+:where(.module-form, .module-filters, .stack-form, .binding-editor) textarea {
+  min-height: 78px;
+  resize: vertical;
+}
+
+:where(input, textarea, select)[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+:where(input, textarea, select):disabled,
+:where(input, textarea)[readonly] {
+  color: var(--muted);
+  background: var(--panel-head);
+}
+
+.button.danger {
+  border-color: color-mix(in srgb, var(--danger) 43%, var(--line));
+  background: color-mix(in srgb, var(--danger) 12%, var(--paper));
+  color: var(--danger);
+}
+.button.danger:hover {
+  background: color-mix(in srgb, var(--danger) 22%, var(--paper));
+}
+
+.state-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.state-skeleton {
+  display: grid;
+  justify-items: center;
+  width: min(210px, 100%);
+  gap: var(--space-xs);
+}
+.state-skeleton > span {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--space-xs);
+  background: linear-gradient(100deg, var(--surface), var(--line-strong), var(--surface));
+  background-size: 240% 100%;
+  animation: skeleton 1.65s ease-in-out infinite;
+}
+.state-skeleton > span:last-child {
+  width: 68%;
+}
+@keyframes skeleton {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+.feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-sm) var(--space-field);
+  border: 1px solid color-mix(in srgb, var(--feedback-color) 38%, var(--line));
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--feedback-color) 9%, var(--paper));
+  color: var(--feedback-color);
+  overflow-wrap: anywhere;
+}
+.feedback svg {
+  margin-top: 2px;
+}
+.feedback-info, .feedback-pending {
+  --feedback-color: var(--link);
+}
+.feedback-success {
+  --feedback-color: var(--jade);
+}
+.feedback-warning {
+  --feedback-color: var(--amber);
+}
+.feedback-error {
+  --feedback-color: var(--danger);
+}
+.feedback.toast {
+  position: fixed;
+  z-index: 9;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: max-content;
+  max-width: min(390px, calc(100vw - 32px));
+  box-shadow: var(--shadow-float);
+}
+.feedback .icon-button {
+  margin: -4px -6px -4px 0;
+}
+
+.action-dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: var(--space-panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+}
+.action-dialog::backdrop {
+  background: var(--scrim);
+}
+.action-dialog p {
+  margin-block: var(--space-field) var(--space-section);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.action-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+@media (max-width: 760px) {
+  .state-actions .button,
+  .action-dialog .button,
+  .topbar .icon-button {
+    min-height: var(--touch-height);
+  }
+}
+
+.workspace-banner {
+  padding: var(--space-sm) clamp(var(--space-sm), 3vw, 48px) 0;
+}
+.workspace-banner button {
+  margin-inline-start: var(--space-field);
+  text-decoration: underline;
+}
+.module-stack > label {
+  display: grid;
+  gap: var(--space-xs);
+  width: min(100%, 360px);
+}
+.module-stack > label > select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-height);
+}
+.approval-details {
+  margin-block: var(--space-field);
+}
+.approval-diagnostics {
+  margin-block: var(--space-section);
+  overflow-wrap: anywhere;
+}
+.approval-diagnostics summary {
+  color: var(--link);
+}
+@media (max-width: 680px) {
+  .phase-composer .compose-entry :is(.icon-button, .send),
+  .nav-item {
+    min-height: var(--touch-height);
+  }
+}

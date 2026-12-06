@@ -325,7 +325,8 @@ export function LocalOrg({ detail }: { detail: string }) {
           <Pending error={reg.error} retry={reg.refresh} />
         </Panel>
       ) : detail && !record ? (
-        <State kind="empty" title="成员不存在" />
+        <State kind="missing" title="成员不可用" body="请从成员列表选择可访问的成员。"
+          actions={<Action to="organization">返回成员列表</Action>} />
       ) : record ? (
         <ProfilePanel key={record.id} bot={record} refresh={reg.refresh} />
       ) : !members?.length ? (
@@ -340,7 +341,7 @@ export function LocalOrg({ detail }: { detail: string }) {
             >
               <div>
                 <Avatar bot={botDisplay(b)} />
-                <Tag tone="jade">{statusName(b.lifecycle)}</Tag>
+                <Tag tone={b.lifecycle === "active" ? "jade" : b.lifecycle === "paused" ? "amber" : ""}>{statusName(b.lifecycle)}</Tag>
               </div>
               <h2>{b.display_name}</h2>
               <p>{b.description}</p>
@@ -352,6 +353,17 @@ export function LocalOrg({ detail }: { detail: string }) {
           ))}
         </div>
       )}
+      {!detail && reg.data?.some((bot) => bot.lifecycle === "archived") && <Panel>
+        <details>
+          <summary>已归档成员</summary>
+          {reg.data.filter((bot) => bot.lifecycle === "archived").map((bot) => (
+            <a className="list-row" key={bot.id} href={href("organization/" + bot.id)}>
+              <span className="grow">{bot.display_name}</span>
+              <span>查看历史</span>
+            </a>
+          ))}
+        </details>
+      </Panel>}
     </>
   );
 }
@@ -779,7 +791,8 @@ export function LocalTasks({
                   </details>
                 ))
               ) : (
-                <State kind="empty" />
+                <State kind="empty" title="暂无需求"
+                  body="展开本页的创建表单，从项目目标开始记录需求。" />
               )
             ) : (
               <Pending error={goals.error} retry={goals.refresh} />
@@ -801,7 +814,10 @@ export function LocalTasks({
                 </a>
               ))
             ) : (
-              <State kind="empty" />
+              <State kind="empty"
+                title={query.size ? "没有符合筛选的任务" : "暂无任务"}
+                body={query.size ? "调整筛选条件可查看其他任务。" : "可在聊天中引用消息为任务，也可从本页创建。"}
+                actions={query.size ? <Action to="tasks">查看全部任务</Action> : <Action to="chat">打开聊天</Action>} />
             )
           ) : (
             <Pending error={jobs.error} retry={jobs.refresh} />
@@ -833,7 +849,9 @@ export function LocalActivity() {
               </div>
             ))
           ) : (
-            <State kind="empty" />
+            <State kind="empty" title="暂无组织活动"
+              body="项目、聊天和任务的操作会在此留下记录。"
+              actions={<Action to="projects">打开项目</Action>} />
           )
         ) : (
           <Pending error={list.error} retry={list.refresh} />

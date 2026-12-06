@@ -246,6 +246,8 @@ test("独立组织安装、重放、升级、停用、恢复及卸载演示包",
   ]) {
     await page.getByLabel("操作理由").fill("验证 " + action);
     await page.getByRole("button", { name: action, exact: true }).click();
+    if (action === "卸载演示包")
+      await page.getByRole("dialog", { name: "卸载本地演示包" }).getByRole("button", { name: "确认卸载" }).click();
     await expect(page.getByText(label, { exact: true })).toBeVisible();
   }
   await capture(page, "a5-pack-uninstalled");
