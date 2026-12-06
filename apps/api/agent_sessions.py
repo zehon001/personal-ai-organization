@@ -14,6 +14,7 @@ from apps.extensions.assets import pins, read_memories
 
 from . import core, db, managed_workspaces
 from . import runtime_binding_preflight as preflight
+from .models import SessionConfiguration
 from .profile_schema import profile_for
 from .runtime_contract import (
     AdapterError,
@@ -23,7 +24,7 @@ from .runtime_contract import (
 )
 
 
-class SessionView(BaseModel):
+class SessionView(SessionConfiguration):
     id: UUID
     bot_id: UUID
     owner_id: UUID
@@ -37,17 +38,10 @@ class SessionView(BaseModel):
     preview_id: UUID | None = None
     native_session_id: str | None
     native_workspace_id: str | None
-    runtime_instance_id: UUID | None
-    runtime_binding_id: UUID | None = None
-    runtime_binding_version_id: UUID | None
-    runtime_adapter: str | None = None
-    workspace_binding_id: UUID | None
+    workspace_binding_id: UUID | None = None
     profile_version_id: UUID
-    model: str | None = None
-    reasoning: str | None = None
     context_snapshot_id: UUID
     context_snapshot: dict[str, Any]
-    permission_snapshot: dict[str, Any] = {}
     resume_supported: bool = False
     interrupt_supported: bool = False
     status: str
@@ -62,14 +56,19 @@ class SessionView(BaseModel):
         if "selection" not in row:
             return row
         selected = row.get("selection") or {}
+        configuration = selected.get("native_configuration", {})
         return {
             **row,
             "runtime_adapter": selected.get("adapter_id"),
             "runtime_binding_id": selected.get("binding_id"),
+            "agent_type": selected.get("agent_type_id"),
+            "provider": preflight.provider(configuration),
             "model": selected.get("model_label"),
-            "reasoning": selected.get("native_configuration", {})
-            .get("selection", {})
-            .get("reasoning"),
+            "reasoning": preflight.reasoning(configuration),
+            "native_configuration_confirmed": bool(
+                row.get("native_session_id")
+                and selected.get("adapter_id") in ("dsh-desktop", "codex-app-server")
+            ),
             "resume_supported": selected.get("declared_capabilities", {}).get(
                 "resume", False
             ),
@@ -124,6 +123,30 @@ def list_sessions(conn, bot_id, kind=None, status=None):
         ORDER BY s.last_activity_at DESC LIMIT 200""",
         (db.OWNER, bot_id, kind, kind, status, status),
     ).fetchall()
+
+
+def describe(conn, rows):
+    if not rows:
+        return []
+    details = conn.execute(
+        """SELECT s.id, r.display_name AS connection, v.display_name AS binding_name,
+                  v.version_number AS binding_version, p.version_number AS profile_version,
+                  accepted.created_at AS native_turn_accepted_at
+           FROM agent_sessions s LEFT JOIN runtime_instances r ON (r.id,r.owner_id)=(s.runtime_instance_id,s.owner_id)
+           LEFT JOIN agent_runtime_binding_versions v ON (v.id,v.owner_id,v.bot_id)=(s.runtime_binding_version_id,s.owner_id,s.bot_id)
+           JOIN bot_profile_versions p ON (p.id,p.bot_id)=(s.profile_version_id,s.bot_id)
+           LEFT JOIN LATERAL (
+               SELECT created_at FROM agent_runtime_events
+               WHERE agent_session_id=s.id AND event_type='execution_accepted'
+               ORDER BY sequence DESC LIMIT 1
+           ) accepted ON s.native_session_id IS NOT NULL
+           WHERE s.owner_id=%s AND s.id=ANY(%s)""",
+        (db.OWNER, [row["id"] for row in rows]),
+    ).fetchall()
+    by_id = {detail["id"]: detail for detail in details}
+    return [
+        SessionView.model_validate({**row, **by_id.get(row["id"], {})}) for row in rows
+    ]
 
 
 def event(conn, ident, kind, invocation=None, *, source_key=None, **summary):

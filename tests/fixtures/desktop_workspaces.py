@@ -49,13 +49,24 @@ def temporary_registrations(directory):
                     ):
                         raise RuntimeError("测试工作区归属已变化，保留登记")
                     for session in workspace["sessionIds"]:
-                        dsh_agent.call(
-                            "session/archive",
-                            {
-                                "sessionId": session,
-                                "workspaceId": workspace["workspaceId"],
-                                "workspacePath": str(path),
-                            },
-                        )
+                        workspace_id = workspace["workspaceId"]
+                        try:
+                            dsh_agent.call(
+                                "session/archive",
+                                {
+                                    "sessionId": session,
+                                    "workspaceId": workspace_id,
+                                    "workspacePath": str(path),
+                                },
+                            )
+                        except dsh_agent.DSHErr as error:
+                            if (
+                                error.code != "bridge/session-scope"
+                                or dsh_agent.native_registration(
+                                    session, workspace_id, str(path)
+                                )
+                                not in ("archived", "missing")
+                            ):
+                                raise
                     if link.is_symlink() and link.readlink() == path:
                         link.unlink()

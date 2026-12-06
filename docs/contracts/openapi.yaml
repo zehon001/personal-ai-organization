@@ -4319,6 +4319,13 @@ paths:
           minimum: 0
           default: 0
           title: After
+      - name: latest
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Latest
       responses:
         '200':
           description: Successful Response
@@ -16882,6 +16889,11 @@ components:
           - type: string
           - type: 'null'
           title: Agent Type
+        provider:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Provider
         model:
           anyOf:
           - type: string
@@ -17071,6 +17083,83 @@ components:
       title: SessionReset
     SessionView:
       properties:
+        runtime_instance_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Instance Id
+        connection:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Connection
+        agent_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Agent Type
+        runtime_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Binding Id
+        runtime_binding_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Binding Version Id
+        binding_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Binding Name
+        binding_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Binding Version
+        runtime_adapter:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Runtime Adapter
+        profile_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Profile Version
+        provider:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Provider
+        model:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model
+        reasoning:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reasoning
+        native_configuration_confirmed:
+          type: boolean
+          title: Native Configuration Confirmed
+          default: false
+        native_turn_accepted_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Native Turn Accepted At
+        permission_snapshot:
+          additionalProperties: true
+          type: object
+          title: Permission Snapshot
         id:
           type: string
           format: uuid
@@ -17128,29 +17217,6 @@ components:
           - type: string
           - type: 'null'
           title: Native Workspace Id
-        runtime_instance_id:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Runtime Instance Id
-        runtime_binding_id:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Runtime Binding Id
-        runtime_binding_version_id:
-          anyOf:
-          - type: string
-            format: uuid
-          - type: 'null'
-          title: Runtime Binding Version Id
-        runtime_adapter:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Runtime Adapter
         workspace_binding_id:
           anyOf:
           - type: string
@@ -17161,16 +17227,6 @@ components:
           type: string
           format: uuid
           title: Profile Version Id
-        model:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Model
-        reasoning:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Reasoning
         context_snapshot_id:
           type: string
           format: uuid
@@ -17179,11 +17235,6 @@ components:
           additionalProperties: true
           type: object
           title: Context Snapshot
-        permission_snapshot:
-          additionalProperties: true
-          type: object
-          title: Permission Snapshot
-          default: {}
         resume_supported:
           type: boolean
           title: Resume Supported
@@ -17225,9 +17276,6 @@ components:
       - task_run_id
       - native_session_id
       - native_workspace_id
-      - runtime_instance_id
-      - runtime_binding_version_id
-      - workspace_binding_id
       - profile_version_id
       - context_snapshot_id
       - context_snapshot
@@ -18216,6 +18264,83 @@ components:
       title: TextSection
     ThreadAgentSession:
       properties:
+        runtime_instance_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Instance Id
+        connection:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Connection
+        agent_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Agent Type
+        runtime_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Binding Id
+        runtime_binding_version_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Runtime Binding Version Id
+        binding_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Binding Name
+        binding_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Binding Version
+        runtime_adapter:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Runtime Adapter
+        profile_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Profile Version
+        provider:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Provider
+        model:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model
+        reasoning:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reasoning
+        native_configuration_confirmed:
+          type: boolean
+          title: Native Configuration Confirmed
+          default: false
+        native_turn_accepted_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Native Turn Accepted At
+        permission_snapshot:
+          additionalProperties: true
+          type: object
+          title: Permission Snapshot
         id:
           type: string
           format: uuid
@@ -18234,10 +18359,20 @@ components:
           - type: string
           - type: 'null'
           title: Native Workspace Id
+        workspace_binding_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Workspace Binding Id
         profile_version_id:
           type: string
           format: uuid
           title: Profile Version Id
+        generation:
+          type: integer
+          title: Generation
+          default: 1
         status:
           type: string
           title: Status
@@ -19631,6 +19766,16 @@ components:
       title: Artifact
     apps__api__models__InvocationView:
       properties:
+        agent_session_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Agent Session Id
+        native_turn_accepted:
+          type: boolean
+          title: Native Turn Accepted
+          default: false
         agent_invocation_id:
           anyOf:
           - type: string

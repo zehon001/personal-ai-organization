@@ -71,15 +71,20 @@ def native_error(
         return AdapterError("runtime_unavailable", error.detail)
     if error.code == "timeout":
         return AdapterError("runtime_unavailable", "原生会话或运行实例当前不可用")
+    if error.code in (
+        "dsh-default-model-unavailable",
+        "dsh-model-unavailable",
+        "reasoning-unavailable",
+    ):
+        return AdapterError("configuration_error", error.detail)
+    if error.code == "bridge/default-model-changed":
+        return AdapterError(
+            "configuration_error", "DSH 默认模型已变化。请刷新目录并重新预检运行配置。"
+        )
     if (
         configuration
         or error.status_code in (400, 422)
-        or error.code
-        in (
-            "bridge/model-unavailable",
-            "bridge/default-model-changed",
-            "reasoning-unavailable",
-        )
+        or error.code == "bridge/model-unavailable"
     ):
         return AdapterError("configuration_error", "无法应用 DSH 原生配置")
     if error.status_code == 503:
@@ -151,7 +156,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
                     [
                         {
                             "value": dsh_agent.DEFAULT_MODEL,
-                            "label": "跟随 DSH 默认",
+                            "label": "跟随 Profile 默认模型",
                             "thinking_levels": default_option.efforts,
                         }
                     ]

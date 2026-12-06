@@ -6,7 +6,7 @@ from . import agent_sessions as sessions
 from . import db
 from . import execution_ledger as ledger
 from . import runtime_binding_preflight as preflight
-from .agent_execution import execution
+from .agent_execution import execution, saved_request, verify_execution_scope
 from .runtime_contract import AdapterError
 
 LOG = logging.getLogger(__name__)
@@ -117,7 +117,8 @@ def release_inputs(invocation_id):
     with db.transaction() as conn:
         item, row = ledger.load(conn, invocation_id)
         if (
-            item["status"] not in ("completed", "failed", "interrupted")
+            item["status"]
+            not in ("completed", "failed", "interrupted", "unknown_outcome")
             or not item["runtime_input"]
         ):
             return False
@@ -126,6 +127,18 @@ def release_inputs(invocation_id):
         invocation = ledger.runtime_invocation(item, row)
         if not invocation.attachments or not row["native_session_id"]:
             return False
+        if item["status"] == "unknown_outcome":
+            # Denied continuations must release the exact native grant while the
+            # caller retains the local projection for possible reconciliation.
+            try:
+                verify_execution_scope(
+                    conn, row, saved_request(conn, item, row), continuing=True
+                )
+            except AdapterError as error:
+                if error.code != "permission_denied":
+                    return False
+            else:
+                return False
         try:
             adapter = preflight.pinned_adapter(conn, invocation.target.prepared)
         except AdapterError:

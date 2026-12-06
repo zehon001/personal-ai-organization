@@ -379,6 +379,13 @@ def project_agent_result(c, invocation_id):
     item, row = execution_ledger.load(c, invocation_id)
     if item["status"] in ("queued", "running"):
         return
+    if item["status"] in ("completed", "failed", "interrupted") and (
+        item["runtime_input"] or {}
+    ).get("attachments"):
+        try:
+            chat_attachments.cleanup_inputs(c, job, row)
+        except (HTTPException, OSError, ValueError):
+            LOG.warning("附件临时副本清理未完成 | invocation_id=%s", invocation_id)
     if item["status"] == "completed":
         try:
             agent_sessions.execution_request(
@@ -410,18 +417,8 @@ def project_agent_result(c, invocation_id):
 
 
 def deliver_agent_result(invocation_id):
-    released = agent_worker.release_inputs(invocation_id)
+    agent_worker.release_inputs(invocation_id)
     with db.command() as c:
-        if released:
-            job = job_for_invocation(c, invocation_id)
-            _, row = execution_ledger.load(c, invocation_id)
-            if job:
-                try:
-                    chat_attachments.cleanup_inputs(c, job, row)
-                except (HTTPException, OSError, ValueError):
-                    LOG.warning(
-                        "附件临时副本清理未完成 | invocation_id=%s", invocation_id
-                    )
         progress = project_agent_result(c, invocation_id)
     if progress:
         bot_workspaces.record_run(*progress, "对话执行完成")

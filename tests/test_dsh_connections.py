@@ -19,6 +19,7 @@ from apps.api import (
     bootstrap,
     chat_worker,
     db,
+    dsh_agent,
     dsh_bridge,
     main,
     runtime_registry,
@@ -467,6 +468,92 @@ def test_saving_dsh_chat_keeps_task_routes_versions_queue_and_history(
     assert sum(method == "session/prompt" for method, _ in calls_b) == 1
     for task, expected in artifacts.items():
         assert get(client, f"tasks/{task}")["artifacts"] == expected
+
+
+def test_new_chat_preflight_explains_dsh_default_drift_without_changing_pins(
+    client, profiles, monkeypatch
+):
+    (bridge, _, _, calls), _ = profiles
+    instance = connect(client, bridge)
+    bot = registry(client)["personal-assistant"]
+    route = f"bots/{bot['id']}/dsh-configuration"
+    prior = get(client, route + "/preview?runtime_instance_id=" + instance["id"])
+    save(
+        client,
+        route,
+        {
+            "runtime_instance_id": instance["id"],
+            "expected_preferences_revision": prior["preferences"]["chat"]["revision"],
+            "expected_scope_version_id": prior["scope_version_id"],
+            "native_configuration": {"model": "dsh-default", "thinking_level": "high"},
+        },
+        method="PUT",
+    )
+    preflight = f"bots/{bot['id']}/agent-runtime-preflight"
+    before = get(client, preflight)
+    assert before["model"] == before["provider"] == "a"
+    assert before["reasoning"] == "high"
+    old = conversation(client, bot["id"])
+    assert send(client, old, text="先固定旧模型").status_code == 201
+    chat_worker.generate(chat_worker.claim())
+    fixed = get(client, f"conversations/{old['id']}/agent-session")
+    assert fixed["native_configuration_confirmed"] and fixed["native_turn_accepted_at"]
+
+    original_catalog = dsh_agent.catalog
+    with dsh_agent.use_bridge(bridge):
+        old_models, default = original_catalog()
+    new_model = dsh_agent.ModelOption(
+        provider="replacement",
+        model="b",
+        label="新默认",
+        reasoning="low",
+        efforts=["low"],
+    )
+    models = [*old_models, new_model]
+    monkeypatch.setattr(dsh_agent, "catalog", lambda: (models, new_model))
+    rejected = get(client, preflight)
+    assert not rejected["binding_id"]
+    assert rejected["error"]["code"] == "configuration_error"
+    assert "b 不支持推理档 high" in rejected["error"]["message"]
+    assert "可选档位为 low" in rejected["error"]["message"]
+
+    new_chat = conversation(client, bot["id"])
+    before_dispatch = len([1 for method, _ in calls if method == "session/prompt"])
+    assert send(client, new_chat, text="新聊天等待修正").status_code == 201
+    chat_worker.generate(chat_worker.claim())
+    failed = messages(client, new_chat)[-1]
+    assert failed["delivery_status"] == "failed"
+    assert "可选档位为 low" in failed["invocation"]["failure_reason"]
+    assert (
+        len([1 for method, _ in calls if method == "session/prompt"]) == before_dispatch
+    )
+
+    assert send(client, old, text="续接固定上下文").status_code == 201
+    chat_worker.generate(chat_worker.claim())
+    old_reply = messages(client, old)[-1]
+    assert old_reply["delivery_status"] == "completed"
+    assert old_reply["invocation"]["native_turn_accepted"]
+    old_prompt = next(
+        body for method, body in reversed(calls) if method == "session/prompt"
+    )
+    assert old_prompt["selection"] == {
+        "provider": "a",
+        "model": "a",
+        "reasoning": "high",
+    }
+    assert old_prompt["sessionId"] == fixed["native_session_id"]
+
+    monkeypatch.setattr(dsh_agent, "catalog", lambda: (models, None))
+    assert "暂无可用的默认模型" in get(client, preflight)["error"]["message"]
+    monkeypatch.setattr(dsh_agent, "catalog", lambda: (models, default))
+    assert get(client, preflight)["reasoning"] == "high"
+    save(
+        client,
+        f"conversations/{new_chat['id']}/invocations/{failed['invocation']['id']}/retry",
+        {},
+    )
+    chat_worker.generate(chat_worker.claim())
+    assert messages(client, new_chat)[-1]["content"]["text"] == "reply-a"
 
 
 def test_upgrade_preserves_legacy_routing_ids_revisions_and_event_history(client):

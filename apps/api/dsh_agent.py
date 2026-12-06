@@ -423,17 +423,27 @@ def ensure_session(
 def resolve_model(resolved, model_ref, reasoning=None):
     if not resolved.enabled or not resolved.connected:
         raise DSHErr(resolved.message or "无法连接桌面 DSH")
-    if model_ref in (None, DEFAULT_MODEL):
+    follow_default = model_ref in (None, DEFAULT_MODEL)
+    if follow_default:
         selection = resolved.effective_selection
         if selection is None:
-            raise DSHErr("桌面 DSH 默认模型当前不可用，请从目录选择模型")
+            raise DSHErr(
+                "此 DSH Profile 暂无可用的默认模型。请刷新目录或固定一个可用模型。",
+                code="dsh-default-model-unavailable",
+                status=422,
+            )
     else:
         selection = next(
             (model for model in resolved.models if model.profile_id == model_ref), None
         )
         if selection is None:
-            raise DSHErr("所选 DSH 模型已不可用，请刷新目录后重新选择", status=422)
-    if reasoning is None:
+            raise DSHErr(
+                "固定的 DSH 模型已不在目录中。请刷新目录后重新选择。",
+                code="dsh-model-unavailable",
+                status=422,
+            )
+    effort = selection.reasoning if reasoning is None else reasoning
+    if effort is None:
         return selection
     option = next(
         (
@@ -443,14 +453,17 @@ def resolve_model(resolved, model_ref, reasoning=None):
         ),
         None,
     )
-    if not option or reasoning not in option.efforts:
+    if not option or effort not in option.efforts:
+        levels = "、".join(option.efforts) if option and option.efforts else ""
+        advice = f"可选档位为 {levels}。" if levels else "此模型暂无可选档位。"
+        policy = "Profile 当前默认模型" if follow_default else "固定模型"
         raise DSHErr(
-            "所选 DSH 模型不支持此思考强度，请重新选择",
+            f"{policy} {selection.model} 不支持推理档 {effort}。{advice}请返回运行配置重新选择。",
             code="reasoning-unavailable",
             status=422,
         )
     return Selection(
-        provider=selection.provider, model=selection.model, reasoning=reasoning
+        provider=selection.provider, model=selection.model, reasoning=effort
     )
 
 

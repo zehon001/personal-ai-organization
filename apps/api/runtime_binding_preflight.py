@@ -87,12 +87,23 @@ class RuntimePreview(BaseModel):
     runtime_instance_id: UUID | None = None
     connection: str | None = None
     agent_type: str | None = None
+    provider: str | None = None
     model: str | None = None
     reasoning: str | None = None
     permission: str | None = None
     selected_by: Choice | None = None
     error: RuntimeErrorView | None = None
     default_error: RuntimeErrorView | None = None
+
+
+def provider(configuration):
+    if "selection" in configuration:
+        return configuration["selection"].get("provider")
+    if "account" in configuration and "effort" in configuration:
+        from .codex_protocol import PROVIDER
+
+        return PROVIDER
+    return None
 
 
 def reasoning(configuration):
@@ -140,6 +151,7 @@ def preview(bot_id: UUID, purpose: bindings.Purpose, project_id: str | None):
             "runtime_instance_id": selected.runtime_instance_id,
             "connection": instance["display_name"],
             "agent_type": selected.agent_type_id,
+            "provider": provider(selected.native_configuration),
             "model": selected.model_label,
             "reasoning": reasoning(selected.native_configuration),
             "permission": selected.permission_snapshot.get("permission"),

@@ -20,11 +20,12 @@ def desktop_connection(monkeypatch, tmp_path, request):
         "test_studio_browser": "PAO_STUDIO_LIVE_DSH",
         "test_a2_dsh_live": "PAO_A2_DESKTOP_LIVE",
         "test_bwc7_live": "PAO_BWC7_LIVE",
+        "test_live_desktop_reads_current_attachment": "PAO_ATTACHMENTS_LIVE",
     }
-    if (
-        os.environ.get(live_flags.get(request.module.__name__.split(".")[-1], ""))
-        == "1"
-    ):
+    flag = live_flags.get(getattr(request.node, "originalname", "")) or live_flags.get(
+        request.module.__name__.split(".")[-1], ""
+    )
+    if os.environ.get(flag) == "1":
         return dsh_bridge.require()
     bridge = fixture_bridge(tmp_path)
     require = dsh_bridge.require

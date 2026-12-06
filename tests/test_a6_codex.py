@@ -673,11 +673,21 @@ def test_live_codex_original_receipt_and_workspace_scope(
 
     original_result = codex.final_result
     native_calls = []
+    native_settings = []
     original_call = protocol.Client.call
 
     def capture(client, method, params, **kwargs):
         result = original_call(client, method, params, **kwargs)
+        if method in ("thread/start", "thread/resume"):
+            native_settings.append(
+                (result["model"], result["modelProvider"], result["sandbox"])
+            )
         if method == "turn/start":
+            assert (
+                params["model"] == binding["version"]["native_configuration"]["model"]
+            )
+            assert params["effort"] == "low"
+            assert params["permissions"] == protocol.PERMISSION_PROFILE
             native_calls.append((params["threadId"], result["turn"]["id"]))
         return result
 
@@ -694,6 +704,15 @@ def test_live_codex_original_receipt_and_workspace_scope(
             service.execute(service.claim(ident, 1))
     assert invocation_row(ident)["status"] == "unknown_outcome"
     assert len(native_calls) == 1
+    assert native_settings and all(
+        settings
+        == (
+            binding["version"]["native_configuration"]["model"],
+            protocol.PROVIDER,
+            {"type": "readOnly", "networkAccess": False},
+        )
+        for settings in native_settings
+    )
     with pytest.raises(AdapterError, match="请核验原调用"):
         service.claim(ident, 1)
     assert (

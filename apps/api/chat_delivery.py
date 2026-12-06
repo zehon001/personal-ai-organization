@@ -27,6 +27,9 @@ from .runtime_binding_preflight import ExecutionRequest, select, validate_pinned
 from .runtime_contract import AdapterError
 
 MESSAGE_SQL = """SELECT m.*, (to_jsonb(i)-'runtime_snapshot') || jsonb_build_object(
+       'agent_session_id',s.id,'native_turn_accepted',s.native_session_id IS NOT NULL AND EXISTS
+           (SELECT 1 FROM agent_runtime_events ae WHERE ae.agent_session_id=s.id AND ae.invocation_id=ai.id
+            AND ae.event_type='execution_accepted'),
        'outcome_certainty',ai.outcome_certainty,'dispatched',ai.dispatched_at IS NOT NULL,
        'interrupt_supported',s.selection->'declared_capabilities'->'interrupt','usage',ai.usage_json) AS invocation,
  COALESCE((SELECT jsonb_agg(to_jsonb(a)-'content' ORDER BY a.scanned_at,a.id)
@@ -236,8 +239,7 @@ def thread_sessions(conn, chat, topic):
     ).fetchall()
 
 
-def thread_state(conn, chat, topic):
-    sessions = thread_sessions(conn, chat, topic)
+def thread_state(conn, chat, topic, sessions):
     session = sessions[0] if sessions else None
     unavailable = conn.execute(
         """SELECT i.runtime_snapshot->>'runtime_unavailable'='true' AS unavailable
@@ -413,7 +415,7 @@ def apply_reset(conn, chat, bot, scope, thread_id, body, selection):
                 "profile_version_id": version_id,
             },
         )
-    return agent_sessions.SessionView.model_validate(row)
+    return agent_sessions.describe(conn, [row])[0]
 
 
 def recipient(conn, chat, bot_id, topic=None, *, mention=False, existing_version=None):

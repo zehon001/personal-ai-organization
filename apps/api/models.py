@@ -206,6 +206,8 @@ class SkillSelection(Input):
 
 
 class InvocationView(BaseModel):
+    agent_session_id: UUID | None = None
+    native_turn_accepted: bool = False
     agent_invocation_id: UUID | None = None
     capability_invocation_id: UUID | None = None
     outcome_certainty: str | None = None
@@ -268,12 +270,32 @@ class ThreadView(BaseModel):
     created_at: datetime
 
 
-class ThreadAgentSession(BaseModel):
+class SessionConfiguration(BaseModel):
+    runtime_instance_id: UUID | None = None
+    connection: str | None = None
+    agent_type: str | None = None
+    runtime_binding_id: UUID | None = None
+    runtime_binding_version_id: UUID | None = None
+    binding_name: str | None = None
+    binding_version: int | None = None
+    runtime_adapter: str | None = None
+    profile_version: int | None = None
+    provider: str | None = None
+    model: str | None = None
+    reasoning: str | None = None
+    native_configuration_confirmed: bool = False
+    native_turn_accepted_at: datetime | None = None
+    permission_snapshot: dict[str, Any] = Field(default_factory=dict)
+
+
+class ThreadAgentSession(SessionConfiguration):
     id: UUID
     bot_id: UUID
     native_session_id: str | None
     native_workspace_id: str | None
+    workspace_binding_id: UUID | None = None
     profile_version_id: UUID
+    generation: int = 1
     status: str
     failure_summary: str | None
 

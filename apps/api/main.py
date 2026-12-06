@@ -339,25 +339,33 @@ def linked_tasks(chat_id: UUID, conn: Conn):
 def bot_sessions(
     bot_id: UUID, conn: Conn, kind: str | None = None, status: str | None = None
 ):
-    return agent_sessions.list_sessions(conn, bot_id, kind, status)
+    return agent_sessions.describe(
+        conn, agent_sessions.list_sessions(conn, bot_id, kind, status)
+    )
 
 
 @router.get("/agent-sessions/{session_id}", response_model=agent_sessions.SessionView)
 def get_agent_session(session_id: UUID, conn: Conn):
-    return agent_sessions.session(conn, session_id)
+    return agent_sessions.describe(conn, [agent_sessions.session(conn, session_id)])[0]
 
 
 @router.get(
     "/agent-sessions/{session_id}/events", response_model=list[agent_sessions.EventView]
 )
 def agent_session_events(
-    session_id: UUID, conn: Conn, after: int = Query(default=0, ge=0)
+    session_id: UUID,
+    conn: Conn,
+    after: int = Query(default=0, ge=0),
+    latest: bool = False,
 ):
     agent_sessions.session(conn, session_id)
-    return conn.execute(
-        "SELECT * FROM agent_runtime_events WHERE agent_session_id=%s AND sequence>%s ORDER BY sequence LIMIT 200",
+    rows = conn.execute(
+        "SELECT * FROM agent_runtime_events WHERE agent_session_id=%s AND sequence>%s"
+        + (" ORDER BY sequence DESC" if latest else " ORDER BY sequence")
+        + " LIMIT 200",
         (session_id, after),
     ).fetchall()
+    return rows[::-1] if latest else rows
 
 
 @router.get(
@@ -846,7 +854,8 @@ def new_conversation(body: m.ConversationCreate, conn: Conn, key: Key = None):
 )
 def conversation_agent_session(chat_id: UUID, conn: Conn):
     chat = core.conversation(conn, chat_id)
-    return agent_sessions.latest(conn, chat_id, chat["bot_id"])
+    row = agent_sessions.latest(conn, chat_id, chat["bot_id"])
+    return agent_sessions.describe(conn, [row])[0] if row else None
 
 
 @router.post(
@@ -1000,7 +1009,9 @@ def read_thread(
 ):
     chat, topic = thread_chat(conn, thread_id, conversation_id)
     root = chat_delivery.readable_message(conn, chat, topic["root_message_id"])
-    state, session = chat_delivery.thread_state(conn, chat, topic)
+    rows = chat_delivery.thread_sessions(conn, chat, topic)
+    state, session = chat_delivery.thread_state(conn, chat, topic, rows)
+    summaries = agent_sessions.describe(conn, rows)
     return {
         **topic,
         "root": root,
@@ -1015,11 +1026,11 @@ def read_thread(
         ),
         "summary": root["thread_summary"],
         "runtime_state": state,
-        "agent_session": session,
+        "agent_session": summaries[0] if session else None,
         "agent_sessions": [
-            s
-            for s in chat_delivery.thread_sessions(conn, chat, topic)
-            if not s["closed_at"]
+            summary
+            for row, summary in zip(rows, summaries, strict=True)
+            if not row["closed_at"]
         ],
     }
 

@@ -60,6 +60,10 @@ def saved_request(conn, item, row):
 
 def verify_dispatch(conn, row, request, *, continuing=False):
     sessions.require_open(row)
+    return verify_execution_scope(conn, row, request, continuing=continuing)
+
+
+def verify_execution_scope(conn, row, request, *, continuing=False):
     scope = sessions.authorize_execution(conn, row, request, continuing=continuing)
     adapter = preflight.validate_pinned(
         conn, pinned(row, request), request, authorized=scope
