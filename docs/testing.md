@@ -32,6 +32,8 @@ Chrome 端到端测试启动临时数据库、API 和独立 Worker，使用受�
 
 DSH 浏览器表单测试使用合成目录。后端连接测试启动两个受控 Unix socket，覆盖握手、Profile 分流、并发复用、Worker 续接和移除。实机验收使用已安装的正式桥接与临时 Bot，对照两轮回复、DSH 原生会话 ID 和原生模型、推理档位及权限投影。
 
+聊天运行配置可运行 `a6-codex.spec.ts` 验证主会话、Thread 和任务。配置 `PAO_E2E_A2_MODE=desktop` 与 `PAO_CODEX_LIVE=1`，沿用私有 Codex App Server 环境。现行本机目录的实机用例显式选择 DSH 两个模型及不同档位，以及 Codex 固定模型和档位。附带授权的窄屏、草稿、历史与恢复用例见 `chat-layout.spec.ts` 和 `bwc8.spec.ts`。
+
 实机 Skill 验收可在已启动私有 Codex App Server 的环境额外设置 `PAO_UX3_NATIVE=1` 和 `PAO_UX3_SKILL_FILE`，后者指向原始 `SKILL.md`。该用例对照 Agent 原生回复中的投影值、调用使用标记、固定运行版本和双入口回执。
 
 Playwright 运行记录保存在仓库根目录的 `test-results/playwright/`。各用例的主动截图默认使用 `test-results/screenshots/`，支持 `PAO_E2E_SCREENSHOTS_DIR` 指定本地目录。启动 `./scripts/dev.sh` 后，可用 `npm --prefix apps/web run screenshots` 生成静态 DEMO 桌面与窄屏截图。截图、运行记录、真实输入和恢复归档使用私有存储。

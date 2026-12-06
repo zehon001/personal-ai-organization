@@ -75,6 +75,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
 }, info) => {
   test.skip(!live, "需要签入本机 Codex、DSH Desktop 及隔离的 API 和 Worker");
   test.setTimeout(540_000);
+  page.setDefaultTimeout(15_000);
   page.on("dialog", (dialog) => dialog.accept());
   const bot = (await get<LocalBot[]>(request, "bots")).find(
     (item) => item.slug === "personal-assistant",
@@ -202,11 +203,20 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
   await capture(page, "runtime-directory");
 
   await page.goto("/bots/" + bot.id + "/studio?section=bindings");
+  const versions = page.locator("summary").filter({ hasText: /^运行绑定与版本$/ });
+  await versions.waitFor();
+  if (!(await versions.evaluate((element) => (element.parentElement as HTMLDetailsElement).open)))
+    await versions.click();
   await page.getByRole("button", { name: "新增运行绑定" }).click();
   await page.getByLabel("绑定名称").fill("A6 Codex 只读");
   await page
     .getByRole("combobox", { name: "运行实例", exact: true })
     .selectOption(codex.id);
+  const codexModel = "gpt-6.1-sol";
+  const codexEffort = "low";
+  const nativeSettings = page.getByRole("group", { name: "原生配置", exact: true });
+  await nativeSettings.getByRole("combobox", { name: "模型", exact: true }).selectOption(codexModel);
+  await nativeSettings.getByRole("combobox", { name: "思考强度", exact: true }).selectOption(codexEffort);
   await page
     .getByRole("checkbox", { name: "读取本会话文本", exact: false })
     .check();
@@ -223,10 +233,16 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
     .check();
   await page.getByLabel("变更说明").fill("正式 Chat、Task 和工作区读取");
   await capture(page, "binding-tools");
+  const bindingSaved = page.waitForResponse((response) =>
+    response.url().endsWith("/agent-runtime-bindings") && response.request().method() === "POST"
+  );
   await page.getByRole("button", { name: "创建运行绑定", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "A6 Codex 只读" }),
-  ).toBeVisible();
+  const savedResponse = await bindingSaved;
+  expect(savedResponse.ok(), await savedResponse.text()).toBeTruthy();
+  await expect(page.getByRole("button", { name: "创建运行绑定", exact: true })).toBeHidden();
+  if (!(await versions.evaluate((element) => (element.parentElement as HTMLDetailsElement).open)))
+    await versions.click();
+  await expect(page.getByRole("heading", { name: "A6 Codex 只读" })).toBeVisible();
 
   const bindings = (await get<Directory>(request, directory)).bindings;
   const codexBinding = bindings.find(
@@ -308,7 +324,7 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
         request,
         "threads/" + id,
       );
-    const replies = panel.locator(".message.bot");
+    const replies = panel.locator(".messages .message.bot[id^='message-']");
     async function waitForThreadReply(count: number) {
       await expect
         .poll(
@@ -340,6 +356,9 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
     expect(verified.runtime_adapter).toBe(parent.runtime_adapter);
     expect(verified.native_session_id).toBeTruthy();
     expect(verified.native_session_id).not.toBe(parent.native_session_id);
+    expect(verified.model).toBe(parent.model);
+    expect(verified.reasoning).toBe(parent.reasoning);
+    expect(verified.native_configuration_confirmed).toBe(true);
     await panel
       .getByRole("textbox", { name: "Thread 消息", exact: true })
       .fill("请把本 Thread 上一轮的合成编号逐字复制到回复，只输出那一行。");
@@ -352,7 +371,12 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
       (await get<AgentSession>(request, "agent-sessions/" + verified.id))
         .native_session_id,
     ).toBe(verified.native_session_id);
+    await panel.getByRole("button", { name: "分支运行", exact: true }).click();
+    const inspector = page.getByRole("dialog", { name: "分支运行与上下文" });
+    await inspector.locator("summary").click();
+    await expect(inspector.getByRole("region", { name: "本次固定与实际" })).toContainText(verified.model!);
     await capture(page, shot);
+    await inspector.getByRole("button", { name: "关闭分支运行" }).click();
     await panel.getByRole("link", { name: "关闭 Thread" }).click();
     return verified;
   }
@@ -451,6 +475,12 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
     expect(taskSession.task_run_id).toBe(run.id);
     expect(taskSession.runtime_adapter).toBe(adapter);
     expect(taskSession.native_session_id).toBeTruthy();
+    expect(taskSession.native_configuration_confirmed).toBe(true);
+    expect(taskSession.native_turn_accepted_at).toBeTruthy();
+    if (adapter === "codex-app-server") {
+      expect(taskSession.model).toBe(codexModel);
+      expect(taskSession.reasoning).toBe(codexEffort);
+    }
     await page
       .getByText("打开交付物 · agent-result.md", { exact: true })
       .click();
@@ -462,6 +492,8 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
     await page
       .getByText(taskSession.id, { exact: true })
       .scrollIntoViewIfNeeded();
+    await page.getByText("本次运行配置", { exact: true }).click();
+    await expect(page.getByRole("region", { name: "本次固定与实际" })).toContainText(taskSession.model!);
     await capture(page, shot);
     await page.goto(chatUrl);
     return {
@@ -547,7 +579,21 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
     "PAO-A6-CODEX-937",
   );
   const codexMain = await session();
-  expect(codexMain.runtime_adapter).toBe("codex-app-server");
+  expect(codexMain).toMatchObject({
+    runtime_adapter: "codex-app-server",
+    connection: "A6 本机 Codex",
+    provider: "openai",
+    model: codexModel,
+    reasoning: codexEffort,
+    native_configuration_confirmed: true,
+    permission_snapshot: { permission: "read-only" },
+  });
+  expect(codexMain.native_turn_accepted_at).toBeTruthy();
+  await executionPanel.getByRole("button", { name: "重新预检" }).click();
+  for (const title of ["已保存配置", "下次新执行预检", "本次固定与实际"]) {
+    await expect(executionPanel.getByRole("region", { name: title })).toContainText(codexModel);
+    await expect(executionPanel.getByRole("region", { name: title })).toContainText(codexEffort);
+  }
   expect(codexMain.native_session_id).toMatch(/^[0-9a-f-]{36}$/);
 
   await json(await request.post("/_test/restart-chat-worker"));
@@ -636,4 +682,81 @@ test("同一组织用真实 DSH 和 Codex 完成会话、Thread、任务与换�
       returned: back,
     }),
   });
+});
+
+test("DSH 保存显式模型后，新会话采用新配置，旧会话恢复原生固定值", async ({ page, request }) => {
+  test.skip(process.env.PAO_E2E_A2_MODE !== "desktop", "需要真实 DSH Desktop");
+  test.setTimeout(240_000);
+  page.setDefaultTimeout(15_000);
+  const bot = (await get<LocalBot[]>(request, "bots")).find(({ slug }) => slug === "personal-assistant")!;
+  const studio = `/#/bots/${bot.id}/studio?section=bindings&project=atlas`;
+  const models = [
+    { label: "DeepSeek-V4.1-Flash", id: "deepseek-flash", effort: "low" },
+    { label: "DeepSeek-V4-Pro", id: "deepseek-v4-pro", effort: "high" },
+  ];
+
+  async function configure(model: typeof models[number]) {
+    await page.goto(studio);
+    await page.getByRole("combobox", { name: "Agent", exact: true }).selectOption("dsh");
+    const form = page.getByRole("group", { name: "聊天运行配置", exact: true });
+    await form.getByRole("combobox", { name: "模型", exact: true }).selectOption({ label: model.label });
+    await form.getByRole("combobox", { name: "推理强度" }).selectOption(model.effort);
+    await form.getByRole("combobox", { name: "原生会话权限" }).selectOption("read-only");
+    await page.getByRole("button", { name: "保存运行配置", exact: true }).click();
+    await expect(page.getByText(/聊天运行配置已保存/)).toBeVisible();
+  }
+  const read = (id: string) => get<AgentSession>(request, `conversations/${id}/agent-session`);
+
+  async function sendNative(id: string, marker: string, text = exactMarker(marker)) {
+    const log = page.getByRole("log", { name: "会话消息" });
+    const previous = await log.locator(".message.bot").count();
+    await page.getByRole("textbox", { name: "消息", exact: true }).fill(text);
+    await page.getByRole("button", { name: "发送消息", exact: true }).click();
+    await expect(log.locator(".message.bot")).toHaveCount(previous + 1);
+    await expect(log.locator(".message.bot").last().getByText(marker, { exact: true })).toBeVisible({ timeout: 90_000 });
+    const items = await get<Msg[]>(request, `conversations/${id}/messages?scope=main`);
+    expect(items.at(-1)?.invocation?.native_turn_accepted).toBe(true);
+    return read(id);
+  }
+
+  await configure(models[0]);
+  const first = await command<Conv>(request, "conversations", {
+    bot_id: bot.id, project_id: "atlas", title: "DSH 模型 A 固定",
+  });
+  const firstPath = "/#/chat/" + first.id;
+  await page.goto(firstPath);
+  const original = await sendNative(first.id, "PAO-UX4-DSH-A");
+  expect(original).toMatchObject({
+    model: models[0].id, reasoning: models[0].effort,
+    provider: "deepseek-account", native_configuration_confirmed: true,
+    permission_snapshot: { permission: "read-only" },
+  });
+
+  await configure(models[1]);
+  await page.goto(firstPath);
+  const pane = page.getByRole("region", { name: "Agent 执行详情" });
+  await expect(pane.getByRole("region", { name: "已保存配置" })).toContainText(models[1].label);
+  await expect(pane.getByRole("region", { name: "下次新执行预检" })).toContainText(models[1].id);
+  await expect(pane.getByRole("region", { name: "本次固定与实际" })).toContainText(models[0].id);
+  await capture(page, "dsh-model-pinned");
+  await command(request, "agent-sessions/" + original.id + "/resume");
+  const repeated = await sendNative(first.id, "PAO-UX4-DSH-A", "只复述此前回复过的合成编号，不加解释。");
+  expect(repeated.native_session_id).toBe(original.native_session_id);
+  expect(repeated.runtime_binding_version_id).toBe(original.runtime_binding_version_id);
+
+  const second = await command<Conv>(request, "conversations", {
+    bot_id: bot.id, project_id: "atlas", title: "DSH 模型 B 新会话",
+  });
+  await page.goto("/#/chat/" + second.id);
+  const current = await sendNative(second.id, "PAO-UX4-DSH-B");
+  expect(current).toMatchObject({
+    model: models[1].id, reasoning: models[1].effort,
+    provider: "deepseek-account", native_configuration_confirmed: true,
+    permission_snapshot: { permission: "read-only" },
+  });
+  expect(current.native_session_id).not.toBe(original.native_session_id);
+  expect(current.runtime_binding_version_id).not.toBe(original.runtime_binding_version_id);
+  await expect(pane.getByRole("region", { name: "本次固定与实际" })).toContainText("原生轮次已接收");
+  await expect(page.getByText("正在建立 Agent 会话", { exact: true })).toHaveCount(0);
+  await capture(page, "dsh-model-current");
 });

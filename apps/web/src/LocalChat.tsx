@@ -1,4 +1,5 @@
 import { ChatAgentContext, useChatAgent } from "./AgentPanels";
+import { preflightPath, runtimeSettings } from "./AgentConfiguration";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Cable, ChevronRight, MessageSquare, Search, X } from "lucide-react";
 import {
@@ -8,6 +9,7 @@ import {
   type Conv,
   type LocalBot,
   type RuntimePreferences,
+  type RuntimePreview,
 } from "./core-client";
 import { Avatar, Info, Panel, Section, State } from "./ui";
 import {
@@ -45,8 +47,29 @@ export default function LocalChat({
     [saving, setSaving] = useState(false),
     [search, setSearch] = useState("");
   const [membersOpen, setMembersOpen] = useState(true);
-  const [ctx, setCtx] = useState(() => window.innerWidth > 1100);
+  const [ctx, setCtx] = useState(() => window.innerWidth > 1200);
+  const [compact, setCompact] = useState(() => matchMedia("(max-width: 680px)").matches);
+  const chatPage = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => {
+      if (viewport.scale === 1)
+        chatPage.current?.style.setProperty("--chat-viewport", `${viewport.height}px`);
+      else chatPage.current?.style.removeProperty("--chat-viewport");
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    return () => viewport.removeEventListener("resize", update);
+  }, []);
+  useEffect(() => {
+    const media = matchMedia("(max-width: 680px)");
+    const update = () => setCompact(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   const member = query.get("member");
+  const mobileList = compact && (query.get("view") === "list" || (!detail && !member));
   const members = reg.data?.filter((b) => b.lifecycle !== "archived") ?? [];
   const sortedConversations = [...(conversations.data ?? [])].sort(
     (a, b) =>
@@ -99,12 +122,11 @@ export default function LocalChat({
     return () => window.clearInterval(timer);
   }, [awaitingProvision, refreshConversations]);
   const threadOpen = Boolean(query.get("thread") && selected && bot);
-  const formBot =
-    reg.data?.find((b) => b.id === botId && b.lifecycle === "active") ??
-    reg.data?.find(
-      (b) => b.slug === "personal-assistant" && b.lifecycle === "active",
-    ) ??
-    reg.data?.find((b) => b.lifecycle === "active");
+  const formBot = botId
+    ? reg.data?.find((b) => b.id === botId && b.lifecycle === "active")
+    : reg.data?.find(
+        (b) => b.slug === "personal-assistant" && b.lifecycle === "active",
+      ) ?? reg.data?.find((b) => b.lifecycle === "active");
   const formProfile = useData<Version>(
     adding && formBot?.current_profile_version_id
       ? "bots/" + formBot.id + "/profile"
@@ -134,6 +156,11 @@ export default function LocalChat({
     adding && formBot ? "projects?bot_id=" + formBot.id : "",
   );
   const scope = projectScope(projects, project);
+  const next = useData<RuntimePreview>(
+    adding && formBot && (scope.kind === "ready" || scope.kind === "unselected")
+      ? preflightPath(formBot.id, project)
+      : "",
+  );
   const selectedProject = scope.kind === "ready" ? scope.project : undefined;
   const scopeBlocked = project !== null && !selectedProject;
   const req = useRef<{ hash: string; key: string } | null>(null);
@@ -171,7 +198,7 @@ export default function LocalChat({
   );
   const matchingConversations = sortedConversations.filter(
     (c) =>
-      members.some((b) => b.id === c.bot_id) &&
+      reg.data?.some((b) => b.id === c.bot_id) &&
       matches(
         [c.title, c.project_id ?? organizationScopeName, c.latest_message].join(
           " ",
@@ -225,7 +252,7 @@ export default function LocalChat({
     }
   }
   return (
-    <div className={"phase-chat-page" + (threadOpen ? " thread-page" : "")}>
+    <div ref={chatPage} className={"phase-chat-page" + (threadOpen ? " thread-page" : "")}>
       {!reg.data || !conversations.data ? (
         <Panel>
           <Pending
@@ -248,6 +275,7 @@ export default function LocalChat({
                   setBotId(e.target.value);
                 }}
               >
+                {!formBot && <option value="">请选择可接收消息的 Bot</option>}
                 {reg.data
                   .filter((b) => b.lifecycle === "active")
                   .map((b) => (
@@ -278,6 +306,19 @@ export default function LocalChat({
             </Info>
             {bindingDirectory.error && (
               <Pending error={bindingDirectory.error} retry={bindingDirectory.refresh} />
+            )}
+            {formBot && !scopeBlocked && (
+              <div className="chat-create-hint">
+                {next.error || next.data?.error ? (
+                  <>
+                    <p role="status">{next.error?.message ?? next.data?.error?.message}</p>
+                    <a href={runtimeSettings(formBot.id, project)}>打开运行配置</a>
+                    <button type="button" className="text-action" onClick={next.refresh}>重新预检</button>
+                  </>
+                ) : next.data?.binding_id ? (
+                  <p>首轮预检 · {next.data.connection} · {next.data.model}{next.data.reasoning && " · " + next.data.reasoning}</p>
+                ) : <p role="status">正在预检首轮运行配置…</p>}
+              </div>
             )}
             <label>
               会话名称
@@ -325,10 +366,11 @@ export default function LocalChat({
             (ctx && selected && bot && !threadOpen
               ? " phase-chat-context"
               : "") +
-            (threadOpen ? " phase-chat-thread" : "")
+            (threadOpen ? " phase-chat-thread" : "") +
+            (mobileList ? " chat-list-view" : selected ? " chat-selected" : "")
           }
         >
-          <aside className="chat-rail">
+          <aside className="chat-rail" aria-label="会话列表">
             <div className="chat-rail-toolbar">
               <label className="chat-search">
                 <Search size={15} />
@@ -380,7 +422,7 @@ export default function LocalChat({
                   ))}
                 </div>
               </details>
-              <details className="chat-recent chat-rail-section" open={!!term}>
+              <details className="chat-recent chat-rail-section" open={mobileList || !!term}>
                 <summary className="list-title">
                   <ChevronRight size={15} />
                   最近会话
@@ -432,6 +474,7 @@ export default function LocalChat({
               avatar={avatar ?? botDisplay(bot)}
               ctx={ctx}
               setCtx={setCtx}
+              listView={mobileList}
               query={query}
               reg={reg.data}
               refresh={refreshChat}
@@ -477,23 +520,18 @@ export default function LocalChat({
               </div>
               <Avatar bot={avatar ?? botDisplay(bot)} />
               <h3>{botName}</h3>
-              <RichText text={profileRoleDescription(part, bot.description)} />
-              <dl>
-                <Info label="会话范围">
-                  {selected.project_id ?? organizationScopeName}
-                </Info>
-                <Info label="Profile 版本">
-                  {pinned.data ? "v" + pinned.data.version_number : "—"}
-                </Info>
-                {!!tags.length && <Info label="标签">{tags.join("、")}</Info>}
-                <Info label="职责">
-                  <RichText
-                    text={String(
-                      role?.text || profileActiveRole(part).lead || "—",
-                    )}
-                  />
-                </Info>
-              </dl>
+              <small>{selected.project_id ?? organizationScopeName}</small>
+              <details className="chat-role-context">
+                <summary>角色与职责</summary>
+                <RichText text={profileRoleDescription(part, bot.description)} />
+                <dl>
+                  <Info label="角色版本">{pinned.data ? "v" + pinned.data.version_number : "—"}</Info>
+                  {!!tags.length && <Info label="标签">{tags.join("、")}</Info>}
+                  <Info label="职责">
+                    <RichText text={String(role?.text || profileActiveRole(part).lead || "—")} />
+                  </Info>
+                </dl>
+              </details>
               <ChatAgentContext
                 key={selected.id}
                 conv={selected}

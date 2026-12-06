@@ -28,7 +28,7 @@ type Binding = {
 };
 type Instance = ConnectionInstance;
 type Project = { id: string; title: string };
-type Directory = {
+export type Directory = {
   editable: boolean;
   bindings: Binding[];
   preferences: RuntimePreferences;

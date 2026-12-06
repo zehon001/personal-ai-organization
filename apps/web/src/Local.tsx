@@ -1,3 +1,4 @@
+import { AgentRunConfiguration } from "./AgentConfiguration";
 import { useEffect, useState } from "react";
 import {
   ArrowLeft,
@@ -630,6 +631,7 @@ export function LocalTasks({
                       )}
                     </dl>
                   )}
+                  {r.pao_session_id && <AgentRunConfiguration sessionId={r.pao_session_id} projectId={t.project_id} compare />}
                   {r.capability_invocation_id && <CapabilityReceipt id={r.capability_invocation_id} />}
                 </details>
               ))}

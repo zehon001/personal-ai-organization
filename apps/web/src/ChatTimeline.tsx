@@ -1,3 +1,4 @@
+import { AgentRunConfiguration, runtimeSettings } from "./AgentConfiguration";
 import { ArtifactCard, type WorkspaceArtifact } from "./WorkspaceArtifacts";
 import {
   agentStatus,
@@ -184,6 +185,7 @@ export default function ChatTimeline({
   avatar,
   ctx,
   setCtx,
+  listView,
   query,
   reg,
   refresh,
@@ -197,6 +199,7 @@ export default function ChatTimeline({
   avatar: ReturnType<typeof botDisplay>;
   ctx: boolean;
   setCtx: (value: boolean) => void;
+  listView: boolean;
   query: URLSearchParams;
   reg: LocalBot[];
   refresh: () => void;
@@ -261,6 +264,9 @@ export default function ChatTimeline({
   const [taskProblem, setTaskProblem] = useState("");
   const [creatingTask, setCreatingTask] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [threadSettings, setThreadSettings] = useState(false);
+  const threadInspector = useRef<HTMLDialogElement>(null);
+  useEffect(() => threadInspector.current?.close(), [topicId]);
   const [highlight, setHighlight] = useState("");
   const archivedConversation = conv.status === "archived";
   const archive =
@@ -315,7 +321,7 @@ export default function ChatTimeline({
     main,
     mainScroll,
     conv.id,
-    !topicId,
+    !topicId && !listView,
     messages.loadEarlier,
     messages.hasEarlier,
   );
@@ -459,6 +465,24 @@ export default function ChatTimeline({
     agent.refresh();
     boundaries.refresh();
     threadBoundaries.refresh();
+  }
+  function stopMessage(messageId: string) {
+    return command(async () => {
+      await api(`messages/${messageId}/stop`, {}, `stop-${messageId}`);
+      refreshMessages();
+    });
+  }
+  function stopLatest(items?: Msg[]) {
+    const message = items?.slice().reverse().find((item) =>
+      ["queued", "generating"].includes(item.content.generation_state ?? "") &&
+      (!item.invocation?.dispatched || item.invocation.interrupt_supported !== false)
+    );
+    return message && (
+      <button type="button" className="text-action" disabled={busy}
+        onClick={() => void stopMessage(message.id)}>
+        停止最新回复
+      </button>
+    );
   }
   function go(target: Msg) {
     const existing = document.getElementById("message-" + target.id);
@@ -672,15 +696,20 @@ export default function ChatTimeline({
               <small>
                 {
                   {
-                    queued: "等待生成",
-                    running: "生成中",
-                    generating: "生成中",
+                    queued: "等待 Agent",
+                    running: "Agent 执行中",
+                    generating: "Agent 正在生成",
                     completed: "已完成",
                     failed: "生成失败",
                     cancelled: "已停止",
                   }[invocation?.status ?? state ?? "completed"]
                 }
               </small>
+            )}
+            {invocation?.failure_reason && invocation.status === "failed" && (
+              <a href={runtimeSettings(invocation.bot_id, conv.project_id)} className="text-action">
+                检查运行配置
+              </a>
             )}
             {invocation?.agent_invocation_id && state === "completed" && (
               <small>{cacheUsage(invocation.usage?.cached_input_tokens)}</small>
@@ -695,16 +724,7 @@ export default function ChatTimeline({
                   type="button"
                   disabled={busy}
                   className="text-action"
-                  onClick={() =>
-                    void command(async () => {
-                      await api(
-                        "messages/" + m.id + "/stop",
-                        {},
-                        "stop-" + m.id,
-                      );
-                      refreshMessages();
-                    })
-                  }
+                  onClick={() => void stopMessage(m.id)}
                 >
                   停止生成
                 </button>
@@ -735,6 +755,13 @@ export default function ChatTimeline({
                 </button>
               )}
           </div>
+        )}
+        {invocation?.agent_session_id && lane !== "root" && (
+          <AgentRunConfiguration
+            sessionId={invocation.agent_session_id}
+            projectId={conv.project_id}
+            accepted={invocation.native_turn_accepted}
+          />
         )}
         {m.content.source === "DEMO" && <small>DEMO Runtime 回执</small>}
         <div className="message-actions">
@@ -879,12 +906,11 @@ export default function ChatTimeline({
   return (
     <div className={"messages-workspace" + (topicId ? " has-thread" : "")}>
       <div className="chat-main">
-        {artifacts.data
-          ?.filter((item) => !item.message_id)
-          .map((item) => (
-            <ArtifactCard key={item.id} item={item} />
-          ))}
         <div className="chat-top">
+          <a className="icon-button chat-list-back" aria-label="返回会话列表"
+            href={href(chatLink(conv.id, { view: "list" }))} onClick={mainReading.capture}>
+            <ArrowLeft size={19} />
+          </a>
           <Avatar bot={avatar} size="large" />
           <div className="grow">
             <div className="chat-bot-heading">
@@ -904,6 +930,8 @@ export default function ChatTimeline({
             type="button"
             className="icon-button"
             aria-label={ctx ? "收起上下文" : "展开上下文"}
+            aria-expanded={ctx}
+            title="运行与上下文"
             onClick={() => {
               if (topicId) location.hash = href(chatLink(conv.id));
               setCtx(!ctx);
@@ -929,6 +957,12 @@ export default function ChatTimeline({
           }}
         >
           <div className="message-flow">
+        {artifacts.data
+          ?.filter((item) => !item.message_id)
+          .map((item) => (
+            <ArtifactCard key={item.id} item={item} />
+          ))}
+
             {messages.hasEarlier && (
               <button
                 className="load-earlier"
@@ -976,9 +1010,12 @@ export default function ChatTimeline({
           </div>
         </div>
         {mainReading.away && !topicId && (
-          <button className="chat-jump-bottom" onClick={mainReading.bottom}>
-            {mainReading.hasNew ? "有新回复 · 回到底部" : "回到底部"}
-          </button>
+          <div className="chat-reading-actions">
+            <button className="chat-jump-bottom" onClick={mainReading.bottom}>
+              {mainReading.hasNew ? "有新回复 · 回到底部" : "回到底部"}
+            </button>
+            {!archive && stopLatest(main)}
+          </div>
         )}
         {(problem || agent.failure) && !topicId && (
           <p className="notice" role="alert">
@@ -1027,17 +1064,19 @@ export default function ChatTimeline({
                 )
               }
             />
-            {!archivedConversation && <CapabilityChat conv={conv} sent={(m) => {
-              mainScroll.current.follow = true;
-              messages.refresh();
-              sent(m);
-            }} />}
-            {!archivedConversation && <SkillChat conv={conv} sent={(m) => {
-              mainScroll.current.follow = true;
-              messages.refresh();
-              agent.refresh();
-              sent(m);
-            }} />}
+            <div className="chat-actions-extra">
+              <CapabilityChat conv={conv} sent={(m) => {
+                mainScroll.current.follow = true;
+                messages.refresh();
+                sent(m);
+              }} />
+              <SkillChat conv={conv} sent={(m) => {
+                mainScroll.current.follow = true;
+                messages.refresh();
+                agent.refresh();
+                sent(m);
+              }} />
+            </div>
             <ChatComposer
               conv={conv}
               bot={bot}
@@ -1045,14 +1084,9 @@ export default function ChatTimeline({
               clearQuote={() => setQuote(undefined)}
               connected={messages.connected}
               blocked={
-                !messages.data ||
-                [
-                  "unknown_outcome",
-                  "needs_reset",
-                  "missing",
-                  "archived",
-                  "closed",
-                ].includes(agent.state ?? "")
+                !messages.data ? "正在读取会话历史。" :
+                  ["unknown_outcome", "needs_reset", "missing", "archived", "closed"].includes(agent.state ?? "")
+                    ? agentNotices[agent.state ?? ""]?.[1] : undefined
               }
               sent={(m) => {
                 mainScroll.current.follow = true;
@@ -1090,6 +1124,14 @@ export default function ChatTimeline({
               </small>
             )}
           </div>
+          {topic && (topic.agent_sessions?.length || topic.agent_session) ? (
+            <button type="button" className="text-action" onClick={() => {
+              setThreadSettings(true);
+              threadInspector.current?.showModal();
+            }}>
+              分支运行
+            </button>
+          ) : null}
           <a
             className="icon-button thread-close"
             aria-label="关闭 Thread"
@@ -1101,19 +1143,6 @@ export default function ChatTimeline({
         </header>
         {topic ? (
           <>
-            <div className="thread-root">
-              <div className="thread-root-label">
-                <strong>根消息</strong>
-                <button
-                  type="button"
-                  className="text-action"
-                  onClick={() => go(topic.root)}
-                >
-                  在主会话查看 <ArrowRight size={14} />
-                </button>
-              </div>
-              {tile(topic.root, "root")}
-            </div>
             <div className="thread-meta">
               <strong>{topic.summary.reply_count} 条回复</strong>
               <div role="status" className="thread-agent">
@@ -1133,6 +1162,20 @@ export default function ChatTimeline({
               onScroll={threadReading.onScroll}
             >
               <div className="message-flow">
+            <div className="thread-root">
+              <div className="thread-root-label">
+                <strong>根消息</strong>
+                <button
+                  type="button"
+                  className="text-action"
+                  onClick={() => go(topic.root)}
+                >
+                  在主会话查看 <ArrowRight size={14} />
+                </button>
+              </div>
+              {tile(topic.root, "root")}
+            </div>
+
                 {replies.hasEarlier && (
                   <button
                     className="load-earlier"
@@ -1183,14 +1226,6 @@ export default function ChatTimeline({
                 {threadReading.hasNew ? "有新回复 · 回到底部" : "回到底部"}
               </button>
             )}
-            {!archivedConversation && (
-              <ThreadContextControls
-                topic={topic}
-                members={reg}
-                projectId={conv.project_id}
-                changed={refreshMessages}
-              />
-            )}
             {(problem ||
               replies.error ||
               topic.agent_session?.failure_summary) && (
@@ -1217,14 +1252,16 @@ export default function ChatTimeline({
                 className="thread-compose"
                 hidden={id !== topic?.id || id !== topicId}
               >
-                {id === topicId && <CapabilityChat conv={conv} topic={id} sent={() => {
-                  replyScroll.current.follow = true;
-                  refreshMessages();
-                }} />}
-                {id === topicId && <SkillChat conv={conv} topic={id} sent={() => {
-                  replyScroll.current.follow = true;
-                  refreshMessages();
-                }} />}
+                {id === topicId && <div className="chat-actions-extra">
+                  <CapabilityChat conv={conv} topic={id} sent={() => {
+                    replyScroll.current.follow = true;
+                    refreshMessages();
+                  }} />
+                  <SkillChat conv={conv} topic={id} sent={() => {
+                    replyScroll.current.follow = true;
+                    refreshMessages();
+                  }} />
+                </div>}
                 <ChatComposer
                   conv={conv}
                   bot={bot}
@@ -1240,10 +1277,9 @@ export default function ChatTimeline({
                   retainDraft={retainDraft}
                   connected={replies.connected}
                   blocked={
-                    id !== topicId ||
-                    !topic ||
-                    threadState === "unknown_outcome" ||
-                    threadState === "needs_reset"
+                    id !== topicId || !topic ? "正在读取 Thread 历史。" :
+                      ["unknown_outcome", "needs_reset"].includes(threadState ?? "")
+                        ? agentNotices[threadState ?? ""]?.[1] : undefined
                   }
                   sent={() => {
                     replyScroll.current.follow = true;
@@ -1254,6 +1290,17 @@ export default function ChatTimeline({
             ),
           )}
       </section>
+      <dialog ref={threadInspector} className="thread-inspector" aria-label="分支运行与上下文"
+        onClose={() => setThreadSettings(false)}>
+        <header>
+          <strong>分支运行与上下文</strong>
+          <form method="dialog"><button className="icon-button" aria-label="关闭分支运行"><X size={18} /></button></form>
+        </header>
+        {topic && threadSettings && (
+          <ThreadContextControls topic={topic} members={reg} projectId={conv.project_id}
+            readOnly={archive} changed={refreshMessages} />
+        )}
+      </dialog>
       <dialog
         ref={taskDialog}
         className="task-quote-dialog"

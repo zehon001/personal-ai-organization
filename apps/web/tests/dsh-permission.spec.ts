@@ -193,10 +193,11 @@ test("Bot 编辑页选择 DSH Profile 并保存模型、档位与已确认权限
   await page.screenshot({ path: screenshotDirectory("ux-1") + "dsh-save-impact.png" });
   await save.click();
   await expect(page.getByText("运行配置已保存")).toBeVisible();
-  await expect(page.getByRole("link", { name: "打开聊天" })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "查看已有会话" })).toHaveAttribute(
     "href",
     "#/chat/chat-test",
   );
+  await expect(page.getByRole("link", { name: "新建会话" })).toHaveAttribute("href", /chat\?bot=/);
   expect(registrations).toEqual(["profile-b"]);
   expect(saves).toEqual([
     {

@@ -5,27 +5,11 @@ import {
   useData,
   type Conv,
   type ProjectChoice,
+  type RuntimePreview,
 } from "./core-client";
 import type { Membership } from "./OrganizationSetup";
 import { ProjectScopeNotice, projectScope } from "./project-scope";
 import { Action, Panel, State, Tag } from "./ui";
-
-export type RuntimePreview = {
-  binding_id: string | null;
-  binding_version_id: string | null;
-  binding_name: string | null;
-  binding_version: number | null;
-  runtime_instance_id: string | null;
-  connection: string | null;
-  agent_type: string | null;
-  model: string | null;
-  reasoning: string | null;
-  permission: string | null;
-  selected_by: "default" | "backup" | "explicit" | null;
-  observed_at: string;
-  error: { code: string; message: string } | null;
-  default_error: { code: string; message: string } | null;
-};
 
 export function BotSetup({
   botId,

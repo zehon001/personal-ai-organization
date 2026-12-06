@@ -34,7 +34,7 @@ const version = {
   default_conversation_id: conv.id,
 };
 
-test("首发无项目 Bot 自动打开默认聊天，也能另建全局会话", async ({ page }) => {
+test("首发无项目 Bot 预检后打开默认聊天，也能另建组织会话", async ({ page }) => {
   let registry: LocalBot | undefined;
   const conversations: Conv[] = [];
   let manualCreations = 0;
@@ -56,13 +56,17 @@ test("首发无项目 Bot 自动打开默认聊天，也能另建全局会话", 
     const botPath = "/api/v1/bots/" + bot.id;
     if (path === botPath) return route.fulfill({ json: registry });
     if (path === botPath + "/profile/draft")
-      return route.fulfill({ json: { profile, revision: 1, dirty: true, base_published_version_id: null } });
+      return route.fulfill({ json: { profile, revision: 1, dirty: false, base_published_version_id: registry?.current_profile_version_id ?? null } });
     if (path === botPath + "/profile/publish") {
       registry = bot;
       conversations.push(conv);
       return route.fulfill({ json: version });
     }
     if (path === botPath + "/profile") return route.fulfill({ json: version });
+    if (path === botPath + "/agent-runtime-preflight")
+      return route.fulfill({ json: { binding_id: "example-binding", model: "synthetic", error: null } });
+    if (path === botPath + "/agent-runtime-bindings")
+      return route.fulfill({ json: { preferences: { chat: {} }, bindings: [] } });
     if (path === "/api/v1/conversations" && method === "POST") {
       expect(request.postDataJSON()).toMatchObject({
         bot_id: bot.id,
@@ -84,15 +88,14 @@ test("首发无项目 Bot 自动打开默认聊天，也能另建全局会话", 
   await page.getByRole("button", { name: "新建 Bot 或会话", exact: true }).click();
   await page.getByRole("link", { name: "新建 Bot", exact: true }).click();
   await page.getByLabel("显示名称").fill(bot.display_name);
+  await page.getByLabel("开场与职责").fill("帮我整理读书笔记。");
+  await page.getByText("高级选项", { exact: true }).click();
   await page.getByLabel("稳定标识").fill(bot.slug);
-  const next = page.getByRole("button", { name: "下一步", exact: true });
-  await next.click();
-  await page.getByLabel("开场").fill("帮我整理读书笔记。");
-  await next.click();
-  await page.getByRole("button", { name: "继续配置发布" }).click();
-  await page.getByRole("button", { name: "发布", exact: true }).click();
+  await page.getByRole("button", { name: "保存草稿", exact: true }).click();
+  await page.getByRole("button", { name: "发布角色", exact: true }).click();
   await page.getByLabel("变更理由").fill("初次发布");
   await page.getByRole("button", { name: "确认发布" }).click();
+  await page.getByRole("button", { name: "打开组织聊天", exact: true }).click();
   await expect(page).toHaveURL(/#\/chat\/default-chat$/);
   await expect(page.locator(".chat-top")).toContainText(/与读书笔记 Bot 聊天 · 组织全局/);
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeEditable();
@@ -113,6 +116,7 @@ test("外部归档需要重置且保留草稿，结果未知时禁止再次发�
   await page.emulateMedia({ reducedMotion: "reduce" });
   let session: AgentSession = {
     id: "agent-original",
+    bot_id: conv.bot_id,
     conversation_id: conv.id,
     kind: "chat",
     task_run_id: null,
@@ -147,6 +151,8 @@ test("外部归档需要重置且保留草稿，结果未知时禁止再次发�
     const path = url.pathname;
     switch (path) {
       case "/api/v1/bots": return route.fulfill({ json: [bot] });
+      case "/api/v1/bots/mention-picker":
+        return route.fulfill({ json: [{ ...bot, model_available: true, vision: false }] });
       case "/api/v1/conversations": return route.fulfill({ json: [conv] });
       case "/api/v1/bots/" + bot.id + "/profile": return route.fulfill({ json: version });
       case "/api/v1/conversations/" + conv.id + "/stream":
@@ -184,7 +190,7 @@ test("外部归档需要重置且保留草稿，结果未知时禁止再次发�
   await expect(log).toContainText("昨天的读书笔记。");
   await draft.fill("继续整理下一章。");
   session = { ...session, status: "archived" };
-  await expect(page.getByText("Agent 会话已在 DSH 归档", { exact: true })).toBeVisible({ timeout: 7500 });
+  await expect(page.getByText("原生 Agent 会话已归档", { exact: true })).toBeVisible({ timeout: 7500 });
   await expect(send).toBeDisabled();
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "重置 Agent 上下文", exact: true }).first().click();

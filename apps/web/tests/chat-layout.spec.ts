@@ -98,7 +98,15 @@ async function fixture(page: Page) {
       return route.fulfill({ json: versions.at(-1) });
     if (path === "bots/" + bot.id + "/agent-runtime-bindings")
       return route.fulfill({
-        json: { preferences: { chat: { default_binding_id: null } }, bindings: [] },
+        json: {
+          editable: true,
+          preferences: {
+            chat: { default_binding_id: null, backup_binding_id: null, revision: 0 },
+            task: { default_binding_id: null, backup_binding_id: null, revision: 0 },
+          },
+          projects: [],
+          bindings: [],
+        },
       });
     if (path === "conversations") {
       state.conversationReads++;
@@ -251,6 +259,7 @@ async function edgeWorkspace(page: Page) {
 async function edgeFiles(page: Page) {
   const modal = await edit(page);
   await modal.getByRole("button", { name: "能力", exact: true }).click();
+  await modal.getByRole("button", { name: "运行与会话", exact: true }).click();
   await modal.getByRole("button", { name: "工作区", exact: true }).click();
   await modal.getByRole("button", { name: "文件", exact: true }).click();
   return modal;
@@ -824,9 +833,10 @@ test("成员优先、最近会话默认折叠，搜索和加号菜单可用", as
   await page.screenshot({ path: screenshots + "chat-desktop.png" });
   await page.getByRole("button", { name: "关闭上下文", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("link", { name: "返回会话列表" }).click();
   await memberToggle.click();
   await expect(memberLink).not.toBeVisible();
-  await expect(session).not.toBeVisible();
+  await expect(session).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -960,17 +970,18 @@ test("真实本地 API：从加号新建 Bot，聊天中弹窗发布并保留输
   const name = "聊天布局验收 Bot";
   const slug = "chat-layout-" + Date.now().toString(36);
   await page.getByLabel("显示名称").fill(name);
+  await page.getByLabel("开场与职责").fill("整理本地验收笔记。");
+  await page.getByText("高级选项", { exact: true }).click();
   await page.getByLabel("稳定标识").fill(slug);
-  await page.getByRole("button", { name: "下一步", exact: true }).click();
-  await page
-    .getByRole("textbox", { name: "开场", exact: true })
-    .fill("整理本地验收笔记。");
-  await page.getByRole("button", { name: "下一步", exact: true }).click();
-  await page.getByRole("button", { name: "继续配置发布" }).click();
-  await page.getByRole("button", { name: "发布", exact: true }).click();
+  await page.getByRole("button", { name: "保存草稿", exact: true }).click();
+  await page.getByRole("button", { name: "发布角色", exact: true }).click();
   await page.getByLabel("变更理由").fill("建立界面验收成员");
   await page.getByRole("button", { name: "确认发布" }).click();
-  await expect(page).toHaveURL(/#\/chat\/[a-f0-9-]+$/);
+  await expect(page.getByText("已发布 v1", { exact: true })).toBeVisible();
+  const registered = (await (await request.get("/api/v1/bots")).json() as LocalBot[])
+    .find((item) => item.slug === slug)!;
+  expect(registered.default_conversation_id).toBeTruthy();
+  await page.goto("/#/chat/" + registered.default_conversation_id);
   const url = page.url();
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   await input.fill("编辑完成后继续这段草稿。");
@@ -1127,7 +1138,8 @@ test("稳定性：文件草稿跨标签及关闭恢复，丢失 commit 回执沿
   let modal = await edit(page);
   const files = async () => {
     await modal.getByRole("button", { name: "能力", exact: true }).click();
-    await modal.getByRole("button", { name: "工作区", exact: true }).click();
+    await modal.getByRole("button", { name: "运行与会话", exact: true }).click();
+  await modal.getByRole("button", { name: "工作区", exact: true }).click();
     await modal.getByRole("button", { name: "文件", exact: true }).click();
   };
   await files();
@@ -1277,13 +1289,17 @@ test("稳定性：Thread 独立重置、草稿和持久 Profile 分界", async (
   await page.goto("/#/chat/reading-chat?thread=branch");
   const box = page.getByRole("textbox", { name: "Thread 消息", exact: true });
   await box.fill("重置也保留的分支草稿");
+  await page.getByRole("button", { name: "分支运行", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "分支运行与上下文" });
+  await settings.getByText("分支运行与上下文", { exact: true }).last().click();
   page.once("dialog", (dialog) => dialog.accept());
-  await page
+  await settings
     .getByRole("button", { name: "重置分支上下文", exact: true })
     .click();
   await expect(page.locator(".chat-thread .context-divider")).toContainText(
     "Profile v1",
   );
+  await settings.getByRole("button", { name: "关闭分支运行" }).click();
   await expect(box).toHaveValue("重置也保留的分支草稿");
   await page.reload();
   await expect(page.locator(".chat-thread .context-divider")).toContainText(
@@ -1494,4 +1510,35 @@ test("稳定性：A、B、A 活动排序与服务端最终摘要", async ({ page
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBeTruthy();
+});
+
+test("窄屏会话列表可返回，横屏和键盘缩短视口时发送仍可达", async ({ page }) => {
+  await page.setViewportSize({ width: 667, height: 375 });
+  await fixture(page);
+  await page.route("**/api/v1/bots/mention-picker?**", (route) =>
+    route.fulfill({ json: [{ ...bot, model_available: true, vision: false }] }),
+  );
+  await page.goto("/#/chat/" + conversation.id);
+  const message = page.getByRole("textbox", { name: "消息", exact: true });
+  const send = page.getByRole("button", { name: "发送消息", exact: true });
+  const inViewport = async () => {
+    await expect(message).toBeInViewport({ ratio: 0.95 });
+    await expect(send).toBeInViewport({ ratio: 0.95 });
+  };
+  await message.fill("切换会话列表以后仍可见的草稿");
+  await inViewport();
+  await expect(send).toBeEnabled();
+  await page.screenshot({ path: stabilityScreenshots + "landscape-composer.png" });
+  await page.getByRole("link", { name: "返回会话列表" }).click();
+  await expect(page.getByRole("complementary", { name: "会话列表" })).toBeVisible();
+  await expect(message).toBeHidden();
+  await page.getByRole("link", { name: /本周读书笔记/ }).click();
+  await expect(message).toHaveValue("切换会话列表以后仍可见的草稿");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await inViewport();
+  await message.focus();
+  await page.setViewportSize({ width: 375, height: 420 });
+  await inViewport();
+  await expect(page.locator(".composer-routing")).toContainText("发给 读书助手 · 主会话 · 组织全局");
+  await page.screenshot({ path: stabilityScreenshots + "short-portrait-composer.png" });
 });

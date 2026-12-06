@@ -1,9 +1,8 @@
 import "./agent-panels.css";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Clock3, RotateCcw } from "lucide-react";
 import {
   api,
-  dshPermissionNames,
   organizationScopeName,
   useData,
   type AgentSession,
@@ -16,6 +15,7 @@ import { readSaved, saveLocal } from "./draft-storage";
 import { href } from "./data";
 import { RuntimeBindingSelect } from "./RuntimeBindingPanel";
 import { Info, State, Tag } from "./ui";
+import { AgentConfigurationComparison, FixedAgentConfiguration } from "./AgentConfiguration";
 
 const labels: Record<string, string> = {
   ready: "就绪",
@@ -41,7 +41,7 @@ type EventRow = {
   sequence: number;
   event_type: string;
   created_at: string;
-  summary?: { tool_name?: string; delta?: string };
+  summary?: { tool_name?: string };
 };
 export type WorkBinding = {
   id: string;
@@ -71,16 +71,6 @@ const stamp = (value: string) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-const permissionLabel = (permission: string) =>
-  dshPermissionNames[permission] ?? permission;
-
-function SessionPermissions({ session }: { session: AgentSession }) {
-  const permission = session.permission_snapshot.permission;
-  return permission ? (
-    <Info label="固定原生权限">{permissionLabel(permission)}</Info>
-  ) : null;
-}
-
 export function SessionsPanel({
   botId,
   readOnly,
@@ -143,16 +133,9 @@ export function SessionsPanel({
             {s.kind === "chat" ? "聊天" : "任务"} ·{" "}
             {s.project_id ?? organizationScopeName} · {agentStatus(s.status)}
           </summary>
+          <FixedAgentConfiguration session={s} />
           <dl>
-            <Info label="运行时">
-              {s.model ?? s.runtime_adapter ?? "等待选路"}
-            </Info>
-            <SessionPermissions session={s} />
-            {s.reasoning && <Info label="固定推理强度">{s.reasoning}</Info>}
             <Info label="最近活动">{stamp(s.last_activity_at)}</Info>
-            <Info label="Profile">
-              <code>{s.profile_version_id}</code>
-            </Info>
             <Info label={s.native_session_id ? "原生会话" : "PAO 会话"}>
               <code>{s.native_session_id ?? s.id}</code>
             </Info>
@@ -280,6 +263,21 @@ export function useChatAgent(conv: Conv | undefined, onReset: () => void) {
     path ? path + "/agent-session" : "",
     conv?.status === "open" ? 5000 : 0,
   );
+  const refresh = data.refresh;
+  useEffect(() => {
+    if (!conv?.id || conv.status !== "open") return;
+    let timer: number | undefined;
+    function update(event: Event) {
+      if ((event as CustomEvent<string>).detail !== conv?.id) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, 120);
+    }
+    window.addEventListener("pao-chat-activity", update);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pao-chat-activity", update);
+    };
+  }, [conv?.id, conv?.status, refresh]);
   const [pending, setPending] = useState("");
   const [failure, setFailure] = useState({
     path: "",
@@ -403,9 +401,10 @@ export function ChatAgentContext({
     agent.busy ||
     ["running", "queued", "unknown_outcome"].includes(agent.state ?? "");
   const events = useData<EventRow[]>(
-    s ? "agent-sessions/" + s.id + "/events" : "",
+    s ? "agent-sessions/" + s.id + "/events?latest=true" : "",
     2000,
   );
+  const activity = events.data?.filter((event) => event.event_type !== "output_delta").slice(-8);
   const work = useData<LinkedTask[]>(
     conv.project_id ? "conversations/" + conv.id + "/linked-tasks" : "",
     4500,
@@ -416,22 +415,27 @@ export function ChatAgentContext({
         <h3>Agent 会话</h3>
         <Tag>{agentStatus(agent.state ?? "尚未开始")}</Tag>
       </header>
+      <AgentConfigurationComparison botId={conv.bot_id} projectId={conv.project_id} session={s} />
       {s && (
-        <dl>
-          <SessionPermissions session={s} />
-          <Info label="运行来源">{s.runtime_adapter ?? "等待选路"}</Info>
-          {s.model && <Info label="模型">{s.model}</Info>}
-          {s.reasoning && <Info label="推理强度">{s.reasoning}</Info>}
-          <Info label={s.native_session_id ? "原生 ID" : "PAO 会话 ID"}>
-            <code title={s.native_session_id ?? s.id}>
-              {(s.native_session_id ?? s.id).slice(-12)}
-            </code>
-          </Info>
-          <Info label="固定引用">
-            知识 {s.context_snapshot.knowledge_refs?.length ?? 0} · 技能{" "}
-            {s.context_snapshot.skill_version_ids?.length ?? 0}
-          </Info>
-        </dl>
+        <details>
+          <summary>会话与工作区</summary>
+          <dl>
+            <Info label={s.native_session_id ? "原生会话" : "PAO 会话"}>
+              <code title={s.native_session_id ?? s.id}>{s.native_session_id ?? s.id}</code>
+            </Info>
+            <Info label="固定引用">
+              知识 {s.context_snapshot.knowledge_refs?.length ?? 0} · 技能{" "}
+              {s.context_snapshot.skill_version_ids?.length ?? 0}
+            </Info>
+            {s.workspace_binding_id && (
+              <Info label="工作区">
+                <a href={href(`bots/${conv.bot_id}/studio?section=workspace${conv.project_id ? `&project=${encodeURIComponent(conv.project_id)}` : ""}`)}>
+                  打开关联工作区
+                </a>
+              </Info>
+            )}
+          </dl>
+        </details>
       )}
       {(agent.failure || agent.error || s?.failure_summary) && (
         <p role="alert">
@@ -464,18 +468,17 @@ export function ChatAgentContext({
           apply={(binding) => void agent.change(true, binding)}
         />
       )}
-      {events.data && events.data.length > 0 && (
+      {!!activity?.length && (
         <details>
           <summary>
             <Clock3 size={14} />
             执行记录
           </summary>
           <ol>
-            {events.data.slice(-8).map((e) => (
+            {activity.map((e) => (
               <li key={e.sequence}>
                 {executionEventName(e.event_type)}
                 {e.summary?.tool_name && ` · ${e.summary.tool_name}`}
-                {e.summary?.delta && ` · ${e.summary.delta}`}{" "}
                 <small>{stamp(e.created_at)}</small>
               </li>
             ))}
@@ -525,12 +528,15 @@ export function ThreadContextControls({
   members,
   projectId,
   changed,
+  readOnly = false,
 }: {
   topic: Topic;
   members: LocalBot[];
   projectId: string | null;
   changed: () => void;
+  readOnly?: boolean;
 }) {
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
   const sessions =
@@ -575,7 +581,7 @@ export function ThreadContextControls({
     <div className="thread-context-controls">
       {sessions.map((session) => {
         const canReset =
-          !pending &&
+          !readOnly && !pending &&
           !["running", "queued", "unknown_outcome"].includes(session.status) &&
           members.find((bot) => bot.id === session.bot_id)?.lifecycle ===
             "active";
@@ -586,26 +592,31 @@ export function ThreadContextControls({
                 "分支 Bot"}{" "}
               · {agentStatus(session.status)}
             </span>
-            <details>
-              <summary>固定 Profile</summary>
-              <code>{session.profile_version_id}</code>
-              <code>{session.native_session_id ?? session.id}</code>
-              <p>重置将采用此 Bot 当前发布版本。</p>
+            <details onToggle={(event) => {
+              const open = event.currentTarget.open;
+              setExpanded((current) => ({ ...current, [session.bot_id]: open }));
+            }}>
+              <summary>分支运行与上下文</summary>
+              {expanded[session.bot_id] && (
+                <AgentConfigurationComparison botId={session.bot_id} projectId={projectId} session={session} />
+              )}
+              {session.failure_summary && <p role="alert">{session.failure_summary}</p>}
+              {!readOnly && (
+                <>
+                  <button type="button" disabled={!canReset} onClick={() => void reset(session)}>
+                    {pending === session.id ? "正在重置…" : "重置分支上下文"}
+                  </button>
+                  <ChatBindingChoice
+                    key={session.id}
+                    botId={session.bot_id}
+                    projectId={projectId}
+                    existing
+                    disabled={!canReset}
+                    apply={(binding) => void reset(session, binding)}
+                  />
+                </>
+              )}
             </details>
-            <button
-              type="button"
-              disabled={!canReset}
-              onClick={() => void reset(session)}
-            >
-              {pending === session.id ? "正在重置…" : "重置分支上下文"}
-            </button>
-            <ChatBindingChoice
-              botId={session.bot_id}
-              projectId={projectId}
-              existing
-              disabled={!canReset}
-              apply={(binding) => void reset(session, binding)}
-            />
           </div>
         );
       })}

@@ -869,64 +869,135 @@
     min-height: 44px;
   }
 }
+.chat-list-back {
+  display: none;
+}
+.composer-routing {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 2px 3px 5px;
+  font-size: 0.76rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.composer-routing strong {
+  color: var(--ink);
+}
+.chat-actions-extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  flex: 0 0 auto;
+  padding-inline: 13px;
+}
+.chat-actions-extra .capability-composer {
+  margin: 0;
+}
+.chat-actions-extra .capability-composer[open] {
+  flex-basis: 100%;
+}
+.chat-actions-extra .capability-composer > summary {
+  margin-block: 3px;
+}
+.thread-inspector {
+  width: min(540px, calc(100vw - 24px));
+  max-height: 85dvh;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.thread-inspector header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
 @media (max-width: 680px) {
-  .phase-chat,
+  .page-chat:has(.phase-chat) {
+    padding: 0;
+  }
+  .phase-chat:not(.phase-chat-thread),
   .phase-chat-context {
     display: flex;
     flex-direction: column;
-    height: auto;
+    height: calc(var(--chat-viewport, 100dvh) - 52px);
     min-height: 0;
-  }
-  .chat-rail {
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    border-radius: 16px 16px 0 0;
-  }
-  .chat-rail-items {
-    display: block;
-  }
-  .chat-rail-group {
-    display: flex;
-    gap: 4px;
-    align-items: center;
-    padding: 1px 6px 5px;
-    overflow-x: auto;
-  }
-  .chat-rail .list-title {
-    padding: 4px;
-    flex: 0 0 auto;
-  }
-  .chat-rail-item {
-    flex: 0 0 134px;
-    padding: 5px;
-  }
-  .chat-rail-item .avatar {
-    width: 25px;
-    height: 25px;
-  }
-  .phase-chat .chat-top {
-    min-height: 55px;
-    padding: 7px 9px;
-  }
-  .phase-chat .chat-main .chat-top {
     border-radius: 0;
   }
-  .phase-chat .messages {
-    min-height: 140px;
+  .phase-chat.chat-selected:not(.phase-chat-thread) .chat-rail,
+  .phase-chat.chat-list-view:not(.phase-chat-thread) :is(.messages-workspace, .phase-context, .chat-no-session) {
+    display: none;
   }
-  .phase-chat .chat-main {
-    height: min(72dvh, 650px);
-    min-height: 460px;
+  .chat-rail {
+    border: 0;
+    border-radius: 0;
+    flex: 1 1 auto;
+  }
+  .chat-rail-group {
+    padding: 1px 8px 8px;
+  }
+  .phase-chat .messages-workspace {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .chat-list-back {
+    display: inline-flex;
+  }
+  .phase-chat .chat-top {
+    min-height: 54px;
+    padding: 6px 8px;
+    border-radius: 0;
+  }
+  .phase-chat .chat-top .avatar {
+    width: 34px;
+    height: 34px;
   }
   .phase-chat .message {
     max-width: 94%;
   }
-  .phase-composer {
-    margin: 5px 8px 8px;
+  .phase-chat .chat-thread {
+    height: var(--chat-viewport, 100dvh);
   }
-  .phase-composer :is(.icon-button, .send) {
-    min-width: 40px;
-    min-height: 42px;
+  .composer-hint > small:first-child {
+    display: none;
+  }
+}
+@media (max-width: 680px), (max-height: 540px) {
+  .phase-chat:not(.phase-chat-thread) {
+    min-height: 0;
+  }
+  .phase-chat .messages {
+    min-height: 0;
+  }
+  .phase-composer {
+    margin: 5px 8px 7px;
+  }
+  .phase-composer textarea {
+    max-height: 78px;
+    resize: none;
+  }
+  .composer-draft {
+    max-height: min(18dvh, 130px);
+    overflow: auto;
+  }
+  .chat-actions-extra {
+    max-height: min(18dvh, 130px);
+    overflow: auto;
+  }
+  .chat-actions-extra:empty {
+    display: none;
+  }
+  .phase-chat .agent-recovery,
+  .phase-chat .notice {
+    max-height: min(16dvh, 100px);
+    overflow: auto;
+  }
+  .composer-routing > small {
+    font-size: 0.72rem;
   }
 }
 
@@ -1110,4 +1181,32 @@
 }
 .workspace-chat-target select {
   width: 100%;
+}
+
+.chat-reading-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+
+.chat-role-context {
+  margin-block: 8px;
+}
+.chat-role-context summary {
+  cursor: pointer;
+  color: var(--link);
+  font-size: 0.83rem;
+}
+.phase-context .agent-config-values {
+  gap: 4px;
+  margin-block: 6px;
+}
+.phase-context .agent-config-values .info {
+  grid-template-columns: minmax(68px, auto) minmax(0, 1fr);
+  gap: 5px;
+  border: 0;
+  padding: 0;
+  font-size: 0.78rem;
 }

@@ -34,13 +34,15 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   await expect(log.getByText("已完成", { exact: true })).toBeVisible({
     timeout: 45000,
   });
-  await expect(log.getByText("DSH Agent", { exact: true })).toBeVisible();
+  await log.getByText("本次运行配置", { exact: true }).click();
+  await expect(log.getByText("原生模型与权限已确认", { exact: true })).toBeVisible();
+  await expect(log.getByText("DSH Desktop", { exact: true })).toBeVisible();
   const chatUrl = page.url();
   await page.reload();
   await expect(log.getByText("已完成", { exact: true })).toBeVisible();
   await page.getByText("执行记录", { exact: true }).click();
   await expect(
-    page.getByText("已收到最终回复", { exact: false }).first(),
+    page.getByText("执行已完成", { exact: false }).first(),
   ).toBeVisible();
   await page.screenshot({ path: reports + "chat-desktop.png" });
   await log
@@ -86,16 +88,16 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   await page.screenshot({ path: reports + "bot-workspace.png" });
   await page.getByRole("button", { name: /Agent 会话/ }).click();
   await page
-    .getByText(/任务 · .* · 就绪/)
+    .getByText(/任务 · .* · (已完成|就绪)/)
     .first()
     .click();
   await page.screenshot({ path: reports + "bot-sessions.png" });
-  await page.getByRole("button", { name: /运行绑定/ }).click();
-  await expect(page.getByText("当前绑定", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "运行配置", exact: true }).click();
+  await expect(page.getByText("保存影响", { exact: true })).toBeVisible();
   await page.screenshot({ path: reports + "runtime-binding.png" });
   await page.getByRole("button", { name: /Agent 会话/ }).click();
   await page
-    .getByText(/任务 · .* · 就绪/)
+    .getByText(/任务 · .* · (已完成|就绪)/)
     .first()
     .click();
   page.once("dialog", (d) => d.accept());
@@ -111,7 +113,7 @@ test("真实会话、任务引用、工作区和离线草稿", async ({
   ).toBeVisible();
   await page.screenshot({ path: reports + "organization-activity.png" });
 });
-test("桌面 Runtime 离线时仍保存主会话和 Thread", async ({ page }) => {
+test("API 无法探测桌面连接时仍保存主会话和 Thread", async ({ page }) => {
   const url = process.env.PAO_E2E_OFFLINE_RUNTIME_URL;
   test.skip(!url, "需要指向缺失专用 socket 的隔离 API");
   mkdirSync(reports, { recursive: true });
@@ -123,12 +125,9 @@ test("桌面 Runtime 离线时仍保存主会话和 Thread", async ({ page }) =>
     .selectOption({ label: "Personal Assistant" });
   await page.getByLabel("会话名称").fill("运行时恢复验收");
   await page.getByRole("button", { name: "创建会话", exact: true }).click();
-  await expect(
-    page.getByText("DSH 暂不可用", { exact: true }).first(),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "重试连接", exact: true }),
-  ).toBeVisible();
+  const preview = page.getByRole("region", { name: "下次新执行预检" });
+  await expect(preview.getByRole("alert")).toBeVisible();
+  await expect(preview.getByRole("button", { name: "重新预检", exact: true })).toBeVisible();
   await expect(
     page.getByRole("log", { name: "会话消息" }).getByText("会话已建立"),
   ).toBeVisible();
@@ -154,9 +153,7 @@ test("桌面 Runtime 离线时仍保存主会话和 Thread", async ({ page }) =>
     .locator(".message.owner .rich-text")
     .getByText(branchText, { exact: true });
   await expect(branch).toBeVisible();
-  await expect(thread.getByText("DSH 暂不可用", { exact: true })).toBeVisible();
   await page.reload();
   await expect(branch).toBeVisible();
-  await expect(thread.getByText("DSH 暂不可用", { exact: true })).toBeVisible();
   await expect(main.getByText(branchText, { exact: true })).toHaveCount(0);
 });

@@ -59,7 +59,7 @@ type DshSavePreview = {
   project_ids: string[];
   pending_task_count: number;
 };
-type Catalog = {
+export type Catalog = {
   choices: {
     model?: Model[];
     native_permission?: string[];
@@ -157,6 +157,7 @@ function DshSettingsForm({
   projects,
   previewLoading,
   refreshPreview,
+  refreshCatalog,
   catalog,
   allowed,
   profile,
@@ -171,6 +172,7 @@ function DshSettingsForm({
   projects: ProjectChoice[];
   previewLoading: boolean;
   refreshPreview: () => void;
+  refreshCatalog: () => void;
   catalog: Catalog;
   allowed: readonly string[];
   profile: DshProfile;
@@ -190,6 +192,11 @@ function DshSettingsForm({
   const [model, setModel] = useState(initialModel);
   const [reasoning, setReasoning] = useState(initialReasoning);
   const [permission, setPermission] = useState(initialPermission);
+  const [baseline, setBaseline] = useState({
+    model: initialModel,
+    reasoning: initialReasoning,
+    permission: initialPermission,
+  });
   const [confirmed, setConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -198,9 +205,9 @@ function DshSettingsForm({
   const levels = selected?.thinking_levels ?? [];
   const high = permission === "danger-full-access";
   const dirty =
-    model !== initialModel ||
-    reasoning !== initialReasoning ||
-    permission !== initialPermission;
+    model !== baseline.model ||
+    reasoning !== baseline.reasoning ||
+    permission !== baseline.permission;
   useEffect(() => {
     dirtyChanged?.(dirty);
     return () => dirtyChanged?.(false);
@@ -248,6 +255,7 @@ function DshSettingsForm({
         "PUT",
       );
       key.current = null;
+      setBaseline({ model, reasoning, permission });
       saved();
     } catch (reason) {
       setError((reason as Error).message);
@@ -263,6 +271,12 @@ function DshSettingsForm({
       </div>
       <fieldset className="binding-editor" disabled={disabled || saving}>
         <legend>聊天运行配置</legend>
+        {(!selected || (reasoning && !levels.includes(reasoning))) && (
+          <p role="status">
+            {selected ? "所选推理档已不可用。请选择目录中的档位或使用默认档。" : "所选模型当前不可用。请刷新目录或重新选择。"}
+          </p>
+        )}
+        <button type="button" className="text-action" onClick={refreshCatalog}>刷新模型目录</button>
         <label>
           模型
           <select
@@ -294,7 +308,7 @@ function DshSettingsForm({
             onChange={(event) => setReasoning(event.target.value)}
           >
             <option value="">
-              {levels.length ? "跟随 DSH 默认" : "此模型无可选推理档位"}
+              {model === "dsh-default" ? "跟随 Profile 默认档" : "使用此模型默认档"}
             </option>
             {reasoning && !levels.includes(reasoning) && (
               <option value={reasoning} disabled>
@@ -553,6 +567,7 @@ export function DshConnectionEditor({
           preview={preview.data}
           previewLoading={preview.loading}
           refreshPreview={preview.refresh}
+          refreshCatalog={catalog.refresh}
           bindings={bindings}
           projects={projects}
           catalog={catalog.data}
@@ -569,9 +584,10 @@ export function DshConnectionEditor({
       )}
       {saved && (
         <div className="actions">
-          <p role="status">运行配置已保存</p>
+          <p role="status">聊天运行配置已保存。新会话将重新预检，已有上下文可在聊天中核对固定值。</p>
+          <Action to={`chat?bot=${botId}`}>新建会话</Action>
           {conversationId && (
-            <Action to={`chat/${conversationId}`}>打开聊天</Action>
+            <Action to={`chat/${conversationId}`}>查看已有会话</Action>
           )}
         </div>
       )}

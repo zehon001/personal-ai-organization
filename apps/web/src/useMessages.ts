@@ -186,6 +186,9 @@ export default function useMessages(conversationId: string, threadId?: string) {
       }
       return target;
     };
+    function activity() {
+      window.dispatchEvent(new CustomEvent("pao-chat-activity", { detail: conversationId }));
+    }
     function messageEvent(event: MessageEvent, updated: boolean) {
       try {
         const payload = JSON.parse(event.data).payload ?? {};
@@ -201,9 +204,7 @@ export default function useMessages(conversationId: string, threadId?: string) {
         if (Number.isSafeInteger(number) && collection.has(number))
           changed.add(number);
         else if (updated || payload.thread_id) markPending(!threadId);
-        window.dispatchEvent(
-          new CustomEvent("pao-chat-activity", { detail: conversationId }),
-        );
+        activity();
       } catch {
         markPending(!threadId);
       }
@@ -249,6 +250,7 @@ export default function useMessages(conversationId: string, threadId?: string) {
         ])
           stream.addEventListener(kind, () => {
             markPending();
+            activity();
             void read();
           });
         await read();

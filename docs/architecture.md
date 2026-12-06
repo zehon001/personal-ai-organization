@@ -23,6 +23,7 @@ PAO 在本机保存一个由 Owner 管理的组织。Bot 的身份、角色卡�
 - 运行实例、Agent Binding 和 Bot Profile 各自版本化。主聊天与 Thread 有自己的 PAO Session。它们固定 Profile、运行版本、上下文和原生映射。任务每个 Run 使用独立会话和受管目录。
 - 聊天和任务分别保存默认、备用和选择修订号。DSH 快捷表单只应用到聊天，混合用途绑定由「运行绑定与版本」单独编辑。作用域、原生权限或审批拒绝会在派发前终止选路。运行暂不可用或能力不足时，预检可尝试同用途的备用。
 - Chat Worker 和 Task Worker 共用 [执行服务](../apps/api/agent_execution.py) 与持久调用账本。选择 Adapter 前先校验授权，运行前复核工具、项目、权限和审批。正式 Agent Task 只运行 R0。在有审批门槛时，执行主体、项目、绑定或能力版本、参数和执行窗口都需吻合。
+- 会话读接口投影已登记连接、绑定版本、角色版本、模型、供应方和推理档。原生会话建立后以 Adapter 验证的模型和权限为准。推理档标为原生轮次提交值，接收与否来自该轮调用事件。任务运行和回复使用原 PAO 会话回查，预检使用当前权限核对下一次新执行。
 - Command 通过 `Idempotency-Key` 去重。状态和事件提交到 PostgreSQL，SSE 按游标读取。派发结果不确定时，Worker 沿原 Invocation、attempt 和原生引用对账。重新投递产物沿原 Run，交付保存来源引用和 SHA-256。
 - 文件写入由 PAO 工作区入口授权，正式任务登记 Artifact 与 Evidence。Profile 头像和受管 Workspace 随一致备份恢复。Agent 的原生会话和账号状态由本机 Agent 服务保存。 [备份与离线恢复](recovery.md)
 
@@ -40,7 +41,7 @@ mkdir -p -m 700 "$PAO_CODEX_STATE_DIR"
 
 ### DSH Desktop
 
-在 DSH Desktop 的官方市场安装或更新 `dsh-agent-bridge`，在插件配置中开启并保存「启用本机会话桥接」。从「编辑 Bot → 运行与会话 → 运行配置」选择 DSH Desktop。一个可用 Profile 会直接连接，多个 Profile 时由 Owner 选择。设置模型、推理强度和原生会话权限，再点「保存运行配置」。模型和推理强度可以跟随 DSH 默认。权限列表来自当前 Profile 的目录和 Bot 发布版的组织权限。 [DSH 正式市场索引](https://raw.githubusercontent.com/zehon001/dsh-plugins/main/marketplace.json) · [桥接协议](https://github.com/zehon001/dsh-plugins/tree/main/plugins/dsh-agent-bridge#本机发现与握手)
+在 DSH Desktop 的官方市场安装或更新 `dsh-agent-bridge`，在插件配置中开启并保存「启用本机会话桥接」。从「编辑 Bot → 运行与会话 → 运行配置」选择 DSH Desktop。一个可用 Profile 会直接连接，多个 Profile 时由 Owner 选择。设置模型、推理强度和原生会话权限，再点「保存运行配置」。模型可跟随连接 Profile 的默认模型或固定选择。推理档可沿用 Profile 或选中模型的默认值，也可单独固定。默认模型切换或档位移除时，无法满足固定值的新执行在派发前拒绝，并列出当前可选档位。权限列表来自当前 Profile 的目录和 Bot 发布版的组织权限。 [DSH 正式市场索引](https://raw.githubusercontent.com/zehon001/dsh-plugins/main/marketplace.json) · [桥接协议](https://github.com/zehon001/dsh-plugins/tree/main/plugins/dsh-agent-bridge#本机发现与握手)
 
 PAO API 和 Worker 应与 DSH Desktop 由同一系统用户运行。PAO 校验 `~/.dsh-session-bridge/*/bridge.json`、Unix socket 与协议 v1 握手。连接以 `instanceId` 登记，桥接重启后继续识别同一 Profile。检测、模型目录、工作区授权、会话和调用都使用所选 Profile 的握手数据。多个 Bot 可共享连接，各自固定绑定版本、工作区与原生会话。新会话将发布版角色卡和行为规范写入工作区的 `AGENTS.md`，附件由原生受限工具读取。已开始的会话继续使用会话详情显示的值，重置 Agent 上下文即可采用新配置。 [原生附件验收](https://github.com/zehon001/personal-ai-organization/blob/8272c3d5aa0b7b1794d76f37a21ead202d65da1a/reports/chat-attachments/native-file-acceptance.md)
 

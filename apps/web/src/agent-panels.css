@@ -315,3 +315,50 @@
   display: block;
   font-size: 0.78rem;
 }
+
+.agent-config-comparison {
+  display: grid;
+  gap: 8px;
+  margin-block: 8px;
+}
+.agent-config-comparison section {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-config-comparison h4 {
+  margin: 0 0 6px;
+  font-size: 0.87rem;
+}
+.agent-config-comparison p {
+  margin: 4px 0;
+  font-size: 0.81rem;
+}
+.agent-config-comparison button {
+  display: block;
+}
+.agent-config-values {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0;
+}
+.agent-config-values .info {
+  align-items: baseline;
+}
+.agent-confirmation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.agent-run-configuration {
+  margin-block: 5px;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.agent-run-configuration > summary {
+  color: var(--link);
+  cursor: pointer;
+}

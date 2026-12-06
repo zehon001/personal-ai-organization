@@ -85,27 +85,60 @@ export interface Conv {
   created_at?: string;
   updated_at?: string;
 }
-export type AgentSession = {
+export type RuntimePreview = {
+  binding_id: string | null;
+  binding_version_id: string | null;
+  binding_name: string | null;
+  binding_version: number | null;
+  runtime_instance_id: string | null;
+  connection: string | null;
+  agent_type: string | null;
+  provider?: string | null;
+  model: string | null;
+  reasoning: string | null;
+  permission: string | null;
+  selected_by: "default" | "backup" | "explicit" | null;
+  observed_at: string;
+  error: { code: string; message: string } | null;
+  default_error: { code: string; message: string } | null;
+};
+
+export type SessionConfiguration = {
+  runtime_instance_id?: string | null;
+  connection?: string | null;
+  agent_type?: string | null;
+  runtime_binding_id?: string | null;
+  runtime_binding_version_id?: string | null;
+  binding_name?: string | null;
+  binding_version?: number | null;
+  runtime_adapter: string | null;
+  profile_version?: number | null;
+  provider?: string | null;
+  model: string | null;
+  reasoning?: string | null;
+  native_configuration_confirmed?: boolean;
+  native_turn_accepted_at?: string | null;
+  permission_snapshot: { permission?: string };
+};
+export type ThreadAgentSession = SessionConfiguration & {
   id: string;
+  bot_id: string;
+  native_session_id: string | null;
+  workspace_binding_id?: string | null;
+  profile_version_id: string;
+  status: AgentSessionStatus;
+  failure_summary: string | null;
+  generation: number;
+};
+export type AgentSession = ThreadAgentSession & {
   kind: string;
   scope_key?: string;
   conversation_id: string | null;
   task_run_id: string | null;
-  native_session_id: string | null;
-  runtime_binding_id?: string | null;
-  runtime_binding_version_id?: string | null;
   project_id: string | null;
-  status: AgentSessionStatus;
   last_activity_at: string;
-  profile_version_id: string;
-  model: string | null;
-  reasoning?: string | null;
-  runtime_adapter: string | null;
-  generation: number;
   resume_supported: boolean;
   interrupt_supported?: boolean;
-  failure_summary: string | null;
-  permission_snapshot: { permission?: string };
   context_snapshot: { skill_version_ids?: string[]; knowledge_refs?: string[] };
 };
 
@@ -206,6 +239,8 @@ export interface Msg {
     bot_name: string;
     status: string;
     failure_reason: string | null;
+    agent_session_id?: string | null;
+    native_turn_accepted?: boolean;
     agent_invocation_id?: string | null;
     capability_invocation_id?: string | null;
     outcome_certainty?: string | null;
@@ -246,15 +281,8 @@ export interface Topic {
   messages: Msg[];
   summary: ThreadSummary;
   runtime_state: AgentSessionStatus | "available" | "not_started";
-  agent_sessions?: NonNullable<Topic["agent_session"]>[];
-  agent_session?: {
-    id: string;
-    bot_id: string;
-    native_session_id: string | null;
-    profile_version_id: string;
-    status: AgentSessionStatus;
-    failure_summary: string | null;
-  } | null;
+  agent_sessions?: ThreadAgentSession[];
+  agent_session?: ThreadAgentSession | null;
 }
 export interface Task {
   id: string;

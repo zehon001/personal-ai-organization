@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import {
   api,
+  organizationScopeName,
   HttpError,
   useData,
   type Block,
@@ -120,7 +121,7 @@ export default function ChatComposer({
   quote?: Msg;
   clearQuote: () => void;
   connected: boolean;
-  blocked?: boolean;
+  blocked?: string;
   active?: boolean;
   retainDraft?: (threadId: string, dirty: boolean) => void;
   sent: (message: Msg) => void;
@@ -217,8 +218,16 @@ export default function ChatComposer({
     : [available.data?.find((m) => m.id === bot.id)];
   const imageNotice = uploads.length > 0 && chosen.some((m) => !m?.vision);
   const archive = ["archived", "retired"].includes(bot.lifecycle);
-  const invalidRecipients = mentions.filter(
-    (member) => !available.data?.some((m) => m.id === member.id),
+  const invalidRecipients = (mentions.length ? mentions : [bot]).filter(
+    (member) => available.data && !available.data.some((m) => m.id === member.id),
+  );
+  const recipientNames = (mentions.length ? mentions : [bot]).map((member) => member.display_name).join("、");
+  const attachmentCount = uploads.length + documents.length + references.length;
+  const routeProblem = blocked ?? (
+    available.error ? "暂时无法核对接收者。"
+    : invalidRecipients.length ? `当前范围无法发送给 ${invalidRecipients.map((member) => member.display_name).join("、")}。`
+    : !available.data ? "正在核对接收者…"
+    : ""
   );
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
@@ -242,6 +251,7 @@ export default function ChatComposer({
     !submission &&
     !legacy &&
     !!available.data &&
+    !available.error &&
     !invalidRecipients.length &&
     (input.trim() || uploads.length || documents.length || references.length) &&
     documents.every((item) => item.input) &&
@@ -928,6 +938,7 @@ export default function ChatComposer({
         }
       }}
     >
+      <div className="composer-draft">
       {legacy && (
         <div className="composer-quote" role="status">
           <span>
@@ -1052,7 +1063,7 @@ export default function ChatComposer({
           ))}
         </div>
       )}
-      {!!invalidRecipients.length && available.data && (
+      {!!mentions.length && !!invalidRecipients.length && (
         <p role="alert">
           原接收 Bot 已不可用：
           {invalidRecipients.map((m) => m.display_name).join("、")}
@@ -1244,6 +1255,7 @@ export default function ChatComposer({
           当前接收者无法理解图片。仅保存图片，有文字时按文字回复。
         </label>
       )}
+      </div>
       {picker && (
         <div className="mention-picker">
           <div className="list-title">选择接收 Bot</div>
@@ -1279,6 +1291,24 @@ export default function ChatComposer({
           </div>
         </div>
       )}
+      <div className="composer-routing">
+        <span><strong>发给 {recipientNames}</strong> · {topic ? "Thread" : "主会话"} · {conv.project_id ?? organizationScopeName}</span>
+        {routeProblem ? (
+          <small role="status">
+            {routeProblem}
+            {available.error && <button type="button" className="text-action" onClick={available.refresh}>重新核对</button>}
+          </small>
+        ) : (
+          <small>
+            {attachmentCount ? `${attachmentCount} 个附件 · ` : ""}
+            {chosen.some((member) => !member?.model_available)
+              ? "文本可附加，部分接收者的 Agent 暂不可用"
+              : imageNotice || chosen.some((member) => !member?.vision)
+                ? "支持文本附件，图片仅保存"
+                : "支持图片和文本附件"}
+          </small>
+        )}
+      </div>
       <div className="compose-entry">
         <input
           type="file"
@@ -1300,7 +1330,7 @@ export default function ChatComposer({
           disabled={
             restoring ||
             busy ||
-            blocked ||
+            !!blocked ||
             !active ||
             uploads.length + documents.length + references.length >= 10
           }
@@ -1397,7 +1427,7 @@ export default function ChatComposer({
             disabled={
               restoring ||
               busy ||
-              blocked ||
+              !!blocked ||
               !active ||
               uploads.length + documents.length + references.length >= 10
             }
@@ -1409,7 +1439,7 @@ export default function ChatComposer({
             type="button"
             className="icon-button composer-mention"
             aria-label="提及 Bot"
-            disabled={busy || blocked || mentions.length >= 3}
+            disabled={busy || !!blocked || mentions.length >= 3}
             onClick={() => {
               const cursor = field.current?.selectionStart ?? input.length;
               setPicker(
@@ -1446,11 +1476,7 @@ export default function ChatComposer({
                 ? "离线 · 草稿已保留"
                 : connected
                   ? "已连接"
-                  : "正在重连事件流"}{" "}
-          · 发给{" "}
-          {mentions.length
-            ? mentions.map((m) => m.display_name).join("、")
-            : bot.display_name}
+                  : "正在重连事件流"}
         </small>
       </div>
     </form>

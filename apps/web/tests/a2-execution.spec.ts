@@ -554,6 +554,10 @@ test("A3 原生高权限独立确认并显示当前版本", async ({ page, reque
     data: { expected_revision: changed.revision, change_reason: "合成文件权限上限" },
   }));
   await page.goto("/#/bots/" + bot.id + "/studio?section=bindings");
+  const versions = page.locator("summary").filter({ hasText: /^运行绑定与版本$/ });
+  await versions.waitFor();
+  if (!(await versions.evaluate((element) => (element.parentElement as HTMLDetailsElement).open)))
+    await versions.click();
   await page.getByRole("button", { name: "追加版本", exact: true }).first().click();
   const permission = page.getByRole("combobox", { name: "原生文件权限", exact: true });
   await expect(permission).toHaveValue("read-only");
