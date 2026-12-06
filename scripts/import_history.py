@@ -28,10 +28,10 @@ from apps.api.bootstrap import (
     DSH_BASELINE,
     PREVIOUS_BASELINE,
     RUNTIME_BASELINE,
-    RUNTIME_PURPOSES,
     SKILL_RECEIPTS,
     foundation,
     install_schema,
+    migrate_runtime_purposes,
 )
 from apps.api.runtime_contract import AdapterError
 
@@ -110,7 +110,7 @@ def restored_source(params, archive):
                 if revision not in SUPPORTED:
                     raise ValueError("请先按恢复文档把旧快照离线转换为基线 111")
                 if revision < RUNTIME_BASELINE:
-                    source.execute(RUNTIME_PURPOSES.read_text())
+                    migrate_runtime_purposes(source)
                 if revision < BASELINE:
                     source.execute(SKILL_RECEIPTS.read_text())
                 if revision == DOLPHIN_BASELINE:

@@ -556,17 +556,203 @@ def test_new_chat_preflight_explains_dsh_default_drift_without_changing_pins(
     assert messages(client, new_chat)[-1]["content"]["text"] == "reply-a"
 
 
-def test_upgrade_preserves_legacy_routing_ids_revisions_and_event_history(client):
+@pytest.mark.parametrize(
+    ("default_purposes", "backup_purposes", "invalid", "pending"),
+    [
+        pytest.param(["chat", "task"], ["chat", "task"], None, {}, id="shared-pair"),
+        pytest.param(
+            ["chat"],
+            None,
+            None,
+            {"task": {"default": "purpose_mismatch"}},
+            id="chat-only",
+        ),
+        pytest.param(
+            ["task"],
+            None,
+            None,
+            {"chat": {"default": "purpose_mismatch"}},
+            id="task-only",
+        ),
+        pytest.param(
+            ["chat"],
+            ["task"],
+            None,
+            {
+                "chat": {"backup": "purpose_mismatch"},
+                "task": {
+                    "default": "purpose_mismatch",
+                    "backup": "default_unavailable",
+                },
+            },
+            id="opposite-purposes",
+        ),
+        pytest.param(
+            ["chat", "task"],
+            ["task"],
+            None,
+            {"chat": {"backup": "purpose_mismatch"}},
+            id="backup-task-only",
+        ),
+        pytest.param(
+            ["chat", "task"],
+            ["chat", "task"],
+            "default_disabled",
+            {
+                purpose: {
+                    "default": "binding_disabled",
+                    "backup": "default_unavailable",
+                }
+                for purpose in ("chat", "task")
+            },
+            id="disabled-default",
+        ),
+        pytest.param(
+            ["chat", "task"],
+            ["chat", "task"],
+            "backup_disabled",
+            {purpose: {"backup": "binding_disabled"} for purpose in ("chat", "task")},
+            id="disabled-backup",
+        ),
+        pytest.param(
+            ["chat", "task"],
+            None,
+            "instance_removed",
+            {purpose: {"default": "instance_disabled"} for purpose in ("chat", "task")},
+            id="removed-instance",
+        ),
+        pytest.param(
+            ["chat", "task"],
+            None,
+            "configuration_missing",
+            {
+                purpose: {"default": "configuration_missing"}
+                for purpose in ("chat", "task")
+            },
+            id="unconfigured-version",
+        ),
+    ],
+)
+def test_upgrade_preserves_legacy_routing_ids_revisions_and_event_history(
+    client, native_reply, caplog, default_purposes, backup_purposes, invalid, pending
+):
     bot = registry(client)["personal-assistant"]
     path = base(bot)
     directory = get(client, path)
-    prior = directory["preferences"]["chat"]
+    primary = next(
+        row
+        for row in directory["bindings"]
+        if row["id"] == directory["preferences"]["chat"]["default_binding_id"]
+    )
+    instance = primary["runtime_instance_id"]
+    old_chat = conversation(client, bot["id"])
+    sent = send(client, old_chat, text="旧版合成验收")
+    assert sent.status_code == 201, sent.text
+    chat_worker.generate(chat_worker.claim())
+    reply = messages(client, old_chat)[-1]
+    assert reply["delivery_status"] == "completed"
+    task = save(
+        client, f"messages/{sent.json()['id']}/create-task", {"objective": "旧任务快照"}
+    )
+    assert worker.claim_one() and worker.finish_one() and worker.finish_one()
+    assert get(client, f"tasks/{task['id']}")["status"] == "completed"
+
+    if default_purposes != primary["version"]["purposes"]:
+        save(
+            client,
+            f"{path}/{primary['id']}/versions",
+            payload(
+                None,
+                "变更旧默认用途",
+                purposes=default_purposes,
+                allow_organization="chat" in default_purposes,
+                expected_revision=1,
+            ),
+        )
+    backup_id = None
+    if backup_purposes:
+        backup_id = save(
+            client,
+            path,
+            payload(
+                instance,
+                "旧备用",
+                purposes=backup_purposes,
+                allow_organization="chat" in backup_purposes,
+            ),
+        )["id"]
+
+    def history(conn):
+        tables = (
+            "agent_runtime_bindings",
+            "agent_runtime_binding_versions",
+            "runtime_instances",
+            "project_membership_events",
+            "agent_sessions",
+            "agent_invocations",
+            "agent_runtime_events",
+            "task_runs",
+            "event_outbox",
+        )
+        return {
+            table: conn.execute(
+                f"SELECT to_jsonb(t) FROM {table} t ORDER BY to_jsonb(t)"
+            ).fetchall()
+            for table in tables
+        }
+
+    def migration_state(conn):
+        return (
+            conn.execute(
+                "SELECT * FROM bot_agent_runtime_preferences ORDER BY owner_id,bot_id,purpose"
+            ).fetchall(),
+            conn.execute(
+                "SELECT * FROM configuration_migration_archive ORDER BY record_type,source_key"
+            ).fetchall(),
+            conn.execute("SELECT * FROM pao_migrations ORDER BY version").fetchall(),
+        )
+
     with db.command() as conn:
+        if invalid in ("default_disabled", "backup_disabled"):
+            conn.execute(
+                "UPDATE agent_runtime_bindings SET enabled=false WHERE id=%s",
+                (primary["id"] if invalid == "default_disabled" else backup_id,),
+            )
+        if invalid == "instance_removed":
+            conn.execute(
+                "UPDATE runtime_instances SET enabled=false, removed_at=now() WHERE id=%s",
+                (instance,),
+            )
+        if invalid == "configuration_missing":
+            version_id = uuid4()
+            conn.execute(
+                """INSERT INTO agent_runtime_binding_versions
+                       (id,owner_id,bot_id,binding_id,version_number,display_name,purposes,
+                        allow_organization,project_ids,change_reason,created_by)
+                   SELECT %s,owner_id,bot_id,binding_id,version_number+1,display_name,purposes,
+                          allow_organization,project_ids,change_reason,created_by
+                   FROM agent_runtime_binding_versions WHERE id=%s""",
+                (version_id, primary["version"]["id"]),
+            )
+            conn.execute(
+                "UPDATE agent_runtime_bindings SET active_version_id=%s WHERE id=%s",
+                (version_id, primary["id"]),
+            )
         conn.execute("DELETE FROM bot_agent_runtime_preferences WHERE purpose='task'")
         conn.execute("ALTER TABLE bot_agent_runtime_preferences DROP COLUMN purpose")
         conn.execute(
             "ALTER TABLE bot_agent_runtime_preferences ADD PRIMARY KEY (owner_id, bot_id)"
         )
+        conn.execute(
+            "UPDATE bot_agent_runtime_preferences SET backup_binding_id=%s,revision=7 WHERE bot_id=%s",
+            (backup_id, bot["id"]),
+        )
+        before = {
+            (row["owner_id"], row["bot_id"]): row
+            for row in conn.execute(
+                "SELECT p.*,to_jsonb(p) AS original FROM bot_agent_runtime_preferences p"
+            )
+        }
         conn.execute(
             "ALTER TABLE asset_invocations DROP COLUMN message_id, DROP COLUMN output"
         )
@@ -576,19 +762,55 @@ def test_upgrade_preserves_legacy_routing_ids_revisions_and_event_history(client
             "DELETE FROM pao_migrations WHERE version>=%s",
             (bootstrap.RUNTIME_BASELINE,),
         )
-        original_events = conn.execute(
-            "SELECT * FROM event_outbox ORDER BY cursor"
-        ).fetchall()
-    bootstrap.initialize()
+        original_history = history(conn)
+
     bootstrap.initialize()
     with db.transaction() as conn:
-        assert (
-            conn.execute("SELECT * FROM event_outbox ORDER BY cursor").fetchall()
-            == original_events
+        first = migration_state(conn)
+        assert history(conn) == original_history
+    preferences, archived, revisions = first
+    assert revisions[-1]["version"] == bootstrap.BASELINE
+    assert len(preferences) == 2 * len(before)
+    expected_archive = []
+    for preference in preferences:
+        owner, member, purpose = (
+            preference[k] for k in ("owner_id", "bot_id", "purpose")
         )
-    migrated = get(client, path)
-    assert migrated["bindings"] == directory["bindings"]
-    assert migrated["preferences"] == {"chat": prior, "task": prior}
+        prior = before[owner, member]
+        issues = pending.get(purpose, {}) if str(member) == bot["id"] else {}
+        if str(member) != bot["id"] and invalid == "instance_removed":
+            issues = {"default": "instance_disabled"}
+        assert preference["revision"] == prior["revision"]
+        assert preference["updated_at"] == prior["updated_at"]
+        for choice in ("default", "backup"):
+            field = f"{choice}_binding_id"
+            assert preference[field] == (None if choice in issues else prior[field])
+        if issues:
+            expected_archive.append(
+                {
+                    "record_type": "runtime_preferences_review",
+                    "source_key": f"{owner}/{member}/{purpose}",
+                    "original": {
+                        **prior["original"],
+                        "purpose": purpose,
+                        "status": "pending",
+                        "issues": issues,
+                    },
+                }
+            )
+    assert archived == expected_archive
+    bootstrap.initialize()
+    with db.transaction() as conn:
+        assert history(conn) == original_history
+        assert migration_state(conn) == first
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == bootstrap.LOG.name
+    ]
+    assert len(warnings) == int(bool(archived))
+    if archived:
+        assert f"{len(archived)} 条用途待确认" in warnings[0]
 
 
 def test_legacy_pick_and_removal_keep_discovery_read_only(client, profiles):

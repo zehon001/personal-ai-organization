@@ -1,5 +1,6 @@
 """Initialize the single development schema and empty Owner organization."""
 
+import logging
 from pathlib import Path
 
 from . import capabilities, db, runtime_registry
@@ -12,6 +13,7 @@ SCHEMA = Path(__file__).with_name("schema") / "001_baseline.sql"
 DSH_CONNECTIONS = SCHEMA.with_name("002_dsh_connections.sql")
 RUNTIME_PURPOSES = SCHEMA.with_name("003_runtime_purposes.sql")
 SKILL_RECEIPTS = SCHEMA.with_name("004_skill_receipts.sql")
+LOG = logging.getLogger(__name__)
 
 
 def install_dsh_connections(conn):
@@ -19,8 +21,21 @@ def install_dsh_connections(conn):
     conn.execute("INSERT INTO pao_migrations(version) VALUES(%s)", (DSH_BASELINE,))
 
 
-def install_runtime_purposes(conn):
+def migrate_runtime_purposes(conn):
     conn.execute(RUNTIME_PURPOSES.read_text())
+    pending = conn.execute(
+        """SELECT count(*) AS total FROM configuration_migration_archive
+           WHERE record_type='runtime_preferences_review'"""
+    ).fetchone()["total"]
+    if pending:
+        LOG.warning(
+            "运行选择迁移有 %d 条用途待确认。原选择与原因已保存至 configuration_migration_archive。",
+            pending,
+        )
+
+
+def install_runtime_purposes(conn):
+    migrate_runtime_purposes(conn)
     conn.execute("INSERT INTO pao_migrations(version) VALUES(%s)", (RUNTIME_BASELINE,))
 
 

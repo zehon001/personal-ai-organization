@@ -2,13 +2,15 @@
 
 当前在线基线为 115。API 和 Worker 可重复引导空库。基线 112 启动时增量添加连接登记字段，113 升级按用途保存运行选择，114 升级 Skill 回执。旧任务使用记录保留 ID 和归属，新字段从后续执行开始写入。更早的基线通过离线恢复。转换使用独立的空目标库和私有目录，原数据库、原 Workspace 和原备份可留作回查。请在专用本机 PostgreSQL 实例上演练。
 
-114 将每条共享选择的默认 ID、备用 ID、修订和时间分别投影到聊天与任务。升级前可在 113 专用实例用下面的只读查询预览两份选择。两项用途分别根据原绑定范围做预检。升级后可在「运行绑定与版本」看到用途不符的旧选择，并明确修订对应的用途。历史会话、运行版本、回执与事件保留原 ID。
+从共享选择迁移到 114 时，聊天和任务分别沿用适用于该用途的有效绑定，并保留原修订和时间。绑定和实例登记须启用，当前绑定版本须提供运行配置。默认绑定无法沿用时，该用途留待 Owner 选择。默认兼容但备用需要核对时，仍会保留默认，并将备用留空。运行时继续复核当前项目权限和原生连接。
+
+启动或离线导入日志会报告待确认的用途数。用以下只读查询查看迁移时的原选择及原因，再到「运行绑定与版本」处理对应的聊天或任务选择。历史会话、运行版本、回执与事件保留原记录。
 
 ```sql
-SELECT p.bot_id, u.purpose, p.default_binding_id, p.backup_binding_id, p.revision
-FROM bot_agent_runtime_preferences p
-CROSS JOIN (VALUES ('chat'), ('task')) AS u(purpose)
-ORDER BY p.bot_id, u.purpose;
+SELECT original
+FROM configuration_migration_archive
+WHERE record_type = 'runtime_preferences_review'
+ORDER BY source_key;
 ```
 
 ## 备份当前组织
