@@ -40,7 +40,7 @@
 <main class="main">
  <div class="topbar"><button id="topSkills">技能库</button><button id="topSettings">⚙ 设置</button><span>● 本机工作区</span></div>
  <header class="chat-header">
-  <div class="chat-identity"><span class="avatar" id="topAvatar">研</span><div class="identity-text"><h1 id="topName">研发专家</h1><small id="topSpecialty">专业方向：软件架构与研发支持</small></div></div>
+  <div class="chat-identity"><span class="avatar" id="topAvatar">研</span><div class="identity-text"><h1 id="topName">研发专家</h1></div></div>
   <div class="header-actions"><button class="btn" id="newSessionBtn">＋ 新对话</button><div class="session-overflow-wrap menu-anchor" id="sessionOverflowWrap"><button class="session-overflow-btn" id="sessionOverflow" title="Bot 操作与最近会话" aria-label="Bot 操作与最近会话" aria-haspopup="true" aria-expanded="false">···</button><div class="dropdown bot-actions-dropdown" id="recentDropdown"><button id="menuEditBot">✎　编辑 Bot</button><button id="menuDeleteBot" class="danger-text">⌫　删除 Bot</button><div class="recent-submenu"><button type="button" class="recent-submenu-trigger">最近会话 <span>›</span></button><div class="recent-submenu-panel"><div class="dropdown-title">最近会话</div><div id="recentList"></div></div></div></div></div><button class="icon-btn" id="rightPanelToggle" title="收起简介">‹</button></div>
  </header>
  <div class="session-bar" id="sessionBar"><div class="session-tabs" id="sessionTabs"></div></div>
@@ -78,7 +78,7 @@
 <aside class="right-panel" id="rightPanel">
  <div class="right-head"><span>Bot 简介</span><button class="icon-btn" id="collapseRight">‹</button></div>
  <div class="right-content">
-  <div class="right-profile"><span class="avatar" id="rightAvatar">研</span><h2 id="rightName">研发专家</h2><p id="rightSpecialty">软件架构与研发支持</p></div>
+  <div class="right-profile"><span class="avatar" id="rightAvatar">研</span><h2 id="rightName">研发专家</h2></div>
   <div class="right-description" id="rightDescription"></div>
   
  </div>
@@ -121,7 +121,7 @@ let contextMenuSession=null,modalAction=null,pendingDeleteId=null,pendingDeleteB
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),2200)}
 function currentBot(){return state.bots[state.activeBot]}function currentSession(){return state.sessions[state.activeSession]}
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function renderBot(){const b=currentBot();$("#topAvatar").innerHTML=b.avatarData?'<img src="'+b.avatarData+'" alt="">':esc(b.avatar);$("#topName").textContent=b.name;$("#topSpecialty").textContent="";$("#composer").placeholder="和 "+b.name+" 聊聊…（Enter 发送，Shift + Enter 换行）";$("#rightAvatar").innerHTML=b.avatarData?'<img src="'+b.avatarData+'" alt="">':esc(b.avatar);$("#rightName").textContent=b.name;$("#rightSpecialty").textContent="";$("#rightDescription").textContent=profileLead(b.persona,"card");$$(".bot-row").forEach(x=>{const bot=state.bots[x.dataset.bot];x.classList.toggle("active",x.dataset.bot===state.activeBot);if(bot){const avatar=x.querySelector(".avatar"),name=x.querySelector(".bot-copy strong");if(avatar)avatar.textContent=bot.name[0];if(name)name.textContent=bot.name}});renderSessions();renderMessages();renderAgentControls()}
+function renderBot(){const b=currentBot();$("#topAvatar").innerHTML=b.avatarData?'<img src="'+b.avatarData+'" alt="">':esc(b.avatar);$("#topName").textContent=b.name;$("#composer").placeholder="和 "+b.name+" 聊聊…（Enter 发送，Shift + Enter 换行）";$("#rightAvatar").innerHTML=b.avatarData?'<img src="'+b.avatarData+'" alt="">':esc(b.avatar);$("#rightName").textContent=b.name;$("#rightDescription").textContent=profileLead(b.persona,"card");$$(".bot-row").forEach(x=>{const bot=state.bots[x.dataset.bot];x.classList.toggle("active",x.dataset.bot===state.activeBot);if(bot){const avatar=x.querySelector(".avatar"),name=x.querySelector(".bot-copy strong");if(avatar)avatar.textContent=bot.name[0];if(name)name.textContent=bot.name}});renderSessions();renderMessages();renderAgentControls()}
 
 function renderSessions(){const all=Object.keys(state.sessions).filter(id=>id.startsWith(state.activeBot+"-"));const visible=all.filter(id=>state.sessions[id].isMain||!state.sessions[id].hidden);const bar=$("#sessionBar");bar.classList.toggle("visible",visible.length>1);const tabs=$("#sessionTabs");tabs.innerHTML="";visible.sort((a,b)=>state.sessions[a].isMain?-1:state.sessions[b].isMain?1:state.sessions[a].created-state.sessions[b].created).forEach(id=>{const session=state.sessions[id],btn=document.createElement("button");btn.className="session-tab"+(id===state.activeSession?" active":"");btn.dataset.session=id;btn.innerHTML=(session.isMain?"⌂":"▤")+"　"+esc(session.title)+(session.isMain?"":'<span class="close-tab" role="button" tabindex="0" title="关闭会话标签" aria-label="关闭会话标签" data-close="'+id+'">×</span>');btn.addEventListener("click",e=>{if(e.target.closest("[data-close]")){e.stopPropagation();closeSessionTab(id);return}switchSession(id)});btn.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target.closest("[data-close]")){e.preventDefault();e.stopPropagation();closeSessionTab(id)}});btn.addEventListener("contextmenu",e=>{e.preventDefault();if(session.isMain){toast("主会话不能删除");return}showTabContext(e.clientX,e.clientY,id)});tabs.appendChild(btn)});renderRecent()}
 
