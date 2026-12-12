@@ -1,6 +1,6 @@
 # Personal AI Organization
 
-从仓库根目录工作。PAO 2.0 以[设计包](docs/pao-2.0/README.md)和下述规则为准。现行应用的 [README](README.md)、[架构](docs/architecture.md)、[API 契约](docs/contracts/openapi.yaml)和[测试](docs/testing.md)用于理解现有行为。
+从仓库根目录工作。PAO 2.0 以[设计包](docs/pao-2.0/README.md)和下述规则为准。现行应用的 [README](README.md)、[架构](docs/architecture.md)、[API 契约](docs/pao-2.0/openapi.yaml)和[测试](docs/testing.md)用于理解现有行为。
 
 ## PAO 2.0 数据基线（长期约束）
 
@@ -10,29 +10,22 @@
 
 ## 仓库通用约定
 
-- 现行应用由 `apps/web`、`apps/api`、`apps/extensions` 组成。现行项目 ACL 先于检索与执行，Runtime 无权变更组织授权。现行应用的启动方式和领域模型不构成 2.0 依赖。
-- 使用当前空白基线开发，按测试场景创建合成项目和普通 Bot。演示包显式安装。真实本地 Agent、受控 Adapter 和静态 DEMO 的验收证据分别记录。
+- 2.0 产品入口为 `apps/pao` 与 `apps/web/src/pao`，通过 `./scripts/dev.sh` 启动。现有 Web 和 HTML 原型只作交互参考。复用的宿主协议与文件工具不依赖其他应用服务。
+- 测试按当前格式生成合成 Bot。实机、受控适配器与原型分别验收。DSH Desktop 使用独立工作区根目录分组，结束后只清理本次会话、登记和授权，核对无可见残留。
 - 本仓库允许本地改动和专用开发库操作。现有业务仓库和 Owner 正在使用的数据库、Workspace 均只读。外部写入、发送、发布和推送需要本次用户授权。业务原始材料、设备标识和凭据留在私有存储。
 - 运行受影响的测试。界面改动用 Chrome 实操，截图保存在已忽略的 `test-results/`。产品用法或契约变化时更新对应的现行文档，阶段验收集中在 [验收记录](docs/verification.md)。
 
 
-## PAO 2.0 — 交互原型与方案评审阶段（当前工作边界）
+## PAO 2.0 — 产品实施阶段
 
-> 本节是当前 PAO 2.0 工作流的明确范围约束。它优先于上文对常规产品开发的通用授权。除非 Owner 明确宣布「开始实施」，否则不得把原型评审任务转成产品代码实施。
-
-### 当前阶段与分支
-
-- 当前分支：`2.0`。
-- 当前阶段：**只优化可交互 HTML 原型、产品规格和总体架构方案**。
-- 当前不处于产品实施阶段。不要修改 `apps/**`、`packages/**`、`services/**`、API、数据库模型、迁移、Worker、Agent Adapter、运行时或生产配置。
-- 本阶段允许修改的内容仅限：`docs/pao-2.0/**`、根目录 `AGENTS.md`，以及 Owner 明确指定的设计材料。
-- 不要创建产品功能分支，不要改动 `main`，不做数据库操作，不提交任何应用代码。
-- HTML 原型内的 JavaScript/CSS/HTML 属于设计原型，不是产品实现；可以为交互验证修改，但必须保持自包含、可直接在浏览器打开。
+- 当前分支 `2.0`。Owner 已于 2026-12-12 明确要求按 PAO 2.0 方案和交互原型实施。允许在本仓库实施聊天工作站及必要服务、测试和文档。保留数据与外部操作边界。
+- Web 按原型组织工作流，使用独立实现的深色 AI-Native 界面。角色卡与规范保留分节配色、虚线节名和 AI 写作图标。HTML 原型仍须自包含。
+- 原型交互决策见下文。产品完成情况以[实际验收](docs/verification.md)为准。
 
 ### 当前进度
 
 - 已建立 PAO 2.0 产品规格、总体架构与纯 HTML 可交互聊天工作站原型。
-- [R2 设计包](docs/pao-2.0/README.md) 包含 [Orca 研究](docs/pao-2.0/orca-reference.md)、[Agent 切换协议](docs/pao-2.0/agent-switching.md)、[数据生命周期](docs/pao-2.0/data-lifecycle.md) 和[技术决策](docs/pao-2.0/architecture-decisions.md)。主线和讨论串独立选择，发送前预览、确认接收后生效，送达未知先核验。首阶段能力按[三层评审优先级](docs/pao-2.0/product-spec.md#41-必须交付)梳理，未缩减交付范围。[ADR-01](docs/pao-2.0/architecture-decisions.md#adr-01) 已选定 2.0 单机 SQLite + WAL。仅按空白基线设计，未授权产品实施或数据库操作。
+- [R2 设计包](docs/pao-2.0/README.md) 包含 [Orca 研究](docs/pao-2.0/orca-reference.md)、[Agent 切换协议](docs/pao-2.0/agent-switching.md)、[数据生命周期](docs/pao-2.0/data-lifecycle.md) 和[技术决策](docs/pao-2.0/architecture-decisions.md)。主线和讨论串独立选择，发送前预览、确认接收后生效，送达未知先核验。首阶段能力按[三层评审优先级](docs/pao-2.0/product-spec.md#41-必须交付)梳理，未缩减交付范围。[ADR-01](docs/pao-2.0/architecture-decisions.md#adr-01) 已选定 2.0 单机 SQLite + WAL。实施仅使用新建的 2.0 SQLite 数据目录。
 - [目录布局](docs/pao-2.0/architecture.md#62-人能读懂的目录)按 Bot 稳定标识定位 `bots/` 和 `workspaces/` 下的同名文件夹。标识首次保存时校验唯一，之后只读。会话归属对应 Bot 的 `conversations/`，Session 归属对应会话的 `sessions/`，均用可读稳定前缀和短 ID。私有记录不进入默认工作区。
 - 技能库按技能名保存，受管工作区按绑定复制完整目录至 `.agents/skills/<技能名>/`，优先使用原生发现。可在支持的受管工作区用 `AGENTS.md` 提供简短说明，不覆盖用户文件，不把就位或提示当成加载证据。原型只模拟目录与技能。执行边界见 [ADR-06](docs/pao-2.0/architecture-decisions.md#adr-06)。
 - 首次进入为空白状态，不预建 Bot、发布版或会话。新 Bot 仅保存身份与未发布草稿，首版手动发布。点击「＋」或首次有效发送才创建会话。连接失败时禁发并保留输入，恢复后不自动发送。所有会话规则相同，不设特殊默认会话。HTML 默认空白，只有显式打开 `#demo` 才加载模拟示例。
@@ -63,4 +56,4 @@
 2. 一次只处理 Owner 指定的交互目标，不额外扩展功能。
 3. 原型评审不单独编写或维护测试用例、自动化套件和测试报告。修改原型后仍须检查 JavaScript 语法、静态核对受影响的交互，并在浏览器可用时用 Chrome 实际点击关键路径。仅在需要对比设计、复现问题或 Owner 要求时，将截图暂存到已忽略的 `test-results/`，不按轮次积累截图。
 4. 维护 `docs/pao-2.0/prototype/README.md`、`product-spec.md` 与本文件中的当前决策，避免文档和原型互相矛盾。
-5. 不得因为产品代码“顺手就能改”而修改它。只有 Owner 明确说「原型评审完成，开始实施」后，才可另行制定实施计划和实施范围。
+5. 产品变更运行受影响的 [2.0 测试](docs/testing.md)，不要把原型模拟或受控故障当作实机接入证据。

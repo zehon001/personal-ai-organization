@@ -1,6 +1,6 @@
 # PAO 2.0 设计包
 
-**设计评审稿 R2 · 2026-12-12**　私人 AI Bot 聊天工作站，本机单 Owner。当前评审产品、架构和自包含原型，产品实施尚未授权。
+**设计评审稿 R2 · 2026-12-12**　私人 AI Bot 聊天工作站，本机单 Owner。已进入产品实施阶段。见[运行入口](../../README.md)及[验收记录](../verification.md)。
 
 [打开空白原型](prototype/index.html) · [打开合成示例](prototype/index.html#demo) · [产品规格](product-spec.md) · [总体架构](architecture.md)
 
@@ -58,8 +58,12 @@ A1 与 A2 是同一条 PAO 聊天中使用过的两个 Codex 原生会话。若�
 | 为什么只用 SQLite | [数据库决策 ADR-01](architecture-decisions.md#adr-01) |
 | 产品范围与默认行为 | [产品取舍](product-spec.md#14-产品取舍) · [决策记录](product-spec.md#16-设计决策记录) |
 
+## 产品实现与接入限制
+
+运行方式见[项目说明](../../README.md)。Web 与服务使用[本机接口](openapi.yaml)。当前 DSH Desktop 的专用桥接没有通用 Git 工具，仓库安装由用户单次授权 PAO 获取，默认 Agent 只核对来源、提交号和技能名。实际能力和验证状态见[适配器说明](../../apps/pao/adapters/README.md)与[验收记录](../verification.md)。
+
 ## 评审边界
 
 HTML 只模拟交互，不连接数据库或真实 Agent。真实接入、受控故障和设计原型分别核验。产品范围集中于 Bot 聊天，暂不扩展项目、任务、审批、知识库、长期记忆或自动化。
 
-当前工作边界以[仓库约定](../../AGENTS.md)为准。产品规格、原型、技术决策与验收标准评审通过后，仍需 Owner 明确宣布开始实施。
+当前工作边界以[仓库约定](../../AGENTS.md)为准。原型中的模拟能力与产品实测分别记录。

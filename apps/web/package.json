@@ -7,9 +7,8 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "playwright test",
-    "lint": "eslint .",
-    "screenshots": "node scripts/capture.mjs"
+    "test": "npm run build && cd ../.. && PAO_E2E=1 .venv/bin/python -m pytest --confcutdir=tests/pao -q tests/pao/test_browser.py",
+    "lint": "eslint ."
   },
   "dependencies": {
     "lucide-react": "^0.563.0",

@@ -25,8 +25,6 @@ pathable==0.6.0
 Pillow==12.3.0
 playwright==1.65.2
 pluggy==1.7.0
-psycopg==3.3.9
-psycopg-binary==3.3.9
 pydantic==2.14.4
 pydantic-settings==2.16.3
 pydantic_core==2.50.5
