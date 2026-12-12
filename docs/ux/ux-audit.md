@@ -7,7 +7,7 @@
 ## 基线与证据
 
 - 从远端基线创建独立工作树。Chrome 使用新的浏览器上下文、独立 PostgreSQL 和临时 Workspace。空组织、普通 Bot 合成项目、受控原生桥接目录和静态 DEMO 分开观察。实机 DSH 和 Codex 使用已有验收作为历史证据。 [仓库约定](../../AGENTS.md) · [受控服务装配](../../tests/fixtures/live_console.py) · [实机验收记录](../verification.md)
-- **Chrome** 指在实际 React 界面操作。**受控** 指通过合成目录、受控 Adapter、假响应或 Unix socket 检查明确的输入和结果。**源码** 指顺着 React → HTTP → 持久化／授权／执行链检查可达分支。界面走查、操作记录、截图和测试日志保存在独立工作树的 `test-results/ux-0/`。
+- **Chrome** 指在实际 React 界面操作。**受控** 指通过合成目录、受控 Adapter、假响应或 Unix socket 检查明确的输入和结果。**源码** 指顺着 React → HTTP → 持久化／授权／执行链检查可达分支。界面走查、操作记录、截图和测试日志当时写入审计工作树的 `test-results/ux-0/`，未纳入 Git。
 - 问题按用户影响分级。P0 影响核心流程或引入写入／授权风险，P1 阻碍核心功能发现、配置或恢复，P2 涉及状态、效率和一致性，P3 涉及视觉层级和排版。下面给出的交互、路由和点击目标属于后续设计。
 
 ## 当前信息架构与路由清单
@@ -132,7 +132,7 @@ flowchart LR
 
 | 核对点 | 基线结论和证据 |
 | --- | --- |
-| 连接身份是否正确 | DSH 发现校验桥接协议、Unix socket 和握手。连接按 `instanceId` 登记，重启通信 ID 变化可复用登记。不同 DSH Profile 读取各自目录，选定实例、预设与原生会话前缀固定。受控双 socket 用 A、B 的不同模型验证保存到 B 后 worker 只调 B，同一会话后续原生 ID 不变。 [登记和发现](../../apps/api/runtime_registry.py#L570) · [真实协议的受控测试](../../tests/test_dsh_connections.py#L207) |
+| 连接身份是否正确 | DSH 发现校验桥接协议、Unix socket 和握手。连接按 `instanceId` 登记，重启通信 ID 变化可复用登记。不同 DSH Profile 读取各自目录，选定实例、预设与原生会话前缀固定。受控双 socket 用 A、B 的不同模型验证保存到 B 后 worker 只调 B，同一会话后续原生 ID 不变。 [登记和发现](../../apps/api/runtime_registry.py#L570) · [真实协议的受控测试](https://github.com/zehon001/personal-ai-organization/blob/4b8e692efc89a8b233f691b61dd7657b0d73b01f/tests/test_dsh_connections.py#L207) |
 | 选择的模型与推理强度是否提交 | DSH 表单保存模型标识、供应配置、`thinking_level` 和原生权限。预检用该 Profile 当前目录解析并校验，首次原生建立要核对 DSH 回读的模型、供应方和推理档位。发送 turn 携带固定值。Codex 通过 `model/list` 解析模型及档位，`thread/start`／恢复核对模型和 Provider，`turn/start` 带固定的 `effort`。预算和权限会导致拒绝。 [DSH 表单](../../apps/web/src/DshConnection.tsx#L196) · [DSH 原生回读](../../apps/api/dsh_agent.py#L402) · [Codex 预检](../../apps/api/codex_runtime_adapter.py#L280) · [Codex turn](../../apps/api/codex_runtime_adapter.py#L543) |
 | 跟随默认何时解析 | `dsh-default` 在**新会话首次选路**取所连 Profile 当时的默认值。未固定推理档时，跟随默认模型取 Profile 的默认档；显式模型取该模型自身的默认档。后端已将原生 `followDefault` 和 `followDefaultReasoning` 设为 false 来保持后续轮次一致。DSH 默认模型换为不支持已固定档位时，新会话拒绝执行，错误收敛为「无法应用 DSH 原生配置」。 [模型解析](../../apps/api/dsh_agent.py#L423) · [错误映射](../../apps/api/dsh_runtime_adapter.py#L74) · [会话配置](../../apps/api/dsh_runtime_adapter.py#L345) |
 | 保存、发布、执行固定和恢复的时序 | Profile 草稿发布、绑定版本发布／默认偏好修改和会话固定是独立步骤。会话创建先固定 Profile 与资产快照，第一次准备才固定实际实例／绑定版本和模型。普通恢复复核当前范围和原生映射后用旧选择，这是保持连续性的预期行为。重置才建立新代次。紧缩项目／当前绑定范围或文件权限时，已固定计划也要复核。待核验不能靠重置启动第二个尝试。 [执行选择](../../apps/api/agent_execution.py#L352) · [当前授权复核](../../apps/api/runtime_binding_preflight.py#L420) · [新代次逻辑](../../apps/api/chat_delivery.py#L311) · [恢复路径](../../apps/api/agent_execution.py#L436) |
@@ -552,7 +552,7 @@ UX-0 全站审计已完成。下列四级顺序是 Owner 确认的实施安排�
 ## UX-0 交付复核
 
 - **路由与契约。** 以导航定义、路由分发、各模块查询参数和生成的链接交叉比对。检查 13 个本地导航、11 个 DEMO 导航、两类 Bot Studio 地址、17 个 Studio 分区、任务／审批／聊天等详情、全局状态和未知路由。OpenAPI 快照有 173 条路径、200 个操作，设计页列出当前可操作分支和相关 API 独有入口。 [路由源码](../../apps/web/src/main.tsx#L43) · [OpenAPI](../contracts/openapi.yaml)
-- **Chrome 路径。** 分别走查空组织、装有合成数据的本地组织和静态 DEMO，在 1440×1000、1024×768、768×1024、667×375、375×812 获取 460 组路由／视口记录。另实际完成创建项目与成员、建立受控绑定、双 Bot 接收带文本附件的消息和 Thread、Skill 发布与采用、任务产物与手工 Skill 执行、记忆确认、成长评估、问答、审批、自动化派发及文件回收恢复。DSH 表单用受控 Profile；模型选路、原生桥接和权限另核对 PostgreSQL／Unix socket 测试。留存于 `test-results/ux-0/` 的文件包含截图和技术诊断，用于本机追溯。
+- **Chrome 路径。** 分别走查空组织、装有合成数据的本地组织和静态 DEMO，在 1440×1000、1024×768、768×1024、667×375、375×812 获取 460 组路由／视口记录。另实际完成创建项目与成员、建立受控绑定、双 Bot 接收带文本附件的消息和 Thread、Skill 发布与采用、任务产物与手工 Skill 执行、记忆确认、成长评估、问答、审批、自动化派发及文件回收恢复。DSH 表单用受控 Profile；模型选路、原生桥接和权限另核对 PostgreSQL／Unix socket 测试。该次审计在本机生成了截图和技术诊断。
 - **基线测试。** Web lint 和生产构建通过。两组后端定向合计 162 项通过、7 项跳过，另有 234 个契约子检查通过。两项额外受控探针复现 DSH 任务默认被覆盖、默认模型换档后拒绝和改回继承后恢复。现有 Chrome 定向合计 49 项通过、2 项跳过。覆盖 DSH 表单、对话和附件恢复、能力、审批、演示包。
-- **基线未通过项。** 三个后端附件恢复用例直接调用现版本已无的 `agent_sessions.invocation`。Chrome 在角色卡润色预览、新建请求的标识字段、总览审批链接、Workspace 提交提示上各有一条失败。Workspace 文件编辑、读取、回收、恢复已用独立 Chrome 用例走通，显示文案为「文件已确认提交（版本 1）」。用例和产品交互的差异留作相应阶段核对。 [附件恢复用例](../../tests/test_chat_attachment_recovery.py#L28) · [角色卡用例](../../apps/web/tests/bot-profile-editor.spec.ts#L161) · [审批链接用例](../../apps/web/tests/console.spec.ts#L225) · [文件用例](../../apps/web/tests/bwc7.spec.ts#L38)
+- **基线未通过项。** 三个后端附件恢复用例直接调用现版本已无的 `agent_sessions.invocation`。Chrome 在角色卡润色预览、新建请求的标识字段、总览审批链接、Workspace 提交提示上各有一条失败。Workspace 文件编辑、读取、回收、恢复已用独立 Chrome 用例走通，显示文案为「文件已确认提交（版本 1）」。用例和产品交互的差异留作相应阶段核对。 [附件恢复用例](https://github.com/zehon001/personal-ai-organization/blob/4b8e692efc89a8b233f691b61dd7657b0d73b01f/tests/test_chat_attachment_recovery.py#L28) · [角色卡用例](https://github.com/zehon001/personal-ai-organization/blob/4b8e692efc89a8b233f691b61dd7657b0d73b01f/apps/web/tests/bot-profile-editor.spec.ts#L161) · [审批链接用例](https://github.com/zehon001/personal-ai-organization/blob/4b8e692efc89a8b233f691b61dd7657b0d73b01f/apps/web/tests/console.spec.ts#L225) · [文件用例](https://github.com/zehon001/personal-ai-organization/blob/4b8e692efc89a8b233f691b61dd7657b0d73b01f/apps/web/tests/bwc7.spec.ts#L38)
 - **执行边界。** 本轮的原生对照来自受控测试和固定历史实机验收。Chrome 使用合成项目与临时目录，没有接入 Owner 正在使用的数据库、Workspace 或原生会话。 [实机验收](../verification.md)

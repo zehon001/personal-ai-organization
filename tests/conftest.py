@@ -11,15 +11,18 @@ from apps.api import db, dsh_bridge, main, workspace_domain
 from tests.fixtures.desktop_dsh import fixture_bridge, stub_desktop_dsh
 from tests.fixtures.desktop_workspaces import temporary_registrations
 from tests.fixtures.organization import seed_organization
+from tests.fixtures.task_api import api
+
+__all__ = ["api"]
 
 
 @pytest.fixture(autouse=True)
 def desktop_connection(monkeypatch, tmp_path, request):
     live_flags = {
-        "test_bwc_live": "PAO_BWC_LIVE",
+        "test_native_sessions_live": "PAO_BWC_LIVE",
         "test_studio_browser": "PAO_STUDIO_LIVE_DSH",
-        "test_a2_dsh_live": "PAO_A2_DESKTOP_LIVE",
-        "test_bwc7_live": "PAO_BWC7_LIVE",
+        "test_dsh_live": "PAO_A2_DESKTOP_LIVE",
+        "test_file_provider_live": "PAO_BWC7_LIVE",
         "test_live_desktop_reads_current_attachment": "PAO_ATTACHMENTS_LIVE",
     }
     flag = live_flags.get(getattr(request.node, "originalname", "")) or live_flags.get(
@@ -86,7 +89,7 @@ def isolated_database(monkeypatch, tmp_path):
 @pytest.fixture
 def client(isolated_database, tmp_path, request, desktop_connection):
     live = (
-        request.module.__name__.endswith("test_bwc_live")
+        request.module.__name__.endswith("test_native_sessions_live")
         and os.environ.get("PAO_BWC_LIVE") == "1"
     ) or (
         request.module.__name__.endswith("test_studio_browser")

@@ -78,5 +78,5 @@ export PAO_AVATAR_ROOT="$PAO_RESTORE_ROOT"
 
 ```sh
 PAO_TEST_111_CHECKOUT="$PWD/.local/recovery/source-111" \
-  .venv/bin/python -m pytest -q tests/test_retired_dolphin_restore.py
+  .venv/bin/python -m pytest -q tests/recovery/test_retired_dolphin_restore.py
 ```

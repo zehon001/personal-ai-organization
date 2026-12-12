@@ -5,35 +5,14 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
 
 import httpx
 
 from apps.api import db, worker
-from apps.api.tests.test_core import create_task, seeded_chat
-from tests.test_a1_runtime_bindings import base, choices, get, payload, save
-from tests.test_a2_agent_execution import controlled_instance
-
-pytest_plugins = ["apps.api.tests.test_core"]
-
-
-@contextmanager
-def process(args, **options):
-    proc = subprocess.Popen(
-        [sys.executable, "-m", *args],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        **options,
-    )
-    try:
-        yield proc
-    finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=3)
+from tests.fixtures.cli import process
+from tests.fixtures.http import get, save
+from tests.fixtures.runtime import base, choices, controlled_instance, payload
+from tests.fixtures.task_api import create_task, seeded_chat
 
 
 def next_event(client, path, last=None):

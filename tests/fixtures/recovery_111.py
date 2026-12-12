@@ -1,4 +1,4 @@
-"""Seed synthetic backup inputs in a checkout of the pinned 111 revision."""
+"""Seed an isolated 111 checkout. Its imports refer to that revision's test layout."""
 
 import json
 import sys
@@ -7,11 +7,11 @@ from pathlib import Path
 
 from apps.extensions.pilot import import_report
 from fastapi.testclient import TestClient
+from tests.test_a3_configuration import call, draft, publish_profile
 from tests.test_pilot_changes import example
 
 from apps.api import db, main, worker
 from apps.extensions import automation
-from tests.test_a3_configuration import call, draft, publish_profile
 
 EXTENSION = "domain-extensions/dolphin-data/enabled"
 REPORT = "dolphin.reports.snapshot"
