@@ -309,6 +309,9 @@ Bot Workspace Root 默认为 `~/.pao/workspaces`，允许用户单独配置。
 ├── workspaces/
 │   └── dev-helper/                    # Agent 的默认工作目录
 │       ├── AGENTS.md                  # 可选的共享工作约定
+│       ├── dsh-v3/                    # 按固定发布版隔离的 DSH 实际工作目录
+│       │   ├── AGENTS.md              # 身份、生效角色卡、行为规范
+│       │   └── .agents/skills         # 有绑定时引用本 Bot 的受管技能目录
 │       ├── .agents/
 │       │   └── skills/
 │       │       └── code-review/       # 实际绑定的完整副本

@@ -17,6 +17,7 @@ from . import adapters, resources, store
 from .bots import one
 from .chat import BUSY
 from .dispatch import connection
+from .resources import instructions
 from .store import db, encode, require
 
 FINISHED = {"done", "failed", "stopped", "undelivered", "unknown"}
@@ -244,11 +245,14 @@ def _preflight(row, request):
         require(
             all(request.get(k) == v for k, v in p["selection"].items())
             and request["key"] == row["id"]
-            and request["workspace"] == row["workspace"] == p["workspace"]
+            and request["bot_workspace"] == row["workspace"] == p["workspace"]
+            and request["instructions"] == p["instructions"]
+            and request["workspace"] == p["instructions"]["cwd"]
             and request["root"] == p["root"]
             and request["prompt"] == p["prompt"],
             "本轮请求与确认内容不一致，请重新预览",
         )
+        instructions.prepare(c, row["bot_id"], p, phase="verify")
         manifest = resources.prepare(c, row["bot_id"], row["workspace"])
         require(
             all(x["status"] == "已就位" for x in manifest)

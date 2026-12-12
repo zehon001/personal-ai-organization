@@ -159,6 +159,12 @@ export type Preview = {
   version: number;
   workspace: string;
   prompt: string;
+  instructions?: {
+    channel: "AGENTS.md" | "developerInstructions";
+    cwd: string;
+    text: string;
+    sha256: string;
+  };
   sources: { label: string; text: string }[];
   history: { id: string; label: string; text: string }[];
   excluded: string[];

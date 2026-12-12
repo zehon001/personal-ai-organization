@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from .. import store
+from . import instructions
 from .attachments import read_attachment
 from .io import directory, file_stat, identity, regular, require, sha
 from .package import remove, scan
@@ -50,6 +51,7 @@ def cleanup(c, bot_id, conversation_id="", execute=False):
     plan = []
     retained = []
     workspaces = []
+    roles = []
     exclusive = []
     protected = set()
     total = 0
@@ -112,14 +114,34 @@ def cleanup(c, bot_id, conversation_id="", execute=False):
                 )
             continue
         try:
-            with directory(path, row["identity"]) as fd:
+            expected = row["identity"]
+            if row["kind"] == "dsh":
+                stamp = instructions.inspect(path, expected)
+                expected = stamp["directory"]
+                name = str(path / instructions.NAME)
+                roles.append(name)
+                plan.append(
+                    ("instructions", name, stamp["file"], stamp["sha256"], expected)
+                )
+                planned.add(name)
+                if stamp["skills"]:
+                    local, link = stamp["skills"]
+                    folder = path / ".agents"
+                    with directory(folder, local) as fd:
+                        plan.append(
+                            ("skill_link", str(folder / "skills"), link, "", local)
+                        )
+                        if os.listdir(fd) == ["skills"]:
+                            plan.append(("dir", str(folder), local, "", expected))
+                            planned.add(str(folder))
+            with directory(path, expected) as fd:
                 remaining = [p for p in os.listdir(fd) if str(path / p) not in planned]
             if remaining:
                 retained.append(
                     f"保留 {len(remaining)} 项用户文件或未登记内容 · {path}"
                 )
             else:
-                plan.append(("dir", str(path), row["identity"], "", ""))
+                plan.append(("dir", str(path), expected, "", ""))
                 planned.add(str(path))
         except (OSError, HTTPException):
             retained.append(f"目录不可核验 · {path}")
@@ -138,6 +160,7 @@ def cleanup(c, bot_id, conversation_id="", execute=False):
         "shared": len(targets & shared),
         "bytes": total,
         "workspaces": workspaces,
+        "instructions": roles,
         "retained": retained,
         "manifest": store.digest(
             [plan, exclusive, sorted(targets), sorted(targets & shared)]
@@ -149,7 +172,15 @@ def _collect_one(c, row):
     path = Path(row["path"])
     with directory(path.parent, row["parent"] or None) as fd:
         require(identity(file_stat(fd, path.name)) == row["identity"], "身份变化")
-        if row["kind"] == "file":
+        if row["kind"] == "skill_link":
+            require(
+                path.name == "skills"
+                and path.parent.name == ".agents"
+                and os.readlink(path.name, dir_fd=fd) == instructions.SKILL_TARGET,
+                "技能目录引用已变更",
+            )
+            os.unlink(path.name, dir_fd=fd)
+        elif row["kind"] in ("file", "instructions"):
             require(
                 not c.execute(
                     "SELECT 1 FROM attachments WHERE identity=?", (row["identity"],)

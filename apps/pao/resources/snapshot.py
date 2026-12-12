@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from .. import store
+from . import instructions
 from .attachments import read_attachment
 from .io import (
     absolute,
@@ -90,7 +91,7 @@ def _roots(c):
     return locations
 
 
-def _copy_tree(source, destination, relative, entries):
+def _copy_tree(source, destination, relative, entries, links=None):
     parts(relative)
     require(len(entries) < MAX_ENTRIES, "快照文件数量过多")
     with (
@@ -116,8 +117,15 @@ def _copy_tree(source, destination, relative, entries):
             names.add(key(name))
             child = relative + "/" + segment(name)
             info = file_stat(fd, name)
+            if links and source / name in links:
+                require(
+                    identity(info) == links[source / name]
+                    and stat.S_ISLNK(info.st_mode),
+                    "技能目录引用已变化",
+                )
+                continue
             if stat.S_ISDIR(info.st_mode):
-                _copy_tree(source / name, destination, child, entries)
+                _copy_tree(source / name, destination, child, entries, links)
             else:
                 data, _ = regular(fd, name)
                 mode = (
@@ -152,12 +160,18 @@ def backup():
                     sha(regular(fd, "pao.sqlite", DATABASE_LIMIT)[0]),
                     0o600,
                 ]
+            links = {}
+            for row in c.execute("SELECT * FROM resource_dirs WHERE kind='dsh'"):
+                path = Path(row["path"])
+                verified = instructions.inspect(path, row["identity"])
+                if verified["skills"]:
+                    links[path / ".agents" / "skills"] = verified["skills"][1]
             for source, relative in _roots(c).items():
                 item = c.execute(
                     "SELECT identity FROM resource_dirs WHERE path=?", (str(source),)
                 ).fetchone()
                 with directory(source, item[0]):
-                    _copy_tree(source, stage, relative.as_posix(), entries)
+                    _copy_tree(source, stage, relative.as_posix(), entries, links)
             for row in c.execute("SELECT * FROM resource_dirs WHERE kind='private'"):
                 relative = Path(row["path"]).relative_to(root)
                 with (
@@ -256,11 +270,16 @@ def _bind_snapshot(c, stage, target):
             require(base, "找不到受管工作区")
             local = locations[base] / path.relative_to(base)
         parts(str(local))
-        with directory(stage / local) as fd:
-            c.execute(
-                "UPDATE resource_dirs SET path=?,identity=? WHERE rowid=?",
-                (str(target / local), identity(os.fstat(fd)), row["rowid"]),
-            )
+        if row["kind"] == "dsh":
+            require(path.parent in locations, "指令目录必须在受管工作区下")
+            stamp = instructions.restore(stage / local, row["identity"])
+        else:
+            with directory(stage / local) as fd:
+                stamp = identity(os.fstat(fd))
+        c.execute(
+            "UPDATE resource_dirs SET path=?,identity=? WHERE rowid=?",
+            (str(target / local), stamp, row["rowid"]),
+        )
     for before, local in locations.items():
         new = str(target / local)
         c.execute(

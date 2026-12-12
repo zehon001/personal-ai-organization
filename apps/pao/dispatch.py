@@ -23,6 +23,8 @@ from .chat import (
     pending,
     quoted,
 )
+from .resources import instructions
+from .resources.io import sha
 from .store import db, digest, encode, identifier, require, settings
 
 router = APIRouter()
@@ -75,6 +77,43 @@ def document(doc, role):
             for part in doc["sections"]
         ]
     )
+
+
+def role_instructions(profile, version, agent, path, managed, skills):
+    """Only the active card of the pinned release is authorized for this host."""
+    card = next(x for x in profile["cards"] if x["id"] == profile["active_card"])
+    blocks = [
+        f"# {profile['name']} · v{version}",
+        f"## 身份\n你是「{profile['name']}」。",
+    ]
+    if profile["specialty"]:
+        blocks.append("专业方向：" + profile["specialty"])
+    blocks.append("## 角色卡 · " + card["name"])
+    if card["tags"]:
+        blocks.append("标签：" + "、".join(card["tags"]))
+    blocks.extend(
+        [document(card, True), "## 行为规范", document(profile["norms"], False)]
+    )
+    cwd = Path(path)
+    channel = "developerInstructions" if agent["id"] == "codex" else "AGENTS.md"
+    if channel == "AGENTS.md" and managed:
+        folder = f"dsh-v{version}"
+        # Only an explicitly verified reader without discovery needs a path guide.
+        if skills and agent.get("skill_discovery") == "guide":
+            paths = "\n".join(
+                f"- `.agents/skills/{item['name']}/SKILL.md`" for item in skills
+            )
+            blocks.append("## 技能目录\n按需读取以下说明。\n" + paths)
+            folder += "-" + sha(paths.encode())[:12]
+        cwd /= folder
+    text = "\n\n".join(blocks) + "\n"
+    require(len(text.encode()) <= instructions.LIMIT, "发布版角色指令超出宿主限制")
+    return {
+        "channel": channel,
+        "cwd": str(cwd),
+        "text": text,
+        "sha256": sha(text.encode()),
+    }
 
 
 def history(c, s, excluded):
@@ -205,12 +244,17 @@ def plan(c, s, agents):
             (s.bot_id, version),
         )[0]
     )
-    card = next(x for x in profile["cards"] if x["id"] == profile["active_card"])
     skills = resources.prepare(c, s.bot_id, path)
+    role = role_instructions(profile, version, agent, path, bool(parent), skills)
     fingerprints = {x["name"]: x["sha256"] for x in skills}
     active = current(c, s)
     prev = json.loads(active["preview"]) if active else None
-    same = prev and sel == prev["selection"] and fingerprints == prev["fingerprints"]
+    same = (
+        prev
+        and sel == prev["selection"]
+        and fingerprints == prev["fingerprints"]
+        and prev.get("instructions") == role
+    )
     resume = bool(
         same
         and active["native"]
@@ -225,13 +269,6 @@ def plan(c, s, agents):
 
     choices, omitted = [], 0
     if not resume:
-        add("身份 · " + profile["name"] + " · v" + str(version), document(card, True))
-        add("行为规范", document(profile["norms"], False))
-        if skills:
-            add(
-                "已绑定技能 · 仅提示路径",
-                "\n".join(".agents/skills/" + x["name"] + "/SKILL.md" for x in skills),
-            )
         if s.root_id:
             add("讨论串根消息 · 引用资料", quoted(c, s, s.root_id)["content"])
         choices, omitted = history(c, s, s.excluded)
@@ -246,7 +283,7 @@ def plan(c, s, agents):
     if d["text"].strip():
         add("当前问题", d["text"])
     prompt = "\n\n".join("[" + x["label"] + "]\n" + x["text"] for x in sources)
-    if resume and len(sources) == 1 and d["text"].strip():
+    if len(sources) == 1 and d["text"].strip():
         prompt = d["text"]
     require(len(prompt) <= 100000, "本次输入过长，请精简正文或历史摘录")
     preview = {
@@ -254,6 +291,7 @@ def plan(c, s, agents):
         "version": version,
         "workspace": path,
         "prompt": prompt,
+        "instructions": role,
         "sources": sources,
         "history": choices,
         "excluded": s.excluded,
@@ -269,14 +307,16 @@ def plan(c, s, agents):
         "capabilities": agent,
         "root": parent,
     }
+    instructions.prepare(c, s.bot_id, preview, phase="preview")
     if s.retry:
         require(
             all(
-                preview[k] == original[k]
+                preview[k] == original.get(k)
                 for k in (
                     "selection",
                     "workspace",
                     "prompt",
+                    "instructions",
                     "files",
                     "fingerprints",
                     "previous_run",
@@ -335,7 +375,9 @@ def send(s: Submit):
         rid = identifier()
         native = active["native"] if p["resume"] else ""
         request = p["selection"] | {
-            "workspace": p["workspace"],
+            "bot_workspace": p["workspace"],
+            "workspace": p["instructions"]["cwd"],
+            "instructions": p["instructions"],
             "root": p["root"],
             "prompt": p["prompt"],
             "files": files,
@@ -402,9 +444,11 @@ def send(s: Submit):
             "INSERT INTO events(run_id,kind,text,created) VALUES(?,'queued','本机已接单',?)",
             (rid, at),
         )
-        return remember(
+        result = remember(
             c, s.key, data, s.bot_id, cid, {"id": rid, "conversation_id": cid}
         )
+        instructions.prepare(c, s.bot_id, p, phase="admit")
+        return result
 
 
 @router.post("/runs/{rid}/{action}")

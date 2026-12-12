@@ -35,6 +35,8 @@ export const statuses: Record<string, string> = {
 const evidence: Record<string, string> = {
   ...statuses,
   attachment: "附件",
+  instructions: "角色指令",
+  context: "上下文",
   tool: "工具",
   session: "原生会话已建立",
   written: "已发起写入",
@@ -114,7 +116,10 @@ export function Delivery({
             {s.identity} · {grants[s.permission]} · v{item.version} ·{" "}
             {item.resume ? "续用原生会话" : "独立原生会话"}
           </small>
-          <small>{item.workspace}</small>
+          <small>Bot 工作区 · {item.workspace}</small>
+          {item.instructions && item.instructions.cwd !== item.workspace && (
+            <small>DSH 工作目录 · {item.instructions.cwd}</small>
+          )}
         </div>
         <Notice>{error}</Notice>
         {auth ? (
@@ -169,7 +174,7 @@ export function Delivery({
             )}
             {item.resume && (
               <small>
-                沿用此前已提交的人设与历史。本轮没有重复发送，宿主实际保留范围未知。
+                续用此前的原生会话。历史未重复发送，宿主实际保留范围未知。
               </small>
             )}
             {item.history.length > 0 && !saved && (
@@ -212,8 +217,23 @@ export function Delivery({
                 {saved?.written ? "提交原文" : "待提交原文"}
               </button>
             </div>
+            {item.instructions && (
+              <details>
+                <summary>角色指令 · {item.instructions.channel}</summary>
+                {saved?.events.some((e) => e.kind === "context") && (
+                  <small>DSH 已注入上下文</small>
+                )}
+                {item.instructions.channel === "AGENTS.md" && (
+                  <small>{item.instructions.cwd}/AGENTS.md</small>
+                )}
+                <pre>{item.instructions.text}</pre>
+              </details>
+            )}
             {view === "raw" ? (
-              <pre>{item.prompt || "仅附件"}</pre>
+              <div className="st-stack st-compact">
+                <b>消息正文</b>
+                <pre>{item.prompt || "仅附件"}</pre>
+              </div>
             ) : (
               item.sources.map((src, i) => (
                 <details key={i} open={src.label === "当前问题"}>
@@ -228,11 +248,16 @@ export function Delivery({
                 {f.sha256}
               </small>
             ))}
-            {item.skills.map((x) => (
-              <small key={x.name}>
-                {x.name} · {x.status}，未确认原生加载
-              </small>
-            ))}
+            {view === "sources" && item.skills.length > 0 && (
+              <details>
+                <summary>工作区技能副本</summary>
+                {item.skills.map((x) => (
+                  <div key={x.name}>
+                    {x.name} · {x.status}
+                  </div>
+                ))}
+              </details>
+            )}
             <small>
               仅展示 PAO 提供的内容和可核验的宿主回执。模型内部请求不可见。
             </small>

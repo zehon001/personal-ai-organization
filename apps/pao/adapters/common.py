@@ -28,8 +28,18 @@ def validate(request, connection):
         "该模型无法使用所选思考强度",
     )
     workspace = Path(request["workspace"])
-    root = Path(request.get("root") or workspace)
-    check(root in (workspace, workspace.parent), "未授权登记该工作区根目录")
+    bot = Path(request.get("bot_workspace", workspace))
+    root = Path(request.get("root") or bot)
+    check(root in (bot, bot.parent), "未授权登记该工作区根目录")
+    check(
+        workspace == bot
+        or (
+            request.get("root")
+            and workspace.parent == bot
+            and request["agent"] in ("desktop", "acp")
+        ),
+        "原生指令目录超出授权工作区",
+    )
     check(
         workspace.is_absolute() and workspace.resolve(strict=True) == workspace,
         "工作目录无效或存在符号链接",
@@ -46,3 +56,29 @@ def content(file, limit):
         data, _ = fs.regular(directory, path.name, limit=limit)
     check(hashlib.sha256(data).hexdigest() == file["sha256"], "附件已变化，请重新预览")
     return data
+
+
+def check_instructions(request):
+    """Verify the current bytes again at the adapter boundary, just before host I/O."""
+    plan = request.get("instructions")
+    if not plan:
+        # Platform calls use their own empty directory and no Bot profile.
+        check("bot_workspace" not in request, "缺少会话指令")
+        return
+    check(
+        plan["cwd"] == request["workspace"]
+        and hashlib.sha256(plan["text"].encode()).hexdigest() == plan["sha256"],
+        "角色指令与确认内容不一致",
+    )
+    if request["agent"] == "codex":
+        check(plan["channel"] == "developerInstructions", "Codex 指令渠道无效")
+        return
+    check(plan["channel"] == "AGENTS.md", "DSH 指令渠道无效")
+    path = Path(plan["cwd"])
+    with fs.absolute_directory(path) as fd:
+        data, info = fs.regular(fd, "AGENTS.md", limit=1_000_000)
+    check(
+        data == plan["text"].encode()
+        and (not request["root"] or info.st_mode & 0o777 == 0o400),
+        "AGENTS.md 已变化，已停止提交",
+    )

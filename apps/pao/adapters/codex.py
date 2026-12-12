@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from apps.api import codex_protocol as protocol
 
-from .common import Refused, check, content, validate
+from .common import Refused, check, check_instructions, content, validate
 
 NAME = "Codex"
 UNAVAILABLE = "请检查 PAO_CODEX_STATE_DIR、本机受控 App Server 及登录状态"
@@ -89,6 +89,9 @@ def _parameters(request):
 
 def _session(client, request, emit):
     params = _parameters(request)
+    check_instructions(request)
+    if request.get("instructions"):
+        params["developerInstructions"] = request["instructions"]["text"]
     ident = request.get("native")
     if ident:
         current = _read(client, request)
@@ -130,6 +133,13 @@ def _session(client, request, emit):
     )
     if not ident:
         emit({"kind": "session", "native": thread["id"]})
+    if "developerInstructions" in params:
+        emit(
+            {
+                "kind": "instructions",
+                "text": "Codex 会话接口已返回，指令通过 developerInstructions 提供",
+            }
+        )
     return thread["id"]
 
 

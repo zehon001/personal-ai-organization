@@ -945,25 +945,6 @@ function Work({
             </button>
           </div>
         )}
-        {Object.keys(bot.bindings).length > 0 && (
-          <details className="load-hint">
-            <summary>技能 · {Object.keys(bot.bindings).length} 项绑定</summary>
-            {Object.keys(bot.bindings).map((n) => (
-              <small key={n}>
-                {n} ·{" "}
-                {!state.skills.find((x) => x.name === n)?.enabled
-                  ? "已停用"
-                  : !agent
-                    ? "连接不可用"
-                    : agent.id === "desktop"
-                      ? "当前桥接仅支持附件工具，未确认技能加载"
-                      : agent.id === "codex"
-                        ? "受控连接未启用原生技能发现"
-                        : "发送时核验副本，尚无加载回执"}
-              </small>
-            ))}
-          </details>
-        )}
         {chat && chat.version !== bot.version && (
           <small>
             此会话固定 v{chat.version}，新会话使用 v{bot.version}。

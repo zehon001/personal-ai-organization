@@ -13,7 +13,7 @@ from uuid import uuid4
 from apps.api import dsh_bridge as bridge
 from apps.api import workspace_files as fs
 
-from .common import Refused, check, content, validate
+from .common import Refused, check, check_instructions, content, validate
 
 NAME = "DSH · Desktop"
 UNAVAILABLE = "请打开 DSH Desktop 并启用本机会话桥接"
@@ -256,6 +256,10 @@ def _events(host, session):
     return [row["event"] for row in page["records"]]
 
 
+# DSH also records context injection as user/message, without a user request ID.
+_CONTEXT = {"agent-instructions", "runtime-context", "model-selection"}
+
+
 def _latest(events):
     turn = None
     key = None
@@ -263,15 +267,17 @@ def _latest(events):
         data = event["data"]
         if event["type"] == "turn/start":
             turn, key = data["turn"], None
-        if event["type"] == "user/message" and data.get("source", {}).get(
-            "kind"
-        ) not in ("runtime-context", "model-selection"):
+        if (
+            event["type"] == "user/message"
+            and data.get("source", {}).get("kind") not in _CONTEXT
+        ):
             turn, key = data.get("turn", turn), data.get("source", {}).get("rpcId")
     return turn, key
 
 
 def _session(host, request, emit):
     path = request["workspace"]
+    bot = request.get("bot_workspace", path)
     session = request.get("native")
     if session:
         _scope(host, request, session)
@@ -297,6 +303,8 @@ def _session(host, request, emit):
         root = request.get("root")
         if root and root != path:
             _register(host, root)
+        if bot not in (root, path):
+            _register(host, bot)
         workspace_id = _register(host, path)["workspaceId"]
         session = host.session_prefix + str(uuid4())
     address = {
@@ -321,7 +329,7 @@ def _session(host, request, emit):
             host,
             "session/rename",
             sessionId=session,
-            title=f"PAO · {Path(path).name} · {session[-6:]}",
+            title=f"{Path(bot).name} · {session[-6:]}",
         )
         selected = _rpc(host, "session/selectModel", **address, **model)
         _check_model(request, selected["selected"])
@@ -485,11 +493,37 @@ def _turn(events, key):
             current = data["turn"]
         if (
             event["type"] == "user/message"
+            and data.get("source", {}).get("kind") not in _CONTEXT
             and data.get("source", {}).get("rpcId") == key
         ):
             matched.append(data.get("turn", current))
     check(len(matched) <= 1, "原请求匹配到多个轮次，请在 DSH 核验")
     return matched[0] if matched else None
+
+
+def _injected(events, turn, request):
+    """Count only matching instruction evidence within the acknowledged turn."""
+    plan = request.get("instructions")
+    if not plan:
+        return False
+    current = None
+    for event in events:
+        data = event["data"]
+        if event["type"] == "turn/start":
+            current = data["turn"]
+        if (
+            event["type"] == "user/message"
+            and data.get("turn", current) == turn
+            and data.get("source", {}).get("kind") == "agent-instructions"
+            and any(
+                block.get("type") == "text"
+                and "AGENTS.md" in block["text"]
+                and plan["text"] in block["text"]
+                for block in data.get("content", [])
+            )
+        ):
+            return True
+    return False
 
 
 def _result(events, turn, emit, seen):
@@ -532,10 +566,19 @@ def _observe(host, request, session, emit, stopped):
     deadline = time.monotonic() + 600
     cancellation_sent = False
     tools = set()
+    injected = False
     while True:
         events = _events(host, session)
         turn = _turn(events, request["key"])
         if turn is not None:
+            if not injected and _injected(events, turn, request):
+                emit(
+                    {
+                        "kind": "context",
+                        "text": "DSH 已注入 AGENTS.md，内容与固定发布版一致",
+                    }
+                )
+                injected = True
             result = _result(events, turn, emit, tools)
             if stopped is None:
                 emit({"kind": "accepted", "turn": request["key"]})
@@ -558,6 +601,9 @@ def _observe(host, request, session, emit, stopped):
 def run(request, emit, stopped):
     host = _host(request["identity"])
     validate(request, _options(host))
+    check_instructions(request)
+    if request.get("instructions"):
+        emit({"kind": "instructions", "text": "已核验工作目录的 AGENTS.md"})
     address, model = _session(host, request, emit)
     if stopped():
         raise Refused("提交前已停止")
@@ -571,6 +617,7 @@ def run(request, emit, stopped):
                 else []
             )
             _scope(host, request, address["sessionId"])
+            check_instructions(request)
             emit({"kind": "written"})
             receipt = _rpc(
                 host,

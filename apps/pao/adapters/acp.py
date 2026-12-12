@@ -19,7 +19,7 @@ from pathlib import Path
 
 from apps.api import workspace_files as fs
 
-from .common import Refused, check, content, validate
+from .common import Refused, check, check_instructions, content, validate
 
 NAME = "DSH · CLI (ACP)"
 UNAVAILABLE = "请核对独立 CLI、ACP 配置和账号"
@@ -231,6 +231,9 @@ def _options(config, identity, caps):
         "detail": f"{_source(Path(config['executable']))} {config['version']} · 仅明确完全访问 · 逐次工具请求一律拒绝",
         "permissions": ["full"],
         "models": models,
+        "skill_discovery": "guide"
+        if config.get("skill_discovery") == "guide"
+        else "native",
         "attachments": ["image"] if images else [],
         "resume": "resume" in caps["sessionCapabilities"],
         "stop": True,
@@ -316,6 +319,9 @@ def run(request, emit, stopped):
     with _connect(config) as (client, caps):
         options = _options(config, identity, caps)
         validate(request, options)
+        check_instructions(request)
+        if request.get("instructions"):
+            emit({"kind": "instructions", "text": "已核验工作目录的 AGENTS.md"})
         blocks = (
             [{"type": "text", "text": request["prompt"]}]
             if request["prompt"].strip()
@@ -349,6 +355,7 @@ def run(request, emit, stopped):
             if not request.get("native"):
                 emit({"kind": "session", "native": session})
             _configure(client, request, session, result["configOptions"])
+            check_instructions(request)
             terminal = _prompt(client, session, blocks, emit, stopped)
         finally:
             client.call("session/close", {"sessionId": session})

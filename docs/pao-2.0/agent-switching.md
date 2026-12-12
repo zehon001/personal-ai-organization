@@ -393,7 +393,7 @@ sequenceDiagram
 
 | 能力 | Codex · 现行受控接入 | DSH · Desktop 现行桥接 | DSH · CLI（ACP）候选 | 2.0 还需核验及缺失时的处理 |
 |---|---|---|---|---|
-| 文本与指令 | [创建时交付会话指令](../../apps/api/codex_runtime_adapter.py#L433)，[轮次合并背景和问题](../../apps/api/codex_runtime_adapter.py#L142) | [独占指令文件](../../apps/api/dsh_instructions.py#L21)和[消息正文](../../apps/api/dsh_agent.py#L574)分开 | 拟在首轮用户消息内分区提供指令和摘录 | 核对各渠道实际原文、固定版本与隔离范围。无法隔离人设就禁用该组合。宿主内部模型请求无证据时显示不可见 |
+| 文本与指令 | [创建时交付会话指令](../../apps/api/codex_runtime_adapter.py#L433)，[轮次合并背景和问题](../../apps/api/codex_runtime_adapter.py#L142) | [独占指令文件](../../apps/api/dsh_instructions.py#L21)和[消息正文](../../apps/api/dsh_agent.py#L574)分开 | 通过版本目录的 `AGENTS.md` 提供角色指令，消息中仅带入本次需要的摘录 | 核对各渠道实际原文、固定版本与隔离范围。无法隔离人设就禁用该组合。宿主内部模型请求无证据时显示不可见 |
 | 选择、模型和权限 | [现行线程校验](../../apps/api/codex_runtime_adapter.py#L376)要求只读、无网络，强度随轮次提交 | [按 Profile 查询](../../apps/api/dsh_runtime_adapter.py#L138)，有[会话级权限修改](../../apps/api/agent_adapter.py#L82) | 配置选项会改变会话。工具按次询问仍需核对宿主既有授权 | 验证身份、可用档位、参数作用范围及实际权限上限。只开放已核验组合。权限无法限制时禁发 |
 | 本轮接收与核验 | [原生轮次标识](../../apps/api/codex_runtime_adapter.py#L537)，可按[原调用核对](../../apps/api/codex_runtime_adapter.py#L747) | [请求标识和接收回执](../../apps/api/dsh_agent.py#L635)，按[原请求查结果](../../apps/api/dsh_runtime_adapter.py#L597) | 连接内请求标识无跨进程幂等保证，报错后可能仍排队 | 验证断连、重启后能否定位原请求。无提前凭据时等可信终态，仍不确定就锁定原请求，不重发、不改投 |
 | 原生创建、续接与回切 | [创建、检查与恢复线程](../../apps/api/codex_runtime_adapter.py#L427) | [核对会话与工作区](../../apps/api/dsh_runtime_adapter.py#L410) | 支持时列出和恢复非活动会话，列表无法证明历史连续 | 分别核验身份、固定配置、目录和最近轮次。无未决请求但连续性不明时，预览后从 PAO 历史继续。跨接入回切建新代次 |

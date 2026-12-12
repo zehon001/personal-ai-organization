@@ -46,6 +46,7 @@ type Removal = {
   files: null | {
     attachments: number;
     exclusive: number;
+    instructions: string[];
     workspaces: string[];
     retained: string[];
     shared: number;
@@ -982,6 +983,9 @@ function App() {
                   {plan.files.exclusive} 个独占文件，保留 {plan.files.shared}{" "}
                   个共享文件。
                 </p>
+                {plan.files.instructions?.map((p) => (
+                  <small key={p}>清理受管角色指令 · {p}</small>
+                ))}
                 {plan.files.workspaces.map((p) => (
                   <small key={p}>受管工作区 · {p}</small>
                 ))}

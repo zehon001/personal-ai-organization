@@ -198,9 +198,16 @@ def test_blank_first_send_publish_and_reload(host):
     result = host.execute()
     assert result["state"] == "done" and result["accepted"] and result["written"]
     assert result["prompt"] == host.sent[0]["prompt"]
-    assert "【边界】\n限定职责" in result["prompt"]
-    assert "## 风格\n简洁" in result["prompt"]
-    assert result["prompt"].endswith("  请检查\n")
+    assert result["prompt"] == "  请检查\n"
+    assert result["sources"] == [{"label": "当前问题", "text": "  请检查\n"}]
+    role = result["instructions"]
+    assert role["channel"] == "AGENTS.md"
+    path = Path(host.sent[0]["workspace"]) / "AGENTS.md"
+    assert path.read_text() == role["text"]
+    assert path.stat().st_mode & 0o777 == 0o400
+    assert "【边界】\n限定职责" in role["text"]
+    assert "## 风格\n简洁" in role["text"]
+    assert "请检查" not in role["text"]
     assert dispatch.send(submit) == request and worker.claim() is None
     store.close()
     store.open_existing()
@@ -218,7 +225,13 @@ def test_blank_first_send_publish_and_reload(host):
     assert second["version"] == 1
     send(outside, "新对话")
     fresh = host.execute()
-    assert fresh["version"] == 2 and "新版开场" in fresh["prompt"]
+    assert fresh["version"] == 2 and "新版开场" in fresh["instructions"]["text"]
+    assert fresh["prompt"] == "新对话"
+    assert path.read_text() == role["text"] == second["instructions"]["text"]
+    assert Path(host.sent[-1]["workspace"]) != path.parent
+    assert (Path(host.sent[-1]["workspace"]) / "AGENTS.md").read_text() == fresh[
+        "instructions"
+    ]["text"]
     assert fresh["native"] != result["native"]
     assert Path(fresh["workspace"]).parent == store.root() / "workspaces"
 
@@ -427,3 +440,190 @@ def test_admission_lookup_never_sends_or_replays(host):
     assert host.execute()["state"] == "done"
     assert dispatch.submission_status(request) == result
     assert worker.claim() is None and len(host.sent) == 1
+
+
+def _bind_example(bid):
+    from apps.pao.resources import inventory
+    from apps.pao.resources.package import scan
+
+    source = store.root().parent / "sample-review"
+    source.mkdir()
+    (source / "SKILL.md").write_text(
+        "---\nname: sample-review\ndescription: 仅做合成测试\n---\n只检查示例。"
+    )
+    with store.db(True) as c:
+        inventory.install(c, scan(source))
+        return inventory.bind(c, bid, ["sample-review"], [])
+
+
+def test_instructions_native_discovery_cleanup_and_backup(host, monkeypatch):
+    from apps.pao.resources import snapshot
+
+    s = mainline()
+    info = compose(s, "你是谁？")
+    preview = dispatch.preview(info)
+    bot = Path(preview["workspace"])
+    cwd = Path(preview["instructions"]["cwd"])
+    assert not cwd.exists()
+    shared = bot / "AGENTS.md"
+    shared.write_text("用户自己的工作约定")
+    dispatch.send(proposal(info))
+    first = host.execute()
+    assert first["prompt"] == "你是谁？"
+    original = (cwd / "AGENTS.md").read_bytes()
+    assert b".agents" not in original
+    _bind_example(s.bot_id)
+    next_turn = compose(s, "只问问题")
+    second = dispatch.preview(next_turn)
+    assert second["switching"] and not second["resume"]
+    assert second["instructions"] == preview["instructions"]
+    assert "sample-review" not in second["prompt"]
+    assert ".agents" not in second["prompt"]
+    dispatch.send(proposal(next_turn))
+    assert host.execute()["state"] == "done"
+    assert (cwd / "AGENTS.md").read_bytes() == original
+    target = Path(".agents/skills/sample-review/SKILL.md")
+    assert (cwd / target).samefile(bot / target)
+    restored = store.root().parent / "recovered"
+    snapshot.restore(str(snapshot.backup()), str(restored))
+    backup = restored / "workspaces" / bot.name
+    assert (backup / cwd.name / target).samefile(backup / target)
+    assert not (backup / cwd.name / target).samefile(bot / target)
+    assert (backup / cwd.name / "AGENTS.md").read_bytes() == original
+
+    # Conversation removal never tears down the shared release or skill registration.
+    plan = chat.removal(s.model_dump())
+    assert not plan["files"]["instructions"]
+    chat.removal(s.model_dump() | {"confirm": plan["digest"]})
+    assert (cwd / target).is_file()
+    plan = chat.removal({"bot_id": s.bot_id})
+    assert plan["files"]["instructions"] == [str(cwd / "AGENTS.md")]
+    assert not chat.removal({"bot_id": s.bot_id, "confirm": plan["digest"]})["issues"]
+    assert not cwd.exists() and shared.read_text() == "用户自己的工作约定"
+    assert (store.root() / "skills/sample-review/SKILL.md").exists()
+    store.close()
+    monkeypatch.setenv("PAO_RESTORED_ROOT", str(restored))
+    store.open_existing()
+    send(s, "从备份继续")
+    assert host.execute()["state"] == "done"
+    assert host.sent[-1]["workspace"] == str(backup / cwd.name)
+
+
+def test_only_explicit_non_discovering_reader_gets_a_guide(host, monkeypatch):
+    s = mainline()
+    _bind_example(s.bot_id)
+    catalog = connections()
+    catalog.append(
+        catalog[0] | {"id": "acp", "identity": "test-acp", "skill_discovery": "guide"}
+    )
+    monkeypatch.setattr(adapters, "discover", lambda: catalog)
+    data = compose(s, "哪个目录？", selection("acp"))
+    result = dispatch.preview(data)
+    assert ".agents/skills/sample-review/SKILL.md" in result["instructions"]["text"]
+    assert result["prompt"] == "哪个目录？"
+    catalog[-1]["skill_discovery"] = "native"
+    native = dispatch.preview(data)
+    assert "sample-review" not in native["instructions"]["text"]
+    assert "sample-review" not in native["prompt"]
+    assert native["instructions"]["cwd"] != result["instructions"]["cwd"]
+    assert not host.sent
+
+
+def test_changed_instructions_do_not_dispatch_or_get_overwritten(host):
+    scope = mainline()
+    pending = compose(scope, "待提交")
+    approved = proposal(pending)
+    cwd = Path(dispatch.preview(pending)["instructions"]["cwd"])
+    cwd.mkdir()
+    with pytest.raises(HTTPException, match="占用"):
+        dispatch.send(approved)
+    assert not list(cwd.iterdir()) and draft(scope)["text"] == "待提交"
+    cwd.rmdir()
+    dispatch.send(approved)
+    file = cwd / "AGENTS.md"
+    file.chmod(0o600)
+    file.write_text("用户调整过的文件")
+    result = host.execute()
+    assert result["state"] == "undelivered" and not host.sent
+    with pytest.raises(HTTPException):
+        dispatch.preview(compose(scope, "再问"))
+    plan = chat.removal({"bot_id": scope.bot_id})
+    assert plan["files"]["retained"]
+    chat.removal({"bot_id": scope.bot_id, "confirm": plan["digest"]})
+    assert file.read_text() == "用户调整过的文件"
+
+
+def test_custom_working_directory_is_never_written(host):
+    bot = publish(create())
+    external = store.root().parent / "external"
+    external.mkdir(mode=0o700)
+    profile = bots.Profile(**bot["draft"])
+    profile.workspace = str(external)
+    saved = bots.save(
+        bot["id"], bots.Change(section="all", revision=bot["revision"], profile=profile)
+    )
+    revision = bots.Revision(revision=saved["revision"])
+    bots.validate(bot["id"], revision)
+    bots.publish(bot["id"], revision)
+    scope = chat.Scope(bot_id=bot["id"])
+    info = compose(scope, "保留输入")
+    with pytest.raises(HTTPException, match="自定义目录"):
+        dispatch.preview(info)
+    assert not list(external.iterdir())
+    user = external / "AGENTS.md"
+    user.write_text("用户的说明")
+    with pytest.raises(HTTPException):
+        dispatch.preview(info)
+    assert user.read_text() == "用户的说明"
+    assert draft(scope)["text"] == "保留输入"
+    send(scope, "切换", selection("codex"))
+    result = host.execute()
+    assert result["instructions"]["channel"] == "developerInstructions"
+    assert result["prompt"] == "切换"
+    assert user.read_text() == "用户的说明"
+
+
+def test_dsh_preparation_failure_keeps_draft_and_no_partial_directory(
+    host, monkeypatch
+):
+    from apps.pao.resources import instructions
+
+    def fail(*args):
+        raise OSError("test failure")
+
+    s = chat.Scope(bot_id=publish(create())["id"])
+    body = compose(s, "保留原文")
+    approved = proposal(body)
+    path = Path(dispatch.preview(body)["instructions"]["cwd"])
+    with monkeypatch.context() as patch:
+        patch.setattr(instructions, "write_new", fail)
+        with pytest.raises(HTTPException):
+            dispatch.send(approved)
+    assert not path.exists()
+    assert not list(path.parent.iterdir())
+    assert draft(s)["text"] == "保留原文"
+    assert not host.sent
+    with store.db() as conn:
+        assert chat.conversations(conn) == []
+    dispatch.send(approved)
+    assert host.execute()["state"] == "done"
+
+
+def test_dsh_skill_link_substitution_blocks_dispatch_and_cleanup(host):
+    scope = mainline()
+    _bind_example(scope.bot_id)
+    request = send(scope, "看看")
+    path = Path(chat.detail(request["id"])["instructions"]["cwd"])
+    link = path / ".agents/skills"
+    other = store.root().parent / "other"
+    other.mkdir()
+    note = other / "note"
+    note.write_text("保留")
+    link.unlink()
+    link.symlink_to(other, target_is_directory=True)
+    assert host.execute()["state"] == "undelivered"
+    assert not host.sent
+    plan = chat.removal({"bot_id": scope.bot_id})
+    assert plan["files"]["retained"]
+    chat.removal({"bot_id": scope.bot_id, "confirm": plan["digest"]})
+    assert link.readlink() == other and note.read_text() == "保留"

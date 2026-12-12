@@ -132,6 +132,8 @@ def exercise_chat(page, host):
     button(page, "发送预览").click()
     preview = page.get_by_role("dialog", name="发送预览")
     button(preview, "待提交原文").click()
+    expect(preview.locator(".st-body > div pre")).to_have_text("核对主线")
+    preview.get_by_text("角色指令 · AGENTS.md", exact=True).click()
     expect(preview).to_contain_text("【角色定位】")
     expect(preview).to_contain_text("## 沟通规则")
     assert not host.sent
@@ -152,6 +154,8 @@ def exercise_chat(page, host):
     expect(replies).to_have_count(1)
     first_request, continued, thread = host.sent
     assert continued["native"] == "session-" + first_request["key"]
+    assert first_request["prompt"] == "核对主线"
+    assert "合成开场" in first_request["instructions"]["text"]
     assert not thread["native"] and "核对主线" in thread["prompt"]
     assert (
         "主线后续" not in thread["prompt"] and "留在主线的草稿" not in thread["prompt"]
@@ -425,6 +429,8 @@ def test_mobile_skill_binding_survives_discarded_profile(chrome):
     page.reload()
     button(page, "展开").click()
     expect(page.get_by_text("review", exact=True)).to_be_visible()
+    expect(page.locator(".compose-wrap")).not_to_contain_text("项绑定")
+    expect(page.locator(".compose-wrap")).not_to_contain_text("review")
     button(page, "编辑 Bot").click()
     expect(editor.get_by_label("专业方向")).to_have_value("")
     assert editor.evaluate("el => el.scrollWidth <= el.clientWidth")

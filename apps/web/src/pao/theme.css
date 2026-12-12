@@ -1650,21 +1650,6 @@ kbd {
   width: 5px;
   height: 5px;
 }
-.load-hint {
-  margin: 4px 5px 8px;
-  color: var(--muted);
-  font-size: 12px;
-  max-height: 15vh;
-  overflow: auto;
-}
-.load-hint small {
-  display: block;
-  margin: 4px;
-}
-.load-hint summary {
-  cursor: pointer;
-  color: var(--accent);
-}
 .compose-wrap > small {
   display: block;
 }

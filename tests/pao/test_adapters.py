@@ -197,6 +197,10 @@ def test_desktop_tied_to_exact_scope(desktop_pair):
         req["root"],
         req["workspace"],
     ]
+    title = next(args["title"] for name, args in host.calls if name == "session/rename")
+    assert title == "bot · " + host.session[-6:] and host.session.startswith(
+        host.session_prefix
+    )
     second = req | {
         "previous_key": "first",
         "key": "second",
@@ -542,4 +546,108 @@ def test_acp_resume_never_mutates_model():
     acp._configure(Client(), request | {"native": ""}, "new", options)
     assert updates == [
         {"sessionId": "new", "configId": "model", "value": '["provider","new"]'}
+    ]
+
+
+def test_native_injection_is_not_a_user_turn_or_a_prompt(desktop_pair):
+    host, req = desktop_pair
+    bot = Path(req["workspace"])
+    cwd = bot / "dsh-v3"
+    cwd.mkdir(mode=0o700)
+    instructions = "# 固定身份\n\n## 行为规范\n只回答本题。\n"
+    file = cwd / "AGENTS.md"
+    file.write_text(instructions)
+    file.chmod(0o400)
+    req = req | {
+        "bot_workspace": str(bot),
+        "workspace": str(cwd),
+        "instructions": {
+            "text": instructions,
+            "channel": "AGENTS.md",
+            "sha256": hashlib.sha256(instructions.encode()).hexdigest(),
+            "cwd": str(cwd),
+        },
+    }
+    original_call = host.call
+
+    def native(host_, method, **args):
+        result = original_call(host_, method, **args)
+        if method == "session/prompt" and args["requestId"] == "first":
+            host.records.insert(
+                2,
+                event(
+                    "user/message",
+                    source={"kind": "agent-instructions", "form": "instructions"},
+                    content=[
+                        {
+                            "type": "text",
+                            "text": "Instructions from: AGENTS.md\n\n" + instructions,
+                        }
+                    ],
+                ),
+            )
+        return result
+
+    from unittest.mock import patch
+
+    with patch.object(desktop, "_rpc", native):
+        events = execute(req)
+        assert [e["kind"] for e in events].count("context") == 1
+        assert events[-1]["kind"] == "done"
+        session = next(e["native"] for e in events if e["kind"] == "session")
+        assert [a["path"] for n, a in host.calls if n == "workspace/create"] == [
+            req["root"],
+            str(bot),
+            str(cwd),
+        ]
+        assert (
+            next(a["title"] for n, a in host.calls if n == "session/rename")
+            == "bot · " + session[-6:]
+        )
+        next_request = req | {
+            "key": "second",
+            "native": session,
+            "previous_key": "first",
+            "prompt": "再问",
+        }
+        continued = execute(next_request)
+        assert continued[-1]["kind"] == "done" and not any(
+            e["kind"] == "context" for e in continued
+        )
+        assert [
+            args["content"] for name, args in host.calls if name == "session/prompt"
+        ] == [
+            [{"type": "text", "text": "  signal\n"}],
+            [{"type": "text", "text": "再问"}],
+        ]
+        file.chmod(0o600)
+        file.write_text("不同的指令")
+        assert execute(req | {"key": "third"})[-1]["kind"] == "undelivered"
+        assert sum(n == "session/prompt" for n, _ in host.calls) == 2
+
+
+def test_codex_instructions_use_session_field(tmp_path):
+    path = str(tmp_path.resolve())
+    req = {
+        "workspace": path,
+        "bot_workspace": path,
+        "model": "test",
+        "agent": "codex",
+        "instructions": {
+            "cwd": path,
+            "text": "role",
+            "channel": "developerInstructions",
+            "sha256": hashlib.sha256(b"role").hexdigest(),
+        },
+    }
+
+    class Client(CodexClient):
+        def call(self, method, params, **kw):
+            assert params["developerInstructions"] == "role"
+            return super().call(method, params, **kw)
+
+    events = []
+    assert codex._session(Client(path), req, events.append) == "N"
+    assert codex._input(req | {"prompt": "only question"}, {}) == [
+        {"type": "text", "text": "only question"}
     ]
